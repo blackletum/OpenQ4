@@ -119,8 +119,11 @@
    ]
   },
   "jobs_enable": "1",
+  "jobs_hybridQoS": "1",
   "jobs_numThreads": "0",
   "jobs_queueCapacity": "64",
+  "jobs_scratchKB": "256",
+  "jobs_spinMicroseconds": "50",
   "preLoad_Images": "1",
   "preLoad_Samples": "1",
   "r_actualRenderApi": "UNINITIALIZED",
