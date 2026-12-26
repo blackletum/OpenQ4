@@ -47,6 +47,18 @@ const int MODERN_CLUSTER_LIGHT_FLAG_SHADOW_FALLBACK = 1 << 5;
 const int MODERN_CLUSTER_LIGHT_FLAG_SHADOW_CASCADE = 1 << 6;
 const int MODERN_CLUSTER_LIGHT_FLAG_SHADOW_POINT = 1 << 7;
 const int MODERN_CLUSTER_LIGHT_FLAG_BLEND = 1 << 8;
+const int MODERN_CLUSTER_LIGHT_FLAG_NO_SPECULAR = 1 << 9;
+const int MODERN_CLUSTER_LIGHT_FLAG_PROJ_CLAMP_TO_ZERO = 1 << 10;
+const int MODERN_CLUSTER_LIGHT_FLAG_FALLOFF_CLAMP_TO_ZERO = 1 << 11;
+const int MODERN_CLUSTER_LIGHT_FLAG_PROJ_REPEAT = 1 << 12;
+const int MODERN_CLUSTER_LIGHT_FLAG_FALLOFF_REPEAT = 1 << 13;
+const int MODERN_CLUSTER_LIGHT_FLAG_CORRIDOR_OWNED = 1 << 14;
+
+static bool ( *rg_clusteredCorridorOwnedLightFilter )( const viewLight_t * ) = NULL;
+
+void R_ModernClusteredLighting_SetCorridorOwnedLightFilter( bool ( *filter )( const viewLight_t * ) ) {
+	rg_clusteredCorridorOwnedLightFilter = filter;
+}
 
 static_assert( RENDERER_CLUSTER_SPECULAR_PROBES_PER_CLUSTER == ADVANCED_LIGHTING_PROBES_PER_CLUSTER,
 	"cluster probe selection width must match the device-independent contract" );
@@ -1039,6 +1051,11 @@ static void R_ModernClusteredLighting_ApplyShadowDescriptor( modernClusterLightR
 		&& shadow->modernReceiverSamplingReady
 		&& !shadow->arb2PointCubeReady;
 
+	if ( ( record.flags & MODERN_CLUSTER_LIGHT_FLAG_CORRIDOR_OWNED ) != 0 ) {
+		record.shadowDescriptorIndex = -1;
+		record.shadowPolicy = MODERN_SHADOW_POLICY_NONE;
+		return;
+	}
 	bool mappedShadowForModernReceiver = false;
 	if ( shadow->policy == MODERN_SHADOW_POLICY_MAPPED && !shadow->modernReceiverSamplingReady ) {
 		// Keep the modern light contribution renderable until deferred/forward+
@@ -2121,6 +2138,23 @@ static void R_ModernClusteredLighting_FillDescriptor( modernClusterLightRecord_t
 	descriptor.projectionRepeat = projectionImage != NULL ? projectionImage->GetRepeat() : TR_CLAMP;
 	descriptor.falloffFilter = falloffImage != NULL ? falloffImage->GetFilter() : TF_DEFAULT;
 	descriptor.falloffRepeat = falloffImage != NULL ? falloffImage->GetRepeat() : TR_CLAMP;
+	if ( vLight != NULL && vLight->noSpecular ) {
+		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_NO_SPECULAR;
+	}
+	if ( vLight != NULL && rg_clusteredCorridorOwnedLightFilter != NULL && rg_clusteredCorridorOwnedLightFilter( vLight ) ) {
+		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_CORRIDOR_OWNED;
+	}
+	if ( descriptor.projectionRepeat == TR_CLAMP_TO_ZERO || descriptor.projectionRepeat == TR_CLAMP_TO_ZERO_ALPHA ) {
+		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_PROJ_CLAMP_TO_ZERO;
+	} else if ( descriptor.projectionRepeat == TR_REPEAT ) {
+		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_PROJ_REPEAT;
+	}
+	if ( descriptor.falloffRepeat == TR_CLAMP_TO_ZERO || descriptor.falloffRepeat == TR_CLAMP_TO_ZERO_ALPHA ) {
+		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_FALLOFF_CLAMP_TO_ZERO;
+	} else if ( descriptor.falloffRepeat == TR_REPEAT ) {
+		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_FALLOFF_REPEAT;
+	}
+	descriptor.flags = record.flags;
 
 	// Pack this light's own falloff and projection images into the shared atlas
 	// so the clustered shader can sample them per record instead of needing a
@@ -2167,14 +2201,39 @@ static bool R_ModernClusteredLighting_AppendLightRecord( modernClusterGridRecord
 	}
 	R_ModernClusteredLighting_CameraPoint( grid.viewDef, record.worldOrigin, record.cameraOrigin );
 	record.fullDepthRange = type == RENDERER_MODERN_LIGHT_FOG || type == RENDERER_MODERN_LIGHT_AMBIENT || type == RENDERER_MODERN_LIGHT_BLEND || type == RENDERER_MODERN_LIGHT_SPECIAL;
+	// Derive the light's view-Z span from its world-space frustum hull when
+	// available. Quake 4 lights with an offset lightCenter (e.g., outdoor canyon
+	// sunlights) place globalLightOrigin thousands of units outside the actual
+	// illuminated volume, so cameraOrigin.z +/- radius mis-bins or culls them.
+	float rawMinZ = record.cameraOrigin.z - record.radius;
+	float rawMaxZ = record.cameraOrigin.z + record.radius;
+	if ( grid.viewDef != NULL && vLight->frustumTris != NULL
+			&& vLight->frustumTris->verts != NULL && vLight->frustumTris->numVerts > 0 ) {
+		const idVec3 &viewOrg = grid.viewDef->renderView.vieworg;
+		const idVec3 &viewFwd = grid.viewDef->renderView.viewaxis[0];
+		float hullMinZ = idMath::INFINITY;
+		float hullMaxZ = -idMath::INFINITY;
+		for ( int v = 0; v < vLight->frustumTris->numVerts; ++v ) {
+			const float z = ( vLight->frustumTris->verts[v].xyz - viewOrg ) * viewFwd;
+			hullMinZ = Min( hullMinZ, z );
+			hullMaxZ = Max( hullMaxZ, z );
+		}
+		if ( hullMinZ <= hullMaxZ ) {
+			rawMinZ = hullMinZ;
+			rawMaxZ = hullMaxZ;
+		}
+	}
+	if ( vLight->viewInsideLight ) {
+		rawMinZ = Min( rawMinZ, grid.nearZ );
+	}
 	// cull on the raw extent only when the light is entirely behind the near plane; lights beyond
 	// farZ must clamp into the last depth slice instead of being dropped from the clustered list
-	if ( !record.fullDepthRange && record.cameraOrigin.z + record.radius < grid.nearZ ) {
+	if ( !record.fullDepthRange && rawMaxZ < grid.nearZ ) {
 		stats.culledLights++;
 		return false;
 	}
-	record.depthMin = record.fullDepthRange ? grid.nearZ : idMath::ClampFloat( grid.nearZ, grid.farZ, record.cameraOrigin.z - record.radius );
-	record.depthMax = record.fullDepthRange ? grid.farZ : idMath::ClampFloat( grid.nearZ, grid.farZ, record.cameraOrigin.z + record.radius );
+	record.depthMin = record.fullDepthRange ? grid.nearZ : idMath::ClampFloat( grid.nearZ, grid.farZ, rawMinZ );
+	record.depthMax = record.fullDepthRange ? grid.farZ : idMath::ClampFloat( grid.nearZ, grid.farZ, rawMaxZ );
 	record.falloffScale = record.radius > 1.0f ? 1.0f / record.radius : 1.0f;
 	record.falloffBias = 0.0f;
 	record.flags =
@@ -2182,7 +2241,8 @@ static bool R_ModernClusteredLighting_AppendLightRecord( modernClusterGridRecord
 		( vLight->viewSeesGlobalLightOrigin ? MODERN_CLUSTER_LIGHT_FLAG_GLOBAL_ORIGIN_VISIBLE : 0 ) |
 		( vLight->parallel ? MODERN_CLUSTER_LIGHT_FLAG_PARALLEL : 0 ) |
 		( record.fullDepthRange ? MODERN_CLUSTER_LIGHT_FLAG_FULL_DEPTH : 0 ) |
-		( type == RENDERER_MODERN_LIGHT_BLEND ? MODERN_CLUSTER_LIGHT_FLAG_BLEND : 0 );
+		( type == RENDERER_MODERN_LIGHT_BLEND ? MODERN_CLUSTER_LIGHT_FLAG_BLEND : 0 ) |
+		( ( rg_clusteredCorridorOwnedLightFilter != NULL && rg_clusteredCorridorOwnedLightFilter( vLight ) ) ? MODERN_CLUSTER_LIGHT_FLAG_CORRIDOR_OWNED : 0 );
 	R_ModernClusteredLighting_ApplyShadowDescriptor( record, vLight, stats );
 	if ( r_rendererMetrics.GetInteger() >= 2 || r_rendererClusterDebug.GetInteger() > 0 ) {
 		const idMaterial *lightShader = R_ModernClusteredLighting_LightShader( vLight );
@@ -2240,6 +2300,13 @@ static bool R_ModernClusteredLighting_AddLight( modernClusterGridRecord_t &grid,
 	}
 
 	const rendererModernLightType_t type = R_ModernClusteredLighting_ClassifyLight( vLight );
+	if ( grid.viewDef != NULL && grid.viewDef->renderWorld != NULL
+			&& type != RENDERER_MODERN_LIGHT_FOG && type != RENDERER_MODERN_LIGHT_BLEND
+			&& vLight->localInteractions == NULL && vLight->globalInteractions == NULL
+			&& ( r_skipTranslucent.GetBool() || vLight->translucentInteractions == NULL ) ) {
+		stats.culledLights++;
+		return false;
+	}
 	const idMaterial *lightShader = R_ModernClusteredLighting_LightShader( vLight );
 	if ( R_ModernClusteredLighting_UsePerStageDescriptors( vLight, lightShader ) ) {
 		int appendedStages = 0;

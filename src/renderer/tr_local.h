@@ -1731,7 +1731,10 @@ const int MODERN_CLASSIC_SHAPE_CPU_SKINNED = 8;	// CPU-skinned and other front-e
 const int MODERN_CLASSIC_SHAPE_UNLIT_AMBIENT = 16;	// unlit classic ambient surfaces (decals, sky, glass, effects) handed to ARB2 in sort order
 const int MODERN_CLASSIC_SHAPE_TRANSLUCENT_INTERACTIONS = 32;	// lit classic translucent receivers (vLight->translucentInteractions)
 const int MODERN_CLASSIC_SHAPE_SHADOW_MAPPED = 64;	// shadow-mapped lights drawn via ARB2 shadow-map path into corridor target
-const int MODERN_CLASSIC_SHAPE_ALL = 127;
+const int MODERN_CLASSIC_SHAPE_FOG_BLEND_OVERLAYS = 128;	// defer fog/blend lights after pre-fog overlays and unlit ambient surfaces
+const int MODERN_CLASSIC_SHAPE_BAKED_ORDER_DECALS = 256;	// defer baked light-grid pass after pre-fog modulating decals
+const int MODERN_CLASSIC_SHAPE_CLUSTERED_FORWARD = 512;	// evaluate eligible classic interactions in single-pass clustered forward+
+const int MODERN_CLASSIC_SHAPE_ALL = 1023;
 extern idCVar r_rendererOwnershipCompose;	// REN-02 step 5: compose the aggregate executor with the shared world domains
 extern idCVar r_rendererModernAutoPromote;	// allow gated default modern-visible promotion
 extern idCVar r_rendererPromotionEvidence;	// Phase 8 evidence token required before auto-promotion

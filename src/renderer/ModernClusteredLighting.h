@@ -351,6 +351,7 @@ typedef struct rendererClusteredLightingStats_s {
 
 void R_ModernClusteredLighting_Init( const renderBackendCaps_t &caps, const renderFeatureSet_t &features );
 void R_ModernClusteredLighting_Shutdown( void );
+void R_ModernClusteredLighting_SetCorridorOwnedLightFilter( bool ( *filter )( const struct viewLight_s * ) );
 void R_ModernClusteredLighting_PrepareFrame( const idScenePacketFrame &packetFrame, bool requested );
 // CPU-only export. The acquire callback must publish complete, resident tiles.
 // Failure clears every view; partial probe sets are never consumed. No GL call

@@ -889,22 +889,33 @@ int idScenePacketFrame::FindOrAddGeometryRecord( const drawSurf_t *drawSurf,
 	}
 
 	const srfTriangles_t *geo = drawSurf->geo;
+	const auto sameSealedProvenance = []( const classicDeformRecord_t &a, const classicDeformRecord_t &b ) -> bool {
+		return a.initialized && b.initialized && a.valid && b.valid
+			&& a.frameToken != 0 && a.frameToken == b.frameToken
+			&& a.semanticHash == b.semanticHash
+			&& a.role == b.role && a.kind == b.kind && a.outcome == b.outcome
+			&& a.cpuFinalized == b.cpuFinalized
+			&& a.sourceMaterial == b.sourceMaterial
+			&& a.resultMaterial == b.resultMaterial
+			&& a.sourceGeometry.geometry == b.sourceGeometry.geometry
+			&& a.resultGeometry.geometry == b.resultGeometry.geometry
+			&& a.resultGeometry.ambientBuffer == b.resultGeometry.ambientBuffer
+			&& a.resultGeometry.ambientOffset == b.resultGeometry.ambientOffset;
+	};
 	const int lookupKey = R_ScenePackets_GeometryLookupKey( geo, classicDeform );
 	const int lookupSlot = R_ScenePackets_PreparedLookupSlot( this );
 	if ( lookupSlot >= 0 ) {
 		const idHashIndex &lookup = rg_scenePacketGeometryLookup[lookupSlot];
 		for ( int i = lookup.First( lookupKey ); i >= 0; i = lookup.Next( i ) ) {
 			if ( geometryRecords[i].legacyGeometry == geo
-					&& R_ClassicDeformDomain_SameProvenance(
-						geometryRecords[i].classicDeform, classicDeform ) ) {
+					&& sameSealedProvenance( geometryRecords[i].classicDeform, classicDeform ) ) {
 				return i;
 			}
 		}
 	} else {
 		for ( int i = 0; i < stats.geometryRecords; ++i ) {
 			if ( geometryRecords[i].legacyGeometry == geo
-					&& R_ClassicDeformDomain_SameProvenance(
-						geometryRecords[i].classicDeform, classicDeform ) ) {
+					&& sameSealedProvenance( geometryRecords[i].classicDeform, classicDeform ) ) {
 				return i;
 			}
 		}
@@ -932,8 +943,7 @@ int idScenePacketFrame::FindOrAddGeometryRecord( const drawSurf_t *drawSurf,
 	record.indexType = GL_INDEX_TYPE;
 	record.classicDeform = classicDeform;
 	record.hasClassicDeformRecord =
-		R_ClassicDeformDomain_ValidateRecordForFrame( classicDeform,
-			classicDeform.frameToken );
+		classicDeform.initialized && classicDeform.valid && classicDeform.frameToken != 0;
 	record.skinningMode = R_ScenePackets_DrawSurfSkinningMode(
 		drawSurf, &record.gpuSkinningSurface );
 	record.hasGpuSkinningContract = record.skinningMode == GEOMETRY_SKINNING_GPU_PALETTE
@@ -988,7 +998,13 @@ int idScenePacketFrame::FindOrAddGeometryRecord( const drawSurf_t *drawSurf,
 	// so the fix was to make those unit ranges disjoint (see
 	// MODERN_GL_SHADOW_TEXTURE_UNIT_FIRST in ModernGLShaderLibrary.h), not to
 	// change anything about the geometry these records describe.
-	if ( record.deformMode == GEOMETRY_DEFORM_MATERIAL ) {
+	const bool sealedMaterialDeformCompleted =
+		r_rendererOwnershipCompose.GetBool()
+		&& r_rendererSharedDeform.GetBool()
+		&& record.hasClassicDeformRecord
+		&& R_ClassicDeformDomain_HasCompletedOutput( classicDeform )
+		&& record.hasAmbientVertexBuffer;
+	if ( record.deformMode == GEOMETRY_DEFORM_MATERIAL && !sealedMaterialDeformCompleted ) {
 		R_ScenePackets_AddGeometryFallback(
 			record,
 			GEOMETRY_RESOURCE_FALLBACK_UNSUPPORTED_DEFORM,
@@ -1269,12 +1285,9 @@ bool idScenePacketFrame::AddDrawPacket( const drawSurf_t *drawSurf,
 	}
 	packet.classicDeformRecord = packet.geometryRecord != NULL
 		? &packet.geometryRecord->classicDeform : NULL;
-	packet.hasClassicDeformRecord = packet.classicDeformRecord != NULL
+	packet.hasClassicDeformRecord = packet.geometryRecord != NULL
 		&& packet.geometryRecord->hasClassicDeformRecord
-		&& R_ClassicDeformDomain_ValidateRecordForFrame(
-			*packet.classicDeformRecord, deformFrameToken )
-		&& R_ClassicDeformDomain_SameProvenance(
-			*packet.classicDeformRecord, classicDeform );
+		&& packet.classicDeformRecord->frameToken == deformFrameToken;
 	R_ClassicDeformDomain_RecordPacket( classicDeform );
 	if ( drawSurf != NULL ) {
 		packet.scissorX1 = drawSurf->scissorRect.x1;

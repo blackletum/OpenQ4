@@ -62,6 +62,7 @@ static bool rg_modernStatMirrorsZeroed = false;
 // R_ScenePackets_BuildLegacyCommandStream Clear()s it before each use; only valid
 // while a single backend executes at a time.
 static idScenePacketFrame rg_backendScenePacketFrame;
+static idRenderGraph rg_backendRenderGraph;
 
 static ID_INLINE GLint R_SafeStencilClearValue() {
 	const int stencilBits = idMath::ClampInt( 1, 30, ( glConfig.stencilBits > 0 ) ? glConfig.stencilBits : 8 );
@@ -1686,7 +1687,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 		R_ScenePackets_LogIfVerbose( *scenePackets );
 
 		const int graphBuildStart = Sys_Milliseconds();
-		idRenderGraph legacyGraph;
+		idRenderGraph &legacyGraph = rg_backendRenderGraph;
 		R_RenderGraph_BuildFromScenePackets( *scenePackets, legacyGraph );
 		R_RendererMetrics_AddGraphBuildMsec( Sys_Milliseconds() - graphBuildStart );
 		R_RenderGraph_LogIfVerbose( legacyGraph );

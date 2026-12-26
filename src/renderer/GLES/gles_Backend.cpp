@@ -755,9 +755,12 @@ void RB_EndModernSceneScaling( void ) {
 
 bool RB_ModernShadowMapsBegin( const viewDef_t *, int, int, int, int ) { return false; }
 void RB_ModernShadowMapBatchBegin( const viewDef_t * ) {}
-void RB_ModernShadowMapBatchEnd() {}
+bool RB_ModernShadowMapBatchEnd() { return false; }
 bool RB_ModernShadowMapRender( const viewDef_t *, struct modernShadowLightDescriptor_s & ) { return false; }
 bool RB_ModernShadowMapBindings( rendererShadowTextureBindings_t & ) { return false; }
+void RB_ModernShadowMapInvalidateLight( int ) {}
+void RB_ModernShadowMapForgetWorld( const idRenderWorldLocal * ) {}
+void RB_ModernShadowMapsShutdown() {}
 
 bool RB_PrepareModernLightGrid( const drawSurf_t *surf, const viewDef_t *viewDef, const LightGrid *&grid ) {
 	( void )surf; ( void )viewDef;

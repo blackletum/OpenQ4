@@ -313,6 +313,7 @@ void R_ModernLightImageAtlas_FlushUploads( void ) {
 	}
 
 	static byte scratch[MODERN_LIGHT_ATLAS_CELL * MODERN_LIGHT_ATLAS_CELL * 4];
+	static byte paddedScratch[MODERN_LIGHT_ATLAS_CELL * MODERN_LIGHT_ATLAS_CELL * 4];
 	const int usable = MODERN_LIGHT_ATLAS_CELL - 2 * MODERN_LIGHT_ATLAS_BORDER;
 	const int perRow = R_ModernLightImageAtlas_CellsPerRow();
 	idGLPixelTransferScope pixelTransfer;
@@ -360,10 +361,22 @@ void R_ModernLightImageAtlas_FlushUploads( void ) {
 		}
 		glGetTexImage( GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, scratch );
 
-		const int cellX = ( entry.cell % perRow ) * MODERN_LIGHT_ATLAS_CELL + MODERN_LIGHT_ATLAS_BORDER;
-		const int cellY = ( entry.cell / perRow ) * MODERN_LIGHT_ATLAS_CELL + MODERN_LIGHT_ATLAS_BORDER;
+		// Pad with a guaranteed transparent-black 1-texel border around the
+		// exact uploaded rectangle so TR_CLAMP_TO_ZERO bilinear taps never
+		// bleed into stale texels left behind by a previously evicted entry.
+		const int padW = width + 2 * MODERN_LIGHT_ATLAS_BORDER;
+		const int padH = height + 2 * MODERN_LIGHT_ATLAS_BORDER;
+		memset( paddedScratch, 0, static_cast<size_t>( padW ) * static_cast<size_t>( padH ) * 4u );
+		for ( int row = 0; row < height; ++row ) {
+			memcpy(
+				paddedScratch + ( static_cast<size_t>( row + MODERN_LIGHT_ATLAS_BORDER ) * padW + MODERN_LIGHT_ATLAS_BORDER ) * 4u,
+				scratch + ( static_cast<size_t>( row ) * width ) * 4u,
+				static_cast<size_t>( width ) * 4u );
+		}
+		const int cellX = ( entry.cell % perRow ) * MODERN_LIGHT_ATLAS_CELL;
+		const int cellY = ( entry.cell / perRow ) * MODERN_LIGHT_ATLAS_CELL;
 		R_GLStateCache().BindTexture( 0, GL_TEXTURE_2D, rg_modernLightAtlasTexture );
-		glTexSubImage2D( GL_TEXTURE_2D, 0, cellX, cellY, width, height, GL_RGBA, GL_UNSIGNED_BYTE, scratch );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, cellX, cellY, padW, padH, GL_RGBA, GL_UNSIGNED_BYTE, paddedScratch );
 		entry.pendingUpload = false;
 
 		rg_modernLightAtlasStats.uploads++;

@@ -362,7 +362,8 @@ void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, 
 // Drops the last plan's descriptors (they point into that frame's memory) and
 // keeps the fairness history. For frames that build no plan.
 void R_ModernShadowPlanner_ForgetFrame( void );
-void R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef );
+bool R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef );
+bool R_ModernShadowPlanner_Arb2SingleResourceComplete( const viewLight_t *vLight );
 const modernShadowPlannerStats_t &R_ModernShadowPlanner_Stats( void );
 const modernShadowLightDescriptor_t *R_ModernShadowPlanner_DescriptorForLight( const viewLight_t *viewLight );
 const modernShadowLightDescriptor_t *R_ModernShadowPlanner_DescriptorByIndex( int index );
