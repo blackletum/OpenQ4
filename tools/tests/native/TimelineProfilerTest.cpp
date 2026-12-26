@@ -89,6 +89,7 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 	jobs.SetTimelineEnabled( true );
 	TEST_REQUIRE( jobs.IsTimelineEnabled() );
 
+	std::atomic<bool> readerReady( false );
 	std::atomic<bool> stopReader( false );
 	std::atomic<std::uint64_t> snapshotsTaken( 0 );
 	std::atomic<std::uint64_t> maxObservedEvents( 0 );
@@ -97,6 +98,7 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 		jobs.SetCurrentThreadTimelineName( "ProfilerReader" );
 		std::vector<jobTimelineEvent_t> buf( 2048 );
 		std::vector<idJobTimelineThreadInfo> tinfo( 48 );
+		readerReady.store( true, std::memory_order_release );
 		while ( !stopReader.load( std::memory_order_acquire ) ) {
 			std::size_t tCount = 0;
 			const idJobTimelineSnapshot snap = jobs.SnapshotTimelineEvents(
@@ -110,13 +112,17 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 					TEST_REQUIRE( buf[ i ].startUs >= buf[ i - 1 ].startUs );
 				}
 			}
-			snapshotsTaken.fetch_add( 1, std::memory_order_relaxed );
+			snapshotsTaken.fetch_add( 1, std::memory_order_release );
 			std::uint64_t prev = maxObservedEvents.load( std::memory_order_relaxed );
 			while ( snap.eventCount > prev &&
-				!maxObservedEvents.compare_exchange_weak( prev, snap.eventCount, std::memory_order_relaxed ) ) {
+				!maxObservedEvents.compare_exchange_weak( prev, snap.eventCount, std::memory_order_release, std::memory_order_relaxed ) ) {
 			}
 		}
 	} );
+
+	while ( !readerReady.load( std::memory_order_acquire ) ) {
+		std::this_thread::yield();
+	}
 
 	// Emit > 700 waves to force wrap-around across the 512-event per-slot rings.
 	std::atomic<int> workDone( 0 );
@@ -141,6 +147,21 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 		}
 	}
 
+	// Guarantee multiple distinct worker rings receive timeline spans even when
+	// the fast integer waves above complete mostly on the caller thread.
+	{
+		std::atomic<int> activeThreads( 0 );
+		jobs.ParallelForFrame( 4, []( const idFrameJobContext &ctx ) {
+			auto *arrived = static_cast<std::atomic<int> *>( ctx.data );
+			arrived->fetch_add( 1, std::memory_order_acq_rel );
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( 5 );
+			while ( arrived->load( std::memory_order_acquire ) < 3 &&
+				std::chrono::steady_clock::now() < deadline ) {
+				std::this_thread::yield();
+			}
+		}, &activeThreads, 1, idJobLane::FOREGROUND, "FairShareSpread", JOB_TRACE_CAT_SIM );
+	}
+
 	// Also exercise coarse idJobList span capture and JSON special-character escaping.
 	std::unique_ptr<idJobList> list = jobs.CreateJobList( "Quote\"Slash\\Tab\t", 4, 0, idJobPriority::NORMAL );
 	TEST_REQUIRE( list != nullptr );
@@ -152,6 +173,13 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 	}
 	TEST_REQUIRE( list->Submit() == idJobSubmitResult::ACCEPTED );
 	TEST_REQUIRE( list->Wait() );
+
+	// Ensure the concurrent reader observes at least one populated snapshot
+	// even if the OS delayed scheduling it across the fast wave burst.
+	while ( snapshotsTaken.load( std::memory_order_acquire ) == 0 ||
+		maxObservedEvents.load( std::memory_order_acquire ) == 0 ) {
+		std::this_thread::yield();
+	}
 
 	stopReader.store( true, std::memory_order_release );
 	readerThread.join();
@@ -210,6 +238,26 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 	TEST_REQUIRE( json.find( "\"cat\":\"vulkan\"" ) != std::string::npos );
 	TEST_REQUIRE( json.find( "Quote\\\"Slash\\\\Tab\\t" ) != std::string::npos );
 
+	// Post-ClearTimeline fair-share regression: stale cleared worker slots must
+	// not dilute Main's event quota when only Main records fresh spans.
+	{
+		jobs.ClearTimeline();
+		const std::uint64_t base = jobs.GetTimelineClockMicroseconds();
+		for ( int i = 0; i < 30; ++i ) {
+			jobs.RecordTimelineSpan( "PostClearMain", JOB_TRACE_CAT_FRAME, base + static_cast<std::uint64_t>( i * 10 ),
+				base + static_cast<std::uint64_t>( i * 10 + 5 ) );
+		}
+		jobTimelineEvent_t tightBuf[24];
+		idJobTimelineThreadInfo tightThreads[32];
+		std::size_t tightThreadCount = 0;
+		const idJobTimelineSnapshot tightSnap = jobs.SnapshotTimelineEvents(
+			tightBuf, 24, tightThreads, 32, &tightThreadCount, 0 );
+		TEST_REQUIRE( tightSnap.eventCount == 24 );
+		for ( std::size_t i = 0; i < tightSnap.eventCount; ++i ) {
+			TEST_REQUIRE( std::strcmp( tightBuf[ i ].name, "PostClearMain" ) == 0 );
+		}
+	}
+
 	// Disable and clear: no further events may be recorded.
 	jobs.SetTimelineEnabled( false );
 	jobs.ClearTimeline();
@@ -218,7 +266,52 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 	(void)jobs.FormatTimelineChromeTraceJson( &postDisableEvents, nullptr, nullptr );
 	TEST_REQUIRE( postDisableEvents == 0 );
 
+	// Re-initialize lifecycle stress with rapid enable/disable toggling & reader snapshots.
 	jobs.Shutdown( idJobShutdownMode::DRAIN );
+	{
+		idJobSystemConfig reCfg;
+		reCfg.workerThreads = 4;
+		reCfg.frameSpinMicroseconds = 10;
+		TEST_REQUIRE( jobs.Initialize( reCfg ) );
+		jobs.SetCurrentThreadTimelineName( "Main" );
+		std::atomic<bool> stopToggleReader( false );
+		std::thread toggleReader( [&]() {
+			jobTimelineEvent_t localBuf[128];
+			idJobTimelineThreadInfo localThreads[24];
+			while ( !stopToggleReader.load( std::memory_order_acquire ) ) {
+				std::size_t tc = 0;
+				const idJobTimelineSnapshot s = jobs.SnapshotTimelineEvents(
+					localBuf, 128, localThreads, 24, &tc, 20000 );
+				for ( std::size_t i = 0; i < s.eventCount; ++i ) {
+					TEST_REQUIRE( localBuf[ i ].endUs >= localBuf[ i ].startUs );
+					TEST_REQUIRE( localBuf[ i ].name[ 23 ] == '\0' );
+				}
+			}
+		} );
+		for ( int cycle = 0; cycle < 40; ++cycle ) {
+			jobs.SetTimelineEnabled( ( cycle & 1 ) == 0 );
+			const std::uint64_t t0 = jobs.GetTimelineClockMicroseconds();
+			jobs.ParallelForFrame( 32, []( const idFrameJobContext &ctx ) {
+				volatile int sink = ctx.rangeStart + ctx.rangeEnd;
+				(void)sink;
+			}, nullptr, 4, idJobLane::FOREGROUND, "ToggleWave", JOB_TRACE_CAT_JOB_FG );
+			jobs.RecordTimelineSpan( "ToggleFrame", JOB_TRACE_CAT_FRAME, t0, jobs.GetTimelineClockMicroseconds() );
+			if ( ( cycle % 7 ) == 0 ) {
+				jobs.ClearTimeline();
+			}
+		}
+		stopToggleReader.store( true, std::memory_order_release );
+		toggleReader.join();
+		jobs.SetTimelineEnabled( true );
+		jobs.ClearTimeline();
+		const std::uint64_t tNow = jobs.GetTimelineClockMicroseconds();
+		jobs.RecordTimelineSpan( "AfterReinit", JOB_TRACE_CAT_FRAME, tNow, tNow + 12 );
+		std::size_t postReinitCount = 0;
+		const std::string postReinitJson = jobs.FormatTimelineChromeTraceJson( &postReinitCount, nullptr, nullptr );
+		TEST_REQUIRE( postReinitCount == 1 );
+		TEST_REQUIRE( postReinitJson.find( "\"name\":\"AfterReinit\"" ) != std::string::npos );
+		jobs.Shutdown( idJobShutdownMode::DRAIN );
+	}
 }
 
 static void TestPowerProfilesAndTopologyScaling() {
@@ -353,17 +446,36 @@ static void TestDeveloperProfilerMathAndWarnings() {
 	TEST_REQUIRE( fs.hasGpu && std::fabs( fs.avgGpuMs - 5.0f ) < 1e-4f );
 	TEST_REQUIRE( fs.fps > 100.0f && fs.fps < 130.0f );
 
-	// Empty input edge case
+	// Empty input & non-finite / overflow (>256) edge cases
 	const FrameSummaryStats emptyFs = SummarizeFrameSamples( nullptr, nullptr, nullptr, 0 );
 	TEST_REQUIRE( emptyFs.avgCpuMs == 0.0f && !emptyFs.hasGpu );
+	{
+		float badCpu[3] = { 10.0f, -5.0f, std::nanf( "" ) };
+		const FrameSummaryStats badFs = SummarizeFrameSamples( badCpu, nullptr, nullptr, 3 );
+		TEST_REQUIRE( std::isfinite( badFs.lastCpuMs ) && badFs.lastCpuMs == 0.0f );
+		TEST_REQUIRE( std::fabs( badFs.maxCpuMs - 10.0f ) < 1e-4f );
+	}
+	{
+		float manyCpu[300];
+		for ( int i = 0; i < 300; ++i ) {
+			manyCpu[ i ] = ( i < 44 ) ? 100.0f : 8.0f;
+		}
+		// Must summarize the trailing 256 samples (all 8.0ms), not the oldest 256.
+		const FrameSummaryStats manyFs = SummarizeFrameSamples( manyCpu, nullptr, nullptr, 300 );
+		TEST_REQUIRE( std::fabs( manyFs.avgCpuMs - 8.0f ) < 1e-4f );
+		TEST_REQUIRE( std::fabs( manyFs.maxCpuMs - 8.0f ) < 1e-4f );
+		TEST_REQUIRE( std::fabs( manyFs.lastCpuMs - 8.0f ) < 1e-4f );
+	}
 
-	// Timeline span projection & clipping
+	// Timeline span projection & clipping (including narrow tracks & inverted spans)
 	const TimelineSpanProjection outside = ProjectTimelineSpan( 0, 500, 1000, 10000, 50.0f, 500.0f );
 	TEST_REQUIRE( !outside.visible );
 	const TimelineSpanProjection half = ProjectTimelineSpan( 1000, 6000, 1000, 10000, 50.0f, 500.0f );
 	TEST_REQUIRE( half.visible && std::fabs( half.x0 - 50.0f ) < 0.01f && std::fabs( half.width - 250.0f ) < 0.01f );
 	const TimelineSpanProjection tiny = ProjectTimelineSpan( 10995, 10996, 1000, 10000, 50.0f, 500.0f, 2.0f );
-	TEST_REQUIRE( tiny.visible && tiny.x0 + tiny.width <= 550.01f );
+	TEST_REQUIRE( tiny.visible && tiny.x0 >= 50.0f && tiny.x0 + tiny.width <= 550.01f );
+	const TimelineSpanProjection narrow = ProjectTimelineSpan( 10999, 10990, 1000, 10000, 50.0f, 0.5f, 2.0f );
+	TEST_REQUIRE( narrow.visible && narrow.x0 >= 50.0f && narrow.x0 + narrow.width <= 50.501f );
 
 	// Lane prioritization: Main, RenderThread, busiest FG workers, then BG workers
 	TimelineLaneDescriptor lanes[6] = {};
@@ -405,6 +517,12 @@ static void TestDeveloperProfilerMathAndWarnings() {
 	TEST_REQUIRE( filtSnap.matchedOccurrences == 2 );
 	TEST_REQUIRE( filtSnap.topCount == 1 );
 	TEST_REQUIRE( top[ 0 ].count == 2 );
+
+	const auto zeroMatchSnap = ws.CaptureSnapshot( "no_such_warning_xyz", top, 4 );
+	TEST_REQUIRE( zeroMatchSnap.distinctCount == 3 );
+	TEST_REQUIRE( zeroMatchSnap.matchedCount == 0 );
+	TEST_REQUIRE( zeroMatchSnap.matchedOccurrences == 0 );
+	TEST_REQUIRE( zeroMatchSnap.topCount == 0 );
 }
 
 } // namespace
