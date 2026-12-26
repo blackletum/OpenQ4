@@ -1681,6 +1681,8 @@
 	"#str_231313"	"Mowa bez transkrypcji"
 	"#str_231314"	"[mowa bez transkrypcji]"
 	"#str_231315"	"[mowa]"
+	"#str_231316"	"Efekty dźwiękowe (CC)"
+	"#str_231317"	"Wyświetlaj napisy dla efektów dźwiękowych, potworów i otoczenia."
 	"#str_231400"	"Konfiguracja Androida"
 	"#str_231762"	"Układ dotykowy"
 	"#str_231420"	"RĘCZNE"
@@ -2950,4 +2952,13 @@
 	"#str_234445"	"Siła filtra"
 	"#str_234446"	"Zmienia cały obraz, w tym menu i HUD. Wypróbuj Protan dla czerwieni, Deutan dla zieleni lub Tritan dla błękitu."
 	"#str_234447"	"Ustaw siłę filtra. Wartość zero przywraca oryginalne kolory."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Radośnie"
+	"#str_cue_furrow"	"Posępnie"
+	"#str_cue_scared"	"Przestraszony"
+	"#str_cue_puzzled"	"Zdezorientowany"
+	"#str_cue_confused"	"Zmieszany"
+	"#str_cue_pain"	"Z bólem"
+	"#str_cue_wry_smile"	"Krzywy uśmiech"
 }

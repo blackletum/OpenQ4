@@ -128,6 +128,7 @@ SECTIONS = (
         slider("game_subtitlebackground", "#str_231310", "ui_subtitleBackground", 0, 1, 0.1, 1),
         toggle("game_subtitlespeakers", "#str_231311", "ui_subtitleSpeakers"),
         toggle("game_subtitleuntranscribed", "#str_231313", "ui_subtitleUntranscribed"),
+        toggle("game_subtitleclosedcaptions", "#str_231316", "ui_subtitleClosedCaptions"),
     )),
     # On and off settings are toggles here as everywhere else; the stock
     # page listed them as Disabled and Enabled.
@@ -267,7 +268,7 @@ def dependencies() -> dict:
         **{ident: {"op": "!=", "args": [_cvar("r_stereo3D"), 0]}
            for ident in ("game_stereodepth", "game_stereoconvergence", "game_stereoswap")},
         **{ident: _cvar("ui_subtitles") for ident in ("game_subtitlesize", "game_subtitlebackground", "game_subtitlespeakers",
-                                                      "game_subtitleuntranscribed")},
+                                                      "game_subtitleuntranscribed", "game_subtitleclosedcaptions")},
     }
 
 

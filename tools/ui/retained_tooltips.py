@@ -233,6 +233,7 @@ TOOLTIPS = {
     "game_subtitlebackground": "#str_233120",
     "game_subtitlespeakers": "#str_233121",
     "game_subtitleuntranscribed": "#str_233122",
+    "game_subtitleclosedcaptions": "#str_231317",
     "controls_touch_layout": "#str_233123",
     "controls_touchcontrols": "#str_233405",
     "controls_touchpreset": "#str_233408",

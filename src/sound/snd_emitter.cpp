@@ -736,6 +736,9 @@ static bool SoundChannelSubtitle( idSoundWorldLocal* world, idSoundEmitterLocal*
 	}
 	if( !std::isfinite( audible ) || audible <= SOUND_WORLD_VOLUME_EPSILON ) return false;
 	SoundTranscript transcript = SoundTranscript::Undeclared;
+	const bool isCreature = ( flags & SSF_CREATURE_SPEECH ) != 0;
+	const bool isVoiceSample = SoundDialogueSamplePath( sample->GetName() ) || ( flags & ( SSF_IS_VO | SSF_VO_FOR_PLAYER ) ) != 0;
+	if( !ui_subtitleClosedCaptions.GetBool() && ( isCreature || !isVoiceSample ) ) return false;
 	const char* text = SoundTranscriptText( channel->soundShader, sample, sample == channel->leadinSample, &transcript );
 	if( !SoundCaptionAllowed( ( flags & SSF_CREATURE_SPEECH ) != 0, transcript ) ) return false;
 	cue = { text, channel->soundShader->GetName(), emitter->Index(), emitter->emitterId,

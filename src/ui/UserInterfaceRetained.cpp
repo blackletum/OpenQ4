@@ -497,7 +497,7 @@ const PlayerSetting* FindPlayerSetting(const std::string& cvar) {
 		{"r_colorVisionFilter",{0,0,3,true,{},{0,1,2,3}}},{"r_colorVisionStrength",{0,0,100,true}},
 		// ACCESSIBILITY's SUBTITLES section (AUD-07), once the AUDIO page's.
 		{"ui_subtitles",{1}},{"ui_subtitleScale",{0,1,2,false}},{"ui_subtitleBackground",{0,0,1,false}},
-		{"ui_subtitleSpeakers",{1}},{"ui_subtitleUntranscribed",{1}},
+		{"ui_subtitleSpeakers",{1}},{"ui_subtitleUntranscribed",{1}},{"ui_subtitleClosedCaptions",{1}},
 		{"g_corpseSink",{0,0,2,true,{},{0,1,2}}},{"con_allowConsole",{0,0,1,true,{},{0,1}}},
 		{"r_screenshotFormat",{0,0,2,true,{},{0,1,2}}},
 		{"r_screenshotNaming",{0,0,1,true,{},{0,1}}},{"r_screenshotCopyClipboard",{1}},

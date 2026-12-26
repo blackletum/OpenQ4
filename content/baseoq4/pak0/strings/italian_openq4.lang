@@ -1626,6 +1626,8 @@
 	"#str_231313"	"Parlato senza trascrizione"
 	"#str_231314"	"[parlato senza trascrizione]"
 	"#str_231315"	"[parlato]"
+	"#str_231316"	"Effetti sonori (CC)"
+	"#str_231317"	"Mostra i sottotitoli per effetti sonori, mostri e ambiente."
 	"#str_231400"	"Configurazione Android"
 	"#str_231762"	"Layout touch"
 	"#str_231420"	"MANUALI"
@@ -2900,4 +2902,13 @@
 	"#str_234445"	"Intensità"
 	"#str_234446"	"Regola tutta l’immagine, inclusi menu e HUD. Prova Protan per i rossi, Deutan per i verdi o Tritan per i blu."
 	"#str_234447"	"Regola l’intensità del filtro. A zero vedi i colori originali."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Felice"
+	"#str_cue_furrow"	"Accigliato"
+	"#str_cue_scared"	"Spaventato"
+	"#str_cue_puzzled"	"Perplesso"
+	"#str_cue_confused"	"Confuso"
+	"#str_cue_pain"	"Dolorante"
+	"#str_cue_wry_smile"	"Sorriso ironico"
 }

@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Řeč bez přepisu"
 	"#str_231314"	"[řeč bez přepisu]"
 	"#str_231315"	"[řeč]"
+	"#str_231316"	"Zvukové efekty (CC)"
+	"#str_231317"	"Zobrazovat titulky pro zvukové efekty, monstra a prostředí."
 	"#str_231400"	"Nastavení Androidu"
 	"#str_231762"	"Dotykové rozložení"
 	"#str_231420"	"RUČNÍ"
@@ -2886,4 +2888,13 @@
 	"#str_234445"	"Síla filtru"
 	"#str_234446"	"Upraví celý obraz včetně nabídek a HUD. Zkuste Protan pro červenou, Deutan pro zelenou nebo Tritan pro modrou."
 	"#str_234447"	"Nastaví sílu filtru. Při nule uvidíte původní barvy."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Šťastně"
+	"#str_cue_furrow"	"Zamračeně"
+	"#str_cue_scared"	"Vyděšeně"
+	"#str_cue_puzzled"	"Zmateně"
+	"#str_cue_confused"	"Rozpačitě"
+	"#str_cue_pain"	"Bolestně"
+	"#str_cue_wry_smile"	"Křivý úsměv"
 }

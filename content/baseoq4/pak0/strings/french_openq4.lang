@@ -1626,6 +1626,8 @@
 	"#str_231313"	"Paroles non transcrites"
 	"#str_231314"	"[paroles non transcrites]"
 	"#str_231315"	"[paroles]"
+	"#str_231316"	"Effets sonores (CC)"
+	"#str_231317"	"Afficher les sous-titres pour les effets sonores, les monstres et l'environnement."
 	"#str_231400"	"Configuration Android"
 	"#str_231762"	"Disposition tactile"
 	"#str_231420"	"MANUELLES"
@@ -2900,4 +2902,13 @@
 	"#str_234445"	"Intensité"
 	"#str_234446"	"Ajuste toute l’image, menus et ATH compris. Essayez Protan pour les rouges, Deutan pour les verts ou Tritan pour les bleus."
 	"#str_234447"	"Réglez l’intensité du filtre. À zéro, les couleurs d’origine sont conservées."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Joyeux"
+	"#str_cue_furrow"	"Fronçant les sourcils"
+	"#str_cue_scared"	"Effrayé"
+	"#str_cue_puzzled"	"Perplexe"
+	"#str_cue_confused"	"Confus"
+	"#str_cue_pain"	"Souffrant"
+	"#str_cue_wry_smile"	"Sourire narquois"
 }

@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Fala sem transcrição"
 	"#str_231314"	"[fala sem transcrição]"
 	"#str_231315"	"[fala]"
+	"#str_231316"	"Efeitos sonoros (CC)"
+	"#str_231317"	"Exibir legendas ocultas para efeitos sonoros, monstros e ambiente."
 	"#str_231400"	"Configuração do Android"
 	"#str_231762"	"Layout de toque"
 	"#str_231420"	"MANUAIS"
@@ -2886,4 +2888,13 @@
 	"#str_234445"	"Intensidade"
 	"#str_234446"	"Ajusta toda a imagem, inclusive os menus e o HUD. Experimente Protan para vermelhos, Deutan para verdes ou Tritan para azuis."
 	"#str_234447"	"Ajusta a intensidade do filtro. O valor zero mantém as cores originais."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Feliz"
+	"#str_cue_furrow"	"Com a testa franzida"
+	"#str_cue_scared"	"Assustado"
+	"#str_cue_puzzled"	"Perplexo"
+	"#str_cue_confused"	"Confuso"
+	"#str_cue_pain"	"Com dor"
+	"#str_cue_wry_smile"	"Sorriso irônico"
 }

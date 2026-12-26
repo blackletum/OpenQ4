@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Átirat nélküli beszéd"
 	"#str_231314"	"[átirat nélküli beszéd]"
 	"#str_231315"	"[beszéd]"
+	"#str_231316"	"Hangeffektek (CC)"
+	"#str_231317"	"Feliratok megjelenítése hangeffektekhez, szörnyekhez és a környezethez."
 	"#str_231400"	"Android-beállítás"
 	"#str_231762"	"Érintéses elrendezés"
 	"#str_231420"	"KÉZI"
@@ -2886,4 +2888,13 @@
 	"#str_234445"	"Szűrő erőssége"
 	"#str_234446"	"A teljes képet érinti, a menüket és a HUD-ot is. Vöröshöz a Protan, zöldhöz a Deutan, kékhez a Tritan módot próbáld ki."
 	"#str_234447"	"A szűrő erősségét állítja be. Nullán az eredeti színeket látod."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Vidáman"
+	"#str_cue_furrow"	"Komoran"
+	"#str_cue_scared"	"Ijedten"
+	"#str_cue_puzzled"	"Értetlenül"
+	"#str_cue_confused"	"Zavarodottan"
+	"#str_cue_pain"	"Fájdalmasan"
+	"#str_cue_wry_smile"	"Fanyar mosoly"
 }
