@@ -4123,6 +4123,7 @@ static void RB_ShadowMapInvalidateLightCaches( const int lightIndex ) {
 			g_pointShadowMapCache[i].valid = false;
 		}
 	}
+	RB_ModernShadowMapInvalidateLight( lightIndex );
 }
 
 // Everything the caches and the history hold for one render world.
@@ -4142,6 +4143,7 @@ static void RB_ShadowMapForgetCacheWorld( const idRenderWorldLocal *renderWorld 
 			memset( &g_shadowMapLightHistory[i], 0, sizeof( g_shadowMapLightHistory[i] ) );
 		}
 	}
+	RB_ModernShadowMapForgetWorld( renderWorld );
 }
 
 // Cache keys are only meaningful inside one loaded render world. Light
@@ -7866,6 +7868,7 @@ static void RB_ShadowMapPurgeIdleResources( void ) {
 	for ( int i = 0; i < SHADOWMAP_PROJECTED_CACHE_MAX_SLOTS; i++ ) {
 		g_projectedShadowMapCache[i].valid = false;
 	}
+	RB_ModernShadowMapsShutdown();
 	RB_ShutdownShadowMapResources();
 }
 
@@ -10261,30 +10264,128 @@ static bool RB_RenderPointShadowMap( const drawSurf_t *primaryCasters, const dra
 }
 
 namespace {
+static const int MODERN_RECEIVER_POOL_MAX_SLOTS = 32;
+
+struct modernReceiverPoolSlot_t {
+	bool						valid = false;
+	bool						hasDynamicCasters = false;
+	const idRenderWorldLocal *	renderWorld = NULL;
+	int							lightDefIndex = -1;
+	int							signature = 0;
+	std::uint64_t				dynamicSignature = 0;
+	int							sourceSize = 0;
+	bool						highPrecision = false;
+	int							cascadeCount = 0;
+	int							firstTile = 0;
+	int							lastUsedFrame = -1;
+	int							contentFrame = -1;
+	float						clipPlanes[4][4][4] = {};
+	float						atlasRects[4][4] = {};
+};
+
 struct modernReceiverAtlas_t {
-	idImage *image = NULL;
-	int size = 0;
-	int tileSize = 0;
-	int used = 0;
-	int published = 0;
-	std::uint64_t storageGeneration = 0;
+	idImage *					image = NULL;
+	GLuint						blitFbo = 0;
+	GLuint						blitFboAttachmentTex = 0;
+	int							size = 0;
+	int							tileSize = 0;
+	int							slotStride = 0;
+	int							slotCapacity = 0;
+	int							used = 0;
+	int							published = 0;
+	std::uint64_t				storageGeneration = 0;
+	modernReceiverPoolSlot_t	slots[MODERN_RECEIVER_POOL_MAX_SLOTS];
 };
 modernReceiverAtlas_t modernPointReceiverAtlas;
 modernReceiverAtlas_t modernProjectedReceiverAtlas;
 const viewDef_t *modernShadowMapView = NULL;
 int modernShadowMapFrame = -1;
+bool g_modernShadowMapTouchedGL = false;
+
+void ModernReceiverAtlasClearSlots( modernReceiverAtlas_t &atlas ) {
+	for ( int i = 0; i < MODERN_RECEIVER_POOL_MAX_SLOTS; ++i ) {
+		atlas.slots[i] = modernReceiverPoolSlot_t();
+	}
+}
+
+void ModernReceiverAtlasDestroyBlitFbo( modernReceiverAtlas_t &atlas ) {
+	if ( atlas.blitFbo != 0 && glConfig.isInitialized && glDeleteFramebuffers != NULL ) {
+		glDeleteFramebuffers( 1, &atlas.blitFbo );
+	}
+	atlas.blitFbo = 0;
+	atlas.blitFboAttachmentTex = 0;
+}
+
+bool ModernReceiverAtlasEnsureBlitFbo( modernReceiverAtlas_t &atlas, bool point ) {
+	if ( atlas.image == NULL || !atlas.image->IsLoaded()
+			|| glGenFramebuffers == NULL || glBindFramebuffer == NULL
+			|| glFramebufferTexture2D == NULL || glBlitFramebuffer == NULL ) {
+		return false;
+	}
+	const GLuint tex = atlas.image->GetDeviceHandle();
+	if ( tex == 0 ) {
+		return false;
+	}
+	if ( atlas.blitFbo == 0 ) {
+		glGenFramebuffers( 1, &atlas.blitFbo );
+		atlas.blitFboAttachmentTex = 0;
+	}
+	if ( atlas.blitFbo == 0 ) {
+		return false;
+	}
+	if ( atlas.blitFboAttachmentTex != tex ) {
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, atlas.blitFbo );
+		glFramebufferTexture2D( GL_DRAW_FRAMEBUFFER,
+			point ? GL_COLOR_ATTACHMENT0 : GL_DEPTH_ATTACHMENT,
+			GL_TEXTURE_2D, tex, 0 );
+		if ( !point ) {
+			glDrawBuffer( GL_NONE );
+			glReadBuffer( GL_NONE );
+		} else {
+			glDrawBuffer( GL_COLOR_ATTACHMENT0 );
+			glReadBuffer( GL_COLOR_ATTACHMENT0 );
+		}
+		if ( glCheckFramebufferStatus != NULL
+				&& glCheckFramebufferStatus( GL_DRAW_FRAMEBUFFER ) != GL_FRAMEBUFFER_COMPLETE ) {
+			return false;
+		}
+		atlas.blitFboAttachmentTex = tex;
+	}
+	return true;
+}
 
 bool ModernReceiverAtlasAllocate( modernReceiverAtlas_t &atlas,
-		const char *name, int tileSize, int tiles, bool point ) {
+		const char *name, int requestedTileSize, int tiles, bool point ) {
 	atlas.used = atlas.published = 0;
 	if ( tiles <= 0 ) { return true; }
-	if ( tileSize < 128 || tileSize > 2048 || tiles > 64 ) { return false; }
+	const int maximum = Min( 8192, glConfig.maxTextureSize );
+	if ( maximum < 256 || requestedTileSize < 128 || requestedTileSize > 2048 || tiles > 256 ) { return false; }
+	const int slotStride = point ? 6 : 4;
+	const int requestedSlots = ( tiles + slotStride - 1 ) / slotStride;
+	if ( requestedSlots > MODERN_RECEIVER_POOL_MAX_SLOTS ) { return false; }
+	const int neededTiles = requestedSlots * slotStride;
+
+	// Prefer retaining the current tile size so persistent pool entries stay warm,
+	// unless the larger size cannot fit the requested slot count within maximum.
+	int tileSize = requestedTileSize;
+	if ( atlas.image != NULL && atlas.tileSize > tileSize ) {
+		const int keepCols = maximum / atlas.tileSize;
+		if ( keepCols * keepCols >= neededTiles ) {
+			tileSize = atlas.tileSize;
+		}
+	}
+	while ( tileSize > 128 && ( maximum / tileSize ) * ( maximum / tileSize ) < neededTiles ) {
+		tileSize /= 2;
+	}
+	if ( ( maximum / tileSize ) * ( maximum / tileSize ) < neededTiles ) { return false; }
+
 	int size = tileSize;
-	const int maximum = Min( 4096, glConfig.maxTextureSize );
-	while ( size <= maximum && ( size / tileSize ) * ( size / tileSize ) < tiles ) { size *= 2; }
+	while ( size <= maximum && ( size / tileSize ) * ( size / tileSize ) < neededTiles ) { size *= 2; }
 	if ( size > maximum ) { return false; }
 	// Grow only; transient changes in visible lights must not recreate storage.
-	size = Max( size, atlas.size );
+	if ( atlas.size > size && atlas.size <= maximum ) {
+		size = atlas.size;
+	}
 	idImageOpts opts;
 	opts.textureType = TT_2D;
 	// Copy packed RG bytes without an fp16 conversion: half precision would
@@ -10293,16 +10394,25 @@ bool ModernReceiverAtlasAllocate( modernReceiverAtlas_t &atlas,
 	opts.width = opts.height = size;
 	opts.numLevels = 1;
 	opts.isPersistant = true;
+	const int totalTiles = ( size / tileSize ) * ( size / tileSize );
+	const int slotCapacity = Min( MODERN_RECEIVER_POOL_MAX_SLOTS, totalTiles / slotStride );
+	if ( slotCapacity < requestedSlots ) { return false; }
+
 	// Fast path: skip pixel-transfer scope and glGetTexLevelParameteriv queries
-	// when the persistent atlas image already matches the validated storage.
-	if ( atlas.image != NULL && atlas.size == size && atlas.image->IsLoaded()
+	// when the persistent atlas image already matches the validated storage,
+	// preserving all cached receiver pool slots across frames.
+	if ( atlas.image != NULL && atlas.size == size && atlas.tileSize == tileSize
+			&& atlas.slotStride == slotStride && atlas.image->IsLoaded()
 			&& !atlas.image->IsDefaulted()
 			&& atlas.image->GetOpts().format == opts.format
 			&& atlas.image->GetOpts().width == size && atlas.image->GetOpts().height == size
 			&& atlas.image->GetStorageGeneration() == atlas.storageGeneration ) {
-		atlas.tileSize = tileSize;
+		atlas.slotCapacity = slotCapacity;
 		return true;
 	}
+	g_modernShadowMapTouchedGL = true;
+	ModernReceiverAtlasClearSlots( atlas );
+	atlas.blitFboAttachmentTex = 0;
 	atlas.image = globalImages->ScratchImage( name, &opts, TF_NEAREST,
 		TR_CLAMP, point ? TD_DEFAULT : TD_DEPTH );
 	if ( atlas.image == NULL || !atlas.image->IsLoaded() || atlas.image->IsDefaulted() ) { return false; }
@@ -10316,6 +10426,8 @@ bool ModernReceiverAtlasAllocate( modernReceiverAtlas_t &atlas,
 	RB_ShadowMapInvalidateDepthSamplingState( atlas.image->GetDeviceHandle() );
 	atlas.size = size;
 	atlas.tileSize = tileSize;
+	atlas.slotStride = slotStride;
+	atlas.slotCapacity = slotCapacity;
 	atlas.storageGeneration = atlas.image->GetStorageGeneration();
 	return true;
 }
@@ -10325,26 +10437,155 @@ bool ModernReceiverAtlasCurrent( const modernReceiverAtlas_t &atlas ) {
 		&& atlas.image != NULL && atlas.image->IsLoaded()
 		&& atlas.image->GetStorageGeneration() == atlas.storageGeneration;
 }
+
+bool ModernReceiverPoolClipPlanesMatch( const modernReceiverPoolSlot_t &slot,
+		const modernShadowLightDescriptor_t &descriptor ) {
+	for ( int c = 0; c < descriptor.cascadeCount; ++c ) {
+		for ( int p = 0; p < 4; ++p ) {
+			for ( int k = 0; k < 4; ++k ) {
+				if ( idMath::Fabs( slot.clipPlanes[c][p][k] - descriptor.projectedClipPlanes[c][p][k] ) > 0.00001f ) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
+bool ModernShadowComputeDynamicCasterSignature( const viewLight_t *light, std::uint64_t &outSignature ) {
+	outSignature = 14695981039346656037ull;
+	if ( light == NULL ) { return false; }
+	auto hashBytes = [&]( const void *data, size_t bytes ) {
+		const unsigned char *p = static_cast<const unsigned char *>( data );
+		for ( size_t i = 0; i < bytes; ++i ) {
+			outSignature ^= static_cast<std::uint64_t>( p[i] );
+			outSignature *= 1099511628211ull;
+		}
+	};
+	const drawSurf_t *chains[2] = { light->globalShadowMapDynamicCasters, light->localShadowMapDynamicCasters };
+	int count = 0;
+	for ( int c = 0; c < 2; ++c ) {
+		for ( const drawSurf_t *surf = chains[c]; surf != NULL; surf = surf->nextOnLight ) {
+			if ( surf->space == NULL || surf->geo == NULL || surf->material == NULL ) { return false; }
+			const srfTriangles_t *geo = surf->geo;
+			if ( geo->deformedSurface || geo->ambientCache == NULL
+					|| geo->ambientCache->tag != TAG_USED || geo->ambientCache->serial == 0
+					|| surf->material->Coverage() == MC_PERFORATED ) {
+				// Animated, deformed, skinned, or perforated dynamic casters must re-render.
+				return false;
+			}
+			hashBytes( surf->space->modelMatrix, sizeof( surf->space->modelMatrix ) );
+			hashBytes( &geo->ambientCache->serial, sizeof( geo->ambientCache->serial ) );
+			hashBytes( &geo->numVerts, sizeof( geo->numVerts ) );
+			hashBytes( &geo->numIndexes, sizeof( geo->numIndexes ) );
+			hashBytes( &geo->bounds, sizeof( geo->bounds ) );
+			++count;
+		}
+	}
+	hashBytes( &count, sizeof( count ) );
+	return true;
+}
+
+int ModernReceiverPoolFindHit( modernReceiverAtlas_t &atlas, const idRenderWorldLocal *renderWorld,
+		int lightIndex, int signature, bool hasDynamicCasters, std::uint64_t dynamicSignature,
+		bool highPrecision, const modernShadowLightDescriptor_t &descriptor ) {
+	const int cascades = descriptor.pointLight ? 6 : descriptor.cascadeCount;
+	for ( int i = 0; i < atlas.slotCapacity; ++i ) {
+		const modernReceiverPoolSlot_t &slot = atlas.slots[i];
+		if ( !slot.valid ) { continue; }
+		if ( slot.renderWorld != renderWorld || slot.lightDefIndex != lightIndex
+				|| slot.signature != signature || slot.hasDynamicCasters != hasDynamicCasters
+				|| ( hasDynamicCasters && slot.dynamicSignature != dynamicSignature )
+				|| slot.sourceSize != descriptor.resolution
+				|| slot.highPrecision != highPrecision || slot.cascadeCount != cascades ) {
+			continue;
+		}
+		if ( !descriptor.pointLight && !ModernReceiverPoolClipPlanesMatch( slot, descriptor ) ) {
+			continue;
+		}
+		return i;
+	}
+	return -1;
+}
+
+int ModernReceiverPoolClaimSlot( modernReceiverAtlas_t &atlas, const idRenderWorldLocal *renderWorld, int lightIndex ) {
+	// Reuse this light's own stale slot first so moving/dynamic lights do not
+	// evict static neighbours in the pool.
+	for ( int i = 0; i < atlas.slotCapacity; ++i ) {
+		const modernReceiverPoolSlot_t &slot = atlas.slots[i];
+		if ( slot.valid && slot.renderWorld == renderWorld && slot.lightDefIndex == lightIndex
+				&& slot.lastUsedFrame != tr.frameCount ) {
+			return i;
+		}
+	}
+	for ( int i = 0; i < atlas.slotCapacity; ++i ) {
+		if ( !atlas.slots[i].valid && atlas.slots[i].lastUsedFrame != tr.frameCount ) {
+			return i;
+		}
+	}
+	int oldestSlot = -1;
+	for ( int i = 0; i < atlas.slotCapacity; ++i ) {
+		if ( atlas.slots[i].lastUsedFrame == tr.frameCount ) {
+			continue;
+		}
+		if ( oldestSlot < 0 || atlas.slots[i].lastUsedFrame < atlas.slots[oldestSlot].lastUsedFrame ) {
+			oldestSlot = i;
+		}
+	}
+	return oldestSlot;
+}
+}
+
+void RB_ModernShadowMapInvalidateLight( int lightIndex ) {
+	if ( lightIndex < 0 ) { return; }
+	for ( int i = 0; i < MODERN_RECEIVER_POOL_MAX_SLOTS; ++i ) {
+		if ( modernPointReceiverAtlas.slots[i].valid
+				&& modernPointReceiverAtlas.slots[i].renderWorld == g_shadowMapCacheRenderWorld
+				&& modernPointReceiverAtlas.slots[i].lightDefIndex == lightIndex ) {
+			modernPointReceiverAtlas.slots[i].valid = false;
+		}
+		if ( modernProjectedReceiverAtlas.slots[i].valid
+				&& modernProjectedReceiverAtlas.slots[i].renderWorld == g_shadowMapCacheRenderWorld
+				&& modernProjectedReceiverAtlas.slots[i].lightDefIndex == lightIndex ) {
+			modernProjectedReceiverAtlas.slots[i].valid = false;
+		}
+	}
+}
+
+void RB_ModernShadowMapForgetWorld( const idRenderWorldLocal *renderWorld ) {
+	for ( int i = 0; i < MODERN_RECEIVER_POOL_MAX_SLOTS; ++i ) {
+		if ( modernPointReceiverAtlas.slots[i].renderWorld == renderWorld ) {
+			modernPointReceiverAtlas.slots[i].valid = false;
+		}
+		if ( modernProjectedReceiverAtlas.slots[i].renderWorld == renderWorld ) {
+			modernProjectedReceiverAtlas.slots[i].valid = false;
+		}
+	}
 }
 
 void RB_ModernShadowMapsShutdown() {
 	// Image lifetime belongs to the image manager; release its GPU allocation,
 	// and never retain pointers across the renderer shutdown/restart boundary.
+	ModernReceiverAtlasDestroyBlitFbo( modernPointReceiverAtlas );
+	ModernReceiverAtlasDestroyBlitFbo( modernProjectedReceiverAtlas );
 	if ( modernPointReceiverAtlas.image != NULL ) { modernPointReceiverAtlas.image->PurgeImage(); }
 	if ( modernProjectedReceiverAtlas.image != NULL ) { modernProjectedReceiverAtlas.image->PurgeImage(); }
 	modernPointReceiverAtlas = modernReceiverAtlas_t();
 	modernProjectedReceiverAtlas = modernReceiverAtlas_t();
 	modernShadowMapView = NULL;
 	modernShadowMapFrame = -1;
+	g_modernShadowMapTouchedGL = false;
 }
 
 bool RB_ModernShadowMapsBegin( const viewDef_t *view, int pointSize,
 		int pointFaces, int projectedSize, int projectedTiles ) {
 	modernShadowMapFrame = -1;
 	modernShadowMapView = NULL;
+	g_modernShadowMapTouchedGL = false;
 	modernPointReceiverAtlas.published = modernProjectedReceiverAtlas.published = 0;
 	if ( view == NULL || view->renderWorld == NULL || view->viewEntitys == NULL
 			|| glConfig.maxTextureImageUnits <= MODERN_CURRENT_POINT_SHADOW_TEXTURE_UNIT ) { return false; }
+	RB_ShadowMapPrepareCacheView( view );
 	if ( !ModernReceiverAtlasAllocate( modernPointReceiverAtlas,
 			"_modernPointReceiverAtlas", pointSize, pointFaces, true )
 			|| !ModernReceiverAtlasAllocate( modernProjectedReceiverAtlas,
@@ -10356,6 +10597,7 @@ bool RB_ModernShadowMapsBegin( const viewDef_t *view, int pointSize,
 
 struct modernShadowMapBatchState_t {
 	bool							active;
+	const viewDef_t *				pendingView;
 	const viewDef_t *				savedView;
 	const viewLight_t *				savedLight;
 	idRenderTexture *				savedTarget;
@@ -10376,10 +10618,11 @@ struct modernShadowMapBatchState_t {
 };
 static modernShadowMapBatchState_t g_modernShadowMapBatchState;
 
-void RB_ModernShadowMapBatchBegin( const viewDef_t *view ) {
+static void RB_ModernShadowMapBatchMaterialize( const viewDef_t *view ) {
 	if ( g_modernShadowMapBatchState.active || view == NULL ) {
 		return;
 	}
+	g_modernShadowMapTouchedGL = true;
 	modernShadowMapBatchState_t &b = g_modernShadowMapBatchState;
 	b.savedView = backEnd.viewDef;
 	b.savedLight = backEnd.vLight;
@@ -10419,9 +10662,21 @@ void RB_ModernShadowMapBatchBegin( const viewDef_t *view ) {
 	b.active = true;
 }
 
-void RB_ModernShadowMapBatchEnd() {
-	if ( !g_modernShadowMapBatchState.active ) {
+void RB_ModernShadowMapBatchBegin( const viewDef_t *view ) {
+	if ( g_modernShadowMapBatchState.active || view == NULL ) {
 		return;
+	}
+	// Defer GL state save/queries until the first persistent-pool miss so
+	// steady-state cache-hit frames execute with zero GL stalls or invalidations.
+	g_modernShadowMapBatchState.pendingView = view;
+}
+
+bool RB_ModernShadowMapBatchEnd() {
+	const bool touchedGL = g_modernShadowMapTouchedGL || g_modernShadowMapBatchState.active;
+	g_modernShadowMapBatchState.pendingView = NULL;
+	g_modernShadowMapTouchedGL = false;
+	if ( !g_modernShadowMapBatchState.active ) {
+		return touchedGL;
 	}
 	modernShadowMapBatchState_t &b = g_modernShadowMapBatchState;
 	glMatrixMode( GL_MODELVIEW ); glPopMatrix();
@@ -10458,6 +10713,7 @@ void RB_ModernShadowMapBatchEnd() {
 	GL_ClearStateDelta();
 	R_GLStateCache_InvalidateAll( "current shadow caster prepass batch" );
 	b.active = false;
+	return true;
 }
 
 bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescriptor_t &descriptor ) {
@@ -10465,20 +10721,60 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 	modernReceiverAtlas_t &atlas = descriptor.pointLight ? modernPointReceiverAtlas : modernProjectedReceiverAtlas;
 	const int tiles = descriptor.pointLight ? 6 : descriptor.cascadeCount;
 	if ( view != modernShadowMapView || light == NULL || !ModernReceiverAtlasCurrent( atlas )
-			|| descriptor.resolution != atlas.tileSize || tiles <= 0
-			|| atlas.used + tiles > ( atlas.size / atlas.tileSize ) * ( atlas.size / atlas.tileSize ) ) { return false; }
-	const int firstTile = atlas.used;
-	atlas.used += tiles;
+			|| tiles <= 0 || tiles > atlas.slotStride || atlas.slotCapacity <= 0
+			|| descriptor.resolution < 128 || descriptor.resolution > 2048 ) { return false; }
 	const int columns = atlas.size / atlas.tileSize;
+	const int lightIndex = RB_ShadowMapLightIndex( light );
+	const int signature = RB_ShadowMapBuildPassSignatureForView( light, view, SHADOWMAP_PASS_GLOBAL, descriptor.pointLight );
+	const bool highPrecision = descriptor.pointLight ? RB_PointShadowMapHighPrecisionEnabled() : false;
+	const bool hasDynamicCasters = light->shadowMapDynamicCasterCount > 0;
+	std::uint64_t dynamicSignature = 0;
+	const bool dynamicCacheable = !hasDynamicCasters || ModernShadowComputeDynamicCasterSignature( light, dynamicSignature );
+	const bool staticCacheAllowed = r_shadowMapStaticCache.GetBool()
+		&& !hasDynamicCasters
+		&& g_shadowMapCacheRenderWorld == view->renderWorld;
+	const bool poolCacheAllowed = r_shadowMapStaticCache.GetBool()
+		&& dynamicCacheable
+		&& g_shadowMapCacheRenderWorld == view->renderWorld;
 
-	// The caster routines touch compatibility GL state and select scratch
-	// resources. Preserve the active view/cache identities as well as FBOs;
-	// this prepass never draws or clears the main framebuffer. When invoked
-	// inside RB_ModernShadowMapBatchBegin/End, state save/restore is hoisted
-	// once per view instead of stalling with glGetIntegerv/glPushAttrib per light.
-	const bool ownBatch = !g_modernShadowMapBatchState.active;
+	// Persistent receiver pool fast path (REN-02): reuse the already-resident
+	// tiles with zero caster renders, zero copies, and zero GL state churn.
+	if ( poolCacheAllowed ) {
+		const int hitSlot = ModernReceiverPoolFindHit( atlas, view->renderWorld, lightIndex, signature,
+			hasDynamicCasters, dynamicSignature, highPrecision, descriptor );
+		if ( hitSlot >= 0 ) {
+			modernReceiverPoolSlot_t &slot = atlas.slots[hitSlot];
+			slot.lastUsedFrame = tr.frameCount;
+			atlas.used += atlas.slotStride;
+			atlas.published += tiles;
+			descriptor.currentFrameMapReady = true;
+			descriptor.currentPointFirstTile = slot.firstTile;
+			descriptor.currentPointAtlasColumns = columns;
+			if ( !descriptor.pointLight ) {
+				for ( int c = 0; c < tiles; ++c ) {
+					memcpy( descriptor.arb2AtlasCascadeRect[c], slot.atlasRects[c], sizeof( float ) * 4 );
+				}
+			}
+			descriptor.arb2PointCubeReady = descriptor.pointLight;
+			descriptor.arb2AtlasSlotReady = !descriptor.pointLight;
+			descriptor.arb2PointCubeContentFrame = descriptor.arb2AtlasContentFrame = slot.contentFrame;
+			descriptor.arb2AtlasStorageGeneration = atlas.storageGeneration;
+			return true;
+		}
+	}
+
+	const int claimedSlot = ModernReceiverPoolClaimSlot( atlas, view->renderWorld, lightIndex );
+	if ( claimedSlot < 0 ) { return false; }
+	const int firstTile = claimedSlot * atlas.slotStride;
+	if ( firstTile + tiles > columns * columns ) { return false; }
+	atlas.used += atlas.slotStride;
+
+	// Materialize the compatibility GL batch only on a pool miss.
+	const bool ownBatch = !g_modernShadowMapBatchState.active && g_modernShadowMapBatchState.pendingView == NULL;
 	if ( ownBatch ) {
-		RB_ModernShadowMapBatchBegin( view );
+		RB_ModernShadowMapBatchMaterialize( view );
+	} else if ( !g_modernShadowMapBatchState.active ) {
+		RB_ModernShadowMapBatchMaterialize( g_modernShadowMapBatchState.pendingView );
 	}
 	backEnd.viewDef = const_cast<viewDef_t *>( view );
 	backEnd.vLight = const_cast<viewLight_t *>( light );
@@ -10501,13 +10797,8 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 	// every caster face again.
 	idRenderTexture *pointCopyTarget = NULL;
 	bool complete = false;
-	if ( descriptor.pointLight && r_shadowMapStaticCache.GetBool()
-			&& light->shadowMapDynamicCasterCount == 0
-			&& g_shadowMapCacheRenderWorld == view->renderWorld ) {
-		const int lightIndex = RB_ShadowMapLightIndex( light );
-		const int signature = RB_ShadowMapBuildPassSignatureForView( light, view, SHADOWMAP_PASS_GLOBAL, true );
+	if ( descriptor.pointLight && staticCacheAllowed ) {
 		const int pointSize = RB_ShadowMapPointSizeForLight( light );
-		const bool highPrecision = RB_PointShadowMapHighPrecisionEnabled();
 		for ( int slot = 0; slot < SHADOWMAP_POINT_CACHE_MAX_SLOTS; ++slot ) {
 			pointShadowMapCacheEntry_t &entry = g_pointShadowMapCache[slot];
 			if ( entry.valid && entry.renderWorld == view->renderWorld
@@ -10561,8 +10852,13 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 		if ( checkCopyErrors ) {
 			for ( int errGuard = 0; errGuard < 64 && glGetError() != GL_NO_ERROR; ++errGuard ) {}
 		}
-		R_GLStateCache().ActiveTextureUnit( 0 );
-		R_GLStateCache().BindTexture( 0, GL_TEXTURE_2D, atlas.image->GetDeviceHandle() );
+		const bool needScaledBlit = descriptor.resolution != atlas.tileSize;
+		if ( needScaledBlit ) {
+			complete = ModernReceiverAtlasEnsureBlitFbo( atlas, descriptor.pointLight );
+		} else {
+			R_GLStateCache().ActiveTextureUnit( 0 );
+			R_GLStateCache().BindTexture( 0, GL_TEXTURE_2D, atlas.image->GetDeviceHandle() );
+		}
 		for ( int face = 0; complete && face < tiles; ++face ) {
 			int srcX = 0, srcY = 0;
 			if ( descriptor.pointLight ) {
@@ -10577,12 +10873,24 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 					break;
 				}
 				glReadBuffer( GL_NONE );
-				srcX = ( face % g_projectedShadowMapState.atlasDiv ) * atlas.tileSize;
-				srcY = ( face / g_projectedShadowMapState.atlasDiv ) * atlas.tileSize;
+				srcX = ( face % g_projectedShadowMapState.atlasDiv ) * descriptor.resolution;
+				srcY = ( face / g_projectedShadowMapState.atlasDiv ) * descriptor.resolution;
 			}
 			const int x = ( ( firstTile + face ) % columns ) * atlas.tileSize;
 			const int y = ( ( firstTile + face ) / columns ) * atlas.tileSize;
-			glCopyTexSubImage2D( GL_TEXTURE_2D, 0, x, y, srcX, srcY, atlas.tileSize, atlas.tileSize );
+			if ( needScaledBlit ) {
+				glDisable( GL_SCISSOR_TEST );
+				glBindFramebuffer( GL_DRAW_FRAMEBUFFER, atlas.blitFbo );
+				glDrawBuffer( descriptor.pointLight ? GL_COLOR_ATTACHMENT0 : GL_NONE );
+				glBlitFramebuffer(
+					srcX, srcY, srcX + descriptor.resolution, srcY + descriptor.resolution,
+					x, y, x + atlas.tileSize, y + atlas.tileSize,
+					descriptor.pointLight ? GL_COLOR_BUFFER_BIT : GL_DEPTH_BUFFER_BIT,
+					GL_NEAREST );
+				glEnable( GL_SCISSOR_TEST );
+			} else {
+				glCopyTexSubImage2D( GL_TEXTURE_2D, 0, x, y, srcX, srcY, atlas.tileSize, atlas.tileSize );
+			}
 			if ( checkCopyErrors ) {
 				const GLenum error = glGetError();
 				if ( error != GL_NO_ERROR ) {
@@ -10608,7 +10916,29 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 		GL_ClearStateDelta();
 		R_GLStateCache_InvalidateAll( "current shadow caster prepass" );
 	}
-	if ( !complete || !ModernReceiverAtlasCurrent( atlas ) ) { return false; }
+	if ( !complete || !ModernReceiverAtlasCurrent( atlas ) ) {
+		atlas.slots[claimedSlot].valid = false;
+		return false;
+	}
+	modernReceiverPoolSlot_t &slot = atlas.slots[claimedSlot];
+	slot.valid = dynamicCacheable;
+	slot.hasDynamicCasters = hasDynamicCasters;
+	slot.renderWorld = view->renderWorld;
+	slot.lightDefIndex = lightIndex;
+	slot.signature = signature;
+	slot.dynamicSignature = dynamicSignature;
+	slot.sourceSize = descriptor.resolution;
+	slot.highPrecision = highPrecision;
+	slot.cascadeCount = tiles;
+	slot.firstTile = firstTile;
+	slot.lastUsedFrame = tr.frameCount;
+	slot.contentFrame = tr.frameCount;
+	if ( !descriptor.pointLight ) {
+		for ( int c = 0; c < tiles; ++c ) {
+			memcpy( slot.clipPlanes[c], descriptor.projectedClipPlanes[c], sizeof( float ) * 16 );
+			memcpy( slot.atlasRects[c], descriptor.arb2AtlasCascadeRect[c], sizeof( float ) * 4 );
+		}
+	}
 	atlas.published += tiles;
 	descriptor.currentFrameMapReady = true;
 	descriptor.currentPointFirstTile = firstTile;

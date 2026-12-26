@@ -73,6 +73,8 @@ typedef struct modernGLShaderReflection_s {
 	int		frameBlockIndex;
 	int		modelViewProjectionLocation;
 	int		modelViewMatrixLocation;
+	int		projectionMatrixLocation;
+	int		classicStageLocation;
 	int		debugColorLocation;
 	int		localParamsLocation;
 	int		pbrIBLLocation;
@@ -146,6 +148,8 @@ typedef struct modernGLShaderProgramInfo_s {
 	int							frameBlockIndex;
 	int							modelViewProjectionLocation;
 	int							modelViewMatrixLocation;
+	int							projectionMatrixLocation;
+	int							classicStageLocation;
 	int							debugColorLocation;
 	int							localParamsLocation;
 	int							pbrIBLLocation;

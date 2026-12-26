@@ -13237,7 +13237,16 @@ static bool RB_DrawSharedGuiViewForScope( const viewDef_t *viewDef,
 			preparedPass.image->SetSamplerState(
 				preparedPass.filter, preparedPass.repeat );
 			preparedPass.image->Bind();
-			GL_State( preparedPass.stateBits );
+			const bool relaxModernGuiDepthEqual = inWorld && !pass.polygonOffsetEnabled
+				&& ( preparedPass.stateBits & GLS_DEPTHFUNC_EQUAL ) != 0
+				&& R_ModernGLExecutor_ClassicDepthOwnedForView( viewDef );
+			if ( relaxModernGuiDepthEqual ) {
+				GL_State( ( preparedPass.stateBits & ~GLS_DEPTHFUNC_EQUAL ) | GLS_DEPTHFUNC_LESS );
+				glEnable( GL_POLYGON_OFFSET_FILL );
+				glPolygonOffset( -0.5f, -4.0f );
+			} else {
+				GL_State( preparedPass.stateBits );
+			}
 			glBlendEquation( GL_FUNC_ADD );
 			if ( pass.alphaTestEnabled ) {
 				glEnable( GL_ALPHA_TEST );
@@ -13249,6 +13258,9 @@ static bool RB_DrawSharedGuiViewForScope( const viewDef_t *viewDef,
 			}
 			RB_SharedGuiGLLoadTextureMatrix( pass );
 			RB_DrawElementsWithCounters( tri );
+			if ( relaxModernGuiDepthEqual ) {
+				glDisable( GL_POLYGON_OFFSET_FILL );
+			}
 			drawnPasses++;
 			RB_SharedGuiGLFinishPass( pass );
 		}
@@ -15288,7 +15300,13 @@ static void RB_BlendLight( const drawSurf_t *drawSurfs,  const drawSurf_t *drawS
 			continue;
 		}
 
-		GL_State( GLS_DEPTHMASK | stage->drawStateBits | GLS_DEPTHFUNC_EQUAL );
+		const bool relaxModernDepthEqual = R_ModernGLExecutor_ClassicDepthOwnedForView( backEnd.viewDef );
+		GL_State( GLS_DEPTHMASK | stage->drawStateBits
+			| ( relaxModernDepthEqual ? GLS_DEPTHFUNC_LESS : GLS_DEPTHFUNC_EQUAL ) );
+		if ( relaxModernDepthEqual ) {
+			glEnable( GL_POLYGON_OFFSET_FILL );
+			glPolygonOffset( -0.5f, -4.0f );
+		}
 
 		GL_SelectTexture( 0 );
 		stage->texture.image->Bind();
@@ -15306,6 +15324,10 @@ static void RB_BlendLight( const drawSurf_t *drawSurfs,  const drawSurf_t *drawS
 
 		RB_RenderDrawSurfChainWithFunction( drawSurfs, RB_T_BlendLight );
 		RB_RenderDrawSurfChainWithFunction( drawSurfs2, RB_T_BlendLight );
+
+		if ( relaxModernDepthEqual ) {
+			glDisable( GL_POLYGON_OFFSET_FILL );
+		}
 
 		if ( stage->texture.hasMatrix ) {
 			GL_SelectTexture( 0 );
@@ -15416,7 +15438,16 @@ static void RB_FogPass( const drawSurf_t *drawSurfs,  const drawSurf_t *drawSurf
 	// calculate the falloff planes
 	const float a = RB_FogDistanceScale( backEnd.lightColor[3] );
 
-	GL_State( GLS_DEPTHMASK | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL );
+	// REN-02: when the modern GLSL depth prepass wrote sceneDepth, fixed-function
+	// fog draws can differ by 1 ULP in depth on grazing surfaces. Relax GL_EQUAL
+	// to GL_LEQUAL with a -1 ULP bias matching RB_STD_DrawShaderPasses.
+	const bool relaxModernDepthEqual = R_ModernGLExecutor_ClassicDepthOwnedForView( backEnd.viewDef );
+	GL_State( GLS_DEPTHMASK | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA
+		| ( relaxModernDepthEqual ? GLS_DEPTHFUNC_LESS : GLS_DEPTHFUNC_EQUAL ) );
+	if ( relaxModernDepthEqual ) {
+		glEnable( GL_POLYGON_OFFSET_FILL );
+		glPolygonOffset( -0.5f, -4.0f );
+	}
 
 	// The fog pass is fixed-function. Reassert the classic state here so
 	// hybrid ARB2 / MD5R stage work can't leak texture-combine or program
@@ -15484,6 +15515,9 @@ static void RB_FogPass( const drawSurf_t *drawSurfs,  const drawSurf_t *drawSurf
 	// draw it
 	RB_RenderDrawSurfChainWithFunction( drawSurfs, RB_T_BasicFog );
 	RB_RenderDrawSurfChainWithFunction( drawSurfs2, RB_T_BasicFog );
+	if ( relaxModernDepthEqual ) {
+		glDisable( GL_POLYGON_OFFSET_FILL );
+	}
 
 	// the light frustum bounding planes aren't in the depth buffer, so use depthfunc_less instead
 	// of depthfunc_equal
@@ -16429,7 +16463,16 @@ static bool RB_ClassicFogBlend_GLDrawPreparedView( const viewDef_t *viewDef, boo
 		glVertexPointer( 3, GL_FLOAT, sizeof( idDrawVert ),
 			RB_DrawVertAttributePointer( ambientVertices,
 				offsetof( idDrawVert, xyz ) ) );
-		GL_State( draw.stateBits );
+		const bool relaxModernDepthEqual = vertexProgram == 0
+			&& ( draw.stateBits & GLS_DEPTHFUNC_EQUAL ) != 0
+			&& R_ModernGLExecutor_ClassicDepthOwnedForView( viewDef );
+		if ( relaxModernDepthEqual ) {
+			GL_State( ( draw.stateBits & ~GLS_DEPTHFUNC_EQUAL ) | GLS_DEPTHFUNC_LESS );
+			glEnable( GL_POLYGON_OFFSET_FILL );
+			glPolygonOffset( -0.5f, -4.0f );
+		} else {
+			GL_State( draw.stateBits );
+		}
 		GL_Cull( draw.cullType );
 		if ( stage.alphaTestEnabled ) {
 			glEnable( GL_ALPHA_TEST );
@@ -16450,6 +16493,9 @@ static bool RB_ClassicFogBlend_GLDrawPreparedView( const viewDef_t *viewDef, boo
 			}
 		}
 		RB_DrawElementsWithCounters( draw.geometry );
+		if ( relaxModernDepthEqual ) {
+			glDisable( GL_POLYGON_OFFSET_FILL );
+		}
 	}
 
 	for ( int unit = 1; unit >= 0; --unit ) {
@@ -17783,7 +17829,11 @@ static bool RB_STD_DrawLightGridSurface( const drawSurf_t *surf, const LightGrid
 			RB_LeaveDepthHack();
 		}
 		if ( shader->TestMaterialFlag( MF_POLYGONOFFSET ) ) {
-			glDisable( GL_POLYGON_OFFSET_FILL );
+			if ( R_ModernGLExecutor_ClassicDepthOwnedForView( backEnd.viewDef ) ) {
+				glPolygonOffset( -0.5f, -8.0f );
+			} else {
+				glDisable( GL_POLYGON_OFFSET_FILL );
+			}
 		}
 		if ( useAlphaToCoverage ) {
 			glDisable( GL_SAMPLE_ALPHA_TO_COVERAGE );
@@ -17848,7 +17898,11 @@ static bool RB_STD_DrawLightGridSurface( const drawSurf_t *surf, const LightGrid
 		RB_LeaveDepthHack();
 	}
 	if ( shader->TestMaterialFlag( MF_POLYGONOFFSET ) ) {
-		glDisable( GL_POLYGON_OFFSET_FILL );
+		if ( R_ModernGLExecutor_ClassicDepthOwnedForView( backEnd.viewDef ) ) {
+			glPolygonOffset( -0.5f, -8.0f );
+		} else {
+			glDisable( GL_POLYGON_OFFSET_FILL );
+		}
 	}
 	if ( useAlphaToCoverage ) {
 		glDisable( GL_SAMPLE_ALPHA_TO_COVERAGE );
@@ -17989,7 +18043,9 @@ static void RB_STD_SetLightGridDrawState( const bool inlineSurface ) {
 	const bool disableHardwareDepth = debugCoverageNoDepth || ( depthTextureCompare && debugDepthTexture );
 	const float lightGridDepthBiasFactor = inlineSurface ? 0.0f : r_lightGridDepthBiasFactor.GetFloat();
 	const float lightGridDepthBiasUnits = inlineSurface ? 0.0f : r_lightGridDepthBiasUnits.GetFloat();
-	const bool useLightGridDepthBias = !debugCoverageNoDepth && !depthTextureCompare && ( lightGridDepthBiasFactor != 0.0f || lightGridDepthBiasUnits != 0.0f );
+	const bool explicitDepthBias = !debugCoverageNoDepth && !depthTextureCompare && ( lightGridDepthBiasFactor != 0.0f || lightGridDepthBiasUnits != 0.0f );
+	const bool modernDepthRelax = !debugCoverageNoDepth && !disableHardwareDepth && R_ModernGLExecutor_ClassicDepthOwnedForView( backEnd.viewDef );
+	const bool useLightGridDepthBias = explicitDepthBias || modernDepthRelax;
 	const int blendState = debugIrradianceReplace ? ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO ) : ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
 	const int depthState = disableHardwareDepth ? GLS_DEPTHFUNC_ALWAYS : ( useLightGridDepthBias ? GLS_DEPTHFUNC_LESS : GLS_DEPTHFUNC_EQUAL );
 
@@ -18011,7 +18067,7 @@ static void RB_STD_SetLightGridDrawState( const bool inlineSurface ) {
 		glEnable( GL_DEPTH_TEST );
 	}
 	if ( useLightGridDepthBias ) {
-		glPolygonOffset( lightGridDepthBiasFactor, lightGridDepthBiasUnits );
+		glPolygonOffset( explicitDepthBias ? lightGridDepthBiasFactor : -0.5f, explicitDepthBias ? lightGridDepthBiasUnits : -8.0f );
 		glEnable( GL_POLYGON_OFFSET_FILL );
 	}
 	glDisable( GL_STENCIL_TEST );
@@ -18023,11 +18079,13 @@ static void RB_STD_FinishLightGridDrawState( const bool inlineSurface ) {
 	const bool debugDepthTexture = debugMode == 6 || debugMode == 7;
 	const bool depthTextureCompare = !debugCoverageNoDepth && RB_LightGridUseDepthTextureCompare();
 	const bool disableHardwareDepth = debugCoverageNoDepth || ( depthTextureCompare && debugDepthTexture );
-	const bool useLightGridDepthBias =
+	const bool explicitDepthBias =
 		!inlineSurface &&
 		!debugCoverageNoDepth &&
 		!depthTextureCompare &&
 		( r_lightGridDepthBiasFactor.GetFloat() != 0.0f || r_lightGridDepthBiasUnits.GetFloat() != 0.0f );
+	const bool modernDepthRelax = !debugCoverageNoDepth && !disableHardwareDepth && R_ModernGLExecutor_ClassicDepthOwnedForView( backEnd.viewDef );
+	const bool useLightGridDepthBias = explicitDepthBias || modernDepthRelax;
 
 	glUseProgramObjectARB( 0 );
 	if ( useLightGridDepthBias ) {
@@ -20650,7 +20708,13 @@ void	RB_STD_DrawView( void ) {
 		RB_STD_FillDepthBuffer( drawSurfs, numDrawSurfs );
 	}
 	RB_PrepareSSAOIndirectField();
-	RB_PrepareLightGridDepthTexture();
+	if ( !R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_DEPTH, backEnd.viewDef ) ) {
+		RB_PrepareLightGridDepthTexture();
+	} else {
+		rbLightGridDepthCompareAvailable = false;
+		rbLightGridDepthCompareWidth = 0;
+		rbLightGridDepthCompareHeight = 0;
+	}
 	// REN-19: capture scene depth once before direct interactions when opt-in
 	// contact shadows are active for this view (reused by SSAO/particles/haze).
 	if ( glConfig.GLSLProgramAvailable
@@ -20708,14 +20772,25 @@ void	RB_STD_DrawView( void ) {
 	// before either ambient walk; failure leaves every tagged drawSurf for the
 	// unchanged legacy filters below.
 	if ( r_rendererSharedInWorldGui.GetBool() ) {
+		if ( R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_AMBIENT, backEnd.viewDef ) ) {
+			R_ModernGLExecutor_ComposeVisibleSceneForPost();
+			backEnd.currentRenderCopied = false;
+			backEnd.currentDepthCopied = false;
+		}
 		(void)RB_DrawSharedInWorldGuiView( backEnd.viewDef );
 	}
 
 	// Decide complete ambient/material ownership once, before either authored
-	// phase changes the framebuffer. A rejected view retains both untouched
-	// classic walks; a committed view can no longer fall back between phases.
+	// phase changes the framebuffer. Under r_rendererOwnershipCompose, the
+	// aggregate modern executor was asked first and has already composed the
+	// view when ambientLegacySkipped is true; do not let the shared world-ambient
+	// domain overwrite or double-draw a modern-owned view.
+	const bool modernAmbientOwned =
+		R_ModernGLExecutor_LegacyPassCanSkipForView(
+			RENDER_PASS_AMBIENT, backEnd.viewDef );
 	const bool sharedWorldAmbientOwned =
-		r_rendererSharedWorldAmbient.GetBool()
+		!modernAmbientOwned
+		&& r_rendererSharedWorldAmbient.GetBool()
 		&& RB_PrepareSharedWorldAmbientView( backEnd.viewDef );
 
 	// Draw the non-light dependent base shading that retail Q4 submits before
@@ -20734,9 +20809,7 @@ void	RB_STD_DrawView( void ) {
 			wetClearcoatCaptureReady = backEnd.currentRenderCopied;
 		}
 	}
-	const bool ambientLegacySkipped = !sharedWorldAmbientOwned
-		&& R_ModernGLExecutor_LegacyPassCanSkipForView(
-			RENDER_PASS_AMBIENT, backEnd.viewDef );
+	const bool ambientLegacySkipped = !sharedWorldAmbientOwned && modernAmbientOwned;
 	const bool preFogFeedback = ambientLegacySkipped && RB_HasLegacyFeedbackDrawSurfs( drawSurfs, processed, RB_DrawSurfIsPreFogMaterialPass );
 	const bool postFogFeedback = ambientLegacySkipped && RB_HasLegacyFeedbackDrawSurfs( drawSurfs, processed, RB_DrawSurfIsPostFogMaterialPass );
 	const bool classicOverlays = ambientLegacySkipped && R_ModernGLExecutor_ClassicOverlaysPending( backEnd.viewDef );
@@ -20771,11 +20844,21 @@ void	RB_STD_DrawView( void ) {
 	// Add precomputed indirect diffuse from irradiance-volume atlases after
 	// ambient/material shading. This matches the render graph and keeps the
 	// baked contribution visible instead of letting later material passes bury
-	// it.
-	if ( R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_LIGHT_GRID, backEnd.viewDef ) ) {
+	// it. When REN-02 defers baked light-grid after pre-fog modulating decals
+	// (or multi-grid portal surfaces), execute RB_STD_LightGridIndirect here
+	// against the composed color and depth targets.
+	const bool modernLightGridOwned = R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_LIGHT_GRID, backEnd.viewDef );
+	if ( modernLightGridOwned && !R_ModernGLExecutor_ClassicDeferredBakedGridPending( backEnd.viewDef ) ) {
 		R_ModernGLExecutor_RecordLegacyPassSkipped( RENDER_PASS_LIGHT_GRID );
 	} else {
+		if ( R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_DEPTH, backEnd.viewDef ) ) {
+			backEnd.currentDepthCopied = false;
+			RB_PrepareLightGridDepthTexture();
+		}
 		RB_STD_LightGridIndirect();
+		if ( modernLightGridOwned ) {
+			R_ModernGLExecutor_RecordLegacyPassSkipped( RENDER_PASS_LIGHT_GRID );
+		}
 	}
 
 	// REN-26: shadow-gated wet-blood clearcoat specular + meniscus normal relief
@@ -20807,13 +20890,18 @@ void	RB_STD_DrawView( void ) {
 
 	// fog and blend lights
 	const bool modernFogBlendOwned = R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_FOG_BLEND, backEnd.viewDef );
-	const bool sharedFogBlendOwned = !modernFogBlendOwned && r_rendererSharedWorldFogBlend.GetBool()
+	const bool modernDeferredFogBlend = modernFogBlendOwned && R_ModernGLExecutor_ClassicDeferredFogBlendPending( backEnd.viewDef );
+	const bool sharedFogBlendOwned = ( !modernFogBlendOwned || modernDeferredFogBlend )
+		&& r_rendererSharedWorldFogBlend.GetBool()
 		&& RB_ClassicFogBlend_PreflightView( backEnd.viewDef );
 	if ( sharedFogBlendOwned ) {
 		RB_ClassicFogBlend_DrawOwnedView( backEnd.viewDef );
 		backEnd.currentRenderCopied = false;
 		backEnd.currentDepthCopied = false;
-	} else if ( modernFogBlendOwned ) {
+		if ( modernDeferredFogBlend ) {
+			R_ModernGLExecutor_RecordLegacyPassSkipped( RENDER_PASS_FOG_BLEND );
+		}
+	} else if ( modernFogBlendOwned && !modernDeferredFogBlend ) {
 		R_ModernGLExecutor_RecordLegacyPassSkipped( RENDER_PASS_FOG_BLEND );
 	} else {
 		RB_STD_FogAllLights();
@@ -20822,6 +20910,9 @@ void	RB_STD_DrawView( void ) {
 		// them (the light grid's) still serves the surfaces drawn after.
 		if ( !r_lightGridDepthOnDemand.GetBool() ) {
 			backEnd.currentDepthCopied = false;
+		}
+		if ( modernDeferredFogBlend ) {
+			R_ModernGLExecutor_RecordLegacyPassSkipped( RENDER_PASS_FOG_BLEND );
 		}
 	}
 

@@ -35,6 +35,8 @@ typedef struct modernGLSubmitCommand_s {
 	int							clientIndexBytes;
 	int							modelViewProjectionLocation;
 	int							modelViewMatrixLocation;
+	int							projectionMatrixLocation;
+	int							classicStageLocation;
 	int							debugColorLocation;
 	int							localParamsLocation;
 	int							pbrIBLLocation;

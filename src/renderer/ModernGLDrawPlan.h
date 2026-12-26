@@ -34,6 +34,8 @@ typedef struct modernGLDrawPlanEntry_s {
 	rendererPermutationKey_t		permutation;
 	int							modelViewProjectionLocation;
 	int							modelViewMatrixLocation;
+	int							projectionMatrixLocation;
+	int							classicStageLocation;
 	int							debugColorLocation;
 	int							localParamsLocation;
 	int							pbrIBLLocation;

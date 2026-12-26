@@ -375,7 +375,7 @@ static void R_ModernShadowPlanner_ApplyArb2CacheEstimate( modernShadowLightDescr
 // LOCAL/GLOBAL receiver passes and not a stencil-composited hybrid. A cached
 // GLOBAL map is therefore consumable only when it represents every active
 // receiver exactly and contains every parity-relevant caster by itself.
-static bool R_ModernShadowPlanner_Arb2SingleResourceComplete(
+bool R_ModernShadowPlanner_Arb2SingleResourceComplete(
 		const viewLight_t *vLight ) {
 	if ( vLight == NULL ) {
 		return false;
@@ -516,6 +516,8 @@ static int R_ModernShadowPlanner_BudgetedShadowMapSize( void ) {
 	return Max( 1, size );
 }
 
+static bool R_ModernShadowPlanner_ModernReceiverSamplingAvailable( void );
+
 static int R_ModernShadowPlanner_ShadowTileBudget( const rendererBenchmarkBudget_t &budget ) {
 	int tileBudget = Max( 8, budget.lightBatchTarget / 2 );
 	if ( rg_modernShadowPlannerFeatures.lowOverhead ) {
@@ -527,6 +529,14 @@ static int R_ModernShadowPlanner_ShadowTileBudget( const rendererBenchmarkBudget
 	}
 	if ( budget.shadowMapSize >= 2048 ) {
 		tileBudget = Min( tileBudget, 48 );
+	}
+	// When the modern pooled receiver path is active (Forward+/Visible/Deferred),
+	// multi-point-cube and projected pools support up to 128 tiles at 8192px max
+	// texture size (64 tiles at 4096px), avoiding unnecessary stencil throttling
+	// on multi-point-light maps like airdefense1 and q4dm1.
+	if ( R_ModernShadowPlanner_ModernReceiverSamplingAvailable() ) {
+		const int maxPoolTiles = glConfig.maxTextureSize >= 8192 ? 128 : 64;
+		return idMath::ClampInt( 8, maxPoolTiles, Max( tileBudget, maxPoolTiles ) );
 	}
 	return idMath::ClampInt( 8, 64, tileBudget );
 }
@@ -555,7 +565,8 @@ static modernShadowPlannerBudget_t R_ModernShadowPlanner_BuildBudget( const rend
 
 	budget.tileQuota[MODERN_SHADOW_BUDGET_SINGLE_PROJECTED] = idMath::ClampInt( 2, tileBudget, Max( 2, tileBudget / 2 ) );
 	budget.tileQuota[MODERN_SHADOW_BUDGET_CASCADE] = idMath::ClampInt( 3, tileBudget, Max( 3, ( tileBudget * 3 ) / 4 ) );
-	budget.tileQuota[MODERN_SHADOW_BUDGET_POINT] = idMath::ClampInt( 6, tileBudget, Max( 6, tileBudget / 2 ) );
+	budget.tileQuota[MODERN_SHADOW_BUDGET_POINT] = idMath::ClampInt( 6, tileBudget,
+		R_ModernShadowPlanner_ModernReceiverSamplingAvailable() ? Max( 6, ( tileBudget * 3 ) / 4 ) : Max( 6, tileBudget / 2 ) );
 	budget.budgetedPixels =
 		tilePixels * Max( 0, tileBudget - budget.tileQuota[MODERN_SHADOW_BUDGET_POINT] )
 		+ pointTilePixels * budget.tileQuota[MODERN_SHADOW_BUDGET_POINT];
@@ -2051,9 +2062,9 @@ void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, 
 	}
 }
 
-void R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef ) {
+bool R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef ) {
 	if ( viewDef == NULL ) {
-		return;
+		return false;
 	}
 	int pointFaces = 0, projectedTiles = 0, pointSize = 128, projectedSize = 128;
 	static idList<modernShadowLightDescriptor_t *> viewDescriptors;
@@ -2085,16 +2096,17 @@ void R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef ) {
 				pointFaces += 6;
 				pointSize = Max( pointSize, d.resolution );
 			} else {
-				projectedTiles += Max( 1, d.cascadeCount );
+				// Fixed 4-tile slot stride per projected light avoids pool fragmentation.
+				projectedTiles += 4;
 				projectedSize = Max( projectedSize, d.resolution );
 			}
 		}
 	}
 	if ( eligibleDescriptors.Num() == 0 ) {
-		return;
+		return false;
 	}
 	if ( !RB_ModernShadowMapsBegin( viewDef, pointSize, pointFaces, projectedSize, projectedTiles ) ) {
-		return;
+		return false;
 	}
 	// One binding must never mix old cache cells with current-frame cells.
 	for ( int i = 0; i < viewDescriptors.Num(); ++i ) {
@@ -2105,7 +2117,7 @@ void R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef ) {
 	for ( int i = 0; i < eligibleDescriptors.Num(); ++i ) {
 		RB_ModernShadowMapRender( viewDef, *eligibleDescriptors[i] );
 	}
-	RB_ModernShadowMapBatchEnd();
+	return RB_ModernShadowMapBatchEnd();
 }
 
 const modernShadowPlannerStats_t &R_ModernShadowPlanner_Stats( void ) {

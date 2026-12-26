@@ -788,6 +788,8 @@ bool idModernGLSubmitPlan::AddCommand( const modernGLDrawPlanEntry_t &entry ) {
 	command.clientIndexBytes = canUploadIndexes ? entry.indexCount * static_cast<int>( sizeof( glIndex_t ) ) : 0;
 	command.modelViewProjectionLocation = entry.modelViewProjectionLocation;
 	command.modelViewMatrixLocation = entry.modelViewMatrixLocation;
+	command.projectionMatrixLocation = entry.projectionMatrixLocation;
+	command.classicStageLocation = entry.classicStageLocation;
 	command.debugColorLocation = entry.debugColorLocation;
 	command.localParamsLocation = entry.localParamsLocation;
 	command.pbrIBLLocation = entry.pbrIBLLocation;
