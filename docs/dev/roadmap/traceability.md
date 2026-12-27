@@ -6,7 +6,8 @@ For the latest discussion, follow each GitHub link. For published fixes, see
 
 ## Open reports reviewed on 27 December 2026
 
-Of 23 reports reviewed, 19 remain open. Ten are P1 and nine are P2.
+Of 24 reports reviewed, 20 remain open. Ten are P1 and ten are P2.
+Eleven need more details or a retest from the reporter.
 Local results below describe development builds. The four closed reports
 list the release or commit that contains each fix.
 
@@ -31,6 +32,7 @@ list the release or commit that contains each fix.
 | [#309 Cryogenic Facility world leak](https://github.com/openQ4/openQ4/issues/309) | CORE-05, Q4-04 | [Three translucent top faces](../dmap-compilation.md#cryogenic-facility-world-leak-309) explain the leak. A local rebuild with caulk succeeded. Await confirmation on the reporter’s setup. |
 | [#315 Automatic fire rate](https://github.com/openQ4/openQ4/issues/315) | Q4-02 | [All three weapons](https://github.com/openQ4/openQ4/issues/315#issuecomment-8123281727) match retail in ticks per shot. The [reporter’s clips](https://github.com/openQ4/openQ4/issues/315#issuecomment-8125095890) confirm 40 shots each, averaging 111.9 ms in GOG and 116.8 ms in openQ4. Check the campaign clock before changing weapon delays. |
 | [#316 Lightning Gun ammo](https://github.com/openQ4/openQ4/issues/316) | UI-04 | In [Air Defense 2](https://github.com/openQ4/openQ4/issues/316#issuecomment-8126927931), the fixed wheel matched the HUD at 400 and 390 coils on OpenGL and Vulkan. Switching weapons kept the count. The empty gun stayed unavailable. |
+| [#317 Anisotropic filtering resets](https://github.com/openQ4/openQ4/issues/317) | UI-01 | On [Windows x64](https://github.com/openQ4/openQ4/issues/317#issuecomment-8127686698), 0.16.0 and a development build kept 8× on OpenGL and 4× on Vulkan after a full restart. The menu, config and console agreed. Await the reporter’s preset and readings before and after restarting. |
 
 ### Closed on 27 December
 
@@ -56,16 +58,19 @@ GitHub merged #312 and #313 on 27 December. The local integration includes
 both branches and the GPU visibility changes through `23e07e9a4`.
 The Linux sanitizer jobs passed on [#302](https://github.com/openQ4/openQ4/actions/runs/52135660611/job/161212521127)
 and [#303](https://github.com/openQ4/openQ4/actions/runs/52135667813/job/161212543955).
-The fixes tested on Windows x64 still need GitHub validation.
+On Windows x64, the local integration passed all 395 Meson tests.
+Four consecutive map builds produced 28 identical files compared with
+the earlier #297 fix. Air Defense 2 also passed the #316 wheel checks
+on OpenGL and Vulkan. GitHub has yet to test the local fixes.
 
 | Pull request | Result and next check |
 | --- | --- |
 | [#302 Bot autofill](https://github.com/openQ4/openQ4/pull/302) | [Live dedicated tests](https://github.com/openQ4/openQ4/pull/302#issuecomment-8125221679) verified disconnect, trimming, map changes and idle behavior. The local Windows fixture fix passed all three focused checks. The [scrollbar timeout](https://github.com/openQ4/openQ4/actions/runs/52135660611/job/161212521121) and [unassigned Metal job](https://github.com/openQ4/openQ4/actions/runs/52135660611/job/161212521077) were separate. |
-| [#303 macOS runner retries](https://github.com/openQ4/openQ4/pull/303#issuecomment-8125897140) | The proposed filter recognized five unassigned macOS jobs across #302, #303 and #313. It correctly declined to retry each run because another platform also failed. [Windows](https://github.com/openQ4/openQ4/actions/runs/52135667813/job/161212543934) hit the same scrollbar timeout as #302. |
+| [#303 macOS runner retries](https://github.com/openQ4/openQ4/pull/303#issuecomment-8125897140) | Five unassigned macOS jobs across #302, #303 and #313 coincided with other failures. The filter declined those retries. In [run 885](https://github.com/openQ4/openQ4/actions/runs/52147964934) the only cancellation was an unassigned Intel Mac. The dry run accepted that case. |
 | [#307 Closed captions](https://github.com/openQ4/openQ4/pull/307#issuecomment-8125491754) | The author added the missing cue in `e99d77933`. All seven stage directions resolve in 12 languages. Subtitle selection and pagination passed. All four Game Options menus retain captions and color vision controls in the local integration. [CI awaits approval](https://github.com/openQ4/openQ4/actions/runs/52143109266). |
 | [#312 Multithreading](https://github.com/openQ4/openQ4/pull/312) | [Windows ARM64](https://github.com/openQ4/openQ4/actions/runs/52091515335/job/161071314020) reported active work after a counter wait. The local fix waits for the final counter update before returning from `WaitAll()`. In 100,000 trials the number of early returns fell from 1,256 to zero. The merged profiler uses separate string IDs from the color vision controls. Rerun ARM64. |
 | [#313 Clustered lighting](https://github.com/openQ4/openQ4/pull/313) | [Wayland](https://github.com/openQ4/openQ4/actions/runs/52091521820/job/161071323101) hit the same scheduler assertion as #312. The local integration passed seven clustered lighting tests, the scheduler suite, shader header checks, display presentation, shadows and PBR materials. Rerun Wayland and the two macOS jobs that never received runners. |
-| [#314 Wrapped text and Cyrillic glyphs](https://github.com/openQ4/openQ4/pull/314) | [Validation awaits approval](https://github.com/openQ4/openQ4/actions/runs/52118017489). [Check the extra counted line and line spacing](https://github.com/openQ4/openQ4/pull/314#issuecomment-8124921759) against the classic GUI. Verify Cyrillic Е and е in game. |
+| [#314 Wrapped text and Cyrillic glyphs](https://github.com/openQ4/openQ4/pull/314) | The author’s test passed at `74cb5d29a`. [Vertical centering](https://github.com/openQ4/openQ4/pull/314#issuecomment-8124921759) still put the second baseline at 57.5 in a 45-unit box. The local correction passed both alignments. Verify Cyrillic Е and е in game. [CI awaits approval](https://github.com/openQ4/openQ4/actions/runs/52151817861). |
 
 ## Earlier evidence
 
