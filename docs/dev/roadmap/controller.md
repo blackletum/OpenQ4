@@ -237,6 +237,21 @@ evidence only a person or a multiplayer session can give.
   Gates: capability-gated contracts (devices without the feature unchanged); a
   virtual device receiving the expected calls; the #244 reporter's retest on an
   Elite Series 2; physical DualSense and Xbox review under PAD-09.
+
+  **DualSense diagnostics ([#262](https://github.com/openQ4/openQ4/issues/262), 27 December 2026).**
+  On Windows, firing in Air Defense 1 with strength at zero used to log
+  `sent`. The `rumblelog` scenario in `tools/tests/controller_runtime.py`
+  checks both the main motors and the trigger with a virtual pad that lacks
+  motors, a virtual DualSense, zero strength, trigger feedback off and all
+  rumble off. A separate run without a pad confirmed the disconnected case.
+  The [F9 check](../controller-qualification.md#f-haptics-and-lights-pad-08)
+  still needs a physical DualSense on USB and Bluetooth.
+
+  The separate `twins` handoff check missed the first pairing once.
+  That sequence took 279 ms longer than the passing run. Two fresh
+  profiles then paired the reports 33 and 50 ms apart, both inside the
+  250 ms window. The failed run lacked individual event timestamps.
+
 - [ ] **PAD-09 — P1, qualification: controller families on real hardware.**
   Write one controller checklist in `docs/dev/` that UI-02, the platform signoffs,
   AND-02 and the multiplayer human checks cite instead of repeating. Families:

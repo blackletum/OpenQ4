@@ -305,7 +305,7 @@ static void SDL3_VirtualControllerAttach(const char *profile) {
 		desc.nsensors = 2;
 		desc.sensors = sensors;
 		hasSensors = true;
-	} else if (!idStr::Icmp(profile, "generic")) {
+	} else if (!idStr::Icmp(profile, "generic") || !idStr::Icmp(profile, "nomotors")) {
 		desc.name = "openQ4 Virtual Gamepad";
 	} else if (!idStr::Icmp(profile, "stick")) {
 		// a device SDL cannot map as a gamepad: the raw-joystick path
@@ -315,7 +315,7 @@ static void SDL3_VirtualControllerAttach(const char *profile) {
 		desc.nhats = 1;
 		desc.name = "openQ4 Virtual Flight Stick";
 	} else {
-		common->Printf("virtualController: unknown profile '%s' (xbox, playstation, switch, generic, stick)\n", profile);
+		common->Printf("virtualController: unknown profile '%s' (xbox, playstation, switch, generic, nomotors, stick)\n", profile);
 		return;
 	}
 
@@ -324,8 +324,10 @@ static void SDL3_VirtualControllerAttach(const char *profile) {
 	pad.playerIndex = -1;
 	desc.userdata = &pad;
 	desc.SetPlayerIndex = SDL3_Virtual_SetPlayerIndex;
-	desc.Rumble = SDL3_Virtual_Rumble;
-	desc.RumbleTriggers = SDL3_Virtual_RumbleTriggers;
+	if (idStr::Icmp(profile, "nomotors")) {
+		desc.Rumble = SDL3_Virtual_Rumble;
+		desc.RumbleTriggers = SDL3_Virtual_RumbleTriggers;
+	}
 	desc.SetLED = SDL3_Virtual_SetLED;
 	desc.SendEffect = SDL3_Virtual_SendEffect;
 	desc.SetSensorsEnabled = SDL3_Virtual_SetSensorsEnabled;
@@ -450,7 +452,7 @@ static void SDL3_VirtualController_f(const idCmdArgs &args) {
 	const bool known = !idStr::Icmp(verb, "button") || !idStr::Icmp(verb, "axis") || !idStr::Icmp(verb, "hat") ||
 		!idStr::Icmp(verb, "gyro") || !idStr::Icmp(verb, "gyrobias") || !idStr::Icmp(verb, "accel") || !idStr::Icmp(verb, "touch");
 	if (!known) {
-		common->Printf("usage: virtualController attach <xbox|playstation|switch|generic|stick>\n"
+		common->Printf("usage: virtualController attach <xbox|playstation|switch|generic|nomotors|stick>\n"
 			"       virtualController detach <slot|all>\n"
 			"       virtualController button <slot> <name|index> <0|1>\n"
 			"       virtualController axis <slot> <leftx|lefty|rightx|righty|lefttrigger|righttrigger|index> <-1..1>\n"

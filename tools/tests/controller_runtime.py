@@ -29,6 +29,8 @@ Scenarios:
             health, the pad in use is player 1, a DualSense's trigger takes
             the weapon's feel, each switch turns its feature off, and a pad
             that is not a DualSense gets no trigger effect
+  rumblelog (PAD-08) shot diagnostics distinguish missing motors, accepted
+            requests, zero strength and disabled rumble
   layout    (PAD-06) the layout presets and Custom, Reset Controller and
             Reset Keyboard and Mouse each leaving the other device alone, and
             quick save on the held objectives button instead of a jump
@@ -95,6 +97,8 @@ def step(name: str) -> list[str]:
 WAIT = "waitMsec 250"
 # longer than ControllerRoster's CONTROLLER_HANDOVER_REST_MSEC: the pad in charge has been put down
 REST = "waitMsec 1300"
+SHOT = [WAIT, "set in_presentationViewProbeAttack 1", "waitMsec 1000",
+        "set in_presentationViewProbeAttack 0", "waitMsec 500"]
 
 
 def mirrored(name: str, pads: dict[int, tuple[float, float]], frames: int = 40) -> list[str]:
@@ -308,6 +312,16 @@ SCENARIOS = {
         "virtualController button 0 rightshoulder 0", "set in_gyroActivation 0", "waitMsec 250",
         "listControllers",
         *step("end"),
+    ],
+    "rumblelog": [
+        "set in_joystickRumbleLog 1", "virtualController attach nomotors", REST,
+        *step("idle"), *SHOT, *step("unsupported"),
+        "virtualController attach playstation", REST, "virtualController button 1 dpup 1", WAIT,
+        "virtualController button 1 dpup 0", "waitMsec 600", *step("ready"),
+        *SHOT, *step("accepted"),
+        "set in_joystickRumbleScale 0", *SHOT, *step("muted"),
+        "set in_joystickRumbleScale 1", "set in_joystickTriggerRumble 0", *SHOT, *step("trigger_off"),
+        "set in_joystickRumble 0", *SHOT, *step("off"),
     ],
     "feedback": [
         "virtualController attach playstation", "waitMsec 1000", *step("idle"),
@@ -799,6 +813,29 @@ def check_gyro(steps: Steps, failures: list[str]) -> dict:
     return measured
 
 
+def check_rumblelog(steps: Steps, failures: list[str]) -> dict:
+    expect(steps["unsupported"]["pads"][0]["active"], "the pad without motors has control", failures)
+    expect(steps["ready"]["pads"][1]["active"], "the DualSense took control", failures)
+    accepted = "request accepted"
+    unsupported = "active gamepad reports no support for this effect"
+    muted = "muted, in_joystickRumbleScale is zero"
+    disabled = "rumble is off"
+    results = {
+        "unsupported": (unsupported, unsupported),
+        "accepted": (accepted, accepted),
+        "muted": (muted, muted),
+        "trigger_off": (accepted, "trigger rumble is off"),
+        "off": (disabled, disabled),
+    }
+    for name, outcomes in results.items():
+        for kind, outcome in zip(("pulse", "trigger"), outcomes):
+            lines = [line for line in steps[name]["since"].splitlines()
+                     if line.startswith(f"rumble[seat 0]: {kind} ")]
+            expect(lines and all(line.endswith(outcome) for line in lines),
+                   f"{name} {kind}: expected {outcome!r}, got {lines}", failures)
+    return {"shots_checked": len(results)}
+
+
 def check_feedback(steps: Steps, failures: list[str]) -> dict:
     idle, fired = steps["idle"]["pads"][0], steps["fired"]["pads"][0]
     expect(idle["player"] == 0, f"the pad in use is player 1: {idle['player']}", failures)
@@ -1148,7 +1185,7 @@ def check_hdhaptics(steps: Steps, failures: list[str]) -> dict:
             "xbox_rumble": xb_fb["rumble"] - xb_idle["rumble"]}
 
 
-CHECKS = {"flickstick": check_flickstick, "copilot": check_copilot, "hdhaptics": check_hdhaptics, "walker": check_walker, "keyboard": check_keyboard, "testpanel": check_testpanel, "menu": check_menu, "assist": check_assist, "layout": check_layout, "feedback": check_feedback, "gyro": check_gyro, "baseline": lambda steps, failures: {}, "handover": check_handover, "twins": check_twins, "pause": check_pause, "battery": check_battery, "turnrate": check_turnrate}
+CHECKS = {"flickstick": check_flickstick, "copilot": check_copilot, "hdhaptics": check_hdhaptics, "walker": check_walker, "keyboard": check_keyboard, "testpanel": check_testpanel, "menu": check_menu, "assist": check_assist, "layout": check_layout, "feedback": check_feedback, "rumblelog": check_rumblelog, "gyro": check_gyro, "baseline": lambda steps, failures: {}, "handover": check_handover, "twins": check_twins, "pause": check_pause, "battery": check_battery, "turnrate": check_turnrate}
 
 
 def main() -> int:

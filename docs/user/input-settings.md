@@ -261,6 +261,14 @@ The right-hand column of the **Controller** tab:
 
 Each of these is used only on controllers that have it.
 
+If a controller stays quiet, choose **Test Controller → Test Rumble**.
+This runs each available motor even when gameplay rumble is off. If the
+test works, try **Standard** with **Rumble Strength** at `1` and fire a
+few shots. For a bug report, run `listControllers` and
+`set in_joystickRumbleLog 1` in the console before firing. Include the
+lines starting with `rumble`, your connection type and which motors you
+felt during the test. Use `set in_joystickRumbleLog 0` to stop logging.
+
 ### Default controller buttons
 
 Controller buttons have fixed names (`JOY1`, `JOY2` and so on) so bindings work the same on every brand of controller.

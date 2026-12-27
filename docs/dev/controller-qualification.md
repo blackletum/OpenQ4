@@ -117,6 +117,7 @@ or task.
 | F6 | Open a menu, pause, and switch away from the game while firing. | All rumble and trigger effects stop. |
 | F7 | Turn **Rumble** off. | No motor, no trigger motor, slack triggers; the light still works. |
 | F8 | Elite Series 2, for [#244](https://github.com/themuffinator/openQ4/issues/244). | Weapon fire rumbles. |
+| F9 | On a Windows DualSense, repeat [the rumble check](../user/input-settings.md#rumble-triggers-and-lights) over USB and Bluetooth for [#262](https://github.com/openQ4/openQ4/issues/262). Record Steam Input or other remappers and the active device in each run. | The motor test and campaign fire both produce vibration. Record physical results separately from the log. An accepted request alone cannot confirm vibration. |
 
 ## G. Layout (PAD-06)
 

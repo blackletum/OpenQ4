@@ -77,6 +77,35 @@ static float Sys_ClampRumble( float value ) {
 	return value > 0.0f ? ( value < 1.0f ? value : 1.0f ) : 0.0f;
 }
 
+// An accepted pulse may reuse an active effect or be handled by HD haptics.
+// Only seat zero uses the global rumble settings and the active pad's test state.
+static const char *Sys_RumbleLogOutcome( int seat, bool accepted, bool trigger ) {
+	if ( seat == 0 ) {
+		if ( !cvarSystem->GetCVarBool( "in_joystick" ) || !cvarSystem->GetCVarBool( "in_joystickRumble" ) ) {
+			return "not sent, rumble is off";
+		}
+		if ( trigger && !cvarSystem->GetCVarBool( "in_joystickTriggerRumble" ) ) {
+			return "not sent, trigger rumble is off";
+		}
+		if ( cvarSystem->GetCVarFloat( "in_joystickRumbleScale" ) <= 0.0f ) {
+			return "muted, in_joystickRumbleScale is zero";
+		}
+		if ( !accepted ) {
+			controllerTestState_t state;
+			if ( !Sys_GetControllerTestState( state ) ) {
+				return "not sent, no active gamepad, check listControllers";
+			}
+			if ( state.motor != 0 ) {
+				return "not sent, controller test in progress";
+			}
+			if ( trigger ? !state.hasTriggerRumble : !state.hasRumble ) {
+				return "not sent, active gamepad reports no support for this effect";
+			}
+		}
+	}
+	return accepted ? "request accepted" : "request rejected, check listControllers";
+}
+
 static void Sys_SendMixedSeatJoystickRumble( int seat, const char *reason ) {
 	if ( seat < 0 || seat >= openq4::MAX_SPLITSCREEN_SEATS ) {
 		return;
@@ -109,13 +138,8 @@ static void Sys_SendMixedSeatJoystickRumble( int seat, const char *reason ) {
 
 	const bool sent = Sys_SetSeatJoystickRumble( seat, low, high, duration );
 	if ( reason != NULL && in_joystickRumbleLog.GetBool() ) {
-		const char *outcome = "sent";
-		if ( !sent ) {
-			outcome = ( !cvarSystem->GetCVarBool( "in_joystick" ) || !cvarSystem->GetCVarBool( "in_joystickRumble" ) ) ?
-				"not sent, rumble is off" : "not sent, no controller";
-		}
 		common->Printf( "rumble[seat %d]: %s low %.2f high %.2f for %d ms (sound %.2f/%.2f), %s\n",
-			seat, reason, low, high, duration, m.soundLow, m.soundHigh, outcome );
+			seat, reason, low, high, duration, m.soundLow, m.soundHigh, Sys_RumbleLogOutcome( seat, sent, false ) );
 	}
 }
 
@@ -254,7 +278,7 @@ void Sys_PulseSeatJoystickTriggerRumble( int seat, float strength, int durationM
 	const bool sent = Sys_SetSeatJoystickTriggerRumble( seat, left ? level : 0.0f, right ? level : 0.0f, durationMsec < 2000 ? durationMsec : 2000 );
 	if ( in_joystickRumbleLog.GetBool() ) {
 		common->Printf( "rumble[seat %d]: trigger %s%s %.2f for %d ms, %s\n", seat, left ? "left" : "", right ? "right" : "", level, durationMsec,
-			sent ? "sent" : "not sent" );
+			Sys_RumbleLogOutcome( seat, sent, true ) );
 	}
 }
 

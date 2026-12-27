@@ -16,6 +16,13 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Controller rumble diagnostics (#262)
+
+If your gamepad stays quiet, the [rumble log](../user/input-settings.md#rumble-triggers-and-lights)
+now helps you tell whether vibration is turned off, strength is set to zero
+or the controller lacks motor support. Use **Test Rumble** to check the
+motors directly.
+
 ## Unreleased — Script cleanup during save recovery (#296)
 
 Loading a save with different scripts can no longer replace the current
