@@ -1458,6 +1458,106 @@ void ExerciseMultiAttacherTreiberSealAndShutdownContinuationOrdering() {
 	}
 }
 
+void ExerciseWaitForCounterImmediateQuiescence() {
+	idJobSystem system;
+	idJobSystemConfig cfg;
+	cfg.synchronous = false;
+	cfg.workerThreads = 4;
+	cfg.foregroundWorkers = 3;
+	cfg.backgroundWorkers = 1;
+	cfg.frameSpinMicroseconds = 50;
+	Expect( system.Initialize( cfg ), "WaitForCounter immediate quiescence system initializes" );
+
+	std::atomic<int> executed( 0 );
+	const auto incJob = []( const idFrameJobContext &ctx ) {
+		static_cast<std::atomic<int> *>( ctx.data )->fetch_add( 1, std::memory_order_relaxed );
+	};
+
+	// 1. Single-job batches: WaitForCounter must observe activeFrameJobs == 0 immediately.
+	int singleNonZero = 0;
+	for ( int i = 0; i < 500; ++i ) {
+		const idFrameJobDesc desc( incJob, &executed );
+		const idJobCounter c = system.SubmitFrameJobs( &desc, 1, idJobLane::FOREGROUND );
+		system.WaitForCounter( c, true );
+		if ( system.GetMetrics().activeFrameJobs != 0 ) {
+			singleNonZero++;
+		}
+	}
+	Expect( singleNonZero == 0,
+		"WaitForCounter immediately observes zero activeFrameJobs after single-job batches" );
+
+	// 2. Multi-job batches: non-last workers cannot leave stale activeFrameJobs after WaitForCounter.
+	int batchNonZero = 0;
+	idFrameJobDesc batch[8];
+	for ( int j = 0; j < 8; ++j ) {
+		batch[ j ] = idFrameJobDesc( incJob, &executed );
+	}
+	for ( int i = 0; i < 500; ++i ) {
+		const idJobCounter c = system.SubmitFrameJobs( batch, 8, idJobLane::FOREGROUND );
+		system.WaitForCounter( c, true );
+		if ( system.GetMetrics().activeFrameJobs != 0 ) {
+			batchNonZero++;
+		}
+	}
+	Expect( batchNonZero == 0,
+		"WaitForCounter immediately observes zero activeFrameJobs after multi-job batches" );
+
+	// 3. Nested fork-join batches: parent + child counters drain to zero before outer WaitForCounter returns.
+	struct ForkArg {
+		idJobSystem *sys;
+		std::atomic<int> *count;
+	} forkArg = { &system, &executed };
+	int forkNonZero = 0;
+	for ( int i = 0; i < 250; ++i ) {
+		idFrameJobDesc parents[4];
+		for ( int p = 0; p < 4; ++p ) {
+			parents[ p ] = idFrameJobDesc( []( const idFrameJobContext &ctx ) {
+				ForkArg *a = static_cast<ForkArg *>( ctx.data );
+				idFrameJobDesc children[4];
+				for ( int k = 0; k < 4; ++k ) {
+					children[ k ] = idFrameJobDesc( []( const idFrameJobContext &cctx ) {
+						static_cast<std::atomic<int> *>( cctx.data )->fetch_add( 1, std::memory_order_relaxed );
+					}, a->count );
+				}
+				const idJobCounter cc = a->sys->SubmitFrameJobs( children, 4, idJobLane::FOREGROUND );
+				a->sys->WaitForCounter( cc, true );
+			}, &forkArg );
+		}
+		const idJobCounter c = system.SubmitFrameJobs( parents, 4, idJobLane::FOREGROUND );
+		system.WaitForCounter( c, true );
+		if ( system.GetMetrics().activeFrameJobs != 0 ) {
+			forkNonZero++;
+		}
+	}
+	Expect( forkNonZero == 0,
+		"WaitForCounter immediately observes zero activeFrameJobs after nested fork-join waves" );
+
+	// 4. Two-stage continuation chains: waiting on downstream continuation immediately observes zero activeFrameJobs.
+	int chainNonZero = 0;
+	idFrameJobDesc stageA[4];
+	idFrameJobDesc stageB[4];
+	for ( int j = 0; j < 4; ++j ) {
+		stageA[ j ] = idFrameJobDesc( incJob, &executed );
+		stageB[ j ] = idFrameJobDesc( incJob, &executed );
+	}
+	for ( int i = 0; i < 500; ++i ) {
+		const idJobCounter c1 = system.SubmitFrameJobs( stageA, 4, idJobLane::FOREGROUND );
+		const idJobCounter c2 = system.SubmitFrameJobsAfter( c1, stageB, 4, idJobLane::BACKGROUND );
+		system.WaitForCounter( c2, true );
+		if ( system.GetMetrics().activeFrameJobs != 0 ) {
+			chainNonZero++;
+		}
+		system.ReleaseCounter( c1 );
+	}
+	Expect( chainNonZero == 0,
+		"WaitForCounter on continuation chain immediately observes zero activeFrameJobs" );
+
+	const int expectedRuns = 500 + ( 500 * 8 ) + ( 250 * 4 * 4 ) + ( 500 * 8 );
+	Expect( executed.load( std::memory_order_acquire ) == expectedRuns,
+		"WaitForCounter immediate quiescence stress executes every submitted job" );
+	system.Shutdown();
+}
+
 } // namespace
 
 int main() {
@@ -1485,6 +1585,7 @@ int main() {
 	ExerciseReinitEpochAndExternalSlotReclamation();
 	ExerciseParallelForFrameExceptionsAndBackgroundScratch();
 	ExerciseMultiAttacherTreiberSealAndShutdownContinuationOrdering();
+	ExerciseWaitForCounterImmediateQuiescence();
 
 	if ( failures != 0 ) {
 		std::fprintf( stderr, "ParallelJobSystemTest: %d failure(s)\n", failures );
