@@ -107,8 +107,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--game", choices=sorted(CAMPAIGNS), default="baseoq4")
     parser.add_argument("--awakening", type=Path, help="the folder holding q4xbase (fs_awakeningpath), for --game q4xbase")
     parser.add_argument("--runtime-dir", type=Path, default=ROOT / ".install")
-    parser.add_argument("--build-dir", type=Path, default=ROOT / "builddir",
-                        help="build directory holding openq4_xr_test_runtime.json")
+    parser.add_argument("--build-dir", type=Path,
+                        help="Meson build staged for this run, including openq4_xr_test_runtime.json (default: builddir)")
     parser.add_argument("--executable-name")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--timeout", type=int, default=600)
@@ -120,14 +120,14 @@ def main(argv: list[str] | None = None) -> None:
 
     staged = options.runtime_dir.resolve()
     executable = options.executable_name or ("openQ4-client_x64.exe" if os.name == "nt" else "openQ4-client_x64")
-    manifest = (options.build_dir / "openq4_xr_test_runtime.json").resolve()
+    manifest = ((options.build_dir or ROOT / "builddir") / "openq4_xr_test_runtime.json").resolve()
     if not (staged / executable).is_file() or not options.basepath.is_dir():
         parser.error("a staged client and installed Quake 4 assets are required")
     if not manifest.is_file():
         parser.error(f"the OpenXR test runtime is not built: {manifest}")
     if options.game == "q4xbase" and not (options.awakening and (options.awakening / "q4xbase").is_dir()):
         parser.error("--game q4xbase needs --awakening, the folder holding q4xbase")
-    verify_runtime_is_current(staged, executable)
+    verify_runtime_is_current(staged, executable, build_dir=options.build_dir)
 
     output = (options.output_dir or ROOT / ".tmp/openxr-vr-haptics").resolve()
     if output == staged or staged in output.parents or output in staged.parents:

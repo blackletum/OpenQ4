@@ -10,12 +10,14 @@ from unittest.mock import patch
 import mp_round_remote_smoke as smoke
 
 
-def expect_stale(runtime: Path, executable: str | None, filename: str) -> None:
+def expect_stale(runtime: Path, executable: str | None, filename: str, build_dir: Path | None = None) -> None:
     try:
-        smoke.verify_runtime_is_current(runtime, executable)
+        smoke.verify_runtime_is_current(runtime, executable, build_dir=build_dir)
     except SystemExit as error:
         message = str(error)
         assert filename in message and "Re-stage it before running" in message, message
+        if build_dir is not None:
+            assert f'install -C "{build_dir.resolve()}"' in message, message
     else:
         raise AssertionError(f"stale {filename} was accepted")
 
@@ -46,6 +48,24 @@ def main() -> None:
             for name in (None, "", executable):
                 expect_stale(runtime, name, executable)
             smoke.verify_runtime_is_current(runtime, "custom-client")
+            # The VR harness can stage a different Meson configuration.
+            alternate = root / "builddir-perf"
+            (alternate / "baseoq4").mkdir(parents=True)
+            try:
+                smoke.verify_runtime_is_current(runtime, build_dir=alternate)
+            except SystemExit as error:
+                assert "selected build" in str(error) and executable in str(error), error
+            else:
+                raise AssertionError("accepted a selected build with no client")
+            for name in (executable, "baseoq4/game_x64.test"):
+                (alternate / name).write_bytes(b"independent test fixture")
+                os.utime(alternate / name, (1000, 1000))
+            smoke.verify_runtime_is_current(runtime, build_dir=alternate)
+            for name in (executable, "baseoq4/game_x64.test"):
+                os.utime(alternate / name, (1010, 1010))
+                expect_stale(runtime, None, Path(name).name, alternate)
+                os.utime(alternate / name, (1000, 1000))
+            expect_stale(runtime, None, executable)
             with patch.dict(os.environ, {"OPENQ4_ALLOW_STALE_RUNTIME": "1"}):
                 smoke.verify_runtime_is_current(runtime)
 
@@ -85,7 +105,7 @@ def main() -> None:
                 smoke.verify_runtime_is_current(legacy)
             (legacy / "baseoq4/game_x64.test").write_bytes(b"unified module")
             smoke.verify_runtime_is_current(legacy)
-    print("PASS: default/custom multiplayer executables, timestamp tolerance, stale modules, worktree ownership, "
+    print("PASS: default/custom executables, selected builds, timestamp tolerance, stale modules, worktree ownership, "
           "pre-unified game modules and explicit override")
 
 

@@ -236,6 +236,20 @@ and AND-05.
   and `openxr_vr_contract.check_body`); reporter retest on physical Steam Frame
   hardware (including the `airdefense2` darkness/flashlight symptom matching
   `#259`) remains under VR-02.
+
+  **Air Defense lighting ([#275](https://github.com/openQ4/openQ4/issues/275)
+  and [#259](https://github.com/openQ4/openQ4/issues/259), 27 December 2026).**
+  On Windows x64 with an RTX 4060 Laptop GPU, the Vulkan OpenXR test runtime
+  used the Steam Frame profile. In `game/airdefense1`, firing the map's
+  `target_endlevel_2` loaded `game/airdefense2` in the same session.
+  At the second map's entrance, the machinegun flashlight lit the far wall
+  in both eyes. With the light off, on and off again, mean RGB on the wall
+  measured 13.8, 113.1 and 13.7 on the left and 14.0, 113.4 and 13.8 on
+  the right (42×48 pixels per eye, 0–255). Desktop Vulkan and OpenGL also
+  passed the transition and returned to the dark baseline. No run logged
+  device loss. The simulated profile and haptics checks passed. A physical
+  Steam Frame with SteamVR still needs the same comparison.
+
 - [x] **VR-03 — P2, implementation: standing space and floor calibration.** Define
   LOCAL/STAGE/floor behavior, recentering, seated/standing transitions and safe
   fallback when a runtime lacks stage space. Validate crouch/body alignment and

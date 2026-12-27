@@ -47,13 +47,15 @@ def verify_runtime_has_unified_game_module(runtime: Path):
         "OPENQ4_ALLOW_STALE_RUNTIME=1 to run it deliberately.\n")
 
 
-def verify_runtime_is_current(runtime: Path, executable_name: str | None = None):
+def verify_runtime_is_current(runtime: Path, executable_name: str | None = None, *,
+                              build_dir: Path | None = None):
     """Refuse to qualify a staged runtime older than the build it came from.
 
     These smokes run whatever sits in the staged tree, which `meson install`
     moves and a plain compile does not. Qualifying a stale stage reports
     yesterday's binaries as today's behaviour, and the difference surfaces as a
-    product failure rather than a packaging mistake.
+    product failure rather than a packaging mistake. Callers that select a
+    Meson build explicitly can check it instead of the worktree's builddir.
     """
     if os.environ.get("OPENQ4_ALLOW_STALE_RUNTIME", "").strip() == "1":
         return
@@ -62,11 +64,13 @@ def verify_runtime_is_current(runtime: Path, executable_name: str | None = None)
     runtime = runtime.resolve()
     verify_runtime_has_unified_game_module(runtime)
     build_root = runtime.parent if runtime.name == ".install" else ROOT
-    build = build_root / "builddir"
+    build = build_dir.resolve() if build_dir is not None else build_root / "builddir"
+    executable_name = executable_name or ("openQ4-client_x64.exe" if os.name == "nt" else "openQ4-client_x64")
+    if build_dir is not None and not (build / executable_name).is_file():
+        raise SystemExit(f"Cannot verify {runtime}: no {executable_name} in selected build {build}")
     if not build.is_dir():
         return
 
-    executable_name = executable_name or ("openQ4-client_x64.exe" if os.name == "nt" else "openQ4-client_x64")
     pairs = [(runtime / executable_name, build / executable_name)]
     staged_game, built_game = runtime / "baseoq4", build / "baseoq4"
     if staged_game.is_dir() and built_game.is_dir():
@@ -82,9 +86,9 @@ def verify_runtime_is_current(runtime: Path, executable_name: str | None = None)
     if not stale:
         return
 
-    restage = ("tools/build/meson_setup.ps1 install -C builddir --no-rebuild --skip-subprojects"
-               if os.name == "nt" else
-               "meson install -C builddir --no-rebuild --skip-subprojects")
+    installer = "tools/build/meson_setup.ps1" if os.name == "nt" else "meson"
+    target = f'"{build}"' if build_dir is not None else "builddir"
+    restage = f"{installer} install -C {target} --no-rebuild --skip-subprojects"
     listing = "\n".join(
         f"  {staged.name}: staged {int(staged.stat().st_mtime)} < built {int(built.stat().st_mtime)}"
         for staged, built in stale)
