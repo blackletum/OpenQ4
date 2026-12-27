@@ -2959,6 +2959,7 @@
 	"#str_cue_scared"	"Przestraszony"
 	"#str_cue_puzzled"	"Zdezorientowany"
 	"#str_cue_confused"	"Zmieszany"
+	"#str_cue_concerned"	"Zaniepokojony"
 	"#str_cue_pain"	"Z bólem"
 	"#str_cue_wry_smile"	"Krzywy uśmiech"
 }

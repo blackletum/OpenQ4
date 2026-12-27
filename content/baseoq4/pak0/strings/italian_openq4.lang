@@ -2909,6 +2909,7 @@
 	"#str_cue_scared"	"Spaventato"
 	"#str_cue_puzzled"	"Perplesso"
 	"#str_cue_confused"	"Confuso"
+	"#str_cue_concerned"	"Preoccupato"
 	"#str_cue_pain"	"Dolorante"
 	"#str_cue_wry_smile"	"Sorriso ironico"
 }

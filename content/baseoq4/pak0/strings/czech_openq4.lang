@@ -2895,6 +2895,7 @@
 	"#str_cue_scared"	"Vyděšeně"
 	"#str_cue_puzzled"	"Zmateně"
 	"#str_cue_confused"	"Rozpačitě"
+	"#str_cue_concerned"	"Znepokojeně"
 	"#str_cue_pain"	"Bolestně"
 	"#str_cue_wry_smile"	"Křivý úsměv"
 }

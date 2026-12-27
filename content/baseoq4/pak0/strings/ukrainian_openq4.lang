@@ -2895,6 +2895,7 @@
 	"#str_cue_scared"	"Злякано"
 	"#str_cue_puzzled"	"Спантеличено"
 	"#str_cue_confused"	"Розгублено"
+	"#str_cue_concerned"	"Стурбовано"
 	"#str_cue_pain"	"З болем"
 	"#str_cue_wry_smile"	"Криво посміхаючись"
 }

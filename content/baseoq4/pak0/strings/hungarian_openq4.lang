@@ -2895,6 +2895,7 @@
 	"#str_cue_scared"	"Ijedten"
 	"#str_cue_puzzled"	"Értetlenül"
 	"#str_cue_confused"	"Zavarodottan"
+	"#str_cue_concerned"	"Aggódva"
 	"#str_cue_pain"	"Fájdalmasan"
 	"#str_cue_wry_smile"	"Fanyar mosoly"
 }

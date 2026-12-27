@@ -2895,6 +2895,7 @@
 	"#str_cue_scared"	"Verängstigt"
 	"#str_cue_puzzled"	"Verblüfft"
 	"#str_cue_confused"	"Verwirrt"
+	"#str_cue_concerned"	"Besorgt"
 	"#str_cue_pain"	"Schmerzerfüllt"
 	"#str_cue_wry_smile"	"Schiefes Lächeln"
 }

@@ -2895,6 +2895,7 @@
 	"#str_cue_scared"	"Korkmuş"
 	"#str_cue_puzzled"	"Şaşkın"
 	"#str_cue_confused"	"Kafası karışık"
+	"#str_cue_concerned"	"Endişeli"
 	"#str_cue_pain"	"Acı içinde"
 	"#str_cue_wry_smile"	"Alaycı gülümseme"
 }

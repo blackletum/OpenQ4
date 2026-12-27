@@ -2909,6 +2909,7 @@
 	"#str_cue_scared"	"Effrayé"
 	"#str_cue_puzzled"	"Perplexe"
 	"#str_cue_confused"	"Confus"
+	"#str_cue_concerned"	"Inquiet"
 	"#str_cue_pain"	"Souffrant"
 	"#str_cue_wry_smile"	"Sourire narquois"
 }
