@@ -117,6 +117,16 @@ Completion substeps must keep three forms of evidence distinct:
   predicts 4% fewer shots per second in openQ4 without any difference in
   weapon delays. Check campaign timing before tuning individual weapons.
 
+  The reporter’s [two 30 fps clips](https://github.com/openQ4/openQ4/issues/315#issuecomment-8124742618)
+  confirm that difference. From 39 rounds to empty, the HUD took 4.37 s
+  in GOG and 4.57 s in openQ4. Matching both layers of the stock gunshot
+  to the recordings gave [40 shots in each](https://github.com/openQ4/openQ4/issues/315#issuecomment-8125095890).
+  GOG averaged 111.9 ms between shots, with 31 gaps near 93 ms and eight
+  near 186 ms. In openQ4, 37 gaps were near 117 ms and two near 107 ms,
+  averaging 116.8 ms. The recordings show a steadier rhythm in openQ4.
+  They do not establish that the sound mixer dropped shots or let them
+  overlap.
+
   **Nexus Hub ambush ([#310](https://github.com/openQ4/openQ4/issues/310), 27 December 2026).**
   The convoy truck’s joint-bound collision box (`truck_clip_1`) already
   overlapped the Harvester. After a missed sweep, the rising-platform
