@@ -652,6 +652,22 @@ equal work), FPS-07 (one unexplained event-pump stall, not the build's) and FPS-
   The four-bot smoke checks the declaration before the bots join and fails
   on a late award load. Its repeat run logged 100 firing events and no late
   award loads.
+
+  **27 December 2026, Vulkan stalls ([#258](https://github.com/openQ4/openQ4/issues/258#issuecomment-8123751019)).**
+  The [0.16.0 log](https://github.com/openQ4/openQ4/issues/258#issuecomment-8102568105)
+  starts with 265,261 ms of uptime. Of the following 1,940 intervals,
+  two exceeded 33 ms. Frame 20133 took 105 ms and frame 20226 took 163 ms.
+  A 3840×2160 swapchain recreation immediately precedes the latter in the
+  log. The cause of each delay remains open.
+
+  `com_speeds` now starts a fresh interval after a logging gap or aborted
+  frame. Two 24-frame windows in Air Defense 2 previously started with
+  12,005 and 1,631 ms on Windows Vulkan. After the change each printed 23
+  intervals, starting with 18 and 15 ms on Vulkan and 16 and 17 ms on
+  OpenGL. Separate `profileFrameWork 1200` captures during machinegun fire
+  and flashlight changes peaked at 27.9 and 31.2 ms respectively. These
+  hidden-window tests at 1280×720 do not cover the player's 4K VRR setup.
+
 - [ ] **FPS-08 — P2, implementation: CPU-side renderer and game cost.** The HF-07
   attribution found the Quality frame CPU-bound on one thread (tic, scene front end and
   Vulkan recording in turn); the render-thread prototype's first stage gained 0.5 ms

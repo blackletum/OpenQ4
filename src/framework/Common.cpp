@@ -8582,6 +8582,7 @@ int Com_GetProfilerFrameHistory( openq4ProfilerFrameSample_t *outSamples, int ma
 extern void CM_AdvanceFrame( void );
 
 void idCommonLocal::Frame( void ) {
+	static openq4::FrameIntervalTimer speedsTimer;
 	try {
 		jobSystem.ResetFrameScratch();
 		CM_AdvanceFrame();
@@ -8728,11 +8729,12 @@ void idCommonLocal::Frame( void ) {
 
 		// report timing information
 		if ( com_speeds.GetBool() ) {
-			static int	lastTime;
-			int		nowTime = Sys_Milliseconds();
-			int		com_frameMsec = nowTime - lastTime;
-			lastTime = nowTime;
-			Printf( "frame:%i all:%3i gfr:%3i rf:%3i bk:%3i\n", com_frameNumber, com_frameMsec, time_gameFrame, time_frontend, time_backend );
+			unsigned elapsed;
+			if ( speedsTimer.Sample( Sys_Milliseconds(), elapsed ) ) {
+				Printf( "frame:%i all:%3u gfr:%3i rf:%3i bk:%3i\n", com_frameNumber, elapsed, time_gameFrame, time_frontend, time_backend );
+			}
+		} else {
+			speedsTimer.Reset();
 		}
 		time_gameFrame = 0;
 		time_gameDraw  = 0;
@@ -8751,6 +8753,7 @@ void idCommonLocal::Frame( void ) {
 	}
 
 	catch( idException & ) {
+		speedsTimer.Reset();
 		commonFrameWorkProfile.Abort();
 		return;			// an ERP_DROP was thrown
 	}

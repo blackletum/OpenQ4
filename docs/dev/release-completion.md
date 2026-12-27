@@ -16,6 +16,12 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Frame timing in the console (#258)
+
+Turning on `com_speeds` now waits for a complete frame interval before
+printing timings. The first line no longer counts time spent in the game
+before you started logging.
+
 ## Unreleased — Controller rumble diagnostics (#262)
 
 If your gamepad stays quiet, the [rumble log](../user/input-settings.md#rumble-triggers-and-lights)

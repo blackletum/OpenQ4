@@ -6,6 +6,23 @@
 #include <vector>
 
 namespace openq4 {
+// com_speeds measures the interval between consecutive reported frames.
+// The first timestamp starts the interval, including after a logging gap.
+class FrameIntervalTimer {
+public:
+	void Reset() { started = false; }
+	bool Sample(unsigned now, unsigned& elapsed) {
+		const bool complete = started;
+		elapsed = started ? now - previous : 0;
+		previous = now;
+		started = true;
+		return complete;
+	}
+private:
+	unsigned previous = 0;
+	bool started = false;
+};
+
 enum class FrameWorkPhase { Gap, Wait, Events, Configuration, Commands, Session, Draw, Tail, Count };
 struct FrameWorkSample {
 	int frame = 0;

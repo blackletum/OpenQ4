@@ -11,6 +11,20 @@ static bool Frame(FrameWorkProfile& profile, int frame, double start) {
 	return profile.End(frame,start+7);
 }
 int main() {
+	FrameIntervalTimer timer;
+	unsigned elapsed = 0;
+	// #258: enabling com_speeds in an existing session used to print uptime.
+	CHECK(!timer.Sample(265261, elapsed));
+	CHECK(timer.Sample(265269, elapsed) && elapsed == 8);
+	CHECK(timer.Sample(265432, elapsed) && elapsed == 163);
+	timer.Reset();
+	CHECK(!timer.Sample(400000, elapsed));
+	CHECK(timer.Sample(400105, elapsed) && elapsed == 105);
+	CHECK(timer.Sample(400105, elapsed) && elapsed == 0);
+	timer.Reset();
+	CHECK(!timer.Sample(std::numeric_limits<unsigned>::max() - 3, elapsed));
+	CHECK(timer.Sample(4, elapsed) && elapsed == 8);
+
 	FrameWorkProfile profile;
 	CHECK(!profile.Active() && !Frame(profile,0,0));
 	CHECK(!profile.Reset(-1) && !profile.Reset(60001));
