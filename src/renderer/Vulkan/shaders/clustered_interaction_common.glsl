@@ -371,11 +371,12 @@ float ClusteredEvaluateContactShadow(vec2 fragGL, vec4 csLightView, float weapon
     float thickness = max(view.csParams0.z * spaceScale, 0.25);
     float bias = view.csParams1.y * spaceScale + viewDist * (weaponMode ? 0.0015 : 0.0025);
     float softness = clamp(view.csParams1.x, 0.0, 1.0);
-    int stepCount = clamp(int(view.csParams0.w + 0.5), 4, 16);
+    int baseSteps = clamp(int(view.csParams0.w + 0.5), 4, 16);
+    int stepCount = min(baseSteps * 2, 16);
     float invSteps = 1.0 / float(stepCount);
-    int px = int(floor(gl_FragCoord.x)) & 1;
-    int py = int(floor(gl_FragCoord.y)) & 1;
-    float jitter = float(px * 2 + (px ^ py)) * 0.25 + 0.125;
+    // Centered half-texel march avoids raw 2x2 Bayer checkerboard speckle inside
+    // per-light non-uniform loops where quad-derivative filtering is unavailable.
+    float jitter = 0.5;
     float edgeSoft = max(thickness * (0.15 + 0.55 * softness), 0.15);
     float occlusion = 0.0;
     for (int i = 0; i < 16; ++i) {
@@ -586,7 +587,7 @@ float ClusteredSampleProjCascade(uint shIdx, uint mapSlot, int c, vec4 shadowCoo
     vec2 unionOffset = unionAndFade.zw;
     bool hasUnion = (kSpecProjFilterMode >= 2u) && any(notEqual(unionOffset, vec2(0.0)));
     vec2 atlasSize = (kSpecProjFilterMode == 1u || kSpecProjFilterMode == 2u || (kSpecProjFilterMode == 3u && filterParams.w > 1.5))
-        ? vec2(textureSize(uProjShadowRaw[nonuniformEXT(mapSlot)], 0)) : vec2(0.0);
+        ? (vec2(1.0) / max(abs(texelSize.xy), vec2(1.0e-6))) : vec2(0.0);
 
     if (kSpecProjFilterMode == 3u && filterParams.z > 2.5) {
         float vogelRadius = filterParams.x;

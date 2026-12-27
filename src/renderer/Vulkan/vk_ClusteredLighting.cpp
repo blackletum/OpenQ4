@@ -1023,7 +1023,10 @@ bool VK_Clustered_PrepareAndKickBinning( const viewDef_t *viewDef,
 					0u, 0u,
 					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
 					VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-					"async.clusteredLightBin" );
+					"async.clusteredLightBin",
+					true,
+					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+					false );
 			if ( sigVal != 0u ) {
 				VK_Device_NoteAsyncComputeStat( 7 );
 				dispatchedAsync = true;
@@ -1380,20 +1383,23 @@ static int VK_Clustered_PackShadowRecord( const viewDef_t *viewDef,
 	return static_cast<int>( outIdx );
 }
 
-// Per-view deduplicated surface table keyed on (space, ambientCache, material).
+// Per-view deduplicated surface table keyed primarily on (space, baseGeo, material)
+// via srfTriangles_t::ambientSurface, with unique (space, ambientCache, material) fallback.
 struct vkClusteredSurfEntry_t {
-	const drawSurf_t *	surf;
-	bool				ambiguous;
-	bool				touched;
-	bool				isTranslucent;
-	bool				hasShadowedLight;
-	bool				hasProjShadow;
-	bool				hasPointShadow;
-	bool				hasAmbientLight;
-	bool				hasDirectLight;
-	bool				anyClippedLink;
-	uint32_t			lightMask[ VK_CLUSTERED_MASK_WORDS ];
-	uint32_t			localShadowMask[ VK_CLUSTERED_MASK_WORDS ];
+	const drawSurf_t *		surf;
+	const srfTriangles_t *	baseGeo;
+	bool					ambiguousGeo;
+	bool					ambiguousCache;
+	bool					touched;
+	bool					isTranslucent;
+	bool					hasShadowedLight;
+	bool					hasProjShadow;
+	bool					hasPointShadow;
+	bool					hasAmbientLight;
+	bool					hasDirectLight;
+	bool					anyClippedLink;
+	uint32_t				lightMask[ VK_CLUSTERED_MASK_WORDS ];
+	uint32_t				localShadowMask[ VK_CLUSTERED_MASK_WORDS ];
 };
 
 struct vkClusteredDrawItem_t {
@@ -1419,14 +1425,15 @@ struct vkClusteredDrawItem_t {
 };
 
 static idList<vkClusteredSurfEntry_t> vkClusteredSurfTable;
+static idList<int> vkClusteredSurfGeoBuckets;
 static idList<int> vkClusteredSurfBuckets;
 static idList<int> vkClusteredTouchedSurfs;
 static idList<vkClusteredDrawItem_t> vkClusteredDrawItems;
 
-static uint32_t VK_Clustered_HashSurfKey( const viewEntity_t *space, const vertCache_t *ambientCache,
+static uint32_t VK_Clustered_HashSurfPtrKey( const viewEntity_t *space, const void *ptr,
 		const idMaterial *material ) {
 	uint64_t h = reinterpret_cast<uintptr_t>( space );
-	h ^= ( reinterpret_cast<uintptr_t>( ambientCache ) * 0x9e3779b97f4a7c15ULL );
+	h ^= ( reinterpret_cast<uintptr_t>( ptr ) * 0x9e3779b97f4a7c15ULL );
 	h ^= ( reinterpret_cast<uintptr_t>( material ) * 0xbf58476d1ce4e5b9ULL );
 	h ^= ( h >> 30 );
 	h *= 0xbf58476d1ce4e5b9ULL;
@@ -1465,9 +1472,11 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		bool allowParallelRecord,
 		int &outDrawCount,
 		int &outShadowDrawCount,
+		int &outShadowLightCount,
 		int &outNativePBRDrawCount ) {
 	outDrawCount = 0;
 	outShadowDrawCount = 0;
+	outShadowLightCount = 0;
 	outNativePBRDrawCount = 0;
 
 	if ( !plan.active || viewDef == NULL || !vkClustered.initialized ) {
@@ -1549,6 +1558,15 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		}
 
 		// Verify final post-RenderAtlas shadow state for this light.
+		// Snapshot bindless/shadow/spec state so a partial lightDrop rolls back atomically.
+		const uint32_t savedShadowCount = shadowCount;
+		const uint32_t savedCookieCount = bindless.cookieCount;
+		const uint32_t savedProjCount = bindless.projCount;
+		const uint32_t savedPointCount = bindless.pointCount;
+		const bool savedHasMoments = viewHasMoments;
+		const uint32_t savedProjModeMask = viewProjModeMask;
+		const bool savedPointFilterGeneral = viewPointFilterGeneral;
+
 		int localShadowIdx = -1;
 		int globalShadowIdx = -1;
 		bool lightDrop = false;
@@ -1627,9 +1645,19 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		}
 
 		if ( lightDrop ) {
+			shadowCount = savedShadowCount;
+			bindless.cookieCount = savedCookieCount;
+			bindless.projCount = savedProjCount;
+			bindless.pointCount = savedPointCount;
+			viewHasMoments = savedHasMoments;
+			viewProjModeMask = savedProjModeMask;
+			viewPointFilterGeneral = savedPointFilterGeneral;
 			plan.DropLight( vLight );
 			i = groupEnd;
 			continue;
+		}
+		if ( localShadowIdx >= 0 || globalShadowIdx >= 0 ) {
+			++outShadowLightCount;
 		}
 
 		const bool isAmbient = vLight->lightShader->IsAmbientLight();
@@ -1751,6 +1779,8 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		bucketCap <<= 1;
 	}
 	const uint32_t bucketMask = static_cast<uint32_t>( bucketCap - 1 );
+	vkClusteredSurfGeoBuckets.SetNum( bucketCap, false );
+	memset( vkClusteredSurfGeoBuckets.Ptr(), 0xff, static_cast<size_t>( bucketCap ) * sizeof( int ) );
 	vkClusteredSurfBuckets.SetNum( bucketCap, false );
 	memset( vkClusteredSurfBuckets.Ptr(), 0xff, static_cast<size_t>( bucketCap ) * sizeof( int ) );
 	vkClusteredSurfTable.SetNum( 0, false );
@@ -1777,40 +1807,63 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		// ambient light so Set 3 never conflicts between roughness and AO.
 		if ( viewHasAmbientLight && ds->material->HasPBR() ) {
 			vkClusteredPBRDirectInfo_t pbrCheck;
-			if ( VK_Interactions_ExtractClusteredPBR( ds, pbrCheck )
+			if ( VK_Interactions_ExtractClusteredPBR( ds, pbrCheck, false )
 					&& pbrCheck.eligible && pbrCheck.aoImage != NULL
 					&& ( pbrCheck.dataFlags & 1 ) == 0 ) {
 				continue;
 			}
 		}
 
-		uint32_t slotIdx = VK_Clustered_HashSurfKey( ds->space, ds->geo->ambientCache, ds->material ) & bucketMask;
-		bool inserted = false;
+		const srfTriangles_t *baseGeo = ( ds->geo->ambientSurface != NULL )
+				? ds->geo->ambientSurface : ds->geo;
+
+		// Primary insert on (space, baseGeo, material).
+		int entryIdx = -1;
+		uint32_t geoSlot = VK_Clustered_HashSurfPtrKey( ds->space, baseGeo, ds->material ) & bucketMask;
 		for ( int probe = 0; probe < bucketCap; ++probe ) {
-			const int existing = vkClusteredSurfBuckets[ slotIdx ];
+			const int existing = vkClusteredSurfGeoBuckets[ geoSlot ];
 			if ( existing < 0 ) {
-				const int newIdx = vkClusteredSurfTable.Num();
+				entryIdx = vkClusteredSurfTable.Num();
 				vkClusteredSurfEntry_t &ent = vkClusteredSurfTable.Alloc();
 				memset( &ent, 0, sizeof( ent ) );
 				ent.surf = ds;
+				ent.baseGeo = baseGeo;
 				ent.isTranslucent = ( ds->material->Coverage() == MC_TRANSLUCENT );
-				vkClusteredSurfBuckets[ slotIdx ] = newIdx;
-				inserted = true;
+				vkClusteredSurfGeoBuckets[ geoSlot ] = entryIdx;
+				break;
+			}
+			vkClusteredSurfEntry_t &e = vkClusteredSurfTable[ existing ];
+			if ( e.surf->space == ds->space
+					&& e.baseGeo == baseGeo
+					&& e.surf->material == ds->material ) {
+				e.ambiguousGeo = true;
+				entryIdx = existing;
+				break;
+			}
+			geoSlot = ( geoSlot + 1u ) & bucketMask;
+		}
+		if ( entryIdx < 0 ) {
+			continue;
+		}
+
+		// Secondary index on (space, ambientCache, material) for deforms without ambientSurface.
+		uint32_t slotIdx = VK_Clustered_HashSurfPtrKey( ds->space, ds->geo->ambientCache, ds->material ) & bucketMask;
+		for ( int probe = 0; probe < bucketCap; ++probe ) {
+			const int existing = vkClusteredSurfBuckets[ slotIdx ];
+			if ( existing < 0 ) {
+				vkClusteredSurfBuckets[ slotIdx ] = entryIdx;
 				break;
 			}
 			vkClusteredSurfEntry_t &e = vkClusteredSurfTable[ existing ];
 			if ( e.surf->space == ds->space
 					&& e.surf->geo->ambientCache == ds->geo->ambientCache
 					&& e.surf->material == ds->material ) {
-				// Multiple distinct drawSurfs share the same key; route to classic
-				// residual fallback so neither triangle subset is mis-drawn.
-				e.ambiguous = true;
-				inserted = true;
+				e.ambiguousCache = true;
+				vkClusteredSurfTable[ entryIdx ].ambiguousCache = true;
 				break;
 			}
 			slotIdx = ( slotIdx + 1u ) & bucketMask;
 		}
-		(void)inserted;
 	}
 
 	auto findSurfEntry = [&]( const drawSurf_t *lightSurf, bool wantTranslucent ) -> int {
@@ -1818,7 +1871,28 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				|| lightSurf->material == NULL || lightSurf->geo->ambientCache == NULL ) {
 			return -1;
 		}
-		uint32_t slotIdx = VK_Clustered_HashSurfKey(
+		const srfTriangles_t *baseGeo = ( lightSurf->geo->ambientSurface != NULL )
+				? lightSurf->geo->ambientSurface : lightSurf->geo;
+		uint32_t geoSlot = VK_Clustered_HashSurfPtrKey(
+				lightSurf->space, baseGeo, lightSurf->material ) & bucketMask;
+		for ( int probe = 0; probe < bucketCap; ++probe ) {
+			const int idx = vkClusteredSurfGeoBuckets[ geoSlot ];
+			if ( idx < 0 ) {
+				break;
+			}
+			const vkClusteredSurfEntry_t &e = vkClusteredSurfTable[ idx ];
+			if ( e.surf->space == lightSurf->space
+					&& e.baseGeo == baseGeo
+					&& e.surf->material == lightSurf->material ) {
+				if ( e.ambiguousGeo || e.isTranslucent != wantTranslucent
+						|| e.surf->shaderRegisters != lightSurf->shaderRegisters ) {
+					return -1;
+				}
+				return idx;
+			}
+			geoSlot = ( geoSlot + 1u ) & bucketMask;
+		}
+		uint32_t slotIdx = VK_Clustered_HashSurfPtrKey(
 				lightSurf->space, lightSurf->geo->ambientCache, lightSurf->material ) & bucketMask;
 		for ( int probe = 0; probe < bucketCap; ++probe ) {
 			const int idx = vkClusteredSurfBuckets[ slotIdx ];
@@ -1829,7 +1903,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 			if ( e.surf->space == lightSurf->space
 					&& e.surf->geo->ambientCache == lightSurf->geo->ambientCache
 					&& e.surf->material == lightSurf->material ) {
-				if ( e.ambiguous || e.isTranslucent != wantTranslucent
+				if ( e.ambiguousCache || e.ambiguousGeo || e.isTranslucent != wantTranslucent
 						|| e.surf->shaderRegisters != lightSurf->shaderRegisters ) {
 					return -1;
 				}
@@ -1965,7 +2039,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 	auto appendSurfaceDraws = [&]( bool translucentPass ) -> bool {
 		for ( int ti = 0; ti < vkClusteredTouchedSurfs.Num(); ++ti ) {
 			const vkClusteredSurfEntry_t &ent = vkClusteredSurfTable[ vkClusteredTouchedSurfs[ ti ] ];
-			if ( ent.ambiguous || ent.isTranslucent != translucentPass ) {
+			if ( ent.ambiguousGeo || ent.isTranslucent != translucentPass ) {
 				continue;
 			}
 			const drawSurf_t *surf = ent.surf;
@@ -1976,7 +2050,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 			bool isPBR = false;
 			if ( mat->HasPBR() ) {
 				memset( &pbr, 0, sizeof( pbr ) );
-				isPBR = VK_Interactions_ExtractClusteredPBR( surf, pbr ) && pbr.eligible;
+				isPBR = VK_Interactions_ExtractClusteredPBR( surf, pbr, true ) && pbr.eligible;
 			}
 
 			VkBuffer vb = VK_NULL_HANDLE, ib = VK_NULL_HANDLE;

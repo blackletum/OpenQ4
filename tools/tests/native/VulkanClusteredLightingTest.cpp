@@ -30,9 +30,9 @@ bool Near( float a, float b, float eps = 1.0e-4f ) {
 
 void TestABIGuarantees( void ) {
 	g_case = "abi_guarantees";
-	Require( VK_CLUSTERED_TILES_X == 16u && VK_CLUSTERED_TILES_Y == 9u && VK_CLUSTERED_SLICES_Z == 24u,
+	Require( VK_CLUSTERED_TILES_X == 32u && VK_CLUSTERED_TILES_Y == 18u && VK_CLUSTERED_SLICES_Z == 24u,
 			"unexpected default cluster grid dims" );
-	Require( VK_CLUSTERED_NUM_CLUSTERS == 3456u, "cluster count mismatch" );
+	Require( VK_CLUSTERED_NUM_CLUSTERS == 13824u, "cluster count mismatch" );
 	Require( VK_CLUSTERED_MAX_LIGHTS == 256u && VK_CLUSTERED_MASK_WORDS == 8u, "bitmask capacity mismatch" );
 	Require( sizeof( vkClusteredPush_t ) <= 128u, "push constant exceeds 128B Vulkan floor" );
 	Require( VK_CLUSTERED_MIN_BINDLESS_BUDGET == 384u, "bindless descriptor budget mismatch" );
@@ -161,6 +161,15 @@ void TestNonOrthonormalModelMatrixDetection( void ) {
 		0.0f, 0.0f, 0.0f, 1.0f
 	};
 	Require( VK_Clustered_IsNonOrthonormalModelMatrix( uniformScaled ), "uniform scale != 1 must be flagged non-orthonormal" );
+
+	// Verify VK_Clustered_GlobalPointToLocal matches R_GlobalPointToLocal (A^T * (p - origin))
+	const float worldPt[ 3 ] = { 20.0f, 25.0f, 40.0f };
+	float localPt[ 3 ] = { 0.0f, 0.0f, 0.0f };
+	VK_Clustered_GlobalPointToLocal( gunFov, worldPt, localPt );
+	Require( Near( localPt[ 0 ], 6.5f, 1.0e-4f )
+			&& Near( localPt[ 1 ], 5.0f, 1.0e-4f )
+			&& Near( localPt[ 2 ], 10.0f, 1.0e-4f ),
+			"non-orthonormal GlobalPointToLocal must multiply by A^T" );
 	++g_passed;
 }
 
@@ -200,23 +209,28 @@ void TestScissorTileBounds( void ) {
 	uint32_t tmm[ 4 ];
 
 	// Empty rect falls back to full screen
-	VK_Clustered_ComputeScissorTileBounds( 100, 100, 50, 50, 1280, 720, 16u, 9u, tmm );
-	Require( tmm[ 0 ] == 0u && tmm[ 1 ] == 0u && tmm[ 2 ] == 15u && tmm[ 3 ] == 8u,
+	VK_Clustered_ComputeScissorTileBounds( 100, 100, 50, 50, 1280, 720, 32u, 18u, tmm );
+	Require( tmm[ 0 ] == 0u && tmm[ 1 ] == 0u && tmm[ 2 ] == 31u && tmm[ 3 ] == 17u,
 			"empty scissor must cover all tiles" );
 
-	// Exact single tile [80..159] x [160..239] at 1280x720 (80x80 tiles)
-	VK_Clustered_ComputeScissorTileBounds( 80, 160, 159, 239, 1280, 720, 16u, 9u, tmm );
+	// Exact single tile [40..79] x [80..119] at 1280x720 (40x40 tiles)
+	VK_Clustered_ComputeScissorTileBounds( 40, 80, 79, 119, 1280, 720, 32u, 18u, tmm );
 	Require( tmm[ 0 ] == 1u && tmm[ 1 ] == 2u && tmm[ 2 ] == 1u && tmm[ 3 ] == 2u,
-			"exact tile scissor mismatch" );
+			"exact 720p tile scissor mismatch" );
+
+	// Exact single tile [80..159] x [160..239] at 2560x1440 (80x80 tiles)
+	VK_Clustered_ComputeScissorTileBounds( 80, 160, 159, 239, 2560, 1440, 32u, 18u, tmm );
+	Require( tmm[ 0 ] == 1u && tmm[ 1 ] == 2u && tmm[ 2 ] == 1u && tmm[ 3 ] == 2u,
+			"exact 1440p tile scissor mismatch" );
 
 	// 1-pixel rect at top-right corner
-	VK_Clustered_ComputeScissorTileBounds( 1279, 719, 1279, 719, 1280, 720, 16u, 9u, tmm );
-	Require( tmm[ 0 ] == 15u && tmm[ 1 ] == 8u && tmm[ 2 ] == 15u && tmm[ 3 ] == 8u,
+	VK_Clustered_ComputeScissorTileBounds( 2559, 1439, 2559, 1439, 2560, 1440, 32u, 18u, tmm );
+	Require( tmm[ 0 ] == 31u && tmm[ 1 ] == 17u && tmm[ 2 ] == 31u && tmm[ 3 ] == 17u,
 			"corner 1px scissor mismatch" );
 
 	// Out-of-range negative/oversized clamping
-	VK_Clustered_ComputeScissorTileBounds( -50, -50, 5000, 5000, 1280, 720, 16u, 9u, tmm );
-	Require( tmm[ 0 ] == 0u && tmm[ 1 ] == 0u && tmm[ 2 ] == 15u && tmm[ 3 ] == 8u,
+	VK_Clustered_ComputeScissorTileBounds( -50, -50, 5000, 5000, 1280, 720, 32u, 18u, tmm );
+	Require( tmm[ 0 ] == 0u && tmm[ 1 ] == 0u && tmm[ 2 ] == 31u && tmm[ 3 ] == 17u,
 			"clamped oversized scissor mismatch" );
 	++g_passed;
 }
@@ -258,6 +272,7 @@ void TestConservativeBinningZeroFalseNegatives( void ) {
 	// Light box centered at eye (40, -15, -180) with half-extents (60, 50, 70)
 	const vkClusteredBinLight_t boxLight = MakeEyeBoxLight( -20.0f, 100.0f, -65.0f, 35.0f, -250.0f, -110.0f );
 
+	const uint32_t sliceStride = VK_CLUSTERED_TILES_X * VK_CLUSTERED_TILES_Y;
 	uint32_t accepted = 0u;
 	std::vector<uint8_t> grid( VK_CLUSTERED_NUM_CLUSTERS, 0u );
 	for ( uint32_t sz = 0u; sz < VK_CLUSTERED_SLICES_Z; ++sz ) {
@@ -271,7 +286,7 @@ void TestConservativeBinningZeroFalseNegatives( void ) {
 						nearZ, farZ, proj, aabbMin, aabbMax );
 				if ( VK_Clustered_TestLightAgainstCluster( boxLight, tx, ty, sz,
 						VK_CLUSTERED_SLICES_Z, zNear, zFar, aabbMin, aabbMax ) ) {
-					grid[ sz * 144u + ty * 16u + tx ] = 1u;
+					grid[ sz * sliceStride + ty * VK_CLUSTERED_TILES_X + tx ] = 1u;
 					++accepted;
 				}
 			}
@@ -298,7 +313,7 @@ void TestConservativeBinningZeroFalseNegatives( void ) {
 				const uint32_t tx = static_cast<uint32_t>( ( nx * 0.5f + 0.5f ) * VK_CLUSTERED_TILES_X );
 				const uint32_t ty = static_cast<uint32_t>( ( ny * 0.5f + 0.5f ) * VK_CLUSTERED_TILES_Y );
 				const uint32_t sz = VK_Clustered_DepthSliceForZ( d, nearZ, farZ, VK_CLUSTERED_SLICES_Z );
-				Require( grid[ sz * 144u + ty * 16u + tx ] == 1u,
+				Require( grid[ sz * sliceStride + ty * VK_CLUSTERED_TILES_X + tx ] == 1u,
 						"false negative: point inside light was not binned into its cluster" );
 				++testedInFrustum;
 			}
@@ -312,25 +327,29 @@ void TestConservativeBinningZeroFalseNegatives( void ) {
 	float zNear0 = 0.0f, zFar0 = 0.0f;
 	VK_Clustered_SliceDepthRange( 0u, VK_CLUSTERED_SLICES_Z, nearZ, farZ, zNear0, zFar0 );
 	float min0[ 3 ], max0[ 3 ];
-	VK_Clustered_ComputeClusterEyeAABB( 8u, 4u, 0u, 16u, 9u, 24u, nearZ, farZ, proj, min0, max0 );
-	Require( VK_Clustered_TestLightAgainstCluster( insideLight, 8u, 4u, 0u, 24u, zNear0, zFar0, min0, max0 ),
+	VK_Clustered_ComputeClusterEyeAABB( 16u, 9u, 0u,
+			VK_CLUSTERED_TILES_X, VK_CLUSTERED_TILES_Y, VK_CLUSTERED_SLICES_Z, nearZ, farZ, proj, min0, max0 );
+	Require( VK_Clustered_TestLightAgainstCluster( insideLight, 16u, 9u, 0u, VK_CLUSTERED_SLICES_Z, zNear0, zFar0, min0, max0 ),
 			"camera-inside light must populate slice 0" );
 
 	// Far light beyond farZ must be accepted on the catch-all last slice
 	g_case = "far_catchall_slice";
 	const vkClusteredBinLight_t farLight = MakeEyeBoxLight( -500.0f, 500.0f, -500.0f, 500.0f, -12000.0f, -6000.0f );
 	float zNearLast = 0.0f, zFarLast = 0.0f;
-	VK_Clustered_SliceDepthRange( 23u, 24u, nearZ, farZ, zNearLast, zFarLast );
+	VK_Clustered_SliceDepthRange( VK_CLUSTERED_SLICES_Z - 1u, VK_CLUSTERED_SLICES_Z, nearZ, farZ, zNearLast, zFarLast );
 	float minL[ 3 ], maxL[ 3 ];
-	VK_Clustered_ComputeClusterEyeAABB( 8u, 4u, 23u, 16u, 9u, 24u, nearZ, farZ, proj, minL, maxL );
-	Require( VK_Clustered_TestLightAgainstCluster( farLight, 8u, 4u, 23u, 24u, zNearLast, zFarLast, minL, maxL ),
+	VK_Clustered_ComputeClusterEyeAABB( 16u, 9u, VK_CLUSTERED_SLICES_Z - 1u,
+			VK_CLUSTERED_TILES_X, VK_CLUSTERED_TILES_Y, VK_CLUSTERED_SLICES_Z, nearZ, farZ, proj, minL, maxL );
+	Require( VK_Clustered_TestLightAgainstCluster( farLight, 16u, 9u, VK_CLUSTERED_SLICES_Z - 1u,
+			VK_CLUSTERED_SLICES_Z, zNearLast, zFarLast, minL, maxL ),
 			"far light beyond farZ must be accepted in last slice" );
 
 	// Mirrored negative P[0] projection still yields ordered AABBs
 	g_case = "mirrored_projection_aabb";
 	const float mirrorProj[ 4 ] = { -1.0f, 16.0f / 9.0f, 0.1f, -0.05f };
 	float mMin[ 3 ], mMax[ 3 ];
-	VK_Clustered_ComputeClusterEyeAABB( 3u, 5u, 10u, 16u, 9u, 24u, nearZ, farZ, mirrorProj, mMin, mMax );
+	VK_Clustered_ComputeClusterEyeAABB( 6u, 10u, 10u,
+			VK_CLUSTERED_TILES_X, VK_CLUSTERED_TILES_Y, VK_CLUSTERED_SLICES_Z, nearZ, farZ, mirrorProj, mMin, mMax );
 	Require( mMin[ 0 ] < mMax[ 0 ] && mMin[ 1 ] < mMax[ 1 ] && mMin[ 2 ] < mMax[ 2 ],
 			"mirrored projection produced inverted cluster AABB" );
 	++g_passed;
@@ -355,6 +374,7 @@ void TestConcurrentDeterministicBinning( void ) {
 	for ( int t = 0; t < kThreads; ++t ) {
 		threads.emplace_back( [ &, t ]() {
 			auto &out = outputs[ t ];
+			const uint32_t sliceStride = VK_CLUSTERED_TILES_X * VK_CLUSTERED_TILES_Y;
 			for ( uint32_t sz = 0u; sz < VK_CLUSTERED_SLICES_Z; ++sz ) {
 				float zNear = 0.0f, zFar = 0.0f;
 				VK_Clustered_SliceDepthRange( sz, VK_CLUSTERED_SLICES_Z, nearZ, farZ, zNear, zFar );
@@ -364,7 +384,7 @@ void TestConcurrentDeterministicBinning( void ) {
 						VK_Clustered_ComputeClusterEyeAABB( tx, ty, sz,
 								VK_CLUSTERED_TILES_X, VK_CLUSTERED_TILES_Y, VK_CLUSTERED_SLICES_Z,
 								nearZ, farZ, proj, aabbMin, aabbMax );
-						const uint32_t cBase = ( sz * 144u + ty * 16u + tx ) * VK_CLUSTERED_MASK_WORDS;
+						const uint32_t cBase = ( sz * sliceStride + ty * VK_CLUSTERED_TILES_X + tx ) * VK_CLUSTERED_MASK_WORDS;
 						for ( uint32_t l = 0u; l < static_cast<uint32_t>( lights.size() ); ++l ) {
 							if ( VK_Clustered_TestLightAgainstCluster( lights[ l ], tx, ty, sz,
 									VK_CLUSTERED_SLICES_Z, zNear, zFar, aabbMin, aabbMax ) ) {

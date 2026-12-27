@@ -19,7 +19,7 @@ class idImage;
 	- GPU compute cluster light binning (clustered_light_bin.comp) runs on the
 	  VK-09 dedicated async compute queue (with automatic inline graphics-queue
 	  fallback on single-queue adapters like Intel Iris Xe), building a
-	  lossless 256-bit per-cluster light bitmask across 16x9x24 frustum clusters.
+	  lossless 256-bit per-cluster light bitmask across 32x18x24 frustum clusters.
 	- Direct shading renders directly into Vulkan's existing LDR/HDR/MSAA scene
 	  target using Vulkan 1.2 descriptor indexing (UPDATE_AFTER_BIND) for light
 	  cookies, projected/CSM shadow maps, and point shadow cubes, intersecting
@@ -146,13 +146,14 @@ bool	VK_Clustered_DrawPreparedView( const struct viewDef_s *viewDef,
 			bool allowParallelRecord,
 			int &outDrawCount,
 			int &outShadowDrawCount,
+			int &outShadowLightCount,
 			int &outNativePBRDrawCount );
 
 void	VK_Clustered_PrintInfo( bool reset = false );
 
 // Narrow helpers implemented in vk_Interactions.cpp for exact material parity.
 bool	VK_Interactions_ExtractClusteredPBR( const struct drawSurf_s *surf,
-			vkClusteredPBRDirectInfo_t &out );
+			vkClusteredPBRDirectInfo_t &out, bool countParallaxDraw = false );
 bool	VK_Interactions_IsPBRTransparentOwned( const struct drawSurf_s *surf );
 bool	VK_Interactions_MaterialNeedsAuthoredOrCustom( const struct drawSurf_s *surf );
 bool	VK_Interactions_EnhancedSurfaceEligible( const struct drawSurf_s *surf );
