@@ -739,7 +739,7 @@ static bool SoundChannelSubtitle( idSoundWorldLocal* world, idSoundEmitterLocal*
 	SoundTranscript transcript = SoundTranscript::Undeclared;
 	const char* text = SoundTranscriptText( channel->soundShader, sample, sample == channel->leadinSample, &transcript );
 	if( !dialogue ) {
-		if( text == NULL ) return false;
+		if( transcript != SoundTranscript::Authored || text == NULL ) return false;
 	} else if( !SoundCaptionAllowed( ( flags & SSF_CREATURE_SPEECH ) != 0, transcript ) ) {
 		return false;
 	}
