@@ -110,19 +110,70 @@ void main() {
         return;
     }
 
+    vec2 fragGL = vec2(gl_FragCoord.x, CanonicalWindowY(view.viewOriginFb.w));
+    float eyeDepth = vDepthAndLocalZ.x;
+    uint clusterBase = ClusteredComputeClusterBase(fragGL, eyeDepth);
+    uint maskWords = view.globalFlags.w;
+    bool isWeapon = (dFlags & kDrawFlagWeaponDepth) != 0u;
+
+    if (kSpecDebugMode != 0u && view.enhancedParams.w > 0.5) {
+        uint activeCount = 0u;
+        for (uint w = 0u; w < maskWords; ++w) {
+            uint m = gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w];
+            activeCount += bitCount(m);
+        }
+        outColor = vec4(0.0);
+#ifdef VK_HDR_DOMAIN_MRT
+        outPBRColor = vec4(ClusteredDebugHeatmap(activeCount), 0.0);
+#else
+        outColor = vec4(ClusteredDebugHeatmap(activeCount), 0.0);
+#endif
+        return;
+    }
+
+    uint firstMask = isWeapon
+        ? drawBuf.draws[pc.drawIndex].lightMask[0]
+        : (gridBuf.clusterBits[clusterBase] & drawBuf.draws[pc.drawIndex].lightMask[0]);
+    uint anyWordMask = firstMask;
+    if (maskWords > 1u) {
+        for (uint w = 1u; w < maskWords; ++w) {
+            uint m = isWeapon
+                ? drawBuf.draws[pc.drawIndex].lightMask[w]
+                : (gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w]);
+            anyWordMask |= m;
+        }
+    }
+    if ((kSpecFlags & kSpecBitUseSubgroup) != 0u) {
+        if (subgroupOr(anyWordMask) == 0u) {
+            outColor = vec4(0.0);
+#ifdef VK_HDR_DOMAIN_MRT
+            outPBRColor = vec4(0.0);
+#endif
+            return;
+        }
+    }
+
     vec3 worldPosDx = dFdx(vWorldPos);
     vec3 worldPosDy = dFdy(vWorldPos);
+    vec3 toViewWorld = view.viewOriginFb.xyz - vWorldPos;
     vec3 geoFaceN = cross(worldPosDx, worldPosDy);
     float geoFaceLenSq = dot(geoFaceN, geoFaceN);
     vec3 shadowWorldNormal = SafeNormalize(vShadowWorldNormal);
     if (geoFaceLenSq > 1.0e-20) {
         geoFaceN *= inversesqrt(geoFaceLenSq);
-        if (dot(geoFaceN, shadowWorldNormal) < 0.0) geoFaceN = -geoFaceN;
+        if (dot(geoFaceN, toViewWorld) < 0.0) geoFaceN = -geoFaceN;
     } else {
         geoFaceN = vec3(0.0);
     }
 
-    vec3 toViewWorld = view.viewOriginFb.xyz - vWorldPos;
+    bool isNonOrtho = (dFlags & kDrawFlagNonOrtho) != 0u;
+    vec4 nonOrthoRow0 = isNonOrtho ? drawBuf.draws[pc.drawIndex].modelRow0 : vec4(0.0);
+    vec4 nonOrthoRow1 = isNonOrtho ? drawBuf.draws[pc.drawIndex].modelRow1 : vec4(0.0);
+    vec4 nonOrthoRow2 = isNonOrtho ? drawBuf.draws[pc.drawIndex].modelRow2 : vec4(0.0);
+    vec3 viewSpaceVec = isNonOrtho
+        ? (ClusteredGlobalPointToLocal(view.viewOriginFb.xyz, nonOrthoRow0, nonOrthoRow1, nonOrthoRow2) - vLocalPos)
+        : toViewWorld;
+
     vec4 parParams = drawBuf.draws[pc.drawIndex].pbrParallaxParams;
     vec4 parFade = drawBuf.draws[pc.drawIndex].pbrParallaxFade;
     gClPBRParallaxParams = parParams;
@@ -135,8 +186,8 @@ void main() {
         gClDataDx = dFdx(vSpecularTexCoord);
         gClDataDy = dFdy(vSpecularTexCoord);
         gClPBRParallaxHit = OpenQ4ParallaxTrace(vSpecularTexCoord,
-            ClusteredPBRParallaxTangent(toViewWorld), parParams,
-            vec4(parFade.x, parFade.y, 0.0, 0.0), length(toViewWorld), gClDataDx, gClDataDy);
+            ClusteredPBRParallaxTangent(viewSpaceVec), parParams,
+            vec4(parFade.x, parFade.y, 0.0, 0.0), length(viewSpaceVec), gClDataDx, gClDataDy);
     }
 
     vec4 bumpSample = gClPBRParallax
@@ -185,6 +236,14 @@ void main() {
         roughness = PBRToksvigRoughness(roughness, normalLen);
     }
 
+    if (anyWordMask == 0u) {
+        outColor = vec4(0.0);
+#ifdef VK_HDR_DOMAIN_MRT
+        outPBRColor = vec4(0.0);
+#endif
+        return;
+    }
+
     bool extrasAllowed = (kSpecFlags & kSpecBitHasExtras) != 0u;
     if (extrasAllowed && (dFlags & kDrawFlagDecalSurface) != 0u && view.decalParams.x > 0.5) {
         vec2 decalWM = ClusteredSampleDecalSurfaceClass();
@@ -199,29 +258,8 @@ void main() {
         }
     }
 
-    vec2 fragGL = vec2(gl_FragCoord.x, CanonicalWindowY(view.viewOriginFb.w));
-    float eyeDepth = vDepthAndLocalZ.x;
-    uint clusterBase = ClusteredComputeClusterBase(fragGL, eyeDepth);
-    uint maskWords = view.globalFlags.w;
-
-    if (kSpecDebugMode != 0u && view.enhancedParams.w > 0.5) {
-        uint activeCount = 0u;
-        for (uint w = 0u; w < maskWords; ++w) {
-            uint m = gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w];
-            activeCount += bitCount(m);
-        }
-        outColor = vec4(0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-        outPBRColor = vec4(ClusteredDebugHeatmap(activeCount), 0.0);
-#else
-        outColor = vec4(ClusteredDebugHeatmap(activeCount), 0.0);
-#endif
-        return;
-    }
-
     bool translucent = (dFlags & kDrawFlagTranslucent) != 0u;
-    bool isWeapon = (dFlags & kDrawFlagWeaponDepth) != 0u;
-    bool isNonOrtho = (dFlags & kDrawFlagNonOrtho) != 0u;
+    bool includeBackFaces = (dFlags & kDrawFlagBacksides) != 0u;
     bool skinSSS = extrasAllowed && (dFlags & kDrawFlagSkinSSS) != 0u && view.sssParams.x > 0.001;
     bool contactViewOn = ((kSpecFlags & kSpecBitHasContactShadows) != 0u)
         && (dFlags & kDrawFlagContactShadows) != 0u && view.csParams0.x > 0.001;
@@ -231,12 +269,6 @@ void main() {
     float displayReferred = drawBuf.draws[pc.drawIndex].vcAndSurfaceParams.w;
     vec3 surfDiffColor = drawBuf.draws[pc.drawIndex].diffuseColor.rgb;
     vec4 worldPos4 = vec4(vWorldPos, 1.0);
-    vec4 nonOrthoRow0 = isNonOrtho ? drawBuf.draws[pc.drawIndex].modelRow0 : vec4(0.0);
-    vec4 nonOrthoRow1 = isNonOrtho ? drawBuf.draws[pc.drawIndex].modelRow1 : vec4(0.0);
-    vec4 nonOrthoRow2 = isNonOrtho ? drawBuf.draws[pc.drawIndex].modelRow2 : vec4(0.0);
-    vec3 viewSpaceVec = isNonOrtho
-        ? (ClusteredGlobalPointToLocal(view.viewOriginFb.xyz, nonOrthoRow0, nonOrthoRow1, nonOrthoRow2) - vLocalPos)
-        : toViewWorld;
     vec3 viewDir = SafeNormalize(viewSpaceVec);
     float ndotv = PBRShadingNoV(dot(worldN, viewDir));
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
@@ -245,9 +277,11 @@ void main() {
     vec3 accum = vec3(0.0);
 
     for (uint w = 0u; w < maskWords; ++w) {
-        uint activeMask = isWeapon
-            ? drawBuf.draws[pc.drawIndex].lightMask[w]
-            : (gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w]);
+        uint activeMask = (w == 0u)
+            ? firstMask
+            : (isWeapon
+                ? drawBuf.draws[pc.drawIndex].lightMask[w]
+                : (gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w]));
         uint localMaskWord = (((kSpecFlags & (kSpecBitHasProjShadow | kSpecBitHasPointShadow)) != 0u)
             ? drawBuf.draws[pc.drawIndex].localShadowMask[w] : 0u);
         uint loopMask = ((kSpecFlags & kSpecBitUseSubgroup) != 0u) ? subgroupOr(activeMask) : activeMask;
@@ -289,6 +323,14 @@ void main() {
 
             vec3 lightOriginWorld = lightBuf.lights[lIdx].worldOriginRadius.xyz;
             vec3 toLightWorld = lightOriginWorld - vWorldPos;
+            // Match R_CreateLightTris pbrLightGeo backface culling: only cull when
+            // both geometric face normal and vertex normal face away from the light.
+            if (!includeBackFaces && (lightFlags & kLightFlagBacksides) == 0u) {
+                if (geoFaceLenSq > 1.0e-20 && dot(geoFaceN, toLightWorld) < -1.0e-4
+                        && dot(shadowWorldNormal, toLightWorld) < -1.0e-4) {
+                    continue;
+                }
+            }
             vec3 toLightSpace = isNonOrtho
                 ? (ClusteredGlobalPointToLocal(lightOriginWorld, nonOrthoRow0, nonOrthoRow1, nonOrthoRow2) - vLocalPos)
                 : toLightWorld;
@@ -341,7 +383,7 @@ void main() {
             vec3 diffuse = (vec3(1.0) - fresnel) * (1.0 - metallic) * albedo * (1.0 / 3.14159265);
             float parallaxVis = gClPBRParallax
                 ? OpenQ4ParallaxShadow(vSpecularTexCoord, gClPBRParallaxHit,
-                    ClusteredPBRParallaxTangent(toLightWorld), gClPBRParallaxParams, gClDataDx, gClDataDy)
+                    ClusteredPBRParallaxTangent(toLightSpace), gClPBRParallaxParams, gClDataDx, gClDataDy)
                 : 1.0;
 
             vec3 lit;

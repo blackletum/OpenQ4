@@ -4,7 +4,7 @@
 //
 // Runs on the VK-09 dedicated async compute queue (or inline on the graphics
 // queue for single-queue adapters like Intel Iris Xe). Each invocation owns one
-// 3D frustum cluster (16x9x24 = 3456 clusters), constructs its tight eye-space
+// 3D frustum cluster (32x18x24 = 13824 clusters), constructs its tight eye-space
 // AABB from the view projection, and writes a lossless 256-bit (8x uint32)
 // active-light bitmask for that cluster with zero atomics and zero overflow.
 
@@ -50,10 +50,10 @@ void main() {
 
     float nearZ = max(binIn.params.depthParams.x, 0.01);
     float farZ = max(binIn.params.depthParams.y, nearZ + 1.0);
-    float ratio = farZ / nearZ;
+    float log2Ratio = log2(farZ / nearZ);
     float invSlices = 1.0 / float(max(slicesZ, 1u));
-    float dNear = (sz == 0u) ? 0.0 : (nearZ * pow(ratio, float(sz) * invSlices));
-    float dFar = nearZ * pow(ratio, float(sz + 1u) * invSlices);
+    float dNear = (sz == 0u) ? 0.0 : (nearZ * exp2(float(sz) * invSlices * log2Ratio));
+    float dFar = nearZ * exp2(float(sz + 1u) * invSlices * log2Ratio);
 
     float nx0 = (float(tx) / float(tilesX)) * 2.0 - 1.0;
     float nx1 = (float(tx + 1u) / float(tilesX)) * 2.0 - 1.0;
@@ -82,48 +82,46 @@ void main() {
         max(max(ys.x, ys.y), max(ys.z, ys.w)),
         -dNear);
 
-    uint mask[8];
-    for (int w = 0; w < 8; ++w) {
-        mask[w] = 0u;
-    }
-
     uint lightCount = min(binIn.params.gridDims.w, 256u);
+    uint maskWords = max(1u, (lightCount + 31u) >> 5u);
     float slop = binIn.params.extraParams.x;
     bool isLastSlice = (sz + 1u >= slicesZ);
+    uint outBase = clusterIdx * 8u;
 
-    for (uint l = 0u; l < lightCount; ++l) {
-        uvec4 tmm = binIn.lights[l].tileMinMax;
-        if (tx < tmm.x || tx > tmm.z || ty < tmm.y || ty > tmm.w) {
-            continue;
-        }
-        vec4 ed = binIn.lights[l].eyeDepthAndFlags;
-        if (ed.y < dNear - slop) {
-            continue;
-        }
-        if (!isLastSlice && ed.x > dFar + slop) {
-            continue;
-        }
-        bool overlaps = true;
-        if (ed.z <= 0.5 && !(isLastSlice && ed.y > dFar)) {
-            for (int p = 0; p < 6; ++p) {
-                vec4 pl = binIn.lights[l].frustumPlanesEye[p];
-                vec3 pNeg = vec3(
-                    pl.x >= 0.0 ? aabbMin.x : aabbMax.x,
-                    pl.y >= 0.0 ? aabbMin.y : aabbMax.y,
-                    pl.z >= 0.0 ? aabbMin.z : aabbMax.z);
-                if (dot(pl.xyz, pNeg) + pl.w > slop) {
-                    overlaps = false;
-                    break;
+    for (uint w = 0u; w < maskWords; ++w) {
+        uint wm = 0u;
+        uint lBegin = w << 5u;
+        uint lEnd = min(lBegin + 32u, lightCount);
+        for (uint l = lBegin; l < lEnd; ++l) {
+            uvec4 tmm = binIn.lights[l].tileMinMax;
+            if (tx < tmm.x || tx > tmm.z || ty < tmm.y || ty > tmm.w) {
+                continue;
+            }
+            vec4 ed = binIn.lights[l].eyeDepthAndFlags;
+            if (ed.y < dNear - slop) {
+                continue;
+            }
+            if (!isLastSlice && ed.x > dFar + slop) {
+                continue;
+            }
+            bool overlaps = true;
+            if (ed.z <= 0.5 && !(isLastSlice && ed.y > dFar)) {
+                for (int p = 0; p < 6; ++p) {
+                    vec4 pl = binIn.lights[l].frustumPlanesEye[p];
+                    vec3 pNeg = vec3(
+                        pl.x >= 0.0 ? aabbMin.x : aabbMax.x,
+                        pl.y >= 0.0 ? aabbMin.y : aabbMax.y,
+                        pl.z >= 0.0 ? aabbMin.z : aabbMax.z);
+                    if (dot(pl.xyz, pNeg) + pl.w > slop) {
+                        overlaps = false;
+                        break;
+                    }
                 }
             }
+            if (overlaps) {
+                wm |= (1u << (l - lBegin));
+            }
         }
-        if (overlaps) {
-            mask[l >> 5u] |= (1u << (l & 31u));
-        }
-    }
-
-    uint outBase = clusterIdx * 8u;
-    for (uint w = 0u; w < 8u; ++w) {
-        binOut.clusterBits[outBase + w] = mask[w];
+        binOut.clusterBits[outBase + w] = wm;
     }
 }

@@ -13834,7 +13834,10 @@ static bool VK_GpuSkinning_DispatchView( const viewDef_t *viewDef ) {
 					0u, 0u,
 					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
 					VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-					"async.gpuSkinning" );
+					"async.gpuSkinning",
+					true,
+					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+					false );
 			if ( sigVal != 0u ) {
 				VK_Device_NoteAsyncComputeStat( 2 );
 				dispatchedAsync = true;

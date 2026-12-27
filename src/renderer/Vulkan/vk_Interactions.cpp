@@ -6323,7 +6323,7 @@ static void VK_PBRTransparentPrepareView( const viewDef_t *viewDef ) {
 static bool VK_EnhancedMaterialSurfaceEligible( const drawSurf_t *surf );
 
 bool VK_Interactions_ExtractClusteredPBR( const drawSurf_t *surf,
-		vkClusteredPBRDirectInfo_t &out ) {
+		vkClusteredPBRDirectInfo_t &out, bool countParallaxDraw ) {
 	memset( &out, 0, sizeof( out ) );
 	if ( surf == NULL || surf->material == NULL || !surf->material->HasPBR() ) {
 		return false;
@@ -6343,7 +6343,7 @@ bool VK_Interactions_ExtractClusteredPBR( const drawSurf_t *surf,
 	float parParams[ 4 ] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	float parFade[ 4 ] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	R_PBRNative_ParallaxParameters( contract, parParams, parFade );
-	if ( pbr.parallax ) {
+	if ( countParallaxDraw && pbr.parallax ) {
 		R_Parallax_CountDraw();
 	}
 
@@ -6636,7 +6636,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	// lights in one pass directly into the native LDR/HDR/MSAA target.
 	bool needClassicLightLoop = true;
 	if ( clusteredPlan.active ) {
-		int clDraws = 0, clShadowDraws = 0, clPBRDraws = 0;
+		int clDraws = 0, clShadowDraws = 0, clShadowLights = 0, clPBRDraws = 0;
 		const bool allowClusteredParallel = VK_Device_ParallelRecordActive()
 				&& !vkCtx.pipelineStatisticsEnabled;
 		if ( VK_Clustered_DrawPreparedView( viewDef, clusteredPlan,
@@ -6647,9 +6647,10 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 				interPass.contactShadowsViewport,
 				interPass.contactShadowsDepthRect,
 				decalMaskImg, interPass.ambientDir, allowClusteredParallel,
-				clDraws, clShadowDraws, clPBRDraws ) ) {
+				clDraws, clShadowDraws, clShadowLights, clPBRDraws ) ) {
 			interPass.drawCount += clDraws;
 			interPass.shadowDrawCount += clShadowDraws;
+			interPass.shadowLightCount += clShadowLights;
 			interPass.nativePBRDrawCount += clPBRDraws;
 			interPass.lightCount += clusteredPlan.ownedViewLights.Num();
 			cmd = VK_Exec_ActiveCmd();
@@ -6795,12 +6796,37 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 						vLight->parallel,
 						interPass.contactShadowsLightView );
 			}
-			const vkShadowLightState_t *rShState = interPass.shadowPassPrepared
+			if ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) {
+				interPass.parallelCapture = false;
+				VK_Inter_FlushParallelDraws( true );
+				cmd = interPass.cmd;
+			}
+			const vkShadowLightState_t *rShState = ( interPass.shadowPassPrepared
+					&& !( vLight->shadowMapFade >= 0.999f && VK_ShadowMap_DebugModeValue() < 0.5f )
+					&& !r_vkShadowFallbackTest.GetBool() )
 					? VK_ShadowMap_LightState( vLight ) : NULL;
 			const vkShadowPassState_t *rLocalSh = rShState != NULL
 					? VK_ShadowMap_PassState( rShState, VK_SHADOW_RECEIVER_LOCAL ) : NULL;
 			const vkShadowPassState_t *rGlobalSh = rShState != NULL
 					? VK_ShadowMap_PassState( rShState, VK_SHADOW_RECEIVER_GLOBAL ) : NULL;
+			if ( rShState != NULL ) {
+				const bool rClassReady = rShState->pointLight
+						? interPass.pipelinePointShadowed != VK_NULL_HANDLE
+						: ( interPass.pipelineShadowed != VK_NULL_HANDLE
+							&& interPass.shadowSetAtlas != VK_NULL_HANDLE );
+				if ( !rClassReady ) {
+					rShState = NULL;
+					rLocalSh = NULL;
+					rGlobalSh = NULL;
+				} else if ( rShState->pointLight ) {
+					if ( rLocalSh != NULL && rLocalSh->pointSet == VK_NULL_HANDLE ) {
+						rLocalSh = NULL;
+					}
+					if ( rGlobalSh != NULL && rGlobalSh->pointSet == VK_NULL_HANDLE ) {
+						rGlobalSh = NULL;
+					}
+				}
+			}
 			const bool rStencilReady = activeTargetHasStencil
 					&& interPass.pipelineStencilShadow != VK_NULL_HANDLE;
 			interPass.parallelCapture = false;
@@ -6820,8 +6846,8 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 				}
 				VK_Inter_SelectShadowMode( passSt != NULL ? rShState : NULL, passSt );
 				VK_Exec_CmdSetDepthCompareOp( cmd, cmpOp );
-				interPass.enhancedChain = false;
 				interPass.interactionDepthBoundsAllowed = false;
+				const bool enhancedWanted = r_enhancedMaterials.GetBool();
 				for ( int ri = 0; ri < clusteredPlan.residualSurfaces.Num(); ++ri ) {
 					const vkClusteredFallbackSurf_t &fb = clusteredPlan.residualSurfaces[ ri ];
 					if ( fb.vLight != vLight || fb.chainKind != kind || fb.surf == NULL ) {
@@ -6831,8 +6857,10 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 						interPass.authoredStencilChains |= ( 1 << kind );
 						continue;
 					}
+					interPass.enhancedChain = enhancedWanted && VK_EnhancedMaterialSurfaceEligible( fb.surf );
 					VK_CreateSingleDrawInteractions( fb.surf );
 				}
+				interPass.enhancedChain = false;
 			};
 			drawResidualKind( 0, rLocalSh, VK_COMPARE_OP_EQUAL );
 			drawResidualKind( 1, rGlobalSh, VK_COMPARE_OP_EQUAL );

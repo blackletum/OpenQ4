@@ -23,11 +23,11 @@
 ===============================================================================
 */
 
-static const uint32_t VK_CLUSTERED_TILES_X = 16u;
-static const uint32_t VK_CLUSTERED_TILES_Y = 9u;
+static const uint32_t VK_CLUSTERED_TILES_X = 32u;
+static const uint32_t VK_CLUSTERED_TILES_Y = 18u;
 static const uint32_t VK_CLUSTERED_SLICES_Z = 24u;
 static const uint32_t VK_CLUSTERED_NUM_CLUSTERS =
-		VK_CLUSTERED_TILES_X * VK_CLUSTERED_TILES_Y * VK_CLUSTERED_SLICES_Z; // 3456
+		VK_CLUSTERED_TILES_X * VK_CLUSTERED_TILES_Y * VK_CLUSTERED_SLICES_Z; // 13824
 static const uint32_t VK_CLUSTERED_COMPUTE_WORKGROUP_SIZE = 64u;
 
 static const uint32_t VK_CLUSTERED_MAX_LIGHTS = 256u;
@@ -288,6 +288,18 @@ static inline bool VK_Clustered_IsNonOrthonormalModelMatrix( const float mm[ 16 
 	const float eps = 1.0e-3f;
 	return std::fabs( c00 - 1.0f ) > eps || std::fabs( c11 - 1.0f ) > eps || std::fabs( c22 - 1.0f ) > eps
 			|| std::fabs( c01 ) > eps || std::fabs( c02 ) > eps || std::fabs( c12 ) > eps;
+}
+
+// Pure CPU mirror of R_GlobalPointToLocal & ClusteredGlobalPointToLocal:
+// multiplies (worldPt - origin) by the upper-3x3 transpose of column-major mm.
+static inline void VK_Clustered_GlobalPointToLocal( const float mm[ 16 ],
+		const float worldPt[ 3 ], float outLocal[ 3 ] ) {
+	const float tx = worldPt[ 0 ] - mm[ 12 ];
+	const float ty = worldPt[ 1 ] - mm[ 13 ];
+	const float tz = worldPt[ 2 ] - mm[ 14 ];
+	outLocal[ 0 ] = tx * mm[ 0 ] + ty * mm[ 1 ] + tz * mm[ 2 ];
+	outLocal[ 1 ] = tx * mm[ 4 ] + ty * mm[ 5 ] + tz * mm[ 6 ];
+	outLocal[ 2 ] = tx * mm[ 8 ] + ty * mm[ 9 ] + tz * mm[ 10 ];
 }
 
 // Compute the 3x3 inverse-transpose of a column-major 4x4 model matrix's upper

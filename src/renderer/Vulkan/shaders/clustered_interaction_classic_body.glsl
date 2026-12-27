@@ -65,9 +65,63 @@ vec3 ClusteredApplyFlatDiffuseSweep(vec3 diffuse, vec4 flatParams, float localZ)
 }
 
 void main() {
-    // Compute uniform-flow derivatives and material samples ONCE per fragment.
+    uint dFlags = pc.drawFlags;
+    bool isWeapon = (dFlags & kDrawFlagWeaponDepth) != 0u;
+    uint maskWords = view.globalFlags.w;
+    vec2 fragGL = vec2(gl_FragCoord.x, CanonicalWindowY(view.viewOriginFb.w));
+    float eyeDepth = vDepthAndLocalZ.x;
+    uint clusterBase = ClusteredComputeClusterBase(fragGL, eyeDepth);
+
+    if (kSpecDebugMode != 0u && view.enhancedParams.w > 0.5) {
+        uint activeCount = 0u;
+        for (uint w = 0u; w < maskWords; ++w) {
+            uint m = gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w];
+            activeCount += bitCount(m);
+        }
+        outColor = vec4(ClusteredDebugHeatmap(activeCount), 0.0);
+#ifdef VK_HDR_DOMAIN_MRT
+        outPBRColor = vec4(0.0);
+#endif
+        return;
+    }
+
+    // Early cluster-empty exit BEFORE material texture fetches & TBN setup.
+    // Cache word 0 so <=32-light views avoid a duplicate SSBO read.
+    uint firstMask = isWeapon
+        ? drawBuf.draws[pc.drawIndex].lightMask[0]
+        : (gridBuf.clusterBits[clusterBase] & drawBuf.draws[pc.drawIndex].lightMask[0]);
+    uint anyWordMask = firstMask;
+    if (maskWords > 1u) {
+        for (uint w = 1u; w < maskWords; ++w) {
+            uint m = isWeapon
+                ? drawBuf.draws[pc.drawIndex].lightMask[w]
+                : (gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w]);
+            anyWordMask |= m;
+        }
+    }
+    if ((kSpecFlags & kSpecBitUseSubgroup) != 0u) {
+        if (subgroupOr(anyWordMask) == 0u) {
+            outColor = vec4(0.0);
+#ifdef VK_HDR_DOMAIN_MRT
+            outPBRColor = vec4(0.0);
+#endif
+            return;
+        }
+    }
+
     vec3 worldPosDx = dFdx(vWorldPos);
     vec3 worldPosDy = dFdy(vWorldPos);
+    vec4 bumpSample = texture(bumpMap, vBumpTexCoord);
+    vec3 diffuseSample = texture(diffuseMap, vDiffuseTexCoord).rgb;
+    vec3 specularSample = texture(specularMap, vSpecularTexCoord).rgb;
+    if (anyWordMask == 0u) {
+        outColor = vec4(0.0);
+#ifdef VK_HDR_DOMAIN_MRT
+        outPBRColor = vec4(0.0);
+#endif
+        return;
+    }
+
     vec3 toViewWorld = view.viewOriginFb.xyz - vWorldPos;
     vec3 geoFaceN = cross(worldPosDx, worldPosDy);
     float geoFaceLenSq = dot(geoFaceN, geoFaceN);
@@ -81,11 +135,6 @@ void main() {
         geoFaceN = vec3(0.0);
     }
 
-    vec4 bumpSample = texture(bumpMap, vBumpTexCoord);
-    vec3 diffuseSample = texture(diffuseMap, vDiffuseTexCoord).rgb;
-    vec3 specularSample = texture(specularMap, vSpecularTexCoord).rgb;
-
-    uint dFlags = pc.drawFlags;
     bool extrasAllowed = (kSpecFlags & kSpecBitHasExtras) != 0u;
     bool enhanced = extrasAllowed && (dFlags & kDrawFlagEnhanced) != 0u;
     bool translucent = (dFlags & kDrawFlagTranslucent) != 0u;
@@ -94,7 +143,6 @@ void main() {
     bool contactViewOn = ((kSpecFlags & kSpecBitHasContactShadows) != 0u)
         && (dFlags & kDrawFlagContactShadows) != 0u && view.csParams0.x > 0.001;
     bool includeBackFaces = (dFlags & kDrawFlagBacksides) != 0u;
-    bool isWeapon = (dFlags & kDrawFlagWeaponDepth) != 0u;
     bool isNonOrtho = (dFlags & kDrawFlagNonOrtho) != 0u;
     bool flatDiffuse = extrasAllowed && (dFlags & kDrawFlagFlatDiffuse) != 0u;
     bool celBanded = extrasAllowed && (dFlags & kDrawFlagCelBanded) != 0u;
@@ -120,24 +168,6 @@ void main() {
     float weaponScale = ((kSpecFlags & kSpecBitHasContactShadows) != 0u)
         ? drawBuf.draws[pc.drawIndex].vcAndSurfaceParams.z : 1.0;
     bool transShadowOn = view.globalFlags.x != 0u;
-    uint maskWords = view.globalFlags.w;
-
-    vec2 fragGL = vec2(gl_FragCoord.x, CanonicalWindowY(view.viewOriginFb.w));
-    float eyeDepth = vDepthAndLocalZ.x;
-    uint clusterBase = ClusteredComputeClusterBase(fragGL, eyeDepth);
-
-    if (kSpecDebugMode != 0u && view.enhancedParams.w > 0.5) {
-        uint activeCount = 0u;
-        for (uint w = 0u; w < maskWords; ++w) {
-            uint m = gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w];
-            activeCount += bitCount(m);
-        }
-        outColor = vec4(ClusteredDebugHeatmap(activeCount), 0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-        outPBRColor = vec4(0.0);
-#endif
-        return;
-    }
 
     vec4 worldPos4 = vec4(vWorldPos, 1.0);
     vec4 nonOrthoRow0 = isNonOrtho ? drawBuf.draws[pc.drawIndex].modelRow0 : vec4(0.0);
@@ -157,9 +187,11 @@ void main() {
     for (uint w = 0u; w < maskWords; ++w) {
         // Weapon viewmodels project with cl_gunfov != world FOV; use exact
         // per-surface lightMask directly instead of world-FOV cluster/scissor.
-        uint activeMask = isWeapon
-            ? drawBuf.draws[pc.drawIndex].lightMask[w]
-            : (gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w]);
+        uint activeMask = (w == 0u)
+            ? firstMask
+            : (isWeapon
+                ? drawBuf.draws[pc.drawIndex].lightMask[w]
+                : (gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[pc.drawIndex].lightMask[w]));
         uint localMaskWord = (((kSpecFlags & (kSpecBitHasProjShadow | kSpecBitHasPointShadow)) != 0u)
             ? drawBuf.draws[pc.drawIndex].localShadowMask[w] : 0u);
         uint loopMask = ((kSpecFlags & kSpecBitUseSubgroup) != 0u) ? subgroupOr(activeMask) : activeMask;
