@@ -88,6 +88,35 @@ Completion substeps must keep three forms of evidence distinct:
   rerun on OpenGL, which again passes all 62 loads in order with no errors.
   None is an openQ4 defect. Gameplay between triggers remains unplayed.
 
+  **Vehicle protection ([#270](https://github.com/openQ4/openQ4/issues/270), 27 December 2026).**
+  With `developer 0`, a quicksave and quickload returned the player to the
+  driver's seat in both vehicles. With `god` enabled, 12 scaled machinegun
+  hits left the Hover Tank at 500 hull health and the Walker at 1,000.
+  One more hit with protection off left 350 and 850 respectively. Turning
+  it back on held those values through the next hit. Shields can still
+  drain and scripted damage can bypass protection. Companions on foot
+  remain vulnerable. The request for optional escort protection stays open.
+
+  **Automatic fire ([#315](https://github.com/openQ4/openQ4/issues/315), 27 December 2026).**
+  On Windows, held fire in `game/airdefense2` and `game/convoy2b` gave
+  the same intervals on OpenGL and Vulkan. The unzoomed machinegun and
+  Hover Tank machinegun took seven ticks per shot (116.6–116.7 ms), and the
+  nailgun without the fire-rate upgrade took ten (166.7 ms). Each tick
+  advances game time by 16 ms, but the default clock runs 60 ticks per
+  wall second. The retail 1.4.2 frame logs measured 62.53 and 62.51 ticks
+  per second on those maps. Running openQ4 at that pace gave 112 ms and
+  160 ms between shots.
+
+  Retail single-player command demos confirmed the same tick counts.
+  Matching each player fire request in `s_showStartSound` to its
+  `g_frametime` tick gave 29 intervals of 112 ms for each machinegun
+  and 19 of 160 ms for the nailgun. The tank uses the shared
+  `vehicle_walker_machinegun` sound. Releasing the trigger for the same
+  replay removed all 30 requests. Playback ran faster than real time, so
+  the clock measurements above come from ordinary gameplay. The difference
+  predicts 4% fewer shots per second in openQ4 without any difference in
+  weapon delays. Check campaign timing before tuning individual weapons.
+
   **Nexus Hub ambush ([#310](https://github.com/openQ4/openQ4/issues/310), 27 December 2026).**
   The convoy truck’s joint-bound collision box (`truck_clip_1`) already
   overlapped the Harvester. After a missed sweep, the rising-platform

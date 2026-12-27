@@ -39,6 +39,29 @@ and untested drivers remain open, with no tolerance or support-tier change.
   now records hidden/offscreen versus synchronous-benchmark scope explicitly and
   refuses configuration overrides of its window/input/filesystem invariants.
   Physical AMD, Linux and Apple hardware results are still required.
+
+  **Lighting after Convoy ([#259](https://github.com/openQ4/openQ4/issues/259), 27 December 2026).**
+  The curved glass, angled reflection, ceiling panels, flares and floor
+  lights match the entrance to `game/building_b`. In Windows Vulkan on
+  Enhanced, `trigger target_endlevel_3` in `game/convoy1` carried the
+  upgraded machinegun into that room with the reported 80/220 rounds.
+  With no inventory commands, a fresh start showed 40/219. Compare from
+  `setviewpos -6251 2797 1028 0.9 34.4 0` at 1280×720. Five nearby views
+  retained wall and floor lighting after the transition, on a fresh load
+  and after loading a copy of the transition autosave. The reporter's
+  exact route, graphics driver and trigger for the blackout remain unknown.
+
+  **Nexus Hub 2 on M4 Max ([#305](https://github.com/openQ4/openQ4/issues/305), 27 December 2026).**
+  On macOS 15.8.5 with the 0.16.0 Metal bridge, the first world view
+  in `game/hub2` preceded a frame fence failure (`VK_ERROR_DEVICE_LOST`).
+  All three Vulkan restarts failed the same way. The reporter
+  [continued playing the same save on OpenGL](https://github.com/openQ4/openQ4/issues/305#issuecomment-8111982784).
+  At 2560×1440 on Windows, a separate chapter autosave reached gameplay
+  and exited cleanly on both Vulkan and OpenGL. This held after switching
+  from Ultra (4× MSAA) to Auto (Enhanced, MSAA off), with a renderer
+  restart after each change. Both save copies matched the original after
+  the runs. Match the player's save location on an Apple GPU next.
+
   Progress, 10 November: Windows x64 support was rechecked on a clean
   debugoptimized build of `8735ad1b`, the first since the 4 October sign-off,
   with OpenGL as the warning reference on the RTX 4060 (591.74) and Iris Xe

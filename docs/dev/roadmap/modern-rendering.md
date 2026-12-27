@@ -441,6 +441,24 @@ capping with cross-emitter batching, and IES photometric light profiles.
   non-explicit-texcoord alpha cases; retain stencil fallback when coverage cannot
   be reproduced. Translucent moments already exist on Vulkan. Prove cache freshness,
   bounded memory, no missing/doubled receivers and retained light on fallback.
+
+  **Air Defense 1 crate shadows ([#253](https://github.com/openQ4/openQ4/issues/253), 27 December 2026).**
+  The angled lamps and cracked window identify the corridor. On Windows at
+  1280×720, `setviewpos 10499 -3109 67.25 69.95` in retail 1.4.2 and
+  `setviewpos 10499 -3109 67.25 0 69.95 0` in openQ4 gave the same level
+  view. In the 12-pixel strip of floor below the left stack (x 273–461),
+  turning on shadows reduced mean RGB by 25% in retail and 33% in openQ4
+  OpenGL, each relative to its own unshadowed frame. The two shadow settings
+  in openQ4 agreed within one intensity step on the 0–255 scale. The renderer
+  can still use stencil fallback with shadow maps enabled.
+
+  Matching the report’s downward angle (pitch 6.24°) put the base of the
+  stack near (277, 586) to (467, 544). With direct shadows already on,
+  GTAO darkened the adjacent strip by another 27% on Vulkan and OpenGL.
+  The same change was about 1.5% beside the open case by the window and
+  under 1% in the middle of the aisle. These measurements apply to the
+  sampled surfaces. Other lights and moving objects still need coverage.
+
   Progress, 6 November: `renderer_shadow_motion_qualification.py` tours eight
   stock outdoor poses while panning continuously, at the default budget, with
   cascades and with one update per view. OpenGL renders fresh maps throughout
