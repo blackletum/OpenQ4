@@ -16,6 +16,12 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Script cleanup during save recovery (#296)
+
+Loading a save with different scripts can no longer replace the current
+map's script cleanup boundaries. The [restore checks](savegame-reliability.md#script-restart-after-a-failed-load)
+cover mismatches, interrupted loads and a subsequent successful reload.
+
 ## Unreleased — Show Gun after loading a save (#301)
 
 Returning to the menu and loading a save now respects Show Gun without

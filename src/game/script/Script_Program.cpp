@@ -2575,25 +2575,30 @@ bool idProgram::Restore( idRestoreGame *savefile ) {
 		savefile->ReadByte( variables[i] );
 	}
 
-	savefile->ReadInt ( top_functions );	// cnicholson: Added unrestored var
-	savefile->ReadInt ( top_statements );	// cnicholson: Added unrestored var
-	savefile->ReadInt ( top_types );		// cnicholson: Added unrestored var
-	savefile->ReadInt ( top_defs );			// cnicholson: Added unrestored var
-	savefile->ReadInt ( top_files );		// cnicholson: Added unrestored var
-	if ( top_functions < 0 || top_functions > functions.Num() ) {
-		savefile->Error( "idProgram::Restore: invalid function watermark %d for %d functions", top_functions, functions.Num() );
+	// The five saved watermarks describe the scripts in the writing process.
+	// Consume and check them, but leave FinishCompilation's boundaries intact.
+	// Restart uses them even after a rejected or interrupted restore. Mixing
+	// the two sets can leave retained statements pointing at freed definitions.
+	int savedFunctions, savedStatements, savedTypes, savedDefs, savedFiles;
+	savefile->ReadInt( savedFunctions );
+	savefile->ReadInt( savedStatements );
+	savefile->ReadInt( savedTypes );
+	savefile->ReadInt( savedDefs );
+	savefile->ReadInt( savedFiles );
+	if ( savedFunctions < 0 || savedFunctions > functions.Num() ) {
+		savefile->Error( "idProgram::Restore: invalid function watermark %d for %d functions", savedFunctions, functions.Num() );
 	}
-	if ( top_statements < 0 || top_statements > statements.Num() ) {
-		savefile->Error( "idProgram::Restore: invalid statement watermark %d for %d statements", top_statements, statements.Num() );
+	if ( savedStatements < 0 || savedStatements > statements.Num() ) {
+		savefile->Error( "idProgram::Restore: invalid statement watermark %d for %d statements", savedStatements, statements.Num() );
 	}
-	if ( top_types < 0 || top_types > types.Num() ) {
-		savefile->Error( "idProgram::Restore: invalid type watermark %d for %d types", top_types, types.Num() );
+	if ( savedTypes < 0 || savedTypes > types.Num() ) {
+		savefile->Error( "idProgram::Restore: invalid type watermark %d for %d types", savedTypes, types.Num() );
 	}
-	if ( top_defs < 0 || top_defs > varDefs.Num() ) {
-		savefile->Error( "idProgram::Restore: invalid vardef watermark %d for %d vardefs", top_defs, varDefs.Num() );
+	if ( savedDefs < 0 || savedDefs > varDefs.Num() ) {
+		savefile->Error( "idProgram::Restore: invalid vardef watermark %d for %d vardefs", savedDefs, varDefs.Num() );
 	}
-	if ( top_files < 0 || top_files > fileList.Num() ) {
-		savefile->Error( "idProgram::Restore: invalid file watermark %d for %d files", top_files, fileList.Num() );
+	if ( savedFiles < 0 || savedFiles > fileList.Num() ) {
+		savefile->Error( "idProgram::Restore: invalid file watermark %d for %d files", savedFiles, fileList.Num() );
 	}
 
 	int saved_checksum, checksum;

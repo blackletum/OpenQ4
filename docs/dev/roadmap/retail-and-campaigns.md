@@ -668,6 +668,11 @@ Completion substeps must keep three forms of evidence distinct:
   live settings before restore kept the shotgun visible or hidden as requested
   across eight manual loads. Four more loads of the chapter autosave kept the
   machinegun visible. Both checks covered OpenGL and Vulkan.
+  [Script restart](../savegame-reliability.md#script-restart-after-a-failed-load)
+  now keeps the active compiler's cleanup boundaries through failed loads.
+  The local Awakening chapter autosave and a fresh `game/m02_trianfac` start
+  both reached play and disconnected cleanly on Windows Vulkan before and
+  after the change. The reporter's rebuilt map and mod mix remain unverified.
   [Factory-object lifetime tracking](../savegame-reliability.md#ownership-during-an-interrupted-restore)
   now releases remaining objects after map cleanup and retires attached objects
   already deleted by another owner. Native lifecycle/failure controls and a real

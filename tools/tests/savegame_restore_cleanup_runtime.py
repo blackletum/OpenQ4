@@ -72,6 +72,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-save',required=True,type=Path,help='Current Windows x64 v5 SP save; read only.')
     parser.add_argument('--basepath',required=True,type=Path,help='Retail asset root with q4base PK4s.')
+    parser.add_argument('--builddir',type=Path,default=ROOT/'builddir',help='Meson build staged into .install (default: builddir).')
     parser.add_argument('--output',required=True,type=Path,help='New evidence directory below the project .tmp directory.')
     parser.add_argument('--timeout',type=int,default=180)
     args=parser.parse_args()
@@ -80,7 +81,7 @@ def main():
     if (ROOT/'.tmp').resolve() not in OUT.parents: parser.error('Output must be a new directory below project .tmp.')
     SAVE=OUT/'save'; GAME=SAVE/'baseoq4'
     for relative in ('openQ4-client_x64.exe','baseoq4/game_x64.dll'):
-        if sha(ROOT/'builddir'/relative)!=sha(RUNTIME/relative): parser.error('Stage the current build before running this probe: '+relative)
+        if sha(args.builddir/relative)!=sha(RUNTIME/relative): parser.error('Stage the current build before running this probe: '+relative)
     OUT.mkdir(parents=True,exist_ok=False)
     (GAME/'savegames').mkdir(parents=True)
     original=SOURCE.read_bytes(); changed,metadata=checksum_fixture(original)

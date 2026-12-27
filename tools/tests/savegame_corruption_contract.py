@@ -925,14 +925,23 @@ def validate_gamelibs_save_payload_contract() -> None:
         ):
             require(physics_af, token, f"{module} articulated physics restore count contract")
 
-        for token in (
-            "top_functions < 0 || top_functions > functions.Num()",
-            "top_statements < 0 || top_statements > statements.Num()",
-            "top_types < 0 || top_types > types.Num()",
-            "top_defs < 0 || top_defs > varDefs.Num()",
-            "top_files < 0 || top_files > fileList.Num()",
+        # Restart runs even if a read fails halfway through the five counts or
+        # the final checksum rejects this save. Its baseline belongs to the
+        # currently compiled scripts, never to the file being restored (#296).
+        restore_program = function_body(script_program_source, "bool idProgram::Restore(")
+        if re.search(r"\btop_(functions|statements|types|defs|files)\b", restore_program):
+            raise AssertionError(f"{module}: script restore must leave the compiler's restart boundaries alone")
+        previous = -1
+        for saved, collection in (
+            ("savedFunctions", "functions"),
+            ("savedStatements", "statements"),
+            ("savedTypes", "types"),
+            ("savedDefs", "varDefs"),
+            ("savedFiles", "fileList"),
         ):
-            require(script_program_source, token, f"{module} script program restore watermark bounds")
+            previous = restore_program.index(f"savefile->ReadInt( {saved} );", previous + 1)
+            require(restore_program, f"{saved} < 0 || {saved} > {collection}.Num()",
+                    f"{module} script program restore watermark bounds")
 
     meson = read("meson.build")
     for token in (

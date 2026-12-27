@@ -730,6 +730,24 @@ hidden-window runs make no physical-input or performance claim.
 | `.tmp/s2save-factories-gl/report.json` | `b4a7530f739b982a5f27bb4248ebebfb5fdf1d8e8dacce93d11d8fe8f4b15a26` |
 | `.tmp/s2save-factories-vk/report.json` | `480dac47851b6e0ff3401f360c8896783047bcf95e6af73c6bb7e6fda4a3f005` |
 
+### Script restart after a failed load
+
+The compiler records how many functions, statements, types, definitions and
+files belong to the startup scripts. Restart discards everything compiled
+after that point. A save carries the five counts from the session that wrote
+it. Loading still reads and bounds-checks them in the same order, but only the
+active compiler can set the boundaries for cleanup. Otherwise a rejected load
+could leave statements referring to definitions that restart had just freed.
+
+For [#296](https://github.com/openQ4/openQ4/issues/296), a Windows x64 test of
+the restore and restart routines retained two statements but only one of
+their two definitions after a script mismatch. The corrected routines kept
+both definitions in all six cases, including interrupted reads and invalid
+counts. The Air Defense 2 recovery test loaded a valid save, recovered from
+a script mismatch and reloaded the valid save without changing either file.
+Pass `--builddir builddir-perf` to `savegame_restore_cleanup_runtime.py` when
+that is the build staged in `.install`.
+
 ### Script-thread ownership during restore
 
 Animated entities and the frame-command runner delete their owned script threads.

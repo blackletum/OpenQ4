@@ -10,6 +10,9 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Highlights
 
+- **Safer recovery when a save uses different scripts.** A failed load
+  could leave the game in a state that caused a crash when leaving the map.
+  You can keep your existing saves.
 - **Your weapon stays visible after loading a save.** Returning to the
   main menu and loading again now respects Show Gun, including when you
   prefer to play with the weapon hidden.
