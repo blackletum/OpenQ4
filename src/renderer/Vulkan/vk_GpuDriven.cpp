@@ -22,6 +22,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -596,9 +597,15 @@ static bool VK_GpuDriven_EnsureInit( void ) {
 		cpci.stage.module = vkGpuDriven.hizCompModule;
 		cpci.stage.pName = "main";
 		cpci.layout = vkGpuDriven.hizPipelineLayout;
-		if ( vkCreateComputePipelines( vkCtx.device, vkCtx.pipelineCache, 1u, &cpci, NULL, &vkGpuDriven.hizPipeline ) != VK_SUCCESS ) {
+		const auto t0 = std::chrono::steady_clock::now();
+		const VkResult hizRes = vkCreateComputePipelines( vkCtx.device, vkCtx.pipelineCache, 1u, &cpci, NULL, &vkGpuDriven.hizPipeline );
+		const uint64 hizUs = static_cast<uint64>(
+				std::chrono::duration_cast<std::chrono::microseconds>(
+					std::chrono::steady_clock::now() - t0 ).count() );
+		if ( hizRes != VK_SUCCESS ) {
 			return failInit( "Hi-Z compute pipeline" );
 		}
+		VK_Device_RecordPipelineCreation( hizUs );
 	}
 
 	// 2. GPU Cull layout & compute pipeline.
@@ -646,9 +653,15 @@ static bool VK_GpuDriven_EnsureInit( void ) {
 		cpci.stage.module = vkGpuDriven.cullCompModule;
 		cpci.stage.pName = "main";
 		cpci.layout = vkGpuDriven.cullPipelineLayout;
-		if ( vkCreateComputePipelines( vkCtx.device, vkCtx.pipelineCache, 1u, &cpci, NULL, &vkGpuDriven.cullPipeline ) != VK_SUCCESS ) {
+		const auto t0 = std::chrono::steady_clock::now();
+		const VkResult cullRes = vkCreateComputePipelines( vkCtx.device, vkCtx.pipelineCache, 1u, &cpci, NULL, &vkGpuDriven.cullPipeline );
+		const uint64 cullUs = static_cast<uint64>(
+				std::chrono::duration_cast<std::chrono::microseconds>(
+					std::chrono::steady_clock::now() - t0 ).count() );
+		if ( cullRes != VK_SUCCESS ) {
 			return failInit( "cull compute pipeline" );
 		}
+		VK_Device_RecordPipelineCreation( cullUs );
 	}
 
 	// 3. DrawData SSBO layout for depth & shadow indirect graphics pipelines.
@@ -973,10 +986,16 @@ static bool VK_GpuDriven_EnsureShadowPipeline( bool withStencil ) {
 	gpci.pDynamicState = &dyn;
 	gpci.layout = vkGpuDriven.shadowPipelineLayout;
 
-	if ( vkCreateGraphicsPipelines( vkCtx.device, vkCtx.pipelineCache, 1u, &gpci, NULL, &vkGpuDriven.shadowPipeline[ idx ] ) != VK_SUCCESS ) {
+	const auto t0 = std::chrono::steady_clock::now();
+	const VkResult shadowRes = vkCreateGraphicsPipelines( vkCtx.device, vkCtx.pipelineCache, 1u, &gpci, NULL, &vkGpuDriven.shadowPipeline[ idx ] );
+	const uint64 shadowUs = static_cast<uint64>(
+			std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now() - t0 ).count() );
+	if ( shadowRes != VK_SUCCESS ) {
 		vkGpuDriven.shadowPipeline[ idx ] = VK_NULL_HANDLE;
 		return false;
 	}
+	VK_Device_RecordPipelineCreation( shadowUs );
 	vkGpuDriven.shadowPipelineFormat[ idx ] = vkCtx.shadowDepthFormat;
 	return true;
 }

@@ -4184,9 +4184,7 @@ VkPipeline VK_Exec_CreateGpuDrivenDepthPipeline( VkShaderModule vertModule,
 	const vkPipelineTarget_t target = VK_Exec_CurrentPipelineTarget();
 	const uint64_t specKey = colorWriteOff ? 1ULL : 0ULL;
 	VkPipeline cached = VK_Exec_FindSpecialPipeline( VK_SPECIAL_GPU_DRIVEN_DEPTH, target, specKey );
-	if ( cached == VK_NULL_HANDLE && VK_Exec_SpecialPipelineSetFull() ) {
-		return VK_NULL_HANDLE;
-	}
+	if ( cached == VK_NULL_HANDLE && VK_Exec_SpecialPipelineSetFull() ) { return VK_NULL_HANDLE; }
 	if ( cached != VK_NULL_HANDLE ) {
 		return cached;
 	}
