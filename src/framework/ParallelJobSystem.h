@@ -222,7 +222,7 @@ struct idJobSystemMetrics {
 	std::uint64_t		frameInlineFallbacks;
 	std::uint64_t		frameSpinHits;
 	std::uint64_t		frameCallerHelpRuns;
-	std::uint64_t		activeFrameJobs;
+	std::uint64_t		activeFrameJobs;	// Submitted callbacks still queued or running, including inline work.
 	std::size_t			scratchBytesPerWorker;
 	std::size_t			scratchPeakBytes;
 	unsigned int		foregroundWorkers;

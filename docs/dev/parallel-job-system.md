@@ -120,6 +120,14 @@ completion, rejection, cancellation, failure, wake, priority-promotion,
 execution-time, and wait-time counters. Per-list status and timing counters are
 also available through the C++ API.
 
+`activeFrameJobs` counts submitted callbacks that are queued or running.
+It includes inline work and ignores descriptors with no callback. A worker
+can still be finishing its bookkeeping when `WaitForCounter` returns.
+The metric excludes that work. Shutdown keeps its own count until the
+worker has finished using the scheduler. For synchronization, wait on the
+counter that owns the batch. Concurrent submissions and completions can
+change the metrics while the profiler reads them.
+
 `jobsSelfTest` exercises engine-service execution, dependency ordering, batch
 work, and counters in either threaded or synchronous mode. Automation should
 require the exact versioned success prefix:
