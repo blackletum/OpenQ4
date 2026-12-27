@@ -43,6 +43,6 @@ openQ4 0.14.1 uses its new interface by default: rebuilt menus, settings, loadin
 
 - To switch, open the console and enter `seta ui_retained 0` for the classic interface or `seta ui_retained 1` for the new one. Your choice is saved, and upgrading never changes a choice you already made.
 - If a new screen can't be shown, openQ4 shows the classic one instead. This happens when a mod brings its own main menu, or when a screen's files are missing or damaged. There is nothing for you to fix.
-- The centred ammo, health and armour bar has its own size and screen-edge settings; see [Gameplay Status Bar](gameplay-settings.md#gameplay-status-bar).
+- The centred ammo, health and armour bar has its own [size and screen-edge settings](gameplay-settings.md#gameplay-status-bar). In builds after 0.16.0, you can also adjust the [full-screen colour filter](gameplay-settings.md#color-vision) under **Game Options → Accessibility**.
 
 For console-level configuration and file locations, see [TECHNICAL.md](../../TECHNICAL.md).

@@ -494,6 +494,7 @@ const PlayerSetting* FindPlayerSetting(const std::string& cvar) {
 		{"ui_hudWidth",{0,0,2,true,{},{0,1,2}}},{"ui_hudSafeInset",{0,0,10,false}},{"g_objectivesToggle",{1}},
 		{"ui_hudOpacity",{0,0.25,1,false}},{"ui_hudDamageDirection",{1}},{"ui_hudPickups",{1}},{"ui_hudWeaponStrip",{1}},
 		{"ui_reducedFlashing",{1}},{"ui_retainedOpaqueBacking",{1}},{"ui_tooltips",{1}},
+		{"r_colorVisionFilter",{0,0,3,true,{},{0,1,2,3}}},{"r_colorVisionStrength",{0,0,100,true}},
 		// ACCESSIBILITY's SUBTITLES section (AUD-07), once the AUDIO page's.
 		{"ui_subtitles",{1}},{"ui_subtitleScale",{0,1,2,false}},{"ui_subtitleBackground",{0,0,1,false}},
 		{"ui_subtitleSpeakers",{1}},{"ui_subtitleUntranscribed",{1}},

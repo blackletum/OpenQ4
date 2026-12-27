@@ -104,6 +104,8 @@ TOOLTIPS = {
     "game_screenshake": "#str_233045",
     "game_cinematicshake": "#str_233046",
     "game_reducedflashing": "#str_233047",
+    "game_screenfilter": "#str_234446",
+    "game_filterstrength": "#str_234447",
     "game_opaquebacking": "#str_233048",
     "game_vr": "#str_233049",
     "game_vrseparateconfig": "#str_234251",

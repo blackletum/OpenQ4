@@ -1102,6 +1102,10 @@ bool R_LoadingScreenActive( void ) {
 
 idCVar r_gamma( "r_gamma", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "changes gamma tables", 0.5f, 3.0f );
 idCVar r_brightness( "r_brightness", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "changes gamma tables", 0.5f, 2.0f );
+idCVar r_colorVisionFilter( "r_colorVisionFilter", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER,
+	"full-screen color assistance (0 off, 1 protan, 2 deutan, 3 tritan)", 0, 3 );
+idCVar r_colorVisionStrength( "r_colorVisionStrength", "65", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER,
+	"full-screen color assistance strength in percent", 0, 100 );
 
 idCVar r_renderer( "r_renderer", "best", CVAR_RENDERER | CVAR_ARCHIVE, "hardware specific renderer path to use", r_rendererArgs, idCmdSystem::ArgCompletion_String<r_rendererArgs> );
 idCVar r_actualRenderer( "r_actualRenderer", "UNINITIALIZED", CVAR_RENDERER | CVAR_ROM, "actual active renderer backend after request/fallback selection" );

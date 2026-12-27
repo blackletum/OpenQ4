@@ -2880,4 +2880,10 @@
 	"#str_234439"	"HANG"
 	"#str_234440"	"0 RÖGZÍTETT FIGYELMEZTETÉS"
 	"#str_234441"	"0 FIGYELMEZTETÉS A SZŰRŐRE"
+	"#str_234442"	"SZÍNLÁTÁS"
+	"#str_234443"	"Képszűrő"
+	"#str_234444"	"Ki;Protan;Deutan;Tritan"
+	"#str_234445"	"Szűrő erőssége"
+	"#str_234446"	"A teljes képet érinti, a menüket és a HUD-ot is. Vöröshöz a Protan, zöldhöz a Deutan, kékhez a Tritan módot próbáld ki."
+	"#str_234447"	"A szűrő erősségét állítja be. Nullán az eredeti színeket látod."
 }

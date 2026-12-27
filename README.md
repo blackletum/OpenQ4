@@ -120,7 +120,7 @@ See [release status](docs/user/release-status.md) for downloads and guides match
 **Set up**
 - [Getting Started](docs/user/getting-started.md): install, first launch and common questions
 - [Client Settings](docs/user/client-settings.md): where the most useful options live
-- [Display Settings](docs/user/display-settings.md) · [Input Settings](docs/user/input-settings.md) · [Gameplay Settings](docs/user/gameplay-settings.md) · [Steam Deck](docs/user/steam-deck.md)
+- [Display Settings](docs/user/display-settings.md) · [Input Settings](docs/user/input-settings.md) · [Gameplay Settings](docs/user/gameplay-settings.md) · [Color Vision](docs/user/gameplay-settings.md#color-vision) · [Steam Deck](docs/user/steam-deck.md)
 - [Languages](docs/user/languages.md) · [Stereoscopic 3D](docs/user/stereoscopic-3d.md) · [VR](docs/user/vr.md) (experimental) · [Android Setup](docs/user/android-setup.md) (experimental)
 
 **Play**

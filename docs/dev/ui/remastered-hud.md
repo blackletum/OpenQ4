@@ -1,5 +1,29 @@
 # Remastered HUD layout
 
+## Full-screen color vision filter
+
+The [screen filter](../../user/gameplay-settings.md#color-vision) runs in
+the display pass. It reads `r_colorVisionFilter` and `r_colorVisionStrength`
+independently of the HUD. Desktop OpenGL and Vulkan apply the filter after
+brightness and gamma, before dithering. Hardware gamma ramps, when used,
+remain outside the shader. Off and zero strength retain the normal fast paths.
+A nonzero filter can require a framebuffer copy and full-screen draw when
+brightness and gamma alone would have skipped them.
+
+`ColorVision.h` supplies the same contrast axes and channel weights to both
+renderers. They are adjustable visual aids, with no claim of clinical
+calibration. The shaders approximate linear light by squaring the display
+values, shift red/green contrast toward blue or blue/yellow contrast toward
+red, then blend in display space. Gray values and alpha stay unchanged.
+Vulkan applies the same transform to its HDR scene reference for highlight
+matching. The HDR calibration patterns remain unfiltered.
+
+Run `tools/tests/vk_display_color_mapping.py` for shader parity, single
+application and strength checks. In `capture_retained_screens.py`, use `settings-screen-filter` for the new
+interface and `game-screen-filter-stock` with `--gate 0` for the stock menu.
+Use `screen-filter` and `mp-screen-filter` in `capture_remastered_hud.py`
+for gameplay comparisons.
+
 ## Multiplayer objective markers, 23 October 2026
 
 `rvObjectiveMarkers` supplies a bounded game-owned overlay through

@@ -9,6 +9,8 @@ layout(set = 1, binding = 0) uniform sampler2D blueNoise;
 layout(location = 0) in vec2 fragUV;
 layout(push_constant) uniform DisplayMapping {
     vec4 settings; // x: brightness, y: gamma, z: ditherScale (0 = off), w: temporalPhase
+    vec4 visionAxis;
+    vec4 visionShift;
 } pc;
 layout(location = 0) out vec4 outColor;
 
@@ -16,6 +18,13 @@ vec4 ApplyDisplayColorMapping(vec4 sampleColor, vec2 mapping) {
     vec3 color = clamp(sampleColor.rgb * mapping.x, 0.0, 1.0);
     float safeGamma = max(mapping.y, 0.001);
     color = pow(color, vec3(1.0 / safeGamma));
+    // Redistribute contrast in approximate linear light, then blend in display space.
+    if (pc.visionAxis.w > 0.0) {
+        vec3 light = color * color;
+        float delta = dot(light, pc.visionAxis.rgb);
+        vec3 adjusted = sqrt(clamp(light + pc.visionShift.rgb * delta, 0.0, 1.0));
+        color = mix(color, adjusted, pc.visionAxis.w);
+    }
     return vec4(color, sampleColor.a);
 }
 

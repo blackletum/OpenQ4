@@ -1,6 +1,6 @@
 # openQ4 UI Visual Design
 
-Specification version 1.52, 24 November 2026 (1.51 on 23 November, 1.47 to 1.50 earlier that day, 1.46 on 17 November, 1.45 earlier that day, 1.40 to 1.44 on 13 November, 1.39 on 9 November, 1.38 on 5 November, 1.37 on 3 November, 1.36 and 1.35 on 1 November, 1.29 to 1.34 on 31 October, 1.28 on 26 October, 1.27 on 25 October, 1.26 on 24 October, 1.25 on 23 October, 1.24 on 21 October, 1.22 on 11 October, 1.19 on 7 October, 1.15 and 1.16 earlier that day, 1.14 on 1 October, 1.10 to 1.13 the same day, 1.7 to
+Specification version 1.53, 27 December 2026 (1.52 on 24 November, 1.51 on 23 November, 1.47 to 1.50 earlier that day, 1.46 on 17 November, 1.45 earlier that day, 1.40 to 1.44 on 13 November, 1.39 on 9 November, 1.38 on 5 November, 1.37 on 3 November, 1.36 and 1.35 on 1 November, 1.29 to 1.34 on 31 October, 1.28 on 26 October, 1.27 on 25 October, 1.26 on 24 October, 1.25 on 23 October, 1.24 on 21 October, 1.22 on 11 October, 1.19 on 7 October, 1.15 and 1.16 earlier that day, 1.14 on 1 October, 1.10 to 1.13 the same day, 1.7 to
 1.9 on 29 September, 1.6 on 28 September, 1.4 and 1.5 on 27 September, 1.1 to
 1.3 on 26 September, 1.0 on 8 September 2026). Status:
 implementation target; the replacement has not shipped. Applies to every
@@ -98,6 +98,10 @@ it stops firing while the wheel is open (section 14.11).
 Version 1.52 shows the wheel's mouse selector as a dot bounded by the ring's
 rim, and lets the weapon keys, the mouse wheel and the D-pad choose on an open
 wheel (section 14.6).
+
+Version 1.53 uses a single adjustable screen filter for color vision. It
+covers the world, effects and interface together on desktop OpenGL and
+Vulkan (section 13.8).
 
 Version 1.1 added measured references from a survey of the effective retail
 GUI scripts, interface art, fonts and materials, and corrected anatomy that did
@@ -2383,8 +2387,9 @@ and parallax off.
   segmented network-quality bars.
 - **Tags.** Modified, Restart, New and Locked are small header-band plates,
   never pills.
-- **Color vision.** Offer alternative team and item palettes, such as a blue
-  and orange team pair, and always pair team color with emblems and shape.
+- **Color vision.** Offer Screen Filter (Off, Protan, Deutan or Tritan)
+  and Filter Strength (0–100) in Accessibility. Apply changes live to the
+  whole frame, including Classic. Keep team emblems and labels visible.
 - **Dynamic range.** Menus and the HUD composite in standard range after tone
   mapping; openQ4's HDR path is scene-only. If display HDR output is added, the
   interface renders at a player-set paper-white level with additive light
@@ -2401,7 +2406,7 @@ and parallax off.
 | Touch | Readouts moved clear of the touch controls and enlarged |
 
 HUD settings cover an independent HUD scale, the safe inset, the HUD width
-(16:9, 21:9 or Full, section 14.4), opacity, color vision, and the crosshair
+(16:9, 21:9 or Full, section 14.4), opacity and the crosshair
 editor. The editor offers the stock set of twenty (nineteen designs), the five
 stock sizes from 24 to 72 dp and sizes between, free color with the stock
 menu's eight swatches as presets, and a live preview. HUD settings also cover
@@ -2419,7 +2424,7 @@ and the weapon strip. Couch and Handheld raise the default HUD scale. Section
   settings; `gui_textBackground` is console-only today.
 - Reduced motion (section 8), plus reduced flashing and camera-shake strength
   where the game provides them.
-- The color-vision palettes above.
+- The full-screen color vision controls above.
 - A separate interface volume and mono audio.
 - A semantic label and role on every control, so platforms that offer
   text-to-speech can read menus.
@@ -2467,7 +2472,7 @@ color and the tick ramp. It never introduces a construction of its own.
 | Loading rows | Row plates at rest opacity without labels | Content replaces them with `row.reveal`. No shimmer sweep and no spinner over content |
 | Crosshair editor | A live preview over a captured scene tile, the stock crosshair set in a grid in the stock cycle order, a size slider (24–72 dp: the five stock sizes and steps between), the stock menu's eight swatches (white, red, orange, yellow, green, cyan, blue, pink) as small cut squares, and opacity and hit-marker values | Section 13.9; a color change applies at once |
 | Stick response | A plot of the dead-zone disc, the outer threshold ring, the response curve and the live stick position | Section 13.5 controller settings |
-| Palette preview | Team colors and the item color code shown side by side under the selected color-vision palette | Section 13.8 |
+| Screen filter | The whole picture updates as the player changes mode or strength. Off and zero strength restore the original colors. | Section 13.8 |
 | Text backing | An opaque local plate in the text's own row shape, black at 0.85 | The accessibility backing option |
 
 Notices, popovers and the wheel have motion tokens in section 8. Every
@@ -4360,7 +4365,7 @@ rises from 44 dp to 48 dp to match the Android touch profiles.
 | Controller | Positional button map, glyph families, value editing, on-screen keyboard, haptics, weapon and chat wheels, terminal assist |
 | Touch and Android | 48 dp targets, gestures, lifecycle, first-run data setup, a first-party touch gameplay overlay and its editor, mobile rendering limits |
 | Screen patterns | Title, pause, settings search and markers, lists, Arena, Match Control, demo playback, loading, notices |
-| Visual refinements | Parallax depth, focus light, title continuity, extended symbols, tags, color-vision palettes, dynamic range |
+| Visual refinements | Parallax depth, focus light, title continuity, extended symbols, tags, full-screen color filter, dynamic range |
 | HUD presets and accessibility | Classic, Remastered, Minimal, Competitive and Touch presets; the accessibility baseline |
 | Layouts | Remastered by default; Classic as the stock-parity reconstruction |
 

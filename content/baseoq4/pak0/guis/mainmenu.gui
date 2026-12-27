@@ -16861,8 +16861,12 @@ windowDef Desktop
 			set "set_game_screenshotsound_hover::visible" "1" ;
 			set "set_game_vr_separateconfig::visible" "1" ;
 			set "set_game_skiplogos::visible" "1" ;
+			set "set_game_screenfilter::visible" "1" ;
+			set "set_game_filterstrength::visible" "1" ;
 			set "set_game_vr_separateconfig_hover::visible" "1" ;
 			set "set_game_skiplogos_hover::visible" "1" ;
+			set "set_game_screenfilter_hover::visible" "1" ;
+			set "set_game_filterstrength_hover::visible" "1" ;
 			set "set_game_freelook_value::noevents" "0" ;
 			set "set_game_autoreload::noevents" "0" ;
 			set "set_game_autoswitch::noevents" "0" ;
@@ -16969,6 +16973,8 @@ windowDef Desktop
 			set "set_game_screenshotsound::noevents" "0" ;
 			set "set_game_vr_separateconfig::noevents" "0" ;
 			set "set_game_skiplogos::noevents" "0" ;
+			set "set_game_screenfilter::noevents" "0" ;
+			set "set_game_filterstrength::noevents" "0" ;
 	
 
 		}
@@ -17195,8 +17201,12 @@ windowDef Desktop
 			set "set_game_screenshotsound_hover::visible" "0" ;
 			set "set_game_vr_separateconfig::visible" "0" ;
 			set "set_game_skiplogos::visible" "0" ;
+			set "set_game_screenfilter::visible" "0" ;
+			set "set_game_filterstrength::visible" "0" ;
 			set "set_game_vr_separateconfig_hover::visible" "0" ;
 			set "set_game_skiplogos_hover::visible" "0" ;
+			set "set_game_screenfilter_hover::visible" "0" ;
+			set "set_game_filterstrength_hover::visible" "0" ;
 			set "set_game_freelook_value::noevents" "1" ;
 			set "set_game_autoreload::noevents" "1" ;
 			set "set_game_autoswitch::noevents" "1" ;
@@ -17303,6 +17313,8 @@ windowDef Desktop
 			set "set_game_screenshotsound::noevents" "1" ;
 			set "set_game_vr_separateconfig::noevents" "1" ;
 			set "set_game_skiplogos::noevents" "1" ;
+			set "set_game_screenfilter::noevents" "1" ;
+			set "set_game_filterstrength::noevents" "1" ;
 			set "set_game_scroll_thumb::visible" "0" ;
 			set "set_game_scroll_thumb::noevents" "1" ;
 		}
@@ -19579,6 +19591,8 @@ windowDef Desktop
 				set "set_game_screenshotsound_background::matcolor_w" "0.4" ;
 				set "set_game_vr_separateconfig_background::matcolor_w" "0.4" ;
 				set "set_game_skiplogos_background::matcolor_w" "0.4" ;
+				set "set_game_screenfilter_background::matcolor_w" "0.4" ;
+				set "set_game_filterstrength_background::matcolor_w" "0.4" ;
 				if ( "gui::g_crosshairCustom" == 1 ) {
 					set "set_game_previewxhair_background::matcolor" "$desktop::corner" ;
 					set "set_game_previewxhair_description::forecolor" "$desktop::white_8" ;				

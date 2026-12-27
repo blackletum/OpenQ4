@@ -1211,6 +1211,20 @@ SCENARIOS = {
     # without a device, lets go of the focus (report's focus=), and Down
     # resumes on the row it left; Invert Mouse on CONTROLS' MOUSE tab is a
     # check box over m_pitch's sign; AUDIO has no subtitle rows left.
+    'game-screen-filter-stock': (None, [
+        'waitMsec 9000', 'openq4_guiAction main_b_settings', 'waitMsec 1500', 'openq4_guiAction set_b_gameoptions', 'waitMsec 1500',
+        'openq4_guiSet gui::game_section_choice 9', 'openq4_guiSet gui::gui_set_game_scroll 106', 'waitMsec 1000',
+        'openq4_guiGet set_game_content::rect', 'screenshot "screenshots/stock-filter.tga"',
+    ]),
+    'settings-screen-filter': (None, [
+        'waitMsec 4000', 'openq4_guiAction main_b_settings', 'waitMsec 1500', 'openq4_guiAction set_b_gameoptions',
+        'waitMsec 1500', 'openq4_retainedGui event tab_accessibility', 'waitMsec 600',
+        'openq4_retainedGui focus game_screenfilter', 'waitMsec 300', 'screenshot "screenshots/off.tga"',
+        *menu_step('right'), 'r_colorVisionFilter', 'screenshot "screenshots/protan.tga"',
+        'openq4_retainedGui focus game_filterstrength', *menu_step('right'), 'r_colorVisionStrength',
+        'screenshot "screenshots/strength.tga"', 'set ui_hudLayout 0', 'waitMsec 400',
+        'screenshot "screenshots/classic.tga"',
+    ]),
     'settings-checkboxes': (None, [
         'waitMsec 4000', 'openq4_guiAction main_b_settings', 'waitMsec 1500', 'openq4_guiAction set_b_gameoptions',
         'waitMsec 1500', 'openq4_retainedGui event tab_accessibility', 'waitMsec 600',

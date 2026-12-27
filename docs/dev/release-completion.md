@@ -16,6 +16,14 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Color vision
+
+Open **Settings → Game Options → Accessibility** to try the new
+[color vision controls](../user/gameplay-settings.md#color-vision).
+On desktop OpenGL and Vulkan, choose Protan, Deutan or Tritan and adjust
+the strength across the entire picture. The filter starts off and works
+with Classic too. In the stock interface, scroll to the bottom of Game Options.
+
 ## Unreleased — Frame timing in the console (#258)
 
 Turning on `com_speeds` now waits for a complete frame interval before

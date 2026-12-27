@@ -29,6 +29,7 @@
 
 #include "../tr_local.h"
 #include "../GaussianBlurCore.h"
+#include "../ColorVision.h"
 #include "../LevelShotDepth.h"
 #include "../Model_local.h"
 #include "../RenderModuleAPI.h"
@@ -716,6 +717,7 @@ typedef struct vkGuiExecutor_s {
 	// reader; the HDR output pass maps its scene reference with the same pair.
 	float				displayColorBrightness;
 	float				displayColorGamma;
+	colorVisionFilter_t	displayVision;
 	// OpenXR targets (vk_VRPresentation.cpp) get their own mapping as the
 	// frame leaves each one: an opaque-eye and a premultiplied-screen
 	// pipeline in the targets' format, per-slot copies per target, and the
@@ -12185,6 +12187,7 @@ static bool VK_DisplayColorMapping_Apply( void ) {
 	const float gamma = Max( r_gamma.GetFloat(), 0.001f );
 	vkExec.displayColorBrightness = brightness;
 	vkExec.displayColorGamma = gamma;
+	vkExec.displayVision = R_ColorVisionFilter();
 	// A VR eye or virtual screen stands in for the window and is mapped once,
 	// as the frame leaves it (vk_VRPresentation.cpp) or a capture reads it, as
 	// OpenGL's VR targets are; the window then holds only the mirror of
@@ -12196,7 +12199,7 @@ static bool VK_DisplayColorMapping_Apply( void ) {
 	}
 	const bool mapped = vrTarget >= 0 ? ( vkExec.displayColorVRMapped & ( 1u << vrTarget ) ) != 0
 		: vkExec.displayColorMapped;
-	if ( mapped || ( idMath::Fabs( brightness - 1.0f ) <= 0.0001f
+	if ( mapped || ( !vkExec.displayVision.Active() && idMath::Fabs( brightness - 1.0f ) <= 0.0001f
 			&& idMath::Fabs( gamma - 1.0f ) <= 0.0001f ) ) {
 		return true;
 	}
@@ -12277,9 +12280,12 @@ static bool VK_DisplayColorMapping_Apply( void ) {
 	const VkDescriptorSet displaySets[ 2 ] = { sourceSet, blueNoiseSet };
 	vkCmdBindDescriptorSets( vkExec.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 		vkExec.interactionPipelineLayout, 0, 2, displaySets, 0, NULL );
-	const float mapping[ 4 ] = { brightness, gamma, ditherScale, 0.0f };
+	const struct {
+		float settings[4];
+		colorVisionFilter_t vision;
+	} mapping = { { brightness, gamma, ditherScale, 0.0f }, vkExec.displayVision };
 	vkCmdPushConstants( vkExec.cmd, vkExec.interactionPipelineLayout,
-		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( mapping ), mapping );
+		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( mapping ), &mapping );
 	VK_Exec_PassTraceNoteDraw();
 	vkCmdDraw( vkExec.cmd, 3, 1, 0, 0 );
 	if ( vrTarget >= 0 ) {
@@ -12903,6 +12909,7 @@ typedef struct vkHDROutputBlock_s {
 	float	levels[ 4 ];
 	float	mapping[ 4 ];
 	float	options[ 4 ];
+	colorVisionFilter_t vision;
 } vkHDROutputBlock_t;
 
 static struct vkHDROutput_t {
@@ -13389,6 +13396,7 @@ static VkImage VK_HDROutput_Encode( void ) {
 	block.mapping[ 1 ] = mappingKnown ? vkExec.displayColorGamma : 1.0f;
 	block.mapping[ 2 ] = vkExec.displayColorMapped ? 0.0f : 1.0f;
 	block.mapping[ 3 ] = reference != NULL ? 1.0f : 0.0f;
+	block.vision = vkExec.displayVision;
 	block.options[ 0 ] = static_cast<float>( idMath::ClampInt( 0, 2, r_hdrOutputCalibration.GetInteger() ) );
 	block.options[ 1 ] = FilmicToneMap_HDRExpansionKnee( r_hdrToneMapCurve.GetInteger(), r_hdrHighlightKnee.GetFloat() );
 	const int uniformOffset = VK_Exec_InteractionUniformAlloc( &block, sizeof( block ) );

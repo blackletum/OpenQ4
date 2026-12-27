@@ -28,6 +28,9 @@ SUPPORT = r'''
 #include <string>
 #include <vector>
 #include "src/renderer/Vulkan/shaders/display_color_mapping_spv.h"
+struct idCVar { int value; int GetInteger() const {return value;} };
+#include "src/renderer/ColorVision.h"
+idCVar r_colorVisionFilter{0}, r_colorVisionStrength{65};
 struct ivec2;
 struct vec2 { float x=0,y=0; vec2()=default; vec2(float x,float y):x(x),y(y){}; explicit vec2(ivec2); };
 struct vec3 {
@@ -58,7 +61,9 @@ vec3 max(vec3 a,vec3 b) { return {std::max(a.v[0],b.v[0]),std::max(a.v[1],b.v[1]
 vec3 step(vec3 edge,vec3 x) { return {x.v[0]<edge.v[0]?0.f:1.f,x.v[1]<edge.v[1]?0.f:1.f,x.v[2]<edge.v[2]?0.f:1.f}; }
 vec3 mix(vec3 a,vec3 b,vec3 t) { return {a.v[0]+(b.v[0]-a.v[0])*t.v[0],a.v[1]+(b.v[1]-a.v[1])*t.v[1],a.v[2]+(b.v[2]-a.v[2])*t.v[2]}; }
 float max(float a,float b) { return std::max(a,b); }
-struct { struct { vec2 xy; float z=0,w=0; } settings; } pc;
+float dot(vec3 a,vec3 b) {return a.v[0]*b.v[0]+a.v[1]*b.v[1]+a.v[2]*b.v[2];}
+vec3 mix(vec3 a,vec3 b,float t) {return mix(a,b,vec3(t));}
+struct { struct { vec2 xy; float z=0,w=0; } settings; struct {vec3 rgb;float w;} visionAxis,visionShift; } pc;
 vec2 fragUV;
 vec4 outColor;
 int scene=0,blueNoise=1,textureWidth=0,textureHeight=0;
@@ -98,6 +103,7 @@ struct {
     VkPipeline displayColorPipeline=0;
     idImage* displayColorSourceImages[2]={};
     bool displayColorMapped=false,displayColorMappingWarned=false;
+    colorVisionFilter_t displayVision{};
     float displayColorBrightness=0,displayColorGamma=0;  // what the pass last read, for the HDR output pass
     VkPipeline displayColorVRPipelines[2]={};
     int displayColorVRFormat=0;
@@ -184,8 +190,11 @@ void vkCmdSetDepthBoundsTestEnable(int,int value){assert(value==VK_FALSE);}
 void vkCmdBindPipeline(int,int,VkPipeline pipeline){assert(pipeline==13);}
 void vkCmdBindDescriptorSets(int,int,int layout,int first,int count,const VkDescriptorSet* sets,int dynamicCount,void*){assert(layout==8 && first==0 && count==2 && sets[0] && sets[1] && dynamicCount==0);}
 void vkCmdPushConstants(int,int layout,int stages,int offset,size_t size,const void* value){
-    assert(layout==8 && stages==3 && offset==0 && size==16);
-    const auto* mapping=static_cast<const float*>(value);pc.settings.xy={mapping[0],mapping[1]};pc.settings.z=mapping[2];pc.settings.w=mapping[3];
+    assert(layout==8 && stages==3 && offset==0 && size==48);
+    float mapping[12];std::memcpy(mapping,value,sizeof(mapping));
+    pc.settings.xy={mapping[0],mapping[1]};pc.settings.z=mapping[2];pc.settings.w=mapping[3];
+    pc.visionAxis={vec3(mapping[4],mapping[5],mapping[6]),mapping[7]};
+    pc.visionShift={vec3(mapping[8],mapping[9],mapping[10]),mapping[11]};
 }
 void vkCmdDraw(int,int count,int instances,int first,int base){
     assert(count==3 && instances==1 && first==0 && base==0);++draws;calls.push_back("draw");
@@ -306,7 +315,28 @@ int main(){
     }
     assert(perturbed>0);
     r_dither.value=0.f;
-    std::puts("Vulkan display mapping: production pass/GLSL math, orientation/alpha, neutral bypass, composition, one-time mapping, slot reuse, REN-15 blue-noise dithering, HDR bypass and reported failures passed");
+    r_brightness.value=r_gamma.value=1.f;
+    for(int mode=1;mode<=3;++mode){
+        r_colorVisionFilter.value=mode;
+        for(int strength: {0,50,100}){
+            NewComposition();
+            r_colorVisionStrength.value=strength;
+            vec3 primary;
+            primary.v[mode-1]=1.f;
+            pixels[0]={primary,.25f};pixels[1]={vec3(.45f),.8f};
+            original=pixels;
+            const int before=draws;
+            assert(VK_DisplayColorMapping_Apply());
+            if(!strength){assert(draws==before && SamePixels(original));continue;}
+            assert(draws==before+1 && pixels[0].a==.25f && pixels[1].a==.8f);
+            for(float c:pixels[1].rgb.v)assert(std::abs(c-.45f)<1e-6);
+            const float expected=std::sqrt(mode==3?.65f:.70f)*(strength/100.f);
+            assert(std::abs(pixels[0].rgb.v[mode==3?0:2]-expected)<1e-6);
+            const auto once=pixels;
+            assert(VK_DisplayColorMapping_Apply() && draws==before+1 && SamePixels(once));
+        }
+    }
+    std::puts("Vulkan display mapping: color vision modes, strength and gray preservation, production pass/GLSL math, orientation/alpha, neutral bypass, composition, one-time mapping, slot reuse, REN-15 blue-noise dithering, HDR bypass and reported failures passed");
 }
 '''
 
@@ -342,6 +372,15 @@ def main():
     source = (ROOT / 'src/renderer/Vulkan/vk_GuiExecutor.cpp').read_text()
     check_single_display_mapping(source)
     shader = (ROOT / 'src/renderer/Vulkan/shaders/display_color_mapping.frag').read_text()
+    # SDR presentation, the matching HDR scene reference and desktop GL
+    # must redistribute the same contrast, including at partial strength.
+    hdr = (ROOT / 'src/renderer/Vulkan/shaders/hdr_output.frag').read_text()
+    gl = (ROOT / 'src/renderer/draw_common.cpp').read_text().replace('"', '').replace('\\n', '').replace('\\t', '')
+    def vision_body(text, prefix):
+        clean = ''.join(text.replace(prefix, '').split())
+        start = clean.index('if(visionAxis.w>0.0){')
+        return clean[start:clean.index('}', start)]
+    assert vision_body(shader, 'pc.') == vision_body(hdr, 'block.') == vision_body(gl, '')
     readback = function_body(source, 'bool VK_GuiExecutor_ReadPixels(')
     order = ['VK_TemporalPresentation_CompositePendingScene()',
              'VK_DisplayColorMapping_Apply()', 'vkCmdCopyImageToBuffer(',

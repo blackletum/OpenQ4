@@ -1,10 +1,10 @@
 """The retained GAME OPTIONS settings page (docs/dev/ui-visual-design.md
 sections 7, 9 and 13.7; UI-01): the stock page's rows
 (guis/menu/settings/game.gui) in the settings sub-page
-(retained_settings_rows), in eleven sections on five tabs of at most two
+(retained_settings_rows), on five tabs of at most two
 columns: GENERAL (gameplay | interface, items and players, video capture),
 HUD (HUD | crosshair), VIEW WEAPON (its place | its view), ACCESSIBILITY
-(motion | visibility, subtitles) and VIRTUAL REALITY (its rows | the rest of them,
+(motion, color vision | visibility, subtitles) and VIRTUAL REALITY (its rows | the rest of them,
 stereoscopic 3D). In VR (retained_vr) the page opens on VIRTUAL REALITY,
 whose Comfort Setup row opens the VR SETUP dialog and Look for Headset asks
 the runtime (vr_detect), and the desktop-only rows (the gun's flat place and
@@ -110,6 +110,10 @@ SECTIONS = (
         slider("game_screenshake", "#str_231774", "g_screenShake", 0, 1, 0.1, 1),
         slider("game_cinematicshake", "#str_230157", "ui_cinematicShake", 0, 1, 0.1, 1),
     )),
+    ("colors", "#str_234442", (
+        choice("game_screenfilter", "#str_234443", "r_colorVisionFilter", "#str_234444", (0, 1, 2, 3)),
+        slider("game_filterstrength", "#str_234445", "r_colorVisionStrength", 0, 100, 5, 0),
+    )),
     ("visibility", "#str_232544", (
         toggle("game_reducedflashing", "#str_231274", "ui_reducedFlashing"),
         toggle("game_opaquebacking", "#str_231592", "ui_retainedOpaqueBacking"),
@@ -206,7 +210,7 @@ TABS = (
     ("general", "#str_231542", (("gameplay", "storage"), ("interface", "video"))),
     ("hud", "#str_231235", (("hud",), ("crosshair",))),
     ("viewweapon", "#str_229952", (("viewweapon", 0, VIEW_PLACE), ("viewweapon", VIEW_PLACE, None))),
-    ("accessibility", "#str_232542", (("motion",), ("visibility", "subtitles"))),
+    ("accessibility", "#str_232542", (("motion", "colors"), ("visibility", "subtitles"))),
     ("vr", "#str_230120", (("vr", 0, 14), (("vr", 14, None), "stereo"))),
 )
 
@@ -248,6 +252,7 @@ def dependencies() -> dict:
     hand_aim = _all(vr, {"op": "==", "args": [_cvar("vr_aimMode"), 1]})
     return {
         **{ident: remastered for ident in ("game_hudscale", "game_hudwidth", "game_hudinset", "game_hudopacity")},
+        "game_filterstrength": {"op": "!=", "args": [_cvar("r_colorVisionFilter"), 0]},
         **{ident: trimmed for ident in ("game_damagedirection", "game_pickups", "game_weaponstrip")},
         "game_gunfov": shown,
         "game_gunfovadjust": _all(shown, {"op": ">", "args": [_cvar("cl_gunfov"), 0]}),

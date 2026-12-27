@@ -26,6 +26,8 @@ layout(std140, set = 6, binding = 0) uniform HDROutputBlock {
     vec4 levels;    // x: paper white (nits), y: peak (nits), z: 1 = HDR10 (PQ, Rec. 2020), 0 = scRGB, w: 1 = piecewise sRGB decode
     vec4 mapping;   // x: r_brightness, y: r_gamma, z: 1 = the composition is not display-mapped yet, w: 1 = scene reference valid
     vec4 options;   // x: 0 = off, 1 = top calibration strip, 2 = full-screen calibration screen, y: encoded shoulder knee (0 = default 0.5)
+    vec4 visionAxis;
+    vec4 visionShift;
 } block;
 
 layout(location = 0) in vec2 fragUV;    // image-memory coordinates, (0,0) top-left
@@ -38,7 +40,14 @@ const float MATCH_FLOOR = 4.0 / 255.0;  // dark channels compare by difference, 
 // RB_ApplyColorMappingsToBackBuffer / display_color_mapping.frag
 vec3 DisplayMap(vec3 color) {
     color = clamp(color * block.mapping.x, 0.0, 1.0);
-    return pow(color, vec3(1.0 / max(block.mapping.y, 0.001)));
+    color = pow(color, vec3(1.0 / max(block.mapping.y, 0.001)));
+    if (block.visionAxis.w > 0.0) {
+        vec3 light = color * color;
+        float delta = dot(light, block.visionAxis.rgb);
+        vec3 adjusted = sqrt(clamp(light + block.visionShift.rgb * delta, 0.0, 1.0));
+        color = mix(color, adjusted, block.visionAxis.w);
+    }
+    return color;
 }
 
 // Display-referred SDR code values to linear light, 1.0 = SDR white.

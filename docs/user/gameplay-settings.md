@@ -72,6 +72,14 @@ The classic interface (`ui_retained 0`) uses the same layout with its original a
 
 If the new HUD cannot load, the classic HUD appears automatically.
 
+### Color vision
+
+In builds after 0.16.0, open **Settings → Game Options → Accessibility → Color Vision**. Changes take effect immediately and stay saved.
+
+Under **Screen Filter**, try **Protan** for reds, **Deutan** for greens or **Tritan** for blues. Adjust **Filter Strength** while looking at a familiar scene. Start at 65 and move toward 100 for a stronger effect. Zero restores the unfiltered picture. Choose **Off** to disable the filter without losing your preferred strength.
+
+The filter affects the world, players, effects, menus, crosshair and HUD, including Classic. It runs on desktop OpenGL and Vulkan. In the stock interface, scroll to the bottom of **Game Options**. The console settings are `r_colorVisionFilter` (0 Off, 1 Protan, 2 Deutan, 3 Tritan) and `r_colorVisionStrength` (0–100).
+
 ### Crosshair
 
 **Settings → Game Options → HUD** has the crosshair controls:

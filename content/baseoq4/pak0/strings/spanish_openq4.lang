@@ -2880,4 +2880,10 @@
 	"#str_234439"	"AUDIO"
 	"#str_234440"	"0 ADVERTENCIAS REGISTRADAS"
 	"#str_234441"	"0 ADVERTENCIAS COINCIDEN CON EL FILTRO"
+	"#str_234442"	"VISIÓN DEL COLOR"
+	"#str_234443"	"Filtro de pantalla"
+	"#str_234444"	"No;Protan;Deutan;Tritan"
+	"#str_234445"	"Intensidad"
+	"#str_234446"	"Ajusta toda la imagen, incluidos los menús y el HUD. Prueba Protan para los rojos, Deutan para los verdes o Tritan para los azules."
+	"#str_234447"	"Ajusta la intensidad del filtro. Con el valor cero verás los colores originales."
 }

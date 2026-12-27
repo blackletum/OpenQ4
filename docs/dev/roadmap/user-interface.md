@@ -246,6 +246,12 @@ Completion must advance through the existing dependencies:
   prompts. Qualify shipped languages, long labels/breadcrumbs, portrait/ultrawide,
   text scale/density, keyboard/controller/touch and hotplug. Keep physical input
   acceptance distinct from handler/ownership unit tests.
+  [Color vision](../../user/gameplay-settings.md#color-vision) (sections 13.8–13.10)
+  uses an adjustable full-screen filter on desktop OpenGL and Vulkan.
+  Check each mode at zero, half and full strength in campaign and multiplayer,
+  including the Classic HUD. Verify that turning the filter off restores the
+  original colors.
+  Include players with different color vision in the remaining usability review.
   Connect `NativeInputDriver`/`WindowsTextSession` to production translators,
   bootstrap, activation and disposal; they currently have tests but no normal
   construction path. Require native-message/SDL routing, focus/loss/recreation,

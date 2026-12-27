@@ -2880,4 +2880,10 @@
 	"#str_234439"	"AUDIO"
 	"#str_234440"	"0 WARNINGS RECORDED"
 	"#str_234441"	"0 WARNINGS MATCH FILTER"
+	"#str_234442"	"COLOR VISION"
+	"#str_234443"	"Screen Filter"
+	"#str_234444"	"Off;Protan;Deutan;Tritan"
+	"#str_234445"	"Filter Strength"
+	"#str_234446"	"Adjusts the whole picture, including menus and the HUD. Try Protan for reds, Deutan for greens or Tritan for blues."
+	"#str_234447"	"Blend the filter into the picture. At zero you see the original colors."
 }

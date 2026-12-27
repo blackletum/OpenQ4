@@ -2944,4 +2944,10 @@
 	"#str_234439"	"AUDIO"
 	"#str_234440"	"0 ZAREJESTROWANYCH OSTRZEŻEŃ"
 	"#str_234441"	"0 OSTRZEŻEŃ PASUJE DO FILTRA"
+	"#str_234442"	"WIDZENIE BARW"
+	"#str_234443"	"Filtr ekranu"
+	"#str_234444"	"Wył.;Protan;Deutan;Tritan"
+	"#str_234445"	"Siła filtra"
+	"#str_234446"	"Zmienia cały obraz, w tym menu i HUD. Wypróbuj Protan dla czerwieni, Deutan dla zieleni lub Tritan dla błękitu."
+	"#str_234447"	"Ustaw siłę filtra. Wartość zero przywraca oryginalne kolory."
 }

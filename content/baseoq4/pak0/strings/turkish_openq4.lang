@@ -2880,4 +2880,10 @@
 	"#str_234439"	"SES"
 	"#str_234440"	"0 UYARI KAYDEDİLDİ"
 	"#str_234441"	"0 UYARI FİLTREYLE EŞLEŞTİ"
+	"#str_234442"	"RENK GÖRÜŞÜ"
+	"#str_234443"	"Ekran filtresi"
+	"#str_234444"	"Kapalı;Protan;Deutan;Tritan"
+	"#str_234445"	"Filtre gücü"
+	"#str_234446"	"Menüler ve HUD dahil tüm görüntüyü ayarlar. Kırmızı için Protan, yeşil için Deutan veya mavi için Tritan modunu dene."
+	"#str_234447"	"Filtrenin gücünü ayarlar. Sıfırda özgün renkleri görürsün."
 }

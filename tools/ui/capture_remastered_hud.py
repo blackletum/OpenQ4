@@ -390,6 +390,27 @@ def scroll_stages(name, bots):
 
 SCENARIOS = {
     'marine': ('game/airdefense1', on_foot('guis/hud.gui')),
+    'screen-filter': ('game/airdefense1', [
+        'set g_autoExecAfterMapLoad ""', 'notarget', 'god', 'give all', 'waitMsec 2000',
+        'testStatusBar stats 100 65', 'set g_stopTime 1', 'set r_gamma 1', 'set r_brightness 1',
+        'set r_colorVisionFilter 0', 'waitMsec 500', shot('off'),
+        'set r_colorVisionFilter 1', 'set r_colorVisionStrength 0', 'waitMsec 300', shot('zero'),
+        'set r_colorVisionStrength 50', 'waitMsec 300', shot('half'),
+        'set r_colorVisionStrength 100', 'waitMsec 300', shot('protan'),
+        'set r_colorVisionFilter 2', 'waitMsec 300', shot('deutan'),
+        'set r_colorVisionFilter 3', 'waitMsec 300', shot('tritan'),
+        'set ui_hudLayout 0', 'waitMsec 500', shot('classic'),
+        'set ui_hudLayout 1', 'set r_colorVisionFilter 0', 'waitMsec 500', shot('restored'),
+    ]),
+    'mp-screen-filter': ('mp:mp/q4ctf1', [
+        'set g_autoExecAfterMapLoad ""', 'set r_colorVisionFilter 0',
+        'waitMsec 2500', shot('off'), 'set r_colorVisionStrength 100',
+        'set r_colorVisionFilter 1', 'waitMsec 400', shot('protan'),
+        'set r_colorVisionFilter 2', 'waitMsec 400', shot('deutan'),
+        'set r_colorVisionFilter 3', 'waitMsec 400', shot('tritan'),
+        'set r_colorVisionFilter 2', 'set r_colorVisionStrength 65',
+        'addbot', 'addbot', 'addbot', 'waitMsec 3000', shot('bots'),
+    ]),
     'objectives': ('game/airdefense1', objectives('guis/wristcomm.gui')),
     'objectives-toggle': ('game/airdefense1', objectives_toggle()),
     'tank': ('game/convoy1', in_vehicle('tank_1')),
@@ -587,7 +608,7 @@ def main() -> int:
         capture.SCENARIO_CVARS[scenario] = {'ui_hudLayout': '1', 'ui_hudScale': '1', 'ui_hudSafeInset': '0', 'ui_hudWidth': '1'}
         # A live match at once (no warm-up), timed, so the feed, notices and clock run.
         capture.SCENARIO_CVARS[scenario].update({'si_warmup': '0', 'si_timeLimit': '10', 'si_fragLimit': '10'})
-        if scenario in ('mp-ctf', 'mp-competitive-ctf', 'mp-competitive-spec', 'mp-competitive-matrix'):
+        if scenario in ('mp-ctf', 'mp-screen-filter', 'mp-competitive-ctf', 'mp-competitive-spec', 'mp-competitive-matrix'):
             capture.SCENARIO_CVARS[scenario]['si_gameType'] = 'CTF'
         if scenario.startswith('mp-summary'):
             capture.SCENARIO_CVARS[scenario].update({'si_fragLimit': '1', 'si_roundLimit': '1', 'g_gameReviewPause': '600'})

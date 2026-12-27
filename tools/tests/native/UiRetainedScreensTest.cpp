@@ -58,6 +58,7 @@ struct ScreenHost final : Host {
 		// The HUD settings (section 13.9) at their defaults.
 		{"ui_hudOpacity",1.0},{"ui_hudDamageDirection",true},{"ui_hudPickups",true},{"ui_hudWeaponStrip",true},
 		{"ui_reducedFlashing",false},
+		{"r_colorVisionFilter",0.0},{"r_colorVisionStrength",65.0},
 		// Menu tooltips (TooltipSpec), on by default.
 		{"ui_tooltips",true},
 		// Join Game's, Create Server's and Demos' list views.
@@ -355,7 +356,7 @@ static const std::set<std::string> PlayerSettings = {"ui_handicap","ui_identity"
 	"in_touchControls","in_touchLayoutPreset","in_touchControlsScale","in_touchLookSensitivity",
 	"g_crosshairCustom","g_crosshairSize","g_crosshairColor","hud_hitMarker","hud_crosshairAnimated","ui_hudLayout","ui_hudScale","ui_hudWidth",
 	"ui_hudSafeInset","g_objectivesToggle","ui_hudOpacity","ui_hudDamageDirection","ui_hudPickups","ui_hudWeaponStrip",
-	"ui_reducedFlashing","ui_retainedOpaqueBacking","ui_tooltips",
+	"ui_reducedFlashing","ui_retainedOpaqueBacking","ui_tooltips","r_colorVisionFilter","r_colorVisionStrength",
 	// openQ4: ACCESSIBILITY's SUBTITLES section
 	"ui_subtitles","ui_subtitleScale","ui_subtitleBackground","ui_subtitleSpeakers","ui_subtitleUntranscribed","g_corpseSink","con_allowConsole","r_screenshotFormat","r_screenshotNaming","r_screenshotCopyClipboard","r_screenshotNotice","r_screenshotSound","g_autoSkipCinematics","com_skipLogoVideos","ui_cinematicShake","g_screenShake","g_enhancedPhysics","cl_gunfov","cl_gunfov_adjust","cl_gun_x",
 	"cl_gun_y","cl_gun_z","g_weaponMuzzleKick","g_viewKick","vr_enable","vr_separateConfig","vr_aimMode","vr_leftHanded","vr_turnMode","vr_snapTurnAngle",
@@ -5530,6 +5531,7 @@ static void CheckGamePage(ScreenHost& host, const char* path) {
 		"the GAME page validates on the 4:3 canvas");
 	CheckSessionActions(document);
 	CheckCvarRows(document,{{"game_autoreload","ui_autoReload"},{"game_gunfov","cl_gunfov"},{"game_weaponkick","g_weaponMuzzleKick"},
+		{"game_screenfilter","r_colorVisionFilter"},{"game_filterstrength","r_colorVisionStrength"},
 		{"game_crosshaircolor","g_crosshairColor"},{"game_hudscale","ui_hudScale"},{"game_console","con_allowConsole"},
 		{"game_vrsnap","vr_snapTurnAngle"},{"game_viewkick","g_viewKick"},{"game_vr","vr_enable"},{"game_vrseparateconfig","vr_separateConfig"},{"game_vrcrouch","vr_physicalCrouch"},
 		{"game_videoformat","com_videoFormat"},{"game_videoquality","com_videoQuality"},{"game_videofps","com_videoFPS"},
@@ -5556,7 +5558,7 @@ static void CheckGamePage(ScreenHost& host, const char* path) {
 	Check(!document.Model().FindNode("game_section"),"tabs take the Section row's place");
 	// Every row's CVar, at its type's initial value but for these.
 	const auto saved = host.cvars;
-	host.cvars.insert({{"ui_autoReload",true},{"g_crosshairCustom",std::string("0")},{"g_crosshairSize",32.0},
+	host.cvars.insert({{"ui_autoReload",true},{"ui_hudLayout",1.0},{"g_crosshairCustom",std::string("0")},{"g_crosshairSize",32.0},
 		{"g_crosshairColor",std::string("1 0 0 1")},{"com_videoFormat",std::string("mp4")},{"com_videoAudio",true}});
 	for (const auto& [name, declaration] : document.Model().state)
 		if (!declaration.cvar.empty()) host.cvars.emplace(declaration.cvar,declaration.initial);
@@ -5648,6 +5650,20 @@ static void CheckGamePage(ScreenHost& host, const char* path) {
 	Check(tab() == 3 && runtime.FocusedControl() == "game_viewkick","ACCESSIBILITY follows VIEW WEAPON, on View Kick");
 	const auto kick = bounds("game_viewkick"), flashing = bounds("game_reducedflashing");
 	Check(flashing.x > kick.x+kick.width && bounds("game_cinematicshake").y > kick.y,"MOTION and VISIBILITY stand in two columns");
+	host.cvars["ui_hudLayout"] = 0.0;
+	runtime.Frame(viewport,1.6364);
+	Check(!runtime.FocusControl("game_filterstrength",1.63651),"Off disables filter strength");
+	Check(runtime.FocusControl("game_screenfilter",1.63652),"Classic allows the full-screen filter");
+	press(MenuInput::Right,1.63653);
+	Check(std::get<double>(taken("set.r_colorVisionFilter").arguments.at("value")) == 1,"select Protan with Classic active");
+	host.cvars["r_colorVisionFilter"] = 1.0;
+	runtime.Frame(viewport,1.63654);
+	Check(runtime.FocusControl("game_filterstrength",1.63655),"the filter enables strength");
+	press(MenuInput::Right,1.63656);
+	Check(std::get<double>(taken("set.r_colorVisionStrength").arguments.at("value")) == 70,"adjust filter strength");
+	host.cvars["r_colorVisionFilter"] = 0.0;
+	host.cvars["ui_hudLayout"] = 1.0;
+	runtime.Frame(viewport,1.6366);
 	const auto subtitles = bounds("game_subtitles"), untranscribed = bounds("game_subtitleuntranscribed");
 	Check(std::abs(subtitles.x-flashing.x) < .5f && subtitles.y > bounds("game_tooltips").y && untranscribed.y > subtitles.y,
 		"the dialogue subtitles stand under VISIBILITY");

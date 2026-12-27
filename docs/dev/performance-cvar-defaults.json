@@ -170,6 +170,8 @@
   "r_cgVertexProfile": "best",
   "r_checkBounds": "0",
   "r_clear": "2",
+  "r_colorVisionFilter": "0",
+  "r_colorVisionStrength": "65",
   "r_contactShadows": "0",
   "r_contactShadowsBias": "0.35",
   "r_contactShadowsFadeDist": "768.0",

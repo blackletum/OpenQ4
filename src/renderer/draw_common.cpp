@@ -33,6 +33,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "tr_local.h"
 #include "LightGridPortal.h"
+#include "ColorVision.h"
 #include "GaussianBlurCore.h"
 #include "VolumetricLighting.h"
 #include "draw_pbr.h"
@@ -8883,6 +8884,8 @@ static GLint rbColorMappingBrightnessLocation = -1;
 static GLint rbColorMappingGammaLocation = -1;
 static GLint rbColorMappingBlueNoiseLocation = -1;
 static GLint rbColorMappingDitherParamsLocation = -1;
+static GLint rbVisionAxisLocation = -1;
+static GLint rbVisionShiftLocation = -1;
 // The context a build of the program failed in. Without it a program that
 // would not compile or link was built again, with its warning, at every swap
 // while gamma or brightness was off neutral.
@@ -8910,6 +8913,7 @@ static void RB_FreeColorMappingProgram( void ) {
 	rbColorMappingGammaLocation = -1;
 	rbColorMappingBlueNoiseLocation = -1;
 	rbColorMappingDitherParamsLocation = -1;
+	rbVisionAxisLocation = rbVisionShiftLocation = -1;
 }
 
 static bool RB_EnsureColorMappingProgram( void ) {
@@ -8939,12 +8943,20 @@ static bool RB_EnsureColorMappingProgram( void ) {
 		"uniform float brightness;\n"
 		"uniform float gamma;\n"
 		"uniform vec2 ditherParams;\n"
+		"uniform vec4 visionAxis;\n"
+		"uniform vec4 visionShift;\n"
 		"\n"
 		"void main() {\n"
 		"	vec4 sampleColor = texture2D( Scene, gl_TexCoord[0].st );\n"
 		"	vec3 color = clamp( sampleColor.rgb * brightness, 0.0, 1.0 );\n"
 		"	float safeGamma = max( gamma, 0.001 );\n"
 		"	color = pow( color, vec3( 1.0 / safeGamma ) );\n"
+		"\tif (visionAxis.w > 0.0) {\n"
+		"\t    vec3 light = color * color;\n"
+		"\t    float delta = dot(light, visionAxis.rgb);\n"
+		"\t    vec3 adjusted = sqrt(clamp(light + visionShift.rgb * delta, 0.0, 1.0));\n"
+		"\t    color = mix(color, adjusted, visionAxis.w);\n"
+		"\t}\n"
 		"	if ( ditherParams.x > 0.0 ) {\n"
 		"		vec3 bn = fract( texture2D( BlueNoiseMap, gl_FragCoord.xy * ( 1.0 / 64.0 ) ).rgb + vec3( ditherParams.y ) );\n"
 		"		vec3 orig = bn * 2.0 - 1.0;\n"
@@ -9017,7 +9029,10 @@ static bool RB_EnsureColorMappingProgram( void ) {
 	rbColorMappingGammaLocation = glGetUniformLocationARB( programObject, "gamma" );
 	rbColorMappingBlueNoiseLocation = glGetUniformLocationARB( programObject, "BlueNoiseMap" );
 	rbColorMappingDitherParamsLocation = glGetUniformLocationARB( programObject, "ditherParams" );
-	if ( rbColorMappingSceneLocation < 0 || rbColorMappingBrightnessLocation < 0 || rbColorMappingGammaLocation < 0 ) {
+	rbVisionAxisLocation = glGetUniformLocationARB( programObject, "visionAxis" );
+	rbVisionShiftLocation = glGetUniformLocationARB( programObject, "visionShift" );
+	if ( rbColorMappingSceneLocation < 0 || rbColorMappingBrightnessLocation < 0 || rbColorMappingGammaLocation < 0 ||
+		rbVisionAxisLocation < 0 || rbVisionShiftLocation < 0 ) {
 		common->Warning( "GLSL builtin/final_color_mapping is missing required uniforms" );
 		RB_FreeColorMappingProgram();
 		return false;
@@ -9034,13 +9049,11 @@ static bool RB_ColorMappingsAreNeutral( float brightness, float gamma ) {
 }
 
 void RB_ApplyColorMappingsToBackBuffer( void ) {
-	if ( GLimp_UseNativeGammaRamps() ) {
-		return;
-	}
-
-	const GLfloat brightness = idMath::ClampFloat( 0.0f, 16.0f, r_brightness.GetFloat() );
-	const GLfloat gamma = Max( r_gamma.GetFloat(), 0.001f );
-	if ( RB_ColorMappingsAreNeutral( brightness, gamma ) ) {
+	const colorVisionFilter_t vision = R_ColorVisionFilter();
+	const bool nativeGamma = GLimp_UseNativeGammaRamps();
+	const GLfloat brightness = nativeGamma ? 1.0f : idMath::ClampFloat( 0.0f, 16.0f, r_brightness.GetFloat() );
+	const GLfloat gamma = nativeGamma ? 1.0f : Max( r_gamma.GetFloat(), 0.001f );
+	if ( !vision.Active() && RB_ColorMappingsAreNeutral( brightness, gamma ) ) {
 		return;
 	}
 
@@ -9057,7 +9070,7 @@ void RB_ApplyColorMappingsToBackBuffer( void ) {
 	const bool ditherActive = r_dither.GetBool() && r_ditherStrength.GetFloat() > 0.0001f
 		&& glConfig.maxTextureImageUnits >= 2
 		&& globalImages != NULL && globalImages->blueNoiseImage != NULL;
-	if ( !ditherActive && idMath::Fabs( gamma - 1.0f ) <= 0.0001f && brightness <= 2.0f ) {
+	if ( !vision.Active() && !ditherActive && idMath::Fabs( gamma - 1.0f ) <= 0.0001f && brightness <= 2.0f ) {
 		RB_LogComment( "---------- RB_ApplyColorMappingsToBackBuffer (brightness-only) ----------\n" );
 		idRenderTexture::BindNull();
 		backEnd.renderTexture = NULL;
@@ -9131,6 +9144,8 @@ void RB_ApplyColorMappingsToBackBuffer( void ) {
 	glUniform1iARB( rbColorMappingSceneLocation, 0 );
 	glUniform1fARB( rbColorMappingBrightnessLocation, brightness );
 	glUniform1fARB( rbColorMappingGammaLocation, gamma );
+	glUniform4fvARB( rbVisionAxisLocation, 1, vision.axis );
+	glUniform4fvARB( rbVisionShiftLocation, 1, vision.shift );
 	if ( rbColorMappingBlueNoiseLocation >= 0 ) {
 		glUniform1iARB( rbColorMappingBlueNoiseLocation, ditherActive ? 1 : 0 );
 	}

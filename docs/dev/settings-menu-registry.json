@@ -3866,6 +3866,65 @@
       "accessibility": "Standard focusable choiceDef row."
     },
     {
+      "id": "game.screenfilter",
+      "pane": "Game Options",
+      "section": "Gameplay And View",
+      "path": "Settings > Game Options > Gameplay And View > Screen Filter",
+      "source": "game",
+      "container": "set_game_screenfilter",
+      "widgets": [
+        "set_game_screenfilter_value"
+      ],
+      "widget_type": "choice",
+      "label_key": "#str_234443",
+      "target_type": "cvar",
+      "target": "r_colorVisionFilter",
+      "default": "0",
+      "restart_required": false,
+      "choices_key": "#str_234444",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "accessibility": "Adjust the entire frame with any HUD layout."
+    },
+    {
+      "id": "game.filterstrength",
+      "pane": "Game Options",
+      "section": "Gameplay And View",
+      "path": "Settings > Game Options > Gameplay And View > Filter Strength",
+      "source": "game",
+      "container": "set_game_filterstrength",
+      "widgets": [
+        "set_game_filterstrength_slider_bar",
+        "set_game_filterstrength_value"
+      ],
+      "widget_type": "slider_edit",
+      "label_key": "#str_234445",
+      "target_type": "cvar",
+      "target": "r_colorVisionStrength",
+      "default": "65",
+      "restart_required": false,
+      "edit_fields": [
+        {
+          "name": "set_game_filterstrength_value",
+          "maxchars": 4
+        }
+      ],
+      "ui_range": {
+        "low": "0",
+        "high": "100",
+        "step": "5"
+      },
+      "cvar_range": {
+        "low": "0",
+        "high": "100"
+      },
+      "accessibility": "Set filter strength with the slider or enter a percentage."
+    },
+    {
       "id": "game.cinematic_shake",
       "pane": "Game Options",
       "section": "Gameplay And View",

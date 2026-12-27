@@ -28,7 +28,7 @@ With `ui_retained 1` (the default) the Settings screen opens the retained SETTIN
 | Game Options | General | Gameplay: Auto Reload, Auto Switch, Show Decals, Corpse Sink, Corpse Time, Enhanced Physics, Auto Skip Cinematics | Interface: Language, Console Access, Screenshot Format. Video Capture: Video Format, Video Quality, Video Frame Rate, Video Resolution, Record Sound, Video Timing |
 | Game Options | HUD | HUD: Layout, Size, Width, Safe Area Inset, Opacity, Toggle Objectives, Damage Direction, Pickup Messages, Weapon Strip | Crosshair: Custom Crosshair, the crosshair, Size, Color, Hit Marker, Animated Crosshair |
 | Game Options | View Weapon | Show Gun, Gun Position, Weapon X/Y/Z Offset | Weapon FOV, Weapon FOV Aspect, Weapon Kick |
-| Game Options | Accessibility | Motion: View Kick, Screen Shake, Cinematic Shake | Visibility: Reduced Flashing, Opaque Menu Backing, Menu Tooltips. Subtitles: Dialogue Subtitles, Subtitle Size, Subtitle Background, Speaker Names, Untranscribed Speech |
+| Game Options | Accessibility | Motion (View Kick, Screen Shake, Cinematic Shake) and Color Vision (Screen Filter and Filter Strength) | Visibility: Reduced Flashing, Opaque Menu Backing, Menu Tooltips. Subtitles: Dialogue Subtitles, Subtitle Size, Subtitle Background, Speaker Names, Untranscribed Speech |
 | Game Options | Virtual Reality | VR Mode to Two-Handed Grip | Comfort Vignette to VR HUD Size. Stereoscopic 3D: Stereoscopic 3D, Stereo Depth, Stereo Convergence, Swap Eyes |
 | Display | Graphics | Performance Preset, Auto-Detect, Rendering Backend and Device, Renderer Fallback, Restart Renderer | Interface: UI Scale, Text Size, UI Aspect, Reset UI Sizes |
 | Display | Screen | Display: Display Device, Expand Across Displays, Window Mode, V-Sync, Frame Rate Cap, HDR Output, HDR Peak Brightness, HDR Paper White, HDR Calibration | Display Sizing: window size, Display Resolution, custom fullscreen size, Refresh Rate |
@@ -87,7 +87,8 @@ The retained Display page's **Window Mode** (#264) replaces the classic page's F
 | Controls | Gyro Turn Ratio, Gyro Tilt Ratio, Gyro Turning, Invert Gyro Turn/Tilt, Gyro Tightening, Calibrate Gyro | Gyro or Gyro Menu Pointer is on | The menu pointer keeps the sensor and its tuning. |
 | Controls | Gyro Active | Gyro is on | Gameplay only. |
 | Controls | Touchpad Sensitivity | Touchpad Mode is a pointer mode (not Off or buttons only) | Modes 0 and 3 never move a pointer. |
-| Game Options | HUD Size, Width, Safe Area Inset, Opacity | HUD Layout is not Classic | Classic draws the stock HUD unchanged. |
+| Game Options | Filter Strength | Screen Filter is on | The screen filter applies to all HUD layouts. |
+| Game Options | HUD Size, Width, Safe Area Inset, Opacity | HUD Layout is not Classic | Classic uses the original HUD artwork. |
 | Game Options | Damage Direction, Pickup Messages, Weapon Strip | HUD Layout is Remastered or Competitive | Classic lacks them and Minimal leaves them out. |
 | Game Options | Weapon FOV | Show Gun is on | The hidden view weapon is not drawn. |
 | Game Options | Weapon FOV Aspect | Show Gun is on and Weapon FOV is above 0 | It adjusts only a set weapon FOV. |
@@ -271,6 +272,8 @@ The Game Options pane is `p_settings_game` and is included from `content/baseoq4
 | View Kick | `choiceDef` | `set_game_viewkick_value` | `g_viewKick` | `Off;Low;Full` (`0;0.5;1`) | Archived SP/MP cvar. Scales the camera kick and shake when you fire; weapons still fire along the view, so shots go where the crosshair points. The retained page's slider takes `0..1` in steps of `0.1`. |
 | Screen Shake | `choiceDef` | `set_game_screenshake_value` | `g_screenShake` | `Off;Low;Full` (`0;0.5;1`) | Archived SP/MP cvar. Scales single-player screen shake from explosions, machinery, sounds and vehicles; multiplayer has none. The retained page's slider takes `0..1` in steps of `0.1`. |
 | Auto Skip Cinematics | `choiceDef` | `set_game_autoskipcinematics_value` | `g_autoSkipCinematics` | `No;Yes` | Archived SP/MP gameplay cvar. Affects future cinematics. |
+| Screen Filter | `choiceDef` | `set_game_screenfilter_value` | `r_colorVisionFilter` | Off, Protan, Deutan, Tritan | Applies to the entire frame on desktop OpenGL and Vulkan. |
+| Filter Strength | `sliderDef` + `editDef` | `set_game_filterstrength_slider_bar`, `set_game_filterstrength_value` | `r_colorVisionStrength` | `0..100`, step `5` | Default 65. Zero bypasses the filter. |
 | Skip Startup Logos | `choiceDef` | `set_game_skiplogos_value` | `com_skipLogoVideos` | `No;Yes` | Off by default. Takes effect at the next launch. |
 | Cinematic Shake | `choiceDef` | `set_game_cinematicshake_value` | `ui_cinematicShake` | `Off;Low;Full` (`0;0.5;1`) | Scales scripted cinematic camera shake. |
 | Enhanced Physics | `choiceDef` | `set_game_enhancedphysics_value` | `g_enhancedPhysics` | `0 No`, `1 Yes` | Yes uses the enhanced rigid-body and ragdoll solver from the next map load; No keeps the legacy simulation. Multiplayer peers follow the server. |

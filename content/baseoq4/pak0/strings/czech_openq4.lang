@@ -2880,4 +2880,10 @@
 	"#str_234439"	"ZVUK"
 	"#str_234440"	"0 ZAZNAMENANÝCH VAROVÁNÍ"
 	"#str_234441"	"0 VAROVÁNÍ ODPOVÍDÁ FILTRU"
+	"#str_234442"	"BAREVNÉ VIDĚNÍ"
+	"#str_234443"	"Filtr obrazu"
+	"#str_234444"	"Vypnuto;Protan;Deutan;Tritan"
+	"#str_234445"	"Síla filtru"
+	"#str_234446"	"Upraví celý obraz včetně nabídek a HUD. Zkuste Protan pro červenou, Deutan pro zelenou nebo Tritan pro modrou."
+	"#str_234447"	"Nastaví sílu filtru. Při nule uvidíte původní barvy."
 }

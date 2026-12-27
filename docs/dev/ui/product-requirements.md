@@ -1405,3 +1405,11 @@ revision re-binds the visual specification; no evidence scope or result
 changes. There are 363 rows, 317 active requirements and 46 historical
 superseded rows; the 358 migration variants and seven final gates remain
 unaccepted.
+
+27 December 2026 — Full-screen color vision
+
+[Visual 1.53](../ui-visual-design.md) applies one adjustable filter to the
+whole frame. `LAY-022` supersedes `LAY-017` and `WID-040` supersedes
+`WID-031`. Both successors remain pending. The register has 365 rows,
+including 48 superseded rows and 317 active requirements. Across all rows,
+there are 126 partial, 239 pending and 0 verified requirements.

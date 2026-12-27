@@ -2894,4 +2894,10 @@
 	"#str_234439"	"AUDIO"
 	"#str_234440"	"0 AVVISI REGISTRATI"
 	"#str_234441"	"0 AVVISI CORRISPONDENTI AL FILTRO"
+	"#str_234442"	"VISIONE DEI COLORI"
+	"#str_234443"	"Filtro schermo"
+	"#str_234444"	"No;Protan;Deutan;Tritan"
+	"#str_234445"	"Intensità"
+	"#str_234446"	"Regola tutta l’immagine, inclusi menu e HUD. Prova Protan per i rossi, Deutan per i verdi o Tritan per i blu."
+	"#str_234447"	"Regola l’intensità del filtro. A zero vedi i colori originali."
 }
