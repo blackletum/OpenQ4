@@ -28,6 +28,8 @@ If you have questions concerning this license or the applicable additional terms
 
 
 
+#include <chrono>
+
 #include "tr_local.h"
 #include "SavePreviewCapture.h"
 #if !defined( OPENQ4_RENDERER_GLES_MODULE )
@@ -1673,8 +1675,18 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 	// The legacy backend issues raw GL between the last modern pass of the previous
 	// frame and this frame's modern submits; cached state from last frame is stale.
 	R_GLStateCache_InvalidateAll( "backend frame begin" );
+	// Start backend wall-clock and GPU timer frames BEFORE the modern side
+	// pipeline so R_ModernGLExecutor_PrepareFrame GPU passes (depth, shadow
+	// maps, cluster compute, Forward+) are honestly accounted inside gpuUs.
+	backEndStartTime = Sys_Milliseconds();
+	R_RendererMetrics_BeginGpuBackendFrame();
 	if ( R_ScenePackets_SidePipelineRequired() ) {
+		auto nowUs = []() -> long long {
+			return std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now().time_since_epoch() ).count();
+		};
 		const rbModernSceneScaleGuard_t sceneScale( cmds );
+		const long long tPkt0 = nowUs();
 		const int packetBuildStart = Sys_Milliseconds();
 		const idScenePacketFrame *scenePackets = NULL;
 		if ( !sceneScale.active && R_ScenePackets_FrontEndFrameAvailable() ) {
@@ -1685,6 +1697,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 		}
 		R_RendererMetrics_AddPacketBuildMsec( Sys_Milliseconds() - packetBuildStart );
 		R_ScenePackets_LogIfVerbose( *scenePackets );
+		const long long tGraph0 = nowUs();
 
 		const int graphBuildStart = Sys_Milliseconds();
 		idRenderGraph &legacyGraph = rg_backendRenderGraph;
@@ -1714,10 +1727,13 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 				graphStats.presentOps,
 				graphStats.overflow );
 		}
+		const long long tRes0 = nowUs();
 		R_RenderGraphResources_PrepareFrame( legacyGraph, sceneScale.width, sceneScale.height );
 		R_RendererMetrics_RecordRenderGraphResources( R_RenderGraphResources_Stats() );
+		const long long tMat0 = nowUs();
 		R_MaterialResourceTable_PrepareFrame( *scenePackets );
 		R_RendererMetrics_RecordMaterialResourceTable( R_MaterialResourceTable_Stats() );
+		const long long tDom0 = nowUs();
 		if ( r_rendererSharedGui.GetBool()
 				|| r_rendererSharedInWorldGui.GetBool() ) {
 			R_ClassicGuiDomain_PrepareFrame( *scenePackets );
@@ -1742,6 +1758,13 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 		if ( r_rendererSharedWorldFogBlend.GetBool() ) {
 			R_ClassicFogBlendDomain_PrepareFrame( *scenePackets );
 		}
+		const long long tExec0 = nowUs();
+		R_ModernGLExecutor_SetSidePipelineTimingUs(
+			static_cast<int>( tGraph0 - tPkt0 ),
+			static_cast<int>( tRes0 - tGraph0 ),
+			static_cast<int>( tMat0 - tRes0 ),
+			static_cast<int>( tDom0 - tMat0 ),
+			static_cast<int>( tExec0 - tDom0 ) );
 		R_ModernGLExecutor_PrepareFrame( *scenePackets, legacyGraph );
 #if !defined( OPENQ4_RENDERER_GLES_MODULE )
 		// The ES module has no native PBR owner (draw_pbr.cpp is not built).
@@ -1788,8 +1811,6 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 		}
 #endif
 	}
-	backEndStartTime = Sys_Milliseconds();
-	R_RendererMetrics_BeginGpuBackendFrame();
 	R_GLStateCache_LegacyHandoffReset( "legacy ARB2 backend" );
 
 	// needed for editor rendering

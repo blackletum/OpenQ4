@@ -359,7 +359,105 @@ void R_ModernLightImageAtlas_FlushUploads( void ) {
 			entry.uploadHeight = 0;
 			continue;
 		}
+		GLint internalFormat = 0;
+		glGetTexLevelParameteriv( GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &internalFormat );
 		glGetTexImage( GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, scratch );
+
+		// Reconstruct exact GPU texture sampling semantics from raw glGetTexImage:
+		// 1) Per OpenGL spec, glGetTexImage(..., GL_RGBA) on legacy Compatibility
+		//    LUMINANCE/LUMINANCE_ALPHA/INTENSITY internal formats returns (L,0,0,A)
+		//    with identity GL_TEXTURE_SWIZZLE_RGBA, whereas GPU sampling replicates
+		//    L across RGB (and A for INTENSITY).
+		// 2) Core/GL 3.3+ contexts upload single/two-channel textures as GL_R8/GL_RG8
+		//    with GL_TEXTURE_SWIZZLE_RGBA, which glGetTexImage also ignores.
+		// Applying base-format replication first and GL_TEXTURE_SWIZZLE_RGBA second
+		// matches the GPU texture unit identically in both Core and Compatibility.
+		const size_t pixelCount = static_cast<size_t>( width ) * static_cast<size_t>( height );
+		const bool isLuminanceInternal =
+			internalFormat == GL_LUMINANCE || internalFormat == GL_LUMINANCE4
+			|| internalFormat == GL_LUMINANCE8 || internalFormat == GL_LUMINANCE12
+			|| internalFormat == GL_LUMINANCE16;
+		const bool isLuminanceAlphaInternal =
+			internalFormat == GL_LUMINANCE_ALPHA || internalFormat == GL_LUMINANCE4_ALPHA4
+			|| internalFormat == GL_LUMINANCE8_ALPHA8 || internalFormat == GL_LUMINANCE12_ALPHA12
+			|| internalFormat == GL_LUMINANCE16_ALPHA16;
+		const bool isIntensityInternal =
+			internalFormat == GL_INTENSITY || internalFormat == GL_INTENSITY4
+			|| internalFormat == GL_INTENSITY8 || internalFormat == GL_INTENSITY12
+			|| internalFormat == GL_INTENSITY16;
+		if ( isLuminanceInternal ) {
+			for ( size_t p = 0; p < pixelCount; ++p ) {
+				byte *dst = scratch + p * 4u;
+				dst[1] = dst[0];
+				dst[2] = dst[0];
+				dst[3] = 255;
+			}
+		} else if ( isLuminanceAlphaInternal ) {
+			for ( size_t p = 0; p < pixelCount; ++p ) {
+				byte *dst = scratch + p * 4u;
+				dst[1] = dst[0];
+				dst[2] = dst[0];
+			}
+		} else if ( isIntensityInternal ) {
+			for ( size_t p = 0; p < pixelCount; ++p ) {
+				byte *dst = scratch + p * 4u;
+				dst[1] = dst[0];
+				dst[2] = dst[0];
+				dst[3] = dst[0];
+			}
+		}
+
+		GLint swizzle[4] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
+#ifdef GL_TEXTURE_SWIZZLE_RGBA
+		if ( glGetTexParameteriv != NULL && glConfig.backendCaps.glVersion >= 3.3f ) {
+			GLint queried[4] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
+			glGetTexParameteriv( GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, queried );
+			if ( queried[0] == GL_RED || queried[0] == GL_GREEN || queried[0] == GL_BLUE
+					|| queried[0] == GL_ALPHA || queried[0] == GL_ZERO || queried[0] == GL_ONE ) {
+				for ( int c = 0; c < 4; ++c ) {
+					swizzle[c] = queried[c];
+				}
+			}
+		} else
+#endif
+		{
+			const idImageOpts &srcOpts = entry.image->GetOpts();
+			if ( srcOpts.colorFormat == CFM_GREEN_ALPHA ) {
+				swizzle[0] = GL_ONE; swizzle[1] = GL_ONE; swizzle[2] = GL_ONE; swizzle[3] = GL_GREEN;
+			} else if ( srcOpts.format == FMT_LUM8 ) {
+				swizzle[0] = GL_RED; swizzle[1] = GL_RED; swizzle[2] = GL_RED; swizzle[3] = GL_ONE;
+			} else if ( srcOpts.format == FMT_L8A8 || srcOpts.format == FMT_Y16_X16 ) {
+				swizzle[0] = GL_RED; swizzle[1] = GL_RED; swizzle[2] = GL_RED; swizzle[3] = GL_GREEN;
+			} else if ( srcOpts.format == FMT_ALPHA ) {
+				swizzle[0] = GL_ONE; swizzle[1] = GL_ONE; swizzle[2] = GL_ONE; swizzle[3] = GL_ALPHA;
+			} else if ( srcOpts.format == FMT_INT8 || srcOpts.format == FMT_X16 ) {
+				swizzle[0] = GL_RED; swizzle[1] = GL_RED; swizzle[2] = GL_RED; swizzle[3] = GL_RED;
+			} else if ( srcOpts.format == FMT_XRGB8 ) {
+				swizzle[0] = GL_RED; swizzle[1] = GL_GREEN; swizzle[2] = GL_BLUE; swizzle[3] = GL_ONE;
+			}
+		}
+		if ( swizzle[0] != GL_RED || swizzle[1] != GL_GREEN
+				|| swizzle[2] != GL_BLUE || swizzle[3] != GL_ALPHA ) {
+			auto pickChannel = []( const byte px[4], GLint sw ) -> byte {
+				switch ( sw ) {
+				case GL_RED:   return px[0];
+				case GL_GREEN: return px[1];
+				case GL_BLUE:  return px[2];
+				case GL_ALPHA: return px[3];
+				case GL_ZERO:  return 0;
+				case GL_ONE:   return 255;
+				default:       return px[0];
+				}
+			};
+			for ( size_t p = 0; p < pixelCount; ++p ) {
+				byte *dst = scratch + p * 4u;
+				const byte src[4] = { dst[0], dst[1], dst[2], dst[3] };
+				dst[0] = pickChannel( src, swizzle[0] );
+				dst[1] = pickChannel( src, swizzle[1] );
+				dst[2] = pickChannel( src, swizzle[2] );
+				dst[3] = pickChannel( src, swizzle[3] );
+			}
+		}
 
 		// Pad with a guaranteed transparent-black 1-texel border around the
 		// exact uploaded rectangle so TR_CLAMP_TO_ZERO bilinear taps never

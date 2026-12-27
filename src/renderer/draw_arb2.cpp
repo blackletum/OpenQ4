@@ -47,6 +47,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "ModernShadowPlanner.h"
 #include "ModernGLShaderLibrary.h"
 #include "ModernShadowMaps.h"
+#include "GpuSkinning.h"
 #include "GLPixelTransferScope.h"
 #include "ModernClusteredLighting.h"
 #include "ClassicInteractionDomain.h"
@@ -10334,8 +10335,11 @@ bool ModernReceiverAtlasEnsureBlitFbo( modernReceiverAtlas_t &atlas, bool point 
 		return false;
 	}
 	if ( atlas.blitFboAttachmentTex != tex ) {
-		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, atlas.blitFbo );
-		glFramebufferTexture2D( GL_DRAW_FRAMEBUFFER,
+		GLint savedReadFbo = 0, savedDrawFbo = 0;
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &savedReadFbo );
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &savedDrawFbo );
+		glBindFramebuffer( GL_FRAMEBUFFER, atlas.blitFbo );
+		glFramebufferTexture2D( GL_FRAMEBUFFER,
 			point ? GL_COLOR_ATTACHMENT0 : GL_DEPTH_ATTACHMENT,
 			GL_TEXTURE_2D, tex, 0 );
 		if ( !point ) {
@@ -10345,8 +10349,11 @@ bool ModernReceiverAtlasEnsureBlitFbo( modernReceiverAtlas_t &atlas, bool point 
 			glDrawBuffer( GL_COLOR_ATTACHMENT0 );
 			glReadBuffer( GL_COLOR_ATTACHMENT0 );
 		}
-		if ( glCheckFramebufferStatus != NULL
-				&& glCheckFramebufferStatus( GL_DRAW_FRAMEBUFFER ) != GL_FRAMEBUFFER_COMPLETE ) {
+		const bool complete = ( glCheckFramebufferStatus == NULL )
+			|| ( glCheckFramebufferStatus( GL_FRAMEBUFFER ) == GL_FRAMEBUFFER_COMPLETE );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, savedReadFbo );
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, savedDrawFbo );
+		if ( !complete ) {
 			return false;
 		}
 		atlas.blitFboAttachmentTex = tex;
@@ -10359,10 +10366,9 @@ bool ModernReceiverAtlasAllocate( modernReceiverAtlas_t &atlas,
 	atlas.used = atlas.published = 0;
 	if ( tiles <= 0 ) { return true; }
 	const int maximum = Min( 8192, glConfig.maxTextureSize );
-	if ( maximum < 256 || requestedTileSize < 128 || requestedTileSize > 2048 || tiles > 256 ) { return false; }
+	if ( maximum < 256 || requestedTileSize < 128 || requestedTileSize > 2048 ) { return false; }
 	const int slotStride = point ? 6 : 4;
-	const int requestedSlots = ( tiles + slotStride - 1 ) / slotStride;
-	if ( requestedSlots > MODERN_RECEIVER_POOL_MAX_SLOTS ) { return false; }
+	const int requestedSlots = Min( ( tiles + slotStride - 1 ) / slotStride, MODERN_RECEIVER_POOL_MAX_SLOTS );
 	const int neededTiles = requestedSlots * slotStride;
 
 	// Prefer retaining the current tile size so persistent pool entries stay warm,
@@ -10470,7 +10476,11 @@ bool ModernShadowComputeDynamicCasterSignature( const viewLight_t *light, std::u
 			const srfTriangles_t *geo = surf->geo;
 			if ( geo->deformedSurface || geo->ambientCache == NULL
 					|| geo->ambientCache->tag != TAG_USED || geo->ambientCache->serial == 0
-					|| surf->material->Coverage() == MC_PERFORATED ) {
+					|| surf->material->Coverage() == MC_PERFORATED
+					|| surf->material->Deform() != DFRM_NONE
+					|| R_TriHasPrimBatchMesh( geo )
+					|| R_GpuSkinning_IsCandidate( geo )
+					|| ( surf->space->entityDef != NULL && surf->space->entityDef->parms.joints != NULL ) ) {
 				// Animated, deformed, skinned, or perforated dynamic casters must re-render.
 				return false;
 			}
@@ -10853,6 +10863,8 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 			for ( int errGuard = 0; errGuard < 64 && glGetError() != GL_NO_ERROR; ++errGuard ) {}
 		}
 		const bool needScaledBlit = descriptor.resolution != atlas.tileSize;
+		const int srcTileSize = descriptor.pointLight ? descriptor.resolution : g_projectedShadowMapState.tileSize;
+		const GLboolean scissorWasEnabled = needScaledBlit ? glIsEnabled( GL_SCISSOR_TEST ) : GL_FALSE;
 		if ( needScaledBlit ) {
 			complete = ModernReceiverAtlasEnsureBlitFbo( atlas, descriptor.pointLight );
 		} else {
@@ -10873,21 +10885,26 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 					break;
 				}
 				glReadBuffer( GL_NONE );
-				srcX = ( face % g_projectedShadowMapState.atlasDiv ) * descriptor.resolution;
-				srcY = ( face / g_projectedShadowMapState.atlasDiv ) * descriptor.resolution;
+				srcX = ( face % g_projectedShadowMapState.atlasDiv ) * srcTileSize;
+				srcY = ( face / g_projectedShadowMapState.atlasDiv ) * srcTileSize;
 			}
 			const int x = ( ( firstTile + face ) % columns ) * atlas.tileSize;
 			const int y = ( ( firstTile + face ) / columns ) * atlas.tileSize;
 			if ( needScaledBlit ) {
+				GLint savedDrawFbo = 0;
+				glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &savedDrawFbo );
 				glDisable( GL_SCISSOR_TEST );
 				glBindFramebuffer( GL_DRAW_FRAMEBUFFER, atlas.blitFbo );
 				glDrawBuffer( descriptor.pointLight ? GL_COLOR_ATTACHMENT0 : GL_NONE );
 				glBlitFramebuffer(
-					srcX, srcY, srcX + descriptor.resolution, srcY + descriptor.resolution,
+					srcX, srcY, srcX + srcTileSize, srcY + srcTileSize,
 					x, y, x + atlas.tileSize, y + atlas.tileSize,
 					descriptor.pointLight ? GL_COLOR_BUFFER_BIT : GL_DEPTH_BUFFER_BIT,
 					GL_NEAREST );
-				glEnable( GL_SCISSOR_TEST );
+				glBindFramebuffer( GL_DRAW_FRAMEBUFFER, savedDrawFbo );
+				if ( scissorWasEnabled ) {
+					glEnable( GL_SCISSOR_TEST );
+				}
 			} else {
 				glCopyTexSubImage2D( GL_TEXTURE_2D, 0, x, y, srcX, srcY, atlas.tileSize, atlas.tileSize );
 			}

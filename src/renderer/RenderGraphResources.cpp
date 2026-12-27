@@ -251,14 +251,20 @@ static bool R_RenderGraphResources_HDRColorFormatSupported( void ) {
 }
 
 static bool R_RenderGraphResources_IsHDRColorResource( const char *name ) {
-	return name != NULL
-		&& ( !idStr::Icmp( name, "sceneColor" )
-			|| !idStr::Icmp( name, "sceneColorMSAA" )
-			|| !idStr::Icmp( name, "deferredLight" )
-			|| !idStr::Icmp( name, "hybridSceneColor" )
-			|| !idStr::Icmp( name, "postA" )
-			|| !idStr::Icmp( name, "gbufferEmissive" )
-			|| !idStr::Icmp( name, "translucentShadowMoments" ) );
+	if ( name == NULL ) {
+		return false;
+	}
+	if ( !idStr::Icmp( name, "sceneColor" ) || !idStr::Icmp( name, "sceneColorMSAA" ) ) {
+		// Use RGBA8 for display-referred classic/preview frames to halve
+		// framebuffer bandwidth at 1440p+, reserving RGBA16F for HDR tone-map,
+		// linear PBR, and HDR debug views.
+		return r_hdrToneMap.GetBool() || r_hdrDebugView.GetInteger() != 0;
+	}
+	return !idStr::Icmp( name, "deferredLight" )
+		|| !idStr::Icmp( name, "hybridSceneColor" )
+		|| !idStr::Icmp( name, "postA" )
+		|| !idStr::Icmp( name, "gbufferEmissive" )
+		|| !idStr::Icmp( name, "translucentShadowMoments" );
 }
 
 static bool R_RenderGraphResources_FormatForType( const char *name, renderGraphResourceType_t type, GLenum &internalFormat, GLenum &format, GLenum &dataType, GLenum &attachment ) {

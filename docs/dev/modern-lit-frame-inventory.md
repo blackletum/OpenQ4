@@ -910,14 +910,24 @@ translucent receivers.
    (`ambientStream`), material deform (`deformStream` via
    `ClassicDeformDomain`), and in-world GUI (`guiStream=1` via
    `ClassicGuiDomain`).
-6. **Measure and promote.** As of 26 December 2026, `game/airdefense1`
-   (unshadowed & shadowed), `game/hub2` (shadowed + deferred fog/blend overlays,
-   bit 128), and `mp/q4dm1` (shadowed + deferred baked light-grid decals, bit
-   256 + live MP) are modern-owned through Clustered Forward+ single-pass
-   lighting (bit 512, default `1023`) at `0.36–0.73/255` frozen MAE vs ARB2
-   (`0.0000` bit-exact rollback) with `2.3×–11.3×` GPU speedups at `720p` and
-   `1440p`. Remaining before conservative-default promotion: trimming
-   non-executor side-pipeline CPU overhead (`ScenePackets`,
-   `MaterialResourceTable`, per-frame temp IBO index uploads, and `1440p`
-   deferred light-grid depth copy) so shadowed/light-grid CPU submit matches or
-   beats ARB2 alongside the existing GPU win.
+6. **Measure and promote.** As of 27 December 2026, `game/airdefense1`
+   (unshadowed & shadowed), `game/hub2` (unshadowed & shadowed + deferred
+   fog/blend overlays, bit 128), `mp/q4dm1` (shadowed + deferred baked
+   light-grid decals, bit 256 + live MP), and live **Horde mode** (`mp/q4dm1`,
+   `ui_showGun 0`) are modern-owned through Clustered Forward+ single-pass
+   lighting (bit 512, default `1023`) at `0.044–0.419/255` frozen MAE vs ARB2
+   (`0.0000` bit-exact rollback). With whole-frame GPU timing fixed in
+   `tr_backend.cpp` (`R_RendererMetrics_BeginGpuBackendFrame` moved ahead of
+   `R_ScenePackets_SidePipelineRequired` so modern passes are honestly timed),
+   lean GLSL 430 classic single-pass shaders, zero-discard opaque depth prepass,
+   persistent 16 MiB static IBO arena (>98% hit rate), zero-copy `sceneDepth`
+   binding for deferred light-grid, display-referred `RGBA8` targets, and
+   hardware color-blit compositing beat ARB2 on GPU at `720p` on
+   `airdefense1` unshadowed (`2.071` vs `2.115 ms`), `airdefense1` shadowed
+   (`2.339` vs `2.784 ms`, 1.19×), and `q4dm1` shadowed (`2.109` vs `2.240 ms`,
+   1.06×), and cut `1440p` GPU/CPU up to 5.3× vs the initial Clustered Forward+
+   prototype (`hub2` GPU `27.59 -> 5.13 ms`, `q4dm1` CPU `28.93 -> 5.44 ms`).
+   Remaining before conservative-default promotion: supporting weapon viewmodel
+   `depth-hack` (`ui_showGun 1`), trimming remaining `ScenePackets` /
+   `MaterialResourceTable` per-frame CPU rebuilds (`0.8–2.1 ms`), and closing
+   the `1440p` offscreen copy + residual-corridor gap against ARB2.
