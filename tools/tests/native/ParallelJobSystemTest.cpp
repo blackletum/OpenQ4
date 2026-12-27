@@ -1458,6 +1458,62 @@ void ExerciseMultiAttacherTreiberSealAndShutdownContinuationOrdering() {
 	}
 }
 
+void ExerciseFrameJobProgressMetrics() {
+	idJobSystem system;
+	idJobSystemConfig config;
+	config.synchronous = true;
+	Expect( system.Initialize( config ), "frame progress system initializes" );
+
+	struct Probe {
+		idJobSystem *system;
+		std::vector<std::uint64_t> active;
+	} probe{ &system, {} };
+	const auto observe = []( const idFrameJobContext &ctx ) {
+		auto &probe = *static_cast<Probe *>( ctx.data );
+		probe.active.push_back( probe.system->GetMetrics().activeFrameJobs );
+	};
+	idFrameJobDesc batch[3] = {
+		idFrameJobDesc( observe, &probe ), idFrameJobDesc(), idFrameJobDesc( observe, &probe )
+	};
+	const idJobCounter counter = system.SubmitFrameJobs( batch, 3, idJobLane::FOREGROUND );
+	system.WaitForCounter( counter );
+	const auto metrics = system.GetMetrics();
+	Expect( probe.active == std::vector<std::uint64_t>{ 2, 1 },
+		"frame progress includes queued and executing callbacks only" );
+	Expect( metrics.frameJobsSubmitted == 2 && metrics.frameJobsExecuted == 2 &&
+		metrics.activeFrameJobs == 0, "empty descriptors never leave phantom active jobs" );
+	system.Shutdown();
+}
+
+void ExerciseWaitAllCounterPublication() {
+	idJobSystem system;
+	idJobSystemConfig cfg;
+	cfg.synchronous = false;
+	cfg.workerThreads = 2;
+	Expect( system.Initialize( cfg ), "WaitAll counter publication system initializes" );
+
+	std::atomic<int> calls( 0 );
+	const idFrameJobDesc job( []( const idFrameJobContext &ctx ) {
+		static_cast<std::atomic<int> *>( ctx.data )->fetch_add( 1, std::memory_order_relaxed );
+	}, &calls );
+
+	// A client may inspect and release a counter as soon as WaitAll returns.
+	// Drain even a late publication so a failure cannot exhaust the counter pool.
+	constexpr int submissions = 4096;
+	int unpublished = 0;
+	for ( int i = 0; i < submissions; ++i ) {
+		const idJobCounter counter = system.SubmitFrameJobs( &job, 1, idJobLane::FOREGROUND );
+		system.WaitAll();
+		if ( !system.IsCounterComplete( counter ) ) {
+			++unpublished;
+		}
+		system.WaitForCounter( counter, true );
+	}
+	Expect( calls.load() == submissions, "WaitAll drains every submitted callback" );
+	Expect( unpublished == 0, "WaitAll publishes the last frame counter before returning" );
+	system.Shutdown();
+}
+
 void ExerciseWaitForCounterImmediateQuiescence() {
 	idJobSystem system;
 	idJobSystemConfig cfg;
@@ -1553,8 +1609,8 @@ void ExerciseWaitForCounterImmediateQuiescence() {
 		"WaitForCounter on continuation chain immediately observes zero activeFrameJobs" );
 
 	// 5. High-frequency same-lane 1->1 continuation seal race: when SubmitFrameJobsAfter()
-	// observes CONTINUATION_SEALED and executes stageB immediately, stageA's batchCount must
-	// already be subtracted before WaitForCounter(c2) returns.
+	// observes CONTINUATION_SEALED and executes stageB immediately, stageA's callbacks must
+	// already be counted as executed before WaitForCounter(c2) returns.
 	int sealRaceNonZero = 0;
 	const idFrameJobDesc fastA( incJob, &executed );
 	const idFrameJobDesc fastB( incJob, &executed );
@@ -1603,6 +1659,8 @@ int main() {
 	ExerciseReinitEpochAndExternalSlotReclamation();
 	ExerciseParallelForFrameExceptionsAndBackgroundScratch();
 	ExerciseMultiAttacherTreiberSealAndShutdownContinuationOrdering();
+	ExerciseFrameJobProgressMetrics();
+	ExerciseWaitAllCounterPublication();
 	ExerciseWaitForCounterImmediateQuiescence();
 
 	if ( failures != 0 ) {

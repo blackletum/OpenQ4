@@ -829,7 +829,6 @@ struct alignas( 64 ) TimelineSlotBuffer {
 struct alignas( 64 ) CounterSlot {
 	std::atomic<std::uint32_t> generation;
 	std::atomic<std::int32_t> remaining;
-	std::atomic<std::int32_t> batchCount;
 	std::atomic<std::uint64_t> continuationState;
 	std::atomic<std::uint8_t> lane;
 	std::atomic<bool> inUse;
@@ -838,7 +837,6 @@ struct alignas( 64 ) CounterSlot {
 	CounterSlot()
 		: generation( 1 )
 		, remaining( 0 )
-		, batchCount( 0 )
 		, continuationState( PackContinuationState( 1u, CONTINUATION_SEALED ) )
 		, lane( 0 )
 		, inUse( false )
@@ -1095,7 +1093,6 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 			}
 			counterSlots[ i ].generation.store( nextGen, std::memory_order_relaxed );
 			counterSlots[ i ].remaining.store( 0, std::memory_order_relaxed );
-			counterSlots[ i ].batchCount.store( 0, std::memory_order_relaxed );
 			counterSlots[ i ].continuationState.store(
 				PackContinuationState( nextGen, CONTINUATION_SEALED ), std::memory_order_relaxed );
 			counterSlots[ i ].lane.store( 0, std::memory_order_relaxed );
@@ -1948,53 +1945,37 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 		}
 	}
 
-	void DecrementActiveFrameJobs( const std::int64_t amount = 1 ) {
-		if ( amount <= 0 ) {
-			return;
-		}
-		if ( activeFrameJobs.fetch_sub( amount, std::memory_order_seq_cst ) == amount ) {
-			if ( waitingAllCount.load( std::memory_order_seq_cst ) > 0 ) {
-				std::lock_guard<std::mutex> lock( mutex );
-				allDoneCondition.notify_all();
-			}
-		}
-	}
-
-	void CompleteFrameJobAndNotifyCounter( const std::uint32_t counterIndex,
+	void NotifyCounterJobCompleted( const std::uint32_t counterIndex,
 		const unsigned int callerWorkerIdx, const bool isWorker ) {
 		if ( counterIndex >= FRAME_COUNTER_POOL_CAPACITY ) {
-			DecrementActiveFrameJobs();
 			return;
 		}
 		CounterSlot &counter = counterSlots[ counterIndex ];
 		if ( counter.remaining.fetch_sub( 1, std::memory_order_acq_rel ) == 1 ) {
-			const std::int32_t batchCount = counter.batchCount.load( std::memory_order_relaxed );
 			const std::uint32_t gen = counter.generation.load( std::memory_order_relaxed );
-			// Subtract this batch's full job count strictly BEFORE sealing continuations,
-			// enqueueing continuations, or publishing counter.completed:
-			//  1. WaitForCounter(c1) cannot observe stale activeFrameJobs from this batch.
-			//  2. Any concurrent SubmitFrameJobsAfter(c1, c2) that observes
-			//     CONTINUATION_SEALED and immediately launches c2 synchronizes with the
-			//     exchange below strictly after c1's batchCount is subtracted, so
-			//     WaitForCounter(c2) cannot observe stale activeFrameJobs from c1.
-			//  3. Any continuation attaching before sealing (or racing with Shutdown())
-			//     already incremented activeFrameJobs (seq_cst) before checking
-			//     acceptingAtomic and before its CAS onto continuationState.
-			DecrementActiveFrameJobs( static_cast<std::int64_t>( batchCount ) );
 			const std::uint64_t prevState = counter.continuationState.exchange(
 				PackContinuationState( gen, CONTINUATION_SEALED ), std::memory_order_acq_rel );
 			const std::uint32_t contHead = static_cast<std::uint32_t>( prevState & 0xFFFFFFFFu );
 			if ( contHead != CONTINUATION_EMPTY && contHead != CONTINUATION_SEALED ) {
 				EnqueueContinuationChain( contHead, callerWorkerIdx, isWorker );
 			}
-			// Publish completion strictly after sealing and enqueueing continuations so
-			// ReleaseCounter can never recycle this slot while continuationState is accessed.
+			// Publish completion strictly after sealing continuations so ReleaseCounter
+			// can never recycle this slot while continuationState is still accessed.
 			counter.completed.store( true, std::memory_order_seq_cst );
 			if ( frameCounterWaiters.load( std::memory_order_seq_cst ) > 0 ) {
 				{
 					std::lock_guard<std::mutex> waitLock( frameWaitMutex );
 				}
 				frameWaitCondition.notify_all();
+			}
+		}
+	}
+
+	void DecrementActiveFrameJobs( const std::int64_t amount = 1 ) {
+		if ( activeFrameJobs.fetch_sub( amount, std::memory_order_seq_cst ) == amount ) {
+			if ( waitingAllCount.load( std::memory_order_seq_cst ) > 0 ) {
+				std::lock_guard<std::mutex> lock( mutex );
+				allDoneCondition.notify_all();
 			}
 		}
 	}
@@ -2067,7 +2048,10 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 		}
 
 		const bool isWorker = IsCurrentThreadWorker();
-		CompleteFrameJobAndNotifyCounter( localJob.counterIndex, workerIndex, isWorker );
+		if ( localJob.counterIndex != INVALID_SLOT_INDEX ) {
+			NotifyCounterJobCompleted( localJob.counterIndex, workerIndex, isWorker );
+		}
+		DecrementActiveFrameJobs();
 	}
 
 	bool DecodeCounterHandle( const idJobCounter counter, std::uint32_t &outIndex, std::uint32_t &outGen ) const {
@@ -2097,7 +2081,6 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 		CounterSlot &slot = counterSlots[ idx ];
 		const std::uint32_t gen = slot.generation.load( std::memory_order_acquire );
 		slot.remaining.store( initialRemaining, std::memory_order_relaxed );
-		slot.batchCount.store( initialRemaining > 0 ? initialRemaining : 0, std::memory_order_relaxed );
 		slot.continuationState.store(
 			PackContinuationState( gen, initialRemaining > 0 ? CONTINUATION_EMPTY : CONTINUATION_SEALED ),
 			std::memory_order_release );
@@ -2109,12 +2092,18 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 		return true;
 	}
 
+	static std::size_t CountFrameCallbacks( const idFrameJobDesc *jobs, const std::size_t count ) {
+		return static_cast<std::size_t>( std::count_if( jobs, jobs + count,
+			[]( const idFrameJobDesc &job ) { return job.function != nullptr; } ) );
+	}
+
 	void ExecuteJobsInline( const idFrameJobDesc *jobs, const std::size_t count,
 		const idJobLane lane, const bool recordFallback ) {
 		const unsigned int workerIdx = GetCallingWorkerIndexFast();
-		frameJobsSubmittedMetric.fetch_add( count, std::memory_order_relaxed );
+		const std::size_t validCount = CountFrameCallbacks( jobs, count );
+		frameJobsSubmittedMetric.fetch_add( validCount, std::memory_order_relaxed );
 		if ( recordFallback ) {
-			frameInlineFallbacksMetric.fetch_add( count, std::memory_order_relaxed );
+			frameInlineFallbacksMetric.fetch_add( validCount, std::memory_order_relaxed );
 		}
 		for ( std::size_t i = 0; i < count; ++i ) {
 			if ( jobs[ i ].function == nullptr ) {
@@ -2172,12 +2161,7 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 			return idJobCounter();
 		}
 
-		std::size_t validCount = 0;
-		for ( std::size_t i = 0; i < count; ++i ) {
-			if ( jobs[ i ].function != nullptr ) {
-				validCount++;
-			}
-		}
+		const std::size_t validCount = CountFrameCallbacks( jobs, count );
 		if ( validCount == 0 ) {
 			return idJobCounter();
 		}
@@ -2278,7 +2262,8 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 			if ( failed ) {
 				frameJobsFailedMetric.fetch_add( 1, std::memory_order_relaxed );
 			}
-			CompleteFrameJobAndNotifyCounter( counterIndex, callerWorkerIdx, isWorker );
+			NotifyCounterJobCompleted( counterIndex, callerWorkerIdx, isWorker );
+			DecrementActiveFrameJobs();
 		}
 
 		if ( pushedCount > 0 ) {
@@ -2313,12 +2298,7 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 			return SubmitFrameJobs( jobs, count, lane );
 		}
 
-		std::size_t validCount = 0;
-		for ( std::size_t i = 0; i < count; ++i ) {
-			if ( jobs[ i ].function != nullptr ) {
-				validCount++;
-			}
-		}
+		const std::size_t validCount = CountFrameCallbacks( jobs, count );
 		if ( validCount == 0 ) {
 			return idJobCounter();
 		}
@@ -3770,8 +3750,11 @@ idJobSystemMetrics idJobSystem::GetMetrics() const {
 	snapshot.frameInlineFallbacks = impl->frameInlineFallbacksMetric.load( std::memory_order_relaxed );
 	snapshot.frameSpinHits = impl->frameSpinHitsMetric.load( std::memory_order_relaxed );
 	snapshot.frameCallerHelpRuns = impl->frameCallerHelpRunsMetric.load( std::memory_order_relaxed );
-	const std::int64_t activeFrames = impl->activeFrameJobs.load( std::memory_order_acquire );
-	snapshot.activeFrameJobs = activeFrames > 0 ? static_cast<std::uint64_t>( activeFrames ) : 0;
+	// A counter can wake its waiters while a worker still holds the shutdown
+	// guard. Count unfinished callbacks here. Concurrent completions may
+	// overtake the submitted sample, so clamp the difference at zero.
+	snapshot.activeFrameJobs = snapshot.frameJobsSubmitted > snapshot.frameJobsExecuted
+		? snapshot.frameJobsSubmitted - snapshot.frameJobsExecuted : 0;
 	snapshot.scratchBytesPerWorker = impl->scratchBytesPerSlot;
 	std::size_t peak = 0;
 	if ( impl->scratchSlabs != nullptr ) {
