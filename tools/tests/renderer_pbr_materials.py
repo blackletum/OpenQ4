@@ -1139,7 +1139,7 @@ def test_pbr_energy_and_occlusion_contract() -> None:
         "vec4(metallic, roughness, ao, PBRRoughness(orm.g * uLocalParams.y))",
     ):
         require(gl, token, "modern GL roughness/AO coverage")
-    if gl.count("ModernClusterEvaluatePBRLight(light,") != 3 or gl.count(", pbrData.z, attenuation)") != 2:
+    if gl.count("ModernClusterEvaluatePBRLight(lIdx,") != 3 or gl.count(", pbrData.z, attenuation)") != 2:
         raise AssertionError("every modern GL PBR light call must carry the material AO")
     reject(gl, "(diffuse + specular) * ao", "modern GL must not apply raw AO to specular")
     direct = read(ROOT / "src/renderer/Vulkan/shaders/pbr_direct.glsl")
@@ -1263,7 +1263,7 @@ def test_pbr_display_calibration_contract() -> None:
         "vec3 radiance = vec3(PBRClassicLightIrradiance(lightTerm.r), PBRClassicLightIrradiance(lightTerm.g), PBRClassicLightIrradiance(lightTerm.b));",
         "if (uPBRIBL.z > 0.5) return color;",
         "lightAccum += pbr ? ModernPBRSceneColor(contribution * inX * inY * shadowVisibility)",
-        "lightAccum += supported ? (pbr ? ModernPBRSceneColor(lightTerm) : lightTerm) : vec3(0.0);",
+        "if (!supported) { scannedLights++; continue; }",
         "lightAccum += pbr ? ModernPBRSceneColor(contribution * shadowVisibility)",
         "ModernPBRSceneColor(pbrIndirect) + lightAccum + ModernPBRSceneColor(emissive)",
         "if (!pbr) transparentColor = ModernClassicSceneColor(transparentColor);",
@@ -1552,7 +1552,7 @@ def test_pbr_ssao_indirect_contract() -> None:
     for token in ("static void RB_PrepareSSAOIndirectField( void ) {",
                   "bool RB_SSAOIndirectField( idImage **image, float invSize[2] ) {",
                   "rendered = RB_STD_FillDepthBufferFiltered( drawSurfs, numDrawSurfs, RB_SSAOClassicWorldDepthSurfFilter );",
-                  "RB_PrepareSSAOIndirectField();\n\tRB_PrepareLightGridDepthTexture();",
+                  "RB_PrepareSSAOIndirectField();\n\t\tRB_PrepareLightGridDepthTexture();",
                   "RB_DrawSSAOPass( 2.0f, sceneImage, depthImage, finalDepthImage, NULL,\n\t\t\trbSSAOFieldImage,"):
         require(common, token, "OpenGL SSAO field")
     owner = read(ROOT / "src/renderer/draw_pbr.cpp")

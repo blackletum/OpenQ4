@@ -2118,6 +2118,7 @@ jobs:
             openq4-ai-visibility-cache-test \
             openq4-physics-island-solver-test \
             openq4-vulkan-parallel-record-test \
+            openq4-vulkan-clustered-lighting-test \
             openq4-simd-blend-joints-test \
             openq4-warning-summary-test
           meson test -C .tmp/validation/linux-tsan-builddir --no-rebuild --print-errorlogs \
@@ -2130,6 +2131,7 @@ jobs:
             openq4-ai-visibility-cache \
             openq4-physics-island-solver \
             openq4-vulkan-parallel-record \
+            openq4-vulkan-clustered-lighting \
             openq4-simd-blend-joints \
             openq4-warning-summary
 

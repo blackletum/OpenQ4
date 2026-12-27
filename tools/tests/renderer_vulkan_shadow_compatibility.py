@@ -1272,9 +1272,14 @@ def validate_receiver_ownership_split() -> None:
         """const bool stencilFallbackAvailable =
                 activeTargetHasStencil &&
                 interPass.pipelineStencilShadow != VK_NULL_HANDLE;
-            if ( !interPass.rtShadowsActive && VK_ShadowMap_PrepareViewLights(
-                    viewDef, stencilFallbackAvailable ) > 0 )""",
+            const int preparedShadowLights = !interPass.rtShadowsActive
+                ? VK_ShadowMap_PrepareViewLights( viewDef, stencilFallbackAvailable ) : 0;""",
         "active-target stencil availability handoff",
+    )
+    require_compact(
+        interactions,
+        "if ( preparedShadowLights > 0 ) {",
+        "prepared shadow lights gate shadow-map rendering",
     )
     stencil_pass = braced_body(
         interactions,
@@ -2313,7 +2318,7 @@ def validate_shadow_filtering_contract() -> None:
             "float ModernClusterProjectedEffectiveRadius(",
             "float ModernClusterProjectedPCSSRadius(",
             "if (blockerCount <= 0.0) { return 0.0; }",
-            "mat2 rotation = ModernClusterProjectedRotation(descriptor, tileTexel, depth);",
+            "mat2 rotation = ModernClusterProjectedRotation(filterParams, tileTexel, depth);",
             "float filterRadius = ModernClusterProjectedPCSSRadius(",
         ),
         "modern GL PCSS-lite projected receivers",
@@ -3191,11 +3196,11 @@ def validate_projected_footprint_bias_contract() -> None:
     require_order(
         modern,
         (
-            r'"float ModernClusterShadowFootprintBias(ModernClusterShadowDescriptor descriptor, int cascadeIndex, vec3 normal, vec3 lightDir) {\n"',
+            r'"float ModernClusterShadowFootprintBias(int descIdx, int cascadeIndex, mat4 shadowMatrix, vec3 normal, vec3 lightDir) {\n"',
             r'"    float depthPerUnit = min(length(vec3(shadowMatrix[0].z, shadowMatrix[1].z, shadowMatrix[2].z)), 1.0);\n"',
-            r'"    float bias = ModernClusterShadowReceiverBias(descriptor, cascadeIndex, normal, lightDir, depth) + tapBias;\n"',
-            r'"    float footprintBias = ModernClusterShadowFootprintBias(descriptor, cascadeIndex, normal, lightDir);\n"',
-            r'"    float shadow = ModernClusterCompareProjected(descriptor, uv, depth, cascadeIndex, normal, lightDir, 0.0);\n"',
+            r'"    float baseBias = ModernClusterShadowReceiverBias(descIdx, cascadeIndex, shadowMatrix, normN, lightDir, effectiveRadius);\n"',
+            r'"    float footprintBias = ModernClusterShadowFootprintBias(descIdx, cascadeIndex, shadowMatrix, normN, lightDir);\n"',
+            r'"    float shadow = ModernClusterCompareProjected(compareMode, uv, depth, baseBias);\n"',
             r'"        float tapBias = footprintBias * filterRadius;\n"',
         ),
         "modern GL projected footprint bias",
@@ -3209,7 +3214,7 @@ def validate_projected_footprint_bias_contract() -> None:
     for tap_index in range(1, 13):
         require(
             modern,
-            f"depth, cascadeIndex, normal, lightDir, length(o{tap_index}) * tapBias);",
+            f"depth, baseBias + length(o{tap_index}) * tapBias);",
             f"modern GL projected tap o{tap_index} footprint bias",
         )
 
@@ -4791,7 +4796,7 @@ def validate_shadow_contact_and_gl_robustness_contract() -> None:
     )
     modern_single_resource = braced_body(
         modern,
-        "static bool R_ModernShadowPlanner_Arb2SingleResourceComplete(",
+        "bool R_ModernShadowPlanner_Arb2SingleResourceComplete(",
         "modern single-resource ownership fail-closed gate",
     )
     require_order(
@@ -5178,7 +5183,7 @@ def validate_shadow_contact_and_gl_robustness_contract() -> None:
     )
     require(
         modern_shader,
-        "mapType == MODERN_SHADOW_MAP_POINT && ModernClusterShadowFlag(descriptor, MODERN_SHADOW_FLAG_ATLAS_SLOT) && descriptor.freshness.y > 0.5",
+        "mapType == MODERN_SHADOW_MAP_POINT && (descFlags & MODERN_SHADOW_FLAG_ATLAS_SLOT) != 0 && descFreshness.y > 0.5",
         "modern point shader rejects missing or stale cube provenance",
     )
 
