@@ -2718,6 +2718,7 @@ static bool rbLightGridIndirectStageInitialized = false;
 static bool rbLightGridDepthCompareAvailable = false;
 static int rbLightGridDepthCompareWidth = 0;
 static int rbLightGridDepthCompareHeight = 0;
+static GLuint rbLightGridModernDepthTex = 0;
 
 enum rbPlayerRimlightUniformIndex_t {
 	RB_PLAYER_RIMLIGHT_UNIFORM_MODEL_MATRIX_ROW0 = 0,
@@ -14560,7 +14561,7 @@ void RB_STD_T_RenderShaderPasses( const drawSurf_t *surf ) {
 		if ( relaxModernDepthEqual ) {
 			GL_State( ( stageStateBits & ~GLS_DEPTHFUNC_EQUAL ) | GLS_DEPTHFUNC_LESS );
 			glEnable( GL_POLYGON_OFFSET_FILL );
-			glPolygonOffset( 0.0f, -1.0f );
+			glPolygonOffset( -0.5f, -4.0f );
 		} else {
 			GL_State( stageStateBits );
 		}
@@ -17750,11 +17751,24 @@ static bool RB_STD_DrawLightGridSurface( const drawSurf_t *surf, const LightGrid
 		globalImages->blackImage->Bind();
 	}
 	GL_SelectTextureNoClient( 5 );
-	if ( useDepthTextureCompare && globalImages->currentDepthImage != NULL ) {
+	if ( useDepthTextureCompare && rbLightGridModernDepthTex != 0 ) {
+		glBindTexture( GL_TEXTURE_2D, rbLightGridModernDepthTex );
+		backEnd.glState.tmu[5].current2DMap = -1;
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE );
+		if ( glConfig.backendCaps.hasFixedFunctionCompatibility ) {
+			glTexParameteri( GL_TEXTURE_2D, GL_DEPTH_TEXTURE_MODE, GL_LUMINANCE );
+		}
+	} else if ( useDepthTextureCompare && globalImages->currentDepthImage != NULL ) {
 		globalImages->currentDepthImage->SetSamplerState( TF_NEAREST, TR_CLAMP );
 		globalImages->currentDepthImage->Bind();
 		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE );
-		glTexParameteri( GL_TEXTURE_2D, GL_DEPTH_TEXTURE_MODE, GL_LUMINANCE );
+		if ( glConfig.backendCaps.hasFixedFunctionCompatibility ) {
+			glTexParameteri( GL_TEXTURE_2D, GL_DEPTH_TEXTURE_MODE, GL_LUMINANCE );
+		}
 	} else {
 		globalImages->whiteImage->Bind();
 	}
@@ -17977,15 +17991,17 @@ int RB_LightGridClassicAlbedoStages( const drawSurf_t *surf, idImage **bumpImage
 }
 
 static bool RB_LightGridUseDepthTextureCompare( void ) {
-	return rbLightGridDepthCompareAvailable && globalImages != NULL && globalImages->currentDepthImage != NULL;
+	return rbLightGridDepthCompareAvailable && ( rbLightGridModernDepthTex != 0
+		|| ( globalImages != NULL && globalImages->currentDepthImage != NULL ) );
 }
 
 static void RB_PrepareLightGridDepthTexture( void ) {
 	rbLightGridDepthCompareAvailable = false;
 	rbLightGridDepthCompareWidth = 0;
 	rbLightGridDepthCompareHeight = 0;
+	rbLightGridModernDepthTex = 0;
 
-	if ( !r_useLightGrid.GetBool() || !glConfig.GLSLProgramAvailable || backEnd.viewDef == NULL || globalImages == NULL || globalImages->currentDepthImage == NULL ) {
+	if ( !r_useLightGrid.GetBool() || !glConfig.GLSLProgramAvailable || backEnd.viewDef == NULL || globalImages == NULL ) {
 		return;
 	}
 
@@ -18010,6 +18026,27 @@ static void RB_PrepareLightGridDepthTexture( void ) {
 	const int viewportWidth = backEnd.viewDef->viewport.x2 - backEnd.viewDef->viewport.x1 + 1;
 	const int viewportHeight = backEnd.viewDef->viewport.y2 - backEnd.viewDef->viewport.y1 + 1;
 	if ( viewportWidth <= 0 || viewportHeight <= 0 ) {
+		return;
+	}
+
+	// REN-02 zero-copy fast path: bind ModernGLExecutor's already-resolved
+	// sceneDepth texture directly instead of stalling the GPU with a full-res
+	// glCopyTexSubImage2D(GL_DEPTH_COMPONENT) right after ComposeVisibleSceneForPost.
+	if ( RB_TileOffsetX() == 0 && RB_TileOffsetY() == 0
+			&& backEnd.viewDef->viewport.x1 == 0 && backEnd.viewDef->viewport.y1 == 0 ) {
+		int modernDepthW = 0, modernDepthH = 0;
+		const GLuint modernDepthTex = static_cast<GLuint>(
+			R_ModernGLExecutor_SceneDepthTexture( backEnd.viewDef, modernDepthW, modernDepthH ) );
+		if ( modernDepthTex != 0 && modernDepthW == viewportWidth && modernDepthH == viewportHeight ) {
+			rbLightGridModernDepthTex = modernDepthTex;
+			rbLightGridDepthCompareWidth = modernDepthW;
+			rbLightGridDepthCompareHeight = modernDepthH;
+			rbLightGridDepthCompareAvailable = true;
+			return;
+		}
+	}
+
+	if ( globalImages->currentDepthImage == NULL ) {
 		return;
 	}
 
@@ -20585,6 +20622,7 @@ void	RB_STD_DrawView( void ) {
 	rbLightGridDepthCompareAvailable = false;
 	rbLightGridDepthCompareWidth = 0;
 	rbLightGridDepthCompareHeight = 0;
+	rbLightGridModernDepthTex = 0;
 
 	RB_MarkPortalSkyBackdropForSceneTarget( backEnd.viewDef );
 
@@ -20700,24 +20738,27 @@ void	RB_STD_DrawView( void ) {
 
 	// fill the depth buffer and clear color buffer to black except on
 	// subviews
-	if ( R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_DEPTH, backEnd.viewDef ) ) {
+	const bool modernDepthSkipped = R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_DEPTH, backEnd.viewDef );
+	if ( modernDepthSkipped ) {
 		R_ModernGLExecutor_RecordLegacyPassSkipped( RENDER_PASS_DEPTH );
 	} else if ( mergedSSAODepthPrepass ) {
 		RB_STD_FillDepthBufferWithSSAO( drawSurfs, numDrawSurfs );
 	} else {
 		RB_STD_FillDepthBuffer( drawSurfs, numDrawSurfs );
 	}
-	RB_PrepareSSAOIndirectField();
-	if ( !R_ModernGLExecutor_LegacyPassCanSkipForView( RENDER_PASS_DEPTH, backEnd.viewDef ) ) {
+	if ( !modernDepthSkipped ) {
+		RB_PrepareSSAOIndirectField();
 		RB_PrepareLightGridDepthTexture();
 	} else {
 		rbLightGridDepthCompareAvailable = false;
 		rbLightGridDepthCompareWidth = 0;
 		rbLightGridDepthCompareHeight = 0;
+		rbLightGridModernDepthTex = 0;
 	}
 	// REN-19: capture scene depth once before direct interactions when opt-in
 	// contact shadows are active for this view (reused by SSAO/particles/haze).
-	if ( glConfig.GLSLProgramAvailable
+	if ( !modernDepthSkipped
+			&& glConfig.GLSLProgramAvailable
 			&& glConfig.maxTextureImageUnits > 12
 			&& !backEnd.currentDepthCopied
 			&& R_ContactShadowsViewActive( backEnd.viewDef, false ) ) {

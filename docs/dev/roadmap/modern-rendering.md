@@ -292,48 +292,75 @@ capping with cross-emitter batching, and IES photometric light profiles.
     `stream=1`), 24/24 corridor batch controls (38/38 total), and 9/9 GL
     renderer self-tests pass ([fourth census](../modern-lit-frame-inventory.md#stock-views-step-6)).
 
-  Progress, 26 December (Clustered Forward+ single-pass lighting, hierarchical
-  submit caching, stock-map parity closure, persistent LRU point-cube shadow
-  pool, and sealed stream consumers):
-  - **Hierarchical lazy state/uniform versioning:** `ModernGLExecutor` caches
-    per-program uniforms and state across view, light, model/instance, material,
-    and stage scopes (`modernGLSubmitUniformMemo_t`,
-    `modernClassicPrimitiveMemo_t`), preserves VAO attribute format bindings via
+  Progress, 26–27 December (Clustered Forward+ single-pass lighting, lean GLSL
+  430 classic shaders, persistent static IBO arena, stock-map parity closure,
+  persistent LRU point-cube shadow pool, honest whole-frame GPU timing, and
+  sealed stream consumers):
+  - **Hierarchical lazy state/uniform versioning & low-overhead GL submit:**
+    `ModernGLExecutor` caches per-program uniforms and state across view, light,
+    model/instance, material, and stage scopes (`modernGLSubmitUniformMemo_t`,
+    `modernClassicPrimitiveMemo_t`), adds direct `(mainTex, normalTex, specTex)`
+    binding memoization skipping unused PBR/probe units 3–6 on classic
+    single-pass draws, preserves VAO attribute format bindings via
     `ResetVertexInputCache(false)`, reflects `uProjectionMatrix` and
     `uClassicStage` directly on shader programs, reuses a static backend
-    `idRenderGraph` (`rg_backendRenderGraph`), and removes per-packet FNV-1a
-    deform provenance re-hashing in `ScenePackets.cpp`.
+    `idRenderGraph` (`rg_backendRenderGraph`), replaces per-frame temporary IBO
+    uploads with a 16 MiB persistent static IBO arena (`rg_modernStaticIboBuffer`,
+    >98% hit rate), removes per-packet FNV-1a deform provenance re-hashing in
+    `ScenePackets.cpp`, allocates display-referred `sceneColor` /
+    `sceneColorMSAA` / `rg_modernClassicTexture` as `GL_RGBA8` when
+    `!r_hdrToneMap && r_hdrDebugView == 0` (dynamically reallocating to
+    `GL_RGBA16F` for HDR/linear PBR), and uses hardware `glBlitFramebuffer` in
+    `CopyHybridToTarget` when no portal-sky far-depth holes exist.
   - **Clustered Forward+ single-pass classic lighting
     (`r_rendererModernClassicShapes` bit 512, default `127` -> `1023`):**
-    `ModernGLShaderLibrary` adds branchless 1-texture light-atlas sampling
-    (`ModernClusterSampleLightAtlasMode`) over 1-texel zero-padded atlas cells,
-    classic Blinn-Phong single-pass evaluation (`ModernClusterEvaluateClassicLight`)
-    supporting 2-layer vertex-color terrain/trim blends and translucent lit
-    receivers (`TRANSPARENT_FORWARD`), plus hybrid residual-corridor composition
-    for lights requiring stencil/CSM fallback. `ModernClusteredLighting` derives
-    light view-Z spans from `vLight->frustumTris->verts` (preventing far-offset
-    sun `lightCenter` slice clamping), adds `NO_SPECULAR`/wrap/`CORRIDOR_OWNED`
-    flags, and culls zero-interaction lights on real views.
+    `ModernGLShaderLibrary` and `ModernGLExecutor` add branchless 1-texture
+    light-atlas sampling (`ModernClusterSampleLightAtlasMode`) over 1-texel
+    zero-padded atlas cells (with `GL_LUMINANCE*`/`GL_INTENSITY*` channel
+    replication ahead of texture swizzle in `ModernLightImageAtlas.cpp`),
+    dedicated zero-discard position-only opaque depth prepass
+    (`rg_modernClassicDepthOpaqueProgram`) and four lean GLSL 430 classic
+    single-pass Forward+ programs (`rg_modernClassicFwdPrograms[0..3]` for
+    opaque unshadowed, opaque shadowed/hybrid, alpha-test, and translucent,
+    using direct SSBO indexing without 192 B/496 B struct copies and
+    `layout(early_fragment_tests) in;`), 2-layer vertex-color terrain/trim
+    blends, exact geometric face back-face culling mirroring
+    `R_LightIncludesBackFaces` (`MODERN_CLUSTER_LIGHT_FLAG_BACKSIDES` +
+    `includeBackFaces`), canonical surface deduplication for translucent lit
+    receivers (preventing multi-light overdraw), and hybrid residual-corridor
+    composition for lights requiring stencil/CSM/LOCAL-caster separation
+    (explicitly gated on `shadowMappedAllowed && !RB_ARB2_LightShadowsByStencilPolicy`).
+    `ModernClusteredLighting` derives light view-Z spans from
+    `vLight->frustumTris->verts` (preventing far-offset sun `lightCenter` slice
+    clamping), adds `NO_SPECULAR`/wrap/`CORRIDOR_OWNED`/`BACKSIDES` flags
+    (without misclassifying `TR_CLAMP_TO_ZERO_ALPHA`), and culls zero-interaction
+    lights on real views.
   - **Remaining stock-map parity blockers closed:**
     - **Deferred fog/blend overlays (bit 128):** display-referred classic views
       with fog/blend lights defer `RB_STD_FogAllLights` /
       `RB_ClassicFogBlend_DrawOwnedView` until after pre-fog overlays/ambient
-      draws, with `GL_LEQUAL` + polygon-offset relaxation matching
-      `RB_STD_DrawShaderPasses` over modern `sceneDepth` (`game/hub2` now
-      modern-owned; clearing bit 128 declines `overlay-fog-blend`).
+      draws, with `GL_LEQUAL` + polygon-offset relaxation (`-0.5f, -4.0f`)
+      matching `RB_STD_DrawShaderPasses` over modern `sceneDepth` (`game/hub2`
+      now modern-owned; clearing bit 128 declines `overlay-fog-blend`).
     - **Deferred baked light-grid decals (bit 256):** views with modulating
       pre-fog decals defer `RB_STD_LightGridIndirect` until after pre-fog draws,
-      capturing `currentDepthImage` from the blitted `sceneDepth` and relaxing
-      hardware `GL_EQUAL` by `-0.5f, -8.0f` units against the 24-bit depth
-      buffer (`mp/q4dm1` now modern-owned; clearing bit 256 declines
-      `unlit-ambient-baked-order`).
+      binding modern `sceneDepth->texture` zero-copy in
+      `RB_PrepareLightGridDepthTexture()` (eliminating the `1440p`
+      `glCopyTexSubImage2D` readback stall) and relaxing hardware `GL_EQUAL` by
+      `-0.5f, -8.0f` units against the 24-bit depth buffer (`mp/q4dm1` now
+      modern-owned; clearing bit 256 declines `unlit-ambient-baked-order`).
     - Legacy-feedback surfaces (`MF_NEED_CURRENT_RENDER`, soft particles) are
-      skipped in `ForwardPlusCommandRequested` to prevent double-draws, and
-      `BindMaterialTextures` preserves classic lighting unit 4 aliasing.
+      skipped in `ForwardPlusCommandRequested` to prevent double-draws,
+      `BindMaterialTextures` preserves classic lighting unit 4 aliasing and
+      placeholder safety, `r_contactShadows` fails closed cleanly, and
+      pre-composition SSAO/contact-shadow depth reads are skipped while
+      `modernDepthSkipped` is active.
   - **Persistent fixed-stride LRU receiver shadow pool:** `ModernShadowMaps`
     expands to `MODERN_RECEIVER_POOL_MAX_SLOTS = 32` (up to `8192x8192` / `128`
     planner atlas tiles, `pointTileQuota = 96` for up to 16 simultaneous point
-    lights), with rigid dynamic-caster signatures, mixed-resolution blits, lazy
+    lights), with rigid dynamic-caster signatures (rejecting deformed,
+    perforated, and GPU-skinned/jointed casters), mixed-resolution blits with
+    correct `srcTileSize`/scissor/FBO save-restore, slot clamping, lazy
     materialization (`RB_ModernShadowMapBatchMaterialize`), and 0 GL work on
     pool-hit frames.
   - **Sealed ambient/deform/GUI composition (`r_rendererOwnershipCompose 1`):**
@@ -343,38 +370,61 @@ capping with cross-emitter batching, and IES photometric light profiles.
     `deformStream`, `guiStream`), exempts `ClassicGuiDomain`-owned 3D in-world
     GUI passes from ownership blockers, and composes visible scene before
     `RB_DrawSharedInWorldGuiView`.
-  - **Verification (100% headless `r_hiddenWindow 1 + com_hiddenWindowCap 0 +
-    com_maxfps 0 + r_swapInterval 0`):**
+  - **Honest whole-frame timing & verification (100% headless `r_hiddenWindow 1
+    + com_hiddenWindowCap 0 + com_maxfps 0 + r_swapInterval 0`, RTX 4060 Laptop
+    GPU):**
+    - Moved `backEndStartTime` and `R_RendererMetrics_BeginGpuBackendFrame()` in
+      `tr_backend.cpp` ahead of `R_ScenePackets_SidePipelineRequired()` so
+      reported `gpuUs` and `backEnd.pc.msec` include all modern GL passes
+      (`visibleDepth`, `SubmitClassicLighting`, `SubmitForwardPlus`, shadow
+      prep) rather than omitting them.
     - Frozen same-frame pixel parity (`1280x720`, `g_stopTime 1`, ARB2 vs
       Clustered Forward+ `shapes=1023`): `game/airdefense1` unshadowed
-      `MAE 0.728/255` (`16/16` single-pass, `classicSub=0`), shadowed
-      `MAE 0.363/255` (`p95=1.0`, `13` single-pass + `3` residual),
-      `game/hub2` shadowed+fog `MAE 0.528/255` (`p95=2.0`, corridor `0.070/255`,
-      `9` single-pass + `3` residual + `deferFog=1`), `mp/q4dm1` shadowed+grid
-      `MAE 0.414/255` (`p95=1.0`, `p99=2.0`, corridor `0.398/255`, `12`
-      single-pass + `5` residual + `deferGrid=1`). `r_rendererModernVisible 0`
-      rollback is bit-exact (`MAE 0.0000/255, max=0`) across all four scenes.
-    - `38/38` OpenGL renderer self-tests pass, `3/3` per-bit rollback drills
-      (`895`, `767`, `511`) pass, `3/3` `r_rendererOwnershipCompose 1` +
-      `r_glDebug 1` runs pass (`0` GL errors, `MAE 0.227–0.527/255`), and
+      `MAE 0.227/255` (`p95=2.0`, `p99=3.0`, `16/16` single-pass,
+      `classicSub=0`), shadowed `MAE 0.114/255` (`p95=1.0`, `p99=2.0`, `13`
+      single-pass + `3` residual), `game/hub2` unshadowed `MAE 0.419/255`
+      (`p95=2.0`), shadowed+fog `MAE 0.177/255` (`p95=1.0`, `p99=7.0`, corridor
+      `0.0002/255`, `9` single-pass + `3` residual + `deferFog=1`), `mp/q4dm1`
+      shadowed+grid `MAE 0.044/255` (`p95=1.0`, `p99=1.0`, corridor `0.021/255`,
+      `12` single-pass + `5` residual + `deferGrid=1`). `r_rendererModernVisible
+      0` rollback is bit-exact (`MAE 0.0000/255, max=0`) across all five scenes.
+    - `38/38` OpenGL renderer self-tests pass; `3/3` per-bit rollback drills
+      (`895`, `767`, `511`) pass; `3/3` `r_rendererOwnershipCompose 1` +
+      `r_glDebug 1` runs pass (`0` GL errors, `MAE 0.044–0.177/255, p95=1.0`);
       `maps/tools/openq4_pbr_lab` validates linear HDR PBR + persistent
       multi-point-cube shadow pool (`atlasTiles=10/128`, `quotas=64/96/96`,
-      `0.438 ms` executor time, `0` GL errors).
-    - Measured GPU frame times drop `2.3×–11.3×` vs ARB2 (`720p`: `ad1_noshadow`
-      `2.14 -> 0.75 ms`, `ad1_shadow` `4.16 -> 0.76 ms`, `hub2` `1.50 -> 0.51 ms`,
-      `q4dm1` `3.91 -> 0.72 ms`, `q4dm1` live MP `4.57 -> 0.71 ms`; `1440p`:
-      `ad1_noshadow` `4.38 -> 1.91 ms`, `ad1_shadow` `7.19 -> 1.88 ms`, `hub2`
-      `3.51 -> 1.50 ms`, `q4dm1` `17.16 -> 9.29 ms`, `q4dm1` live MP
-      `22.33 -> 9.69 ms`), and `ModernGLExecutor` internal CPU drops to
-      `1.1–2.7 ms` (with `1440p` `ad1_noshadow` beating ARB2 total CPU `5.50`
-      vs `6.22 ms`).
+      `shadow(mapped=2 fallback=0)`, `0` GL errors, `0.0000` fail-closed and
+      rollback parity); adversarial `r_glDebug 1` checks pass with `0` GL errors
+      across `4x` MSAA fail-closed (`MAE 0.000009`), stencil-only shadows
+      (`MAE 0.087`), `r_useShadowMap 1 + r_shadowMapPointLights 0` (`MAE 0.072`),
+      active `r_hdrToneMap 1 + r_hdrBloom 1 + r_ssao 1` with bit-exact live
+      `RGBA16F <-> RGBA8` retoggle (`0.0000`), `r_contactShadows 1` fail-closed
+      (`0.0000`), dynamic camera motion + `vid_restart` + `1280x720 -> 1600x900`
+      resize + map transitions (`airdefense1 -> hub2 -> q4dm1`), and live
+      **Horde mode** gameplay (`mp/q4dm1`, `si_gameType Horde`, `exec=1` with
+      `ui_showGun 0` and clean `depth-hack` decline with `ui_showGun 1`).
+    - Honest whole-frame headless benchmarks (`rendererBenchmarkCapture` last
+      150 frames, ARB2 vs SP1023): at `720p`, Clustered Forward+ beats ARB2 on
+      GPU on `ad1_noshadow` (`2.115 -> 2.071 ms`), `ad1_shadow` (`2.784 ->
+      2.339 ms`, 1.19×), and `q4dm1_shadow` (`2.240 -> 2.109 ms`, 1.06×), with
+      `hub2_shadow` `1.244 -> 2.114 ms` and `q4dm1_mp_live` `2.048 -> 2.379 ms`
+      (total CPU `2.54–6.36 ms` vs ARB2 `1.93–2.82 ms`, `ModernGLExecutor`
+      internal `0.80–2.03 ms`). At `1440p`: `ad1_noshadow` GPU `2.717 ->
+      3.376 ms` / CPU `2.391 -> 3.650 ms`, `ad1_shadow` GPU `4.368 -> 4.984 ms`
+      / CPU `4.204 -> 8.281 ms`, `hub2_shadow` GPU `3.525 -> 5.128 ms` (5.38×
+      faster than the initial prototype's honest `27.59 ms`) / CPU `3.265 ->
+      5.176 ms`, `q4dm1_shadow` GPU `4.140 -> 5.797 ms` / CPU `3.925 ->
+      5.438 ms` (5.32× faster than the initial prototype's `28.93 ms`),
+      `q4dm1_mp_live` GPU `5.980 -> 7.774 ms` / CPU `5.739 -> 7.449 ms` (4.10×
+      faster than `30.57 ms`).
 
-  Next, in order: removing remaining non-executor side-pipeline CPU submit cost
-  (`ScenePackets` / `MaterialResourceTable` per-frame rebuilds, temporary IBO
-  index uploads, and `1440p` backbuffer depth copy for deferred light-grid) so
-  total CPU frame time matches or beats ARB2 on shadowed/light-grid scenes
-  before promoting conservative defaults (`MODERN_LIGHTING_PARITY_PROVEN_DOMAINS`
-  remains `0`).
+  Next, in order: supporting weapon viewmodel `depth-hack` (`ui_showGun 1`) so
+  standard first-person gameplay is modern-owned rather than declining to ARB2,
+  and removing remaining non-executor side-pipeline CPU rebuilds
+  (`ScenePackets` / `MaterialResourceTable`, `0.8–2.1 ms`) plus `1440p`
+  offscreen depth/color copy and residual-corridor overhead so whole-frame CPU
+  and `1440p` GPU consistently beat ARB2 before promoting conservative defaults
+  (`MODERN_LIGHTING_PARITY_PROVEN_DOMAINS` remains `0`).
 - [ ] **REN-03 — P1, qualification and implementation: shadow production scope.**
   Qualify point/projected/CSM, stencil/map hybrids, moments, movers, near emitters,
   dynamic/cutout/custom receivers and constrained budgets through full scenes and

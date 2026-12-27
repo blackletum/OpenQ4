@@ -53,6 +53,7 @@ const int MODERN_CLUSTER_LIGHT_FLAG_FALLOFF_CLAMP_TO_ZERO = 1 << 11;
 const int MODERN_CLUSTER_LIGHT_FLAG_PROJ_REPEAT = 1 << 12;
 const int MODERN_CLUSTER_LIGHT_FLAG_FALLOFF_REPEAT = 1 << 13;
 const int MODERN_CLUSTER_LIGHT_FLAG_CORRIDOR_OWNED = 1 << 14;
+const int MODERN_CLUSTER_LIGHT_FLAG_BACKSIDES = 1 << 15;
 
 static bool ( *rg_clusteredCorridorOwnedLightFilter )( const viewLight_t * ) = NULL;
 
@@ -2141,15 +2142,18 @@ static void R_ModernClusteredLighting_FillDescriptor( modernClusterLightRecord_t
 	if ( vLight != NULL && vLight->noSpecular ) {
 		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_NO_SPECULAR;
 	}
+	if ( vLight != NULL && vLight->lightShader != NULL && vLight->lightShader->LightEffectsBackSides() ) {
+		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_BACKSIDES;
+	}
 	if ( vLight != NULL && rg_clusteredCorridorOwnedLightFilter != NULL && rg_clusteredCorridorOwnedLightFilter( vLight ) ) {
 		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_CORRIDOR_OWNED;
 	}
-	if ( descriptor.projectionRepeat == TR_CLAMP_TO_ZERO || descriptor.projectionRepeat == TR_CLAMP_TO_ZERO_ALPHA ) {
+	if ( descriptor.projectionRepeat == TR_CLAMP_TO_ZERO ) {
 		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_PROJ_CLAMP_TO_ZERO;
 	} else if ( descriptor.projectionRepeat == TR_REPEAT ) {
 		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_PROJ_REPEAT;
 	}
-	if ( descriptor.falloffRepeat == TR_CLAMP_TO_ZERO || descriptor.falloffRepeat == TR_CLAMP_TO_ZERO_ALPHA ) {
+	if ( descriptor.falloffRepeat == TR_CLAMP_TO_ZERO ) {
 		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_FALLOFF_CLAMP_TO_ZERO;
 	} else if ( descriptor.falloffRepeat == TR_REPEAT ) {
 		record.flags |= MODERN_CLUSTER_LIGHT_FLAG_FALLOFF_REPEAT;

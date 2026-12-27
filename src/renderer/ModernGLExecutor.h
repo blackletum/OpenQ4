@@ -508,6 +508,8 @@ bool R_ModernGLExecutor_ClassicPreFogAmbientPending( const viewDef_t *viewDef );
 bool R_ModernGLExecutor_ClassicPostFogAmbientPending( const viewDef_t *viewDef );
 bool R_ModernGLExecutor_ClassicAmbientSurface( const drawSurf_t *surf );
 bool R_ModernGLExecutor_ClassicDepthOwnedForView( const viewDef_t *viewDef );
+unsigned int R_ModernGLExecutor_SceneDepthTexture( const viewDef_t *viewDef, int &width, int &height );
+void R_ModernGLExecutor_SetSidePipelineTimingUs( int pktUs, int graphUs, int resUs, int matUs, int domUs );
 bool R_ModernGLExecutor_ClassicDeferredFogBlendPending( const viewDef_t *viewDef );
 bool R_ModernGLExecutor_ClassicDeferredBakedGridPending( const viewDef_t *viewDef );
 void R_ModernGLExecutor_ComposeVisibleFrame( void );
