@@ -361,7 +361,10 @@ void Dmap( const idCmdArgs &args ) {
 			// A dmap compile must refresh collision data even when this map's
 			// previous .cm has already been cached by the running engine.
 			collisionModelManager->LoadMap( dmapGlobals.dmapFile, true );
-			collisionModelManager->FreeMap(NULL);
+			// Release the same map reference LoadMap acquired. Only purged
+			// slots can be reused by the next dmap in this process.
+			collisionModelManager->FreeMap( dmapGlobals.dmapFile->GetName() );
+			collisionModelManager->PurgeModels();
 
 			end = Sys_Milliseconds();
 			common->Printf( "-------------------------------------\n" );

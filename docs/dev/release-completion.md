@@ -16,6 +16,12 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Consecutive map builds (#297)
+
+Map authors can compile several levels in one session without earlier
+builds occupying collision slots. The [four-room check](dmap-compilation.md#collision-slots-across-consecutive-builds-297)
+covers both collision and tactical navigation generation.
+
 ## GPU-driven visibility, Hi-Z occlusion culling & Multi-Draw Indirect (REN-16), 27 December 2026
 
 - **Opt-in GPU-driven visibility, conservative Hi-Z occlusion culling & Multi-Draw Indirect (`REN-16`; `r_occlusionCulling` default `0`, `1 = auto`, `2 = force`; `r_occlusionSoftware` default `1`; `r_occlusionGpuDriven` default `1`; `r_occlusionTwoPhase` default `1`; `r_occlusionIndirectCount` default `1`; `r_occlusionMinEntities` default `12`; `r_occlusionMinSurfaces` default `48`; `r_occlusionDepthBias` default `0.00005`; `r_showOcclusionStats` default `0`; `rendererOcclusionStatus`):**

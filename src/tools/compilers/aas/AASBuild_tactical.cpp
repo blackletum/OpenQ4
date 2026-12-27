@@ -943,16 +943,18 @@ int AAS_GenerateTacticalFeatures( idAASFileLocal *file, const idMapFile *mapFile
 	idCollisionModel *world = collisionModelManager->LoadModel( mapFile->GetName(), WORLD_MODEL_NAME );
 	if ( !world ) {
 		collisionModelManager->FreeMap( mapFile->GetName() );
+		collisionModelManager->PurgeModels();
 		file->ClearTactical();
 		common->Warning( "no collision world for '%s'; %s has no tactical features", mapFile->GetName(), file->GetSettings().fileExtension.c_str() );
 		return -1;
 	}
 
-	idTacticalBuilder builder( file, mapFile, world );
-	const int numFeatures = builder.Generate();
+	const int numFeatures = idTacticalBuilder( file, mapFile, world ).Generate();
 
 	collisionModelManager->FreeModel( world );
 	collisionModelManager->FreeMap( mapFile->GetName() );
+	// Tactical generation also runs independently of dmap (runAASDir).
+	collisionModelManager->PurgeModels();
 
 	common->Printf( "%6d tactical features\n", numFeatures );
 	common->Printf( "%6d msec to create tactical features\n", Sys_Milliseconds() - startTime );

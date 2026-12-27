@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression contract for engine-side render-geometry allocator lifetime."""
+"""Regression contracts for render geometry and dmap collision model lifetimes."""
 
 from __future__ import annotations
 
@@ -200,6 +200,18 @@ def validate_compiled_map_metadata() -> None:
     if "1105723392" in output or "Fake CRC" in output:
         raise AssertionError("dmap must not mark newly compiled geometry with a placeholder checksum")
     dmap = read("src/tools/compilers/dmap/dmap.cpp")
+    # A null name leaves every model referenced. Dropping the reference alone
+    # still leaves the slot occupied until PurgeModels clears its file time.
+    collision = braced_body(dmap, "if ( !noCM )", "dmap collision build")
+    require_order(
+        collision,
+        (
+            "collisionModelManager->LoadMap( dmapGlobals.dmapFile, true );",
+            "collisionModelManager->FreeMap( dmapGlobals.dmapFile->GetName() );",
+            "collisionModelManager->PurgeModels();",
+        ),
+        "sequential dmap collision slot reuse (#297)",
+    )
     # Navigation is now compiled alongside the geometry; tools/tests/aas_compiler_contract.py
     # owns the AAS pass itself.
     require(dmap, "RunAASForMap( passedName, &args )", "navigation compiler pass")

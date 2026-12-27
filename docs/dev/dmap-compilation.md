@@ -403,3 +403,24 @@ a `.cm` and five AAS files with geometry CRC `3408262709`. A short single-player
 run loaded the rebuilt level and found both pickups at their authored positions.
 The [M05 leak](aas-compiler.md#bio-processing-navigation-leak-304) occurs later,
 after the world has sealed.
+
+## Collision slots across consecutive builds (#297)
+
+On 0.16.0, restart openQ4 between large map builds if the compiler reports
+`LoadModel: no free slots`. Check that each map has a fresh `.cm` file.
+The client can exit normally even after collision compilation fails.
+
+`LoadMap` holds a reference to each model under the map's name. Passing a
+null name to `FreeMap` left those references in place. The compiler now
+releases the named map and purges unreferenced models so the next build
+can reuse their slots. Tactical navigation generation does the same after
+its own collision pass. The per-map limit stays at 2,048.
+
+On 27 December 2026, the Windows x64 client compiled four sealed test rooms
+in one session. Each had a world and 560 separate brush models. Before the
+fix, `dmap noAAS` reported 561, 1,122 and 1,683 models, then failed on room
+four. After the fix, every pass reported 561 with or without navigation.
+Both runs wrote four collision files. The full build also wrote all five
+navigation files per room. All four geometry files and the three collision
+files available from the original run matched byte for byte. The reporter's
+[hidef2k batch](https://github.com/openQ4/openQ4/issues/297) still needs a retest.

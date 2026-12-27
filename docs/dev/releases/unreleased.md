@@ -10,6 +10,9 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Highlights
 
+- **Build several maps in one session.** The compiler now frees collision
+  slots between maps, so an earlier build no longer makes a later one run
+  out of slots.
 - **Sentries explode in midair again.** Even a finishing shot from the
   machinegun sends debris flying (#300).
 

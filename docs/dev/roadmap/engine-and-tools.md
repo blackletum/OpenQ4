@@ -153,6 +153,8 @@ than CORE-01 or the desktop CORE-08..CORE-13 closures.
   malformed and fuzzed AAS inputs ran with no report. Linux ASan gameplay was
   not run (system-drive space).
 - [x] **CORE-05 — P1, implementation and qualification: safe compiled geometry.**
+  [Consecutive map builds](../dmap-compilation.md#collision-slots-across-consecutive-builds-297)
+  reused 561 collision slots across four rooms with and without navigation.
   The historical `hub2` 36,635,340-index failure is repaired, not an outstanding
   request to raise the 16,777,216-index safety bound or redesign the surface format.
   [T-junction sliver repair](../dmap-compilation.md#sliver-multiplication-in-t-junction-repair-31-october-2026)

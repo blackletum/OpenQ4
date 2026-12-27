@@ -210,6 +210,15 @@ def validate_tactical_features() -> None:
         "file->ClearTactical();",
     ):
         require(tactical, token, "AAS tactical generator")
+    # Tactical builds reload collision data after dmap and can also run alone.
+    # Leave slots reusable even if the loaded map has no world model (#297).
+    generate_body = function_body(tactical, "int AAS_GenerateTacticalFeatures(", "AAS tactical generator")
+    release = "collisionModelManager->FreeMap( mapFile->GetName() );"
+    for branch in generate_body.split(release)[1:]:
+        next_call = next((line.strip() for line in branch.splitlines()
+                          if line.strip() and not line.lstrip().startswith("//")), "")
+        if next_call != "collisionModelManager->PurgeModels();":
+            raise AssertionError("Tactical collision models must be purged after releasing the map")
     # Retail's 1024-bucket area hash listed features under unrelated areas; each
     # area must list only its own.
     forbid(tactical, "idHashIndex", "AAS tactical generator")
