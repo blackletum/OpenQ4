@@ -12189,9 +12189,9 @@ def validate_layered_point_cube_contract() -> None:
         ),
         "one scope for the cube or one a face, around the same per-face caster walk",
     )
-    # every draw still carries its face, for both walkers
-    if shadow_map.count("push.depthRow[ 3 ] = static_cast<float>( cubeFace );") != 2:
-        raise AssertionError("both the classic and the sealed point caster walks must name the face")
+    # every draw still carries its face, for classic, parallel secondary, and sealed walkers
+    if shadow_map.count("push.depthRow[ 3 ] = static_cast<float>( cubeFace );") != 3:
+        raise AssertionError("the classic, parallel secondary, and sealed point caster walks must name the face")
 
     require(shadow_map, "cubeScopes=%d", "the report counts the rendering scopes point cubes opened")
     require(shadow_map, "casterDraws=%d casterIndexes=%d", "the report carries the deterministic cost of the caster walk")

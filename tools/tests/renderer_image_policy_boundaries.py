@@ -33,9 +33,11 @@ VK_SUPPORT = r'''
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
 static int checks=0,errors=0,started=0,succeeded=0,refused=0,native=0,destroyed=0,deferred=0,reductions=0,budgetDrop=0;
 static unsigned oomAbove=0; // vmaCreateImage refuses images wider than this
@@ -87,6 +89,8 @@ static int VK_Image_AnisotropicDriverBiasMillis(int){return 0;}
 static constexpr int VK_MAX_SAMPLERS=4;
 static vkSamplerKey_t vkSamplerKeys[VK_MAX_SAMPLERS]{};
 static VkSampler vkSamplers[VK_MAX_SAMPLERS]{};static int vkNumSamplers=0;
+static std::mutex vkSamplerMutex;
+static void VK_Device_ApplyAsyncComputeImageSharing(VkImageCreateInfo&,uint32_t[2]){}
 VkResult vkCreateSampler(VkDevice,const VkSamplerCreateInfo*,const VkAllocationCallbacks*,VkSampler* out){++native;*out=(VkSampler)(uintptr_t)1;return fail==1?VK_ERROR_OUT_OF_DEVICE_MEMORY:VK_SUCCESS;}
 VkResult vmaCreateImage(int,const VkImageCreateInfo* ici,const VmaAllocationCreateInfo*,VkImage* out,VmaAllocation* a,void*){++native;lastImage=*ici;if(oomAbove&&ici->extent.width>oomAbove){*out=VK_NULL_HANDLE;return VK_ERROR_OUT_OF_DEVICE_MEMORY;}*out=(VkImage)(uintptr_t)1;*a=(VmaAllocation)(uintptr_t)1;return fail==2?VK_ERROR_OUT_OF_DEVICE_MEMORY:VK_SUCCESS;}
 static int views=0;
@@ -112,7 +116,7 @@ static int slot=0;int VK_Image_AllocSlot(){return slot;}
 '''
 
 VK_AFTER_ENTRY = r'''
-static vkImageEntry_t vkImages[4]{};static unsigned vkImageGenerationCounter=1;
+static vkImageEntry_t vkImages[4]{};static std::atomic<unsigned> vkImageGenerationCounter{1};
 vkImageEntry_t* VK_Image_GetEntry(unsigned i){++native;return i<4&&vkImages[i].inUse?&vkImages[i]:nullptr;}
 void VK_Image_RecordUpload(VkCommandBuffer,void*){}
 static bool useRing=false;

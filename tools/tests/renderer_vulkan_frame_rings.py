@@ -36,6 +36,7 @@ struct VmaAllocationCreateInfo { int usage; unsigned flags; };
 struct VmaAllocationInfo { void *pMappedData; };
 static const char *va(const char *, ...) { return ""; }
 static void VK_Debug_SetObjectName(int, uint64_t, const char *) {}
+static void VK_Device_ApplyAsyncComputeBufferSharing(VkBufferCreateInfo &, uint32_t[2]) {}
 constexpr int VK_BUFFER_USAGE_VERTEX_BUFFER_BIT = 1, VK_BUFFER_USAGE_INDEX_BUFFER_BIT = 2;
 constexpr int VK_BUFFER_USAGE_STORAGE_BUFFER_BIT = 4;
 template<class T> T Min(T a, T b) { return std::min(a,b); }

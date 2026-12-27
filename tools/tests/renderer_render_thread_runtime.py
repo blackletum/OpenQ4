@@ -72,6 +72,7 @@ bool R_RenderThread_InFlight();
 void R_RenderThread_Error(const char*,bool fatal=false);
 struct Common {
     template<class... T> void Printf(const char*,T...){}
+    void SetCurrentThreadTimelineName(const char*){}
     void Error(const char*,const char* message){
         assert(std::this_thread::get_id()==mainId && !R_RenderThread_InFlight());
         ++drops;throw idException(message);
@@ -81,6 +82,8 @@ struct Common {
         ++fatals;throw idException(message);
     }
 } commonStorage, *common=&commonStorage;
+enum { JOB_TRACE_CAT_VULKAN=0 };
+struct idScopedJobTimeline { idScopedJobTimeline(const char*, int){} };
 struct Cmd { void AddCommand(const char*,void(*)(const idCmdArgs&),int,const char*){} } cmdStorage,*cmdSystem=&cmdStorage;
 struct emptyCommand_t { int serial; int fail; };
 static bool qualifies=true;

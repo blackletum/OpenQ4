@@ -289,8 +289,15 @@ def validate_scissor_and_depth_bounds_state() -> None:
         "static void VK_Exec_SetScissorRect( VkCommandBuffer cmd, const viewDef_t *viewDef,",
         "Vulkan scissor rect helper",
     )
-    for token in ("viewDef->viewport", "fbHeight", "VK_Exec_SetScissorClampedCached"):
+    for token in ("VK_Exec_ComputeScissorRect(", "fbHeight", "VK_Exec_SetScissorClampedCached"):
         require(scissor_rect, token, "bounded Vulkan interaction scissor")
+    compute_scissor = braced_body(
+        executor,
+        "VkRect2D VK_Exec_ComputeScissorRect( const viewDef_t *viewDef,",
+        "Vulkan scissor rect computation helper",
+    )
+    for token in ("viewDef->viewport", "fbHeight"):
+        require(compute_scissor, token, "bounded Vulkan interaction scissor")
 
     interactions = read("src/renderer/Vulkan/vk_Interactions.cpp")
     stencil_clear = braced_body(
