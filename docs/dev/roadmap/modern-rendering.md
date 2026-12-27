@@ -363,6 +363,15 @@ capping with cross-emitter batching, and IES photometric light profiles.
     correct `srcTileSize`/scissor/FBO save-restore, slot clamping, lazy
     materialization (`RB_ModernShadowMapBatchMaterialize`), and 0 GL work on
     pool-hit frames.
+  - **Native Vulkan Clustered Forward+ parity (`VK-09`, `r_vkClusteredForwardPlus`):**
+    The single-pass Clustered Forward+ lighting architecture is now also
+    implemented natively in `src/renderer/Vulkan/` (`vk_ClusteredLighting.*`,
+    `clustered_light_bin.comp` on the `VK-09` dedicated async compute queue,
+    bindless cookies/shadow maps, and specialized classic/PBR/HDR shaders
+    shading directly into Vulkan's native scene target without OpenGL's
+    offscreen copy or `ScenePackets` CPU rebuild overhead); see
+    [roadmap/vulkan.md](vulkan.md) (`VK-09`) for Core+SyncVal, frozen-scene
+    parity (`0.020–0.275/255` MAE), and NVIDIA/Intel benchmark evidence.
   - **Sealed ambient/deform/GUI composition (`r_rendererOwnershipCompose 1`):**
     `ScenePackets` admits `GEOMETRY_DEFORM_MATERIAL` when `ClassicDeformDomain`
     completes (`deformStream`), `ModernGLExecutor` tracks sealed interaction,

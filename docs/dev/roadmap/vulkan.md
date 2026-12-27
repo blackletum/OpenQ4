@@ -11,7 +11,7 @@ Sources: [Vulkan gap history](../archive/2026-10-18/plans/2026-09-20-vulkan-gap-
 
 ## VK completion checkpoints
 
-**Estimate: 78%; 5/9 tasks closed (26 December 2026).** Windows NVIDIA/Intel qualification and bounded
+**Estimate: 82%; 5/9 tasks closed (27 December 2026).** Windows NVIDIA/Intel qualification and bounded
 laboratory results earn implementation credit. Failed strict image/pacing checks
 and untested drivers remain open, with no tolerance or support-tier change.
 
@@ -25,7 +25,7 @@ and untested drivers remain open, with no tolerance or support-tier change.
 | VK-06 — Closed | Resource counters, lazy image residency, five-cycle NVIDIA/Intel/GL soaks (residual growth attributed to bounded front-end pools), resident static geometry + surface/interaction/shadow-volume index streams (`r_vkStaticGeometry`, `-63.6%` to `-79.4%` ring traffic, `0` verify mismatches), layered point shadow cubes (`r_shadowMapPointLayered`, `VK_EXT_shader_viewport_index_layer`, with `r_shadowMapCascadeFarCache` measured and left out), five-level hierarchical state/bind/image-memo cache (`VulkanStateCache.h`, `r_vkStateCache`, `-71.8%` to `-85.1%` pipeline binds, `-80.1%` to `-93.0%` dynamic state calls, `-35.8%` to `-39.8%` descriptor hash lookups, `0` differing pixels across classic and shared-domain modes), persistent dirty-rect composed shadow tiles (`r_vkShadowComposeDirtyRect`, `-86.3%` to `-94.3%` restored texels and `8.4x` `135 -> 16 us` `shadowCache` GPU speedup on `hub2`, `-136 us` / `-122 us` total GPU on `hub2`/`convoy1`), paired visible-windowed `ABCD-DCBA` + live ABBA presented tail improvements (`convoy1` `p50/p95/p99` `-19.8% / -19.5% / -28.7%`, `airdefense1` live `p50/p99` `-11.3% / -6.8%`, `hub2` `p95` `-27.4%`), `0` `r_vkValidation 1` errors on NVIDIA RTX 4060 & Intel Iris Xe (including `vid_restart` and shared-domain toggles), SP/MP HDR regression pass, and explicit decisions for indirect/Hi-Z, parallel recording, transfer overlap, and pipeline warm-up are recorded. | Preserve bounded caches, parity, and restart generation invariants; broader platform/driver breadth stays under VK-01 and future occlusion/CPU work stays under `REN-16`/`FPS-08`. |
 | VK-07 — Closed | Failed-write handling, MSAA resize/restart/cubemap comparisons, 50–200% depth/intensity views (`34/34`, `max <= 1`), nested/legacy-cropped remote views, cropped `envshot` faces and multisampled window views (`12/12` NVIDIA `max <= 2`; Intel `nested`/`nested-control`/`nested-restarted` and `6/6` cube faces `max <= 1` and `nested-cropped` `-98.8%` with zero Gen12 MCS corruption via deterministic `color_resolve.frag` `UNORM8` rounding and partial-rect scratch resolve), tiled larger-than-window captures (`45/45` tiles on NVIDIA & Intel `max <= 1`, plus `10240x5760` 64-tile recovery), oblique mirror clipping (`r_skipSubviewClip 0/1`), depth-bounds/scissor invariants, depth-hack matrix + viewport-range precedence (`VK_UsesWeaponDepthRange` + `cl_gunfov`), 2D/3D `r_showOverDraw` parity, wireframe/normal/edge/silhouette/light-scissor/tex-polarity/clear debug views (`18/18` 0x NVIDIA & Intel and `18/18` 4x NVIDIA at `100.0%`), capability-limited `wideLines`/`largePoints` clamping, asynchronous labelled stencil readbacks (`r_showLightCount 3`, `r_showShadowCount 2–4`, zero current-frame stall), `r_portalsDistanceCull` fades, `levelshotProbe` depth (0x/4x), `VK_EXT_debug_utils` labels, bounded deferred-destroy telemetry (`overflow=0` across burst self-tests and 3x restarts), and live `rendererVulkanRenderTargetsSelfTest` pass on Windows x64 NVIDIA/Intel with `0` `r_vkValidation 1` messages. | Preserve capture, diagnostic-readback, and deferred-destroy invariants; physical AMD/Linux/MoltenVK driver breadth stays under VK-01. |
 | VK-08 — Partial | HDR10/scRGB swapchain selection and `VK_EXT_hdr_metadata` (including live `paperWhite` tracking and SDR-off no-recreate guard), SDL3 display state with swapchain recreation, post-SMAA-blend HDR scene reference refresh (`100.0000%` shoulder accuracy across `r_postAA 2`), dedicated full-screen HDR calibration screen (`r_hdrOutputCalibration 2` across desktop/Awakening/touch in all 12 locales `#str_234157..#str_234166`), admitted linear PBR HDR10/scRGB qualification, native C++ swapchain/metadata contracts (`renderer_vulkan_vk08_contract.py`), OpenGL SDR fallback, and FPS-01 GPU phase timers (`0.11-0.39 ms` RTX 4060, `0.43-2.46 ms` Intel Iris Xe) pass on NVIDIA/Intel (`r_vkValidation 1`, `0` errors), off by default. | Hardware-blocked on SDR-only `BOE09F9`: physical HDR10/scRGB monitor visual review by the project owner, live OS HDR toggle and monitor moves on real HDR hardware, and Linux (gamescope/Steam Deck OLED) / MoltenVK HDR surface qualification. |
-| VK-09 — Not started | None yet. | Phase 2 Vulkan multi-core submission and GPU queue overlap: per-worker `VkCommandPool` + `VK_COMMAND_BUFFER_LEVEL_SECONDARY` parallel command buffer recording on `CORE-18` frame jobs (shadow-map caster passes and main-pass draw buckets), plus dedicated Vulkan async compute queue overlap via timeline semaphores for GTAO/SSAO, shadowed volumetrics, post-process, GPU skinning and RT BLAS/TLAS refits, with exact primary-buffer / single-queue rollback. |
+| VK-09 — Partial | Per-worker secondary command recording (`r_vkParallelRecord`, shadow/depth/interactions), dedicated async compute queue overlap (`r_vkAsyncCompute`, compute GTAO/HBAO/SSAO, GPU skinning, RT prepare, and clustered light binning via Vulkan 1.2 timeline semaphores with single-queue fallback), and opt-in native Vulkan Clustered Forward+ single-pass lighting (`r_vkClusteredForwardPlus 0` default, `VulkanClusteredMath.h`, `vk_ClusteredLighting.*`, `clustered_light_bin.comp`, specialized `VkSpecializationInfo` classic/PBR/HDR shaders with `early_fragment_tests`, `subgroupOr` warp-uniform loop, and exact `cl_gunfov_adjust` non-orthonormal viewmodel parity) pass `r_vkValidation 1` Core + SyncVal (`0` errors) on NVIDIA RTX 4060, Intel Iris Xe, and live Horde mode; frozen parity `0.020–0.275/255` MAE (`41.33–57.38 dB` PSNR), `2.02–4.52x` draw reduction, `3/3` Intel Iris Xe 720p wins (`-6.7%` to `-10.9%` `worldLights`, `-2.1%` to `-5.8%` GPU, `+0.8%` to `+11.5%` FPS) and `6/7` RTX 4060 720p/MSAA4/RT0 wins (`-8.6%` to `-18.8%` GPU, `+0.7%` to `+29.7%` FPS). | Linux/Lavapipe Vulkan qualification, shadowed volumetrics async compute overlap, ultra-high-draw (`>= 512`) secondary-recording scaling, and finer screen-tile clustering (`32x18x24`) / light-volume culling to close RTX 4060 2560x1440 `worldLights` overhead before default-on promotion. |
 
 ## VK task evidence and acceptance
 
@@ -761,7 +761,81 @@ and untested drivers remain open, with no tolerance or support-tier change.
   vs `181` FPS, `base2` `1%` low `108` vs `90`, worst `16.8` vs `20.9 ms`) and
   `indoor_hub2` (`-0.06` / `-0.04 ms`, `+0.9–1.4%` in both rounds; `226` vs
   `221` FPS), with `outdoor_airdefense1` at parity within laptop thermal and
-  scripted-wave variance (`+2.0%` R1, `p50` `3.70–3.76` vs `3.65 ms`). **Still
-  open:** Linux/Lavapipe Vulkan qualification, shadowed volumetrics async
-  compute overlap, and CPU-bound ultra-high-draw (`>= 512` draws/pass)
-  secondary-recording scaling benchmarks.
+  scripted-wave variance (`+2.0%` R1, `p50` `3.70–3.76` vs `3.65 ms`).
+  Progress, 27 December 2026 (Native Vulkan Clustered Forward+ single-pass
+  lighting, opt-in `r_vkClusteredForwardPlus 0` default): implemented direct
+  native single-pass clustered lighting inside `src/renderer/Vulkan/`
+  (`VulkanClusteredMath.h`, `vk_ClusteredLighting.{h,cpp}`,
+  `vk_ShadowMap.{h,cpp}`, `vk_Interactions.cpp`, `vk_GuiExecutor.cpp`,
+  `vk_Backend.cpp`, `VulkanDevice.{h,cpp}`, and pinned Vulkan 1.2 SPIR-V
+  shaders `clustered_light_bin.comp`, `clustered_interaction.vert`,
+  `clustered_interaction_{classic,pbr}{,_hdr}.frag` in
+  `clustered_shaders_spv.h`). Shades opaque, alpha-tested, translucent, classic,
+  PBR, and first-person weapon viewmodel (`ui_showGun 1`) surfaces across up to
+  256 clustered point, projected, parallel/CSM, and ambient lights in one pass
+  directly into Vulkan's native LDR/HDR/MSAA scene target with zero offscreen
+  copy overhead and zero `ScenePackets` CPU rebuild tax, while seamlessly
+  routing stencil-shadowed, RT-shadowed, or authored/custom surfaces back to
+  classic `vk_Interactions.cpp` multipass (and instant full rollback via
+  `r_vkClusteredForwardPlus 0`). Key architectural features: (1) GPU compute
+  cluster light binning (`16x9x24 = 3,456` frustum clusters, lossless 256-bit
+  per-cluster masks) executing on the `VK-09` dedicated async compute queue
+  (`r_vkClusteredAsyncCompute 1`) overlapped with shadow-map rasterization via
+  Vulkan 1.2 timeline semaphores, with automatic graphics-queue inline compute
+  fallback on single-queue adapters (Intel Iris Xe); (2) decoupled Vulkan 1.2
+  `descriptorIndexing` enablement (fixing `enableFeatures12` chaining on
+  non-RT adapters like Intel Iris Xe) providing bindless light cookies (`128`),
+  projected shadow maps (`32`), and point shadow cubes (`96`); (3) `early_fragment_tests`
+  (zero `discard`), `VkSpecializationInfo` pipeline specialization (independent
+  unshadowed / proj-only / point-only / mixed variants, PCSS-9 vs PCSS-13 vs
+  HW-compare specialization, and dead-code elimination of unused moments,
+  contact shadows, and general point fallback), `subgroupOr` warp-uniform light
+  loop (`r_vkClusteredSubgroup 1`, avoiding Intel Gen12 `nonuniformEXT`
+  waterfall serialization for a `3.6x` iGPU lighting speedup), and conservative
+  filter-padded `TR_CLAMP_TO_ZERO` cookie bounds early-out; and (4) exact
+  non-orthonormal `modelMatrix` detection (`VK_CLUSTERED_DRAW_FLAG_NON_ORTHO`,
+  matching `cl_gunfov_adjust 1` `0.65x` weapon X-scale via object-space
+  `ClusteredGlobalPointToLocal`) and world-FOV cluster/scissor bypass for
+  `weaponDepthHack` surfaces.
+  Verified on Windows x64 + WSL2 Linux Clang 18: `VulkanClusteredLightingTest`
+  `7/7` passes under MSVC `/W2 /WX` and Clang 18 `-Wall -Wextra -Werror`
+  ASan+UBSan and TSan (`0` errors/races); `vk_shader_header_pin.py`,
+  `performance_cvar_defaults.py`, `renderer_vulkan_state_cache.py`,
+  `roadmap_index_contract.py`, `repository_path_portability.py`, and
+  `multithreading_parity_gate.py` pass. Live headless Khronos Core +
+  Synchronization Validation (`r_vkValidation 1`,
+  `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true`) passes with `0` errors/hazards on
+  NVIDIA RTX 4060 (`airdefense1` MSAA 4x + `1280x720 -> 1600x900` resize +
+  `vid_restart`, `hub2` dense atrium, `q4dm1` procedural PBR + HDR, and live
+  2-wave Horde mode `mp_horde_smoke.py --client`: `760/760` async bin
+  dispatches, `4.10x` draw reduction, `residual=0`) and Intel Iris Xe
+  (`r_vkDevice 2`: `airdefense1`, `hub2`, `q4dm1` inline compute fallback).
+  Same-process frozen-scene parity (`g_stopTime 1`, OFF vs ON, 8/8 cases):
+  `airdefense1` `ui_showGun 1` MAE `0.0295/255` (`57.38 dB`), MSAA 4x
+  `0.0725/255` (`43.58 dB`), HDR `0.0505/255` (`55.77 dB`), `q4dm1` PBR+HDR
+  `0.0199/255` (`55.74 dB`), `q4dm1` NVIDIA `0.1256/255` (`50.24 dB`, `3.52x`
+  draws, `residual=0`), `q4dm1` Intel `0.1207/255` (`50.40 dB`, `3.34x` draws,
+  `residual=0`), `hub2` y=0 `0.2747/255` (`41.33 dB`, `3.00x` draws), and
+  `hub2` y=180 `0.2591/255` (`47.91 dB`, 29 lights / 30 point cubes, `4.52x`
+  draws). Headless paired ABBA whole-frame benchmarks (Quality preset, shadow
+  maps on): Intel Iris Xe 1280x720 wins `3/3` across every metric
+  (`outdoor_airdefense1` `+11.5%` FPS / `-2.1%` GPU / `-6.7%` `wLights` /
+  `-5.2%` CPU; `indoor_hub2` `+0.8%` FPS / `-4.4%` GPU / `-10.9%` `wLights` /
+  `-3.8%` CPU; `mp_q4dm1` `+8.8%` FPS / `-5.8%` GPU / `-7.5%` `wLights` /
+  `-11.8%` CPU); NVIDIA RTX 4060 1280x720 wins `6/7` (`outdoor_airdefense1`
+  `+29.7%` FPS / `-18.8%` GPU / `-13.5%` CPU; `indoor_hub2` `+23.0%` FPS /
+  `-11.7%` GPU / `-13.8%` `wLights` / `-9.9%` CPU; `indoor_storage2` `+0.7%`
+  FPS / `-8.6%` GPU / `-8.1%` CPU; `mp_q4dm1` `+2.3%` FPS / `-8.9%` GPU /
+  `-5.3%` CPU; `hub2` MSAA 4x `+4.5%` FPS / `-11.1%` GPU; `hub2`
+  `r_vkRenderThread 0` `+24.4%` FPS / `-11.6%` GPU / `-8.1%` `wLights` /
+  `-15.9%` CPU); NVIDIA RTX 4060 2560x1440 is mixed (`indoor_storage2` `+22.8%`
+  FPS / `-5.3%` GPU / `-18.4%` CPU; `mp_q4dm1` `-2.3%` GPU, up to `+5.2%` FPS /
+  `-6.2%` GPU with `sg0`; `outdoor_airdefense1` & `indoor_hub2` `+26.7–29.9%`
+  `wLights` due to coarse `160x160` px `16x9` tiles vs hardware-scissored
+  clipped light-tris). Because 2560x1440 RTX 4060 still shows `wLights`
+  overhead on wide outdoor/atrium scenes, `r_vkClusteredForwardPlus` remains
+  opt-in (`0`) by default pending finer screen-tile clustering (`32x18x24`)
+  and tighter light-volume culling. **Still open:** Linux/Lavapipe Vulkan
+  qualification, shadowed volumetrics async compute overlap, CPU-bound
+  ultra-high-draw (`>= 512` draws/pass) secondary-recording scaling benchmarks,
+  and 1440p+ Clustered Forward+ tile refinement for default-on promotion.

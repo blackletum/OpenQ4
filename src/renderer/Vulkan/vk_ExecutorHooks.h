@@ -134,6 +134,11 @@ VkPipeline			VK_Exec_CreateRTVolumetricPipeline( VkShaderModule vertModule,
 							VkShaderModule fragModule, VkPipelineLayout layout );
 VkPipeline			VK_Exec_CreateRTLitParticlePipeline( VkShaderModule vertModule,
 							VkShaderModule fragModule, VkPipelineLayout layout, int stateBits );
+VkPipeline			VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModule,
+							VkShaderModule fragModule, VkShaderModule hdrFragModule,
+							VkPipelineLayout layout, bool isPBR,
+							uint32_t specFlags, uint32_t projFilterMode,
+							uint32_t pointFilterMode, uint32_t debugMode );
 bool				VK_Exec_CaptureViewColor( const viewDef_t *viewDef );
 bool				VK_Exec_DrawFullViewTexture( const viewDef_t *viewDef, VkDescriptorSet imageSet );
 bool				VK_Exec_DrawFullViewTextureCAS( const viewDef_t *viewDef, VkDescriptorSet imageSet,

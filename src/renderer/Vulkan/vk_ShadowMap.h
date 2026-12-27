@@ -199,6 +199,24 @@ void	VK_ShadowMap_BeginFrame( void );
 // join the translucent chains instead of the binary depth path.
 bool	VK_ShadowMap_TranslucentMomentsAvailable( void );
 
+// Read-only sample view / sampler / layout accessors for native Vulkan
+// Clustered Forward+ bindless shadow descriptors.
+typedef struct vkShadowPassSampleResources_s {
+	VkImageView		sampleView;
+	VkSampler		compareSampler;
+	VkSampler		rawSampler;
+	VkImageLayout	imageLayout;
+	bool			isCube;
+	bool			isResident;
+	float			invMapSize;
+} vkShadowPassSampleResources_t;
+
+bool	VK_ShadowMap_GetPassSampleResources( const vkShadowLightState_t *lightState,
+			const vkShadowPassState_t *passState, vkShadowPassSampleResources_t &out );
+bool	VK_ShadowMap_GetSharedAuxResources( VkImageView outMomentViews[ 3 ],
+			VkSampler &outMomentSampler, VkImageView &outBlueNoiseView,
+			VkSampler &outBlueNoiseSampler );
+
 // device-shutdown hook (device idle by contract)
 void	VK_ShadowMap_Shutdown( void );
 

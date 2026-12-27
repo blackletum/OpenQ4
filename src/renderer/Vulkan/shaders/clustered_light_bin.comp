@@ -1,0 +1,129 @@
+#version 450
+
+// openQ4 Native Vulkan Clustered Forward+ — GPU Compute Cluster Light Binning.
+//
+// Runs on the VK-09 dedicated async compute queue (or inline on the graphics
+// queue for single-queue adapters like Intel Iris Xe). Each invocation owns one
+// 3D frustum cluster (16x9x24 = 3456 clusters), constructs its tight eye-space
+// AABB from the view projection, and writes a lossless 256-bit (8x uint32)
+// active-light bitmask for that cluster with zero atomics and zero overflow.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct ClusteredBinParams {
+    uvec4 gridDims;     // x=tilesX, y=tilesY, z=slicesZ, w=lightCount
+    vec4  depthParams;  // x=nearZ, y=farZ, z=log(farZ/nearZ), w=farZ/nearZ
+    vec4  projParams;   // x=P[0], y=P[5], z=P[8], w=P[9]
+    vec4  extraParams;  // x=planeSlop, yzw=reserved
+};
+
+struct ClusteredBinLight {
+    uvec4 tileMinMax;          // x=minTileX, y=minTileY, z=maxTileX, w=maxTileY
+    vec4  eyeDepthAndFlags;    // x=eyeDepthMin, y=eyeDepthMax, z=fullVolume (>0.5 skips 6-plane)
+    vec4  frustumPlanesEye[6]; // eye-space convex planes; dot(p.xyz, eyePos) + p.w <= 0 is inside
+};
+
+layout(set = 0, binding = 0, std430) readonly buffer ClusteredBinInput {
+    ClusteredBinParams params;
+    ClusteredBinLight  lights[256];
+} binIn;
+
+layout(set = 0, binding = 1, std430) writeonly buffer ClusteredBitsOutput {
+    uint clusterBits[];
+} binOut;
+
+void main() {
+    uint tilesX = binIn.params.gridDims.x;
+    uint tilesY = binIn.params.gridDims.y;
+    uint slicesZ = binIn.params.gridDims.z;
+    uint totalClusters = tilesX * tilesY * slicesZ;
+    uint clusterIdx = gl_GlobalInvocationID.x;
+    if (clusterIdx >= totalClusters) {
+        return;
+    }
+
+    uint sliceStride = tilesX * tilesY;
+    uint sz = clusterIdx / sliceStride;
+    uint rem = clusterIdx - sz * sliceStride;
+    uint ty = rem / tilesX;
+    uint tx = rem - ty * tilesX;
+
+    float nearZ = max(binIn.params.depthParams.x, 0.01);
+    float farZ = max(binIn.params.depthParams.y, nearZ + 1.0);
+    float ratio = farZ / nearZ;
+    float invSlices = 1.0 / float(max(slicesZ, 1u));
+    float dNear = (sz == 0u) ? 0.0 : (nearZ * pow(ratio, float(sz) * invSlices));
+    float dFar = nearZ * pow(ratio, float(sz + 1u) * invSlices);
+
+    float nx0 = (float(tx) / float(tilesX)) * 2.0 - 1.0;
+    float nx1 = (float(tx + 1u) / float(tilesX)) * 2.0 - 1.0;
+    float ny0 = (float(ty) / float(tilesY)) * 2.0 - 1.0;
+    float ny1 = (float(ty + 1u) / float(tilesY)) * 2.0 - 1.0;
+
+    float p0 = abs(binIn.params.projParams.x) > 1.0e-5 ? binIn.params.projParams.x : 1.0;
+    float p5 = abs(binIn.params.projParams.y) > 1.0e-5 ? binIn.params.projParams.y : 1.0;
+    float p8 = binIn.params.projParams.z;
+    float p9 = binIn.params.projParams.w;
+
+    float rx0 = (nx0 + p8) / p0;
+    float rx1 = (nx1 + p8) / p0;
+    float ry0 = (ny0 + p9) / p5;
+    float ry1 = (ny1 + p9) / p5;
+
+    vec4 xs = vec4(dNear * rx0, dNear * rx1, dFar * rx0, dFar * rx1);
+    vec4 ys = vec4(dNear * ry0, dNear * ry1, dFar * ry0, dFar * ry1);
+
+    vec3 aabbMin = vec3(
+        min(min(xs.x, xs.y), min(xs.z, xs.w)),
+        min(min(ys.x, ys.y), min(ys.z, ys.w)),
+        -dFar);
+    vec3 aabbMax = vec3(
+        max(max(xs.x, xs.y), max(xs.z, xs.w)),
+        max(max(ys.x, ys.y), max(ys.z, ys.w)),
+        -dNear);
+
+    uint mask[8];
+    for (int w = 0; w < 8; ++w) {
+        mask[w] = 0u;
+    }
+
+    uint lightCount = min(binIn.params.gridDims.w, 256u);
+    float slop = binIn.params.extraParams.x;
+    bool isLastSlice = (sz + 1u >= slicesZ);
+
+    for (uint l = 0u; l < lightCount; ++l) {
+        uvec4 tmm = binIn.lights[l].tileMinMax;
+        if (tx < tmm.x || tx > tmm.z || ty < tmm.y || ty > tmm.w) {
+            continue;
+        }
+        vec4 ed = binIn.lights[l].eyeDepthAndFlags;
+        if (ed.y < dNear - slop) {
+            continue;
+        }
+        if (!isLastSlice && ed.x > dFar + slop) {
+            continue;
+        }
+        bool overlaps = true;
+        if (ed.z <= 0.5 && !(isLastSlice && ed.y > dFar)) {
+            for (int p = 0; p < 6; ++p) {
+                vec4 pl = binIn.lights[l].frustumPlanesEye[p];
+                vec3 pNeg = vec3(
+                    pl.x >= 0.0 ? aabbMin.x : aabbMax.x,
+                    pl.y >= 0.0 ? aabbMin.y : aabbMax.y,
+                    pl.z >= 0.0 ? aabbMin.z : aabbMax.z);
+                if (dot(pl.xyz, pNeg) + pl.w > slop) {
+                    overlaps = false;
+                    break;
+                }
+            }
+        }
+        if (overlaps) {
+            mask[l >> 5u] |= (1u << (l & 31u));
+        }
+    }
+
+    uint outBase = clusterIdx * 8u;
+    for (uint w = 0u; w < 8u; ++w) {
+        binOut.clusterBits[outBase + w] = mask[w];
+    }
+}

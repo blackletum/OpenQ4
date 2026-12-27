@@ -244,6 +244,16 @@ RT_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
      "rt_composite.comp", "rt_upscale.comp")]
 RT_OPTIONS = ["--target-env", "vulkan1.3"]
 
+CLUSTERED_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/clustered_shaders_spv.h"
+CLUSTERED_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
+    ("clustered_light_bin.comp",
+     "clustered_interaction.vert",
+     "clustered_interaction_classic.frag",
+     "clustered_interaction_classic_hdr.frag",
+     "clustered_interaction_pbr.frag",
+     "clustered_interaction_pbr_hdr.frag")]
+CLUSTERED_OPTIONS = ["--target-env", "vulkan1.2"]
+
 
 def check_header(committed: pathlib.Path, shaders: list[pathlib.Path], guard: str | None = None,
                  options: list[str] | None = None) -> bool:
@@ -303,6 +313,8 @@ def main() -> int:
                       "__VK_PBR_BLEND_HDR_SPV_H__", PBR_BLEND_HDR_OPTIONS) and ok
     ok = check_header(RT_COMMITTED, RT_SHADERS,
                       "__VK_RT_SHADERS_SPV_H__", RT_OPTIONS) and ok
+    ok = check_header(CLUSTERED_COMMITTED, CLUSTERED_SHADERS,
+                      "__VK_CLUSTERED_SHADERS_SPV_H__", CLUSTERED_OPTIONS) and ok
     if not ok:
         return 1
 

@@ -1330,6 +1330,19 @@ if get_option('build_native_tests')
     timeout: 30,
   )
 
+  vk_clustered_lighting_test = executable(
+    'openq4-vulkan-clustered-lighting-test',
+    files('tools/tests/native/VulkanClusteredLightingTest.cpp'),
+    include_directories: [root_include_dir],
+    dependencies: dependency('threads', required: true),
+    install: false,
+  )
+  test(
+    'openq4-vulkan-clustered-lighting',
+    vk_clustered_lighting_test,
+    timeout: 30,
+  )
+
   openq4_gpu_frame_timing_test = executable(
     'openq4-gpu-frame-timing-test',
     files('tools/tests/native/GpuFrameTimingTest.cpp'),
