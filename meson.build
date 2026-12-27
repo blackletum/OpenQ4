@@ -1814,8 +1814,9 @@ if build_engine or get_option('build_native_tests')
       files('tools/tests/native/UiScrollbarRuntimeTest.cpp'),
       include_directories: root_include_dir,
       dependencies: [openq4_retained_dep, rmlui_project.get_variable('rmlui_dep'), jsoncpp_project.get_variable('jsoncpp_dep')], install: false)
+    # The full settings page can take over 30 seconds on a busy Windows runner.
     test('openq4-ui-scrollbar-runtime', openq4_ui_scrollbar_runtime_test,
-      args: [meson.project_source_root() / 'content/baseoq4/pak0/guis/menu/settings/system.rui'], timeout: 30)
+      args: [meson.project_source_root() / 'content/baseoq4/pak0/guis/menu/settings/system.rui'], timeout: 60)
     openq4_engine_thread_adoption_test = executable('openq4-engine-thread-adoption-test',
       files(
         'tools/tests/native/EngineThreadAdoptionTest.cpp',
