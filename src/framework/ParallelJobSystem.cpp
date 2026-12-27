@@ -1970,15 +1970,20 @@ struct idJobSystemImpl : public std::enable_shared_from_this<idJobSystemImpl> {
 		if ( counter.remaining.fetch_sub( 1, std::memory_order_acq_rel ) == 1 ) {
 			const std::int32_t batchCount = counter.batchCount.load( std::memory_order_relaxed );
 			const std::uint32_t gen = counter.generation.load( std::memory_order_relaxed );
+			// Subtract this batch's full job count strictly BEFORE sealing continuations,
+			// enqueueing continuations, or publishing counter.completed:
+			//  1. WaitForCounter(c1) cannot observe stale activeFrameJobs from this batch.
+			//  2. Any concurrent SubmitFrameJobsAfter(c1, c2) that observes
+			//     CONTINUATION_SEALED and immediately launches c2 synchronizes with the
+			//     exchange below strictly after c1's batchCount is subtracted, so
+			//     WaitForCounter(c2) cannot observe stale activeFrameJobs from c1.
+			//  3. Any continuation attaching before sealing (or racing with Shutdown())
+			//     already incremented activeFrameJobs (seq_cst) before checking
+			//     acceptingAtomic and before its CAS onto continuationState.
+			DecrementActiveFrameJobs( static_cast<std::int64_t>( batchCount ) );
 			const std::uint64_t prevState = counter.continuationState.exchange(
 				PackContinuationState( gen, CONTINUATION_SEALED ), std::memory_order_acq_rel );
 			const std::uint32_t contHead = static_cast<std::uint32_t>( prevState & 0xFFFFFFFFu );
-			// Subtract this batch's full job count strictly after sealing continuations
-			// (attached continuations already incremented activeFrameJobs before CAS) and
-			// strictly before enqueueing continuations or publishing counter.completed so
-			// WaitForCounter() on either this counter or a downstream continuation cannot
-			// observe stale activeFrameJobs from any worker in this batch.
-			DecrementActiveFrameJobs( static_cast<std::int64_t>( batchCount ) );
 			if ( contHead != CONTINUATION_EMPTY && contHead != CONTINUATION_SEALED ) {
 				EnqueueContinuationChain( contHead, callerWorkerIdx, isWorker );
 			}

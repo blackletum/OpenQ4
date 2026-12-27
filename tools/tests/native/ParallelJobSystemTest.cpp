@@ -1552,7 +1552,25 @@ void ExerciseWaitForCounterImmediateQuiescence() {
 	Expect( chainNonZero == 0,
 		"WaitForCounter on continuation chain immediately observes zero activeFrameJobs" );
 
-	const int expectedRuns = 500 + ( 500 * 8 ) + ( 250 * 4 * 4 ) + ( 500 * 8 );
+	// 5. High-frequency same-lane 1->1 continuation seal race: when SubmitFrameJobsAfter()
+	// observes CONTINUATION_SEALED and executes stageB immediately, stageA's batchCount must
+	// already be subtracted before WaitForCounter(c2) returns.
+	int sealRaceNonZero = 0;
+	const idFrameJobDesc fastA( incJob, &executed );
+	const idFrameJobDesc fastB( incJob, &executed );
+	for ( int i = 0; i < 2000; ++i ) {
+		const idJobCounter c1 = system.SubmitFrameJobs( &fastA, 1, idJobLane::FOREGROUND );
+		const idJobCounter c2 = system.SubmitFrameJobsAfter( c1, &fastB, 1, idJobLane::FOREGROUND );
+		system.WaitForCounter( c2, true );
+		if ( system.GetMetrics().activeFrameJobs != 0 ) {
+			sealRaceNonZero++;
+		}
+		system.ReleaseCounter( c1 );
+	}
+	Expect( sealRaceNonZero == 0,
+		"WaitForCounter on same-lane continuation seal race immediately observes zero activeFrameJobs" );
+
+	const int expectedRuns = 500 + ( 500 * 8 ) + ( 250 * 4 * 4 ) + ( 500 * 8 ) + ( 2000 * 2 );
 	Expect( executed.load( std::memory_order_acquire ) == expectedRuns,
 		"WaitForCounter immediate quiescence stress executes every submitted job" );
 	system.Shutdown();
