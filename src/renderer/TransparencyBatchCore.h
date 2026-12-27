@@ -64,6 +64,15 @@ enum TransparencyStream_t : uint8_t {
 	STREAM_EMISSIVE = 1
 };
 
+// Per-primitive border-feathering channel semantics (prevents w^2 dark halos on
+// SRC_ALPHA smoke and prevents inverted-white edges on SVC_INVERSE_MODULATE).
+enum TransparencyFadeMode_t : uint8_t {
+	FADE_AUTO = 0,		// STREAM_ABSORBING -> alpha only, STREAM_EMISSIVE -> RGB only
+	FADE_NONE = 1,		// non-fadeable stage (SVC_IGNORE / SVC_INVERSE_MODULATE) -> keep/drop whole
+	FADE_ALPHA = 2,		// SRC_ALPHA | ONE_MINUS_SRC_ALPHA or SRC_ALPHA | ONE -> scale alpha only
+	FADE_RGB = 3		// ONE | ONE or ONE | ONE_MINUS_SRC_COLOR -> scale RGB only
+};
+
 struct BatchVertex_t {
 	float		xyz[3];
 	float		st[2];
@@ -81,7 +90,7 @@ struct InputPrimitive_t {
 	uint32_t				sourcePrimIndex;
 	TransparencyStream_t	stream;
 	uint8_t					vertCount;		// 3 (triangle) or 4 (quad)
-	uint8_t					noVertexColorFade; // 1 when stage ignores vertexColor (SVC_IGNORE)
+	TransparencyFadeMode_t	fadeMode;		// FADE_AUTO / FADE_NONE / FADE_ALPHA / FADE_RGB
 	float					avgAlpha;		// [0..1] conservative opacity estimate
 };
 
@@ -400,19 +409,80 @@ static inline void ClipVertToBatchVert( const ClipVert_t &src, BatchVertex_t &ds
 	dst.color[3] = FloatToByteClamped( src.color[3] );
 }
 
+// Lightweight 5-float near-plane clipper for Phase 1 projection (only invoked
+// on the <0.1% of quads that straddle the camera near plane).
+struct ClipPos_t {
+	float	clip[4];
+	float	depth;	// positive -eyeZ
+};
+
+template <typename EvalFn>
+static inline int ClipPosPlane( const ClipPos_t *inVerts, int inCount,
+		ClipPos_t *outVerts, EvalFn &&planeDist ) {
+	if ( inCount <= 0 ) {
+		return 0;
+	}
+	int outCount = 0;
+	const ClipPos_t *prev = &inVerts[inCount - 1];
+	float prevD = planeDist( *prev );
+	bool prevInside = ( prevD >= 0.0f );
+
+	for ( int i = 0; i < inCount; ++i ) {
+		const ClipPos_t *curr = &inVerts[i];
+		const float currD = planeDist( *curr );
+		const bool currInside = ( currD >= 0.0f );
+
+		if ( currInside != prevInside && outCount < MAX_CLIP_POLY_VERTS ) {
+			const float denom = prevD - currD;
+			const float t = ( std::fabs( denom ) > 1e-12f ) ? ClampF( prevD / denom, 0.0f, 1.0f ) : 0.5f;
+			ClipPos_t &o = outVerts[outCount++];
+			o.clip[0] = prev->clip[0] + ( curr->clip[0] - prev->clip[0] ) * t;
+			o.clip[1] = prev->clip[1] + ( curr->clip[1] - prev->clip[1] ) * t;
+			o.clip[2] = prev->clip[2] + ( curr->clip[2] - prev->clip[2] ) * t;
+			o.clip[3] = prev->clip[3] + ( curr->clip[3] - prev->clip[3] ) * t;
+			o.depth = prev->depth + ( curr->depth - prev->depth ) * t;
+		}
+		if ( currInside && outCount < MAX_CLIP_POLY_VERTS ) {
+			outVerts[outCount++] = *curr;
+		}
+		prev = curr;
+		prevD = currD;
+		prevInside = currInside;
+	}
+	return outCount;
+}
+
+static inline int ClipPosNear( const ClipPos_t *inVerts, int inCount, ClipPos_t *outVerts ) {
+	ClipPos_t tmp[MAX_CLIP_POLY_VERTS];
+	const int n1 = ClipPosPlane( inVerts, inCount, tmp, []( const ClipPos_t &v ) {
+		return v.clip[2] + v.clip[3];
+	} );
+	if ( n1 < 3 ) {
+		return 0;
+	}
+	return ClipPosPlane( tmp, n1, outVerts, []( const ClipPos_t &v ) {
+		return v.clip[3] - 1e-4f;
+	} );
+}
+
+static constexpr uint8_t PRIM_FLAG_VISIBLE       = 1u << 0;
+static constexpr uint8_t PRIM_FLAG_EXEMPT_SMALL  = 1u << 1;
+static constexpr uint8_t PRIM_FLAG_FAST_AABB     = 1u << 2;
+static constexpr uint8_t PRIM_FLAG_NEAR_STRADDLE = 1u << 3;
+
+// Compact L1/L2-friendly prepared primitive (~192 bytes vs 1,696 bytes when
+// embedding ClipVert_t[16]). Full ClipVert_t polygons are reconstructed
+// on-demand in Phase 4A only for the small subset of primitives that actually
+// enter feathered border clipping.
 struct PreparedPrim_t {
 	uint32_t				inputIndex;
 	uint64_t				stateKey;
 	uint32_t				stateIndex;
 	uint32_t				sourceSurfIndex;
 	uint32_t				sourcePrimIndex;
-	TransparencyStream_t	stream;
-	uint8_t					origVertCount;
-	uint8_t					nearClipCount;
-	bool					visible;
-	bool					exemptSmall;
-	bool					useFastAabbCov;
-	bool					noVertexColorFade;
+	uint32_t				touchedTileCount;
+	uint32_t				survivingTileCount;
+	uint32_t				maskOffset;
 	float					viewDepth;		// positive distance along camera forward
 	float					avgAlpha;
 	float					uncappedAreaPx;
@@ -423,16 +493,17 @@ struct PreparedPrim_t {
 	float					edgeNx[6];
 	float					edgeNy[6];
 	float					edgeC[6];
+	float					polyNdcX[6];
+	float					polyNdcY[6];
 	int16_t					tileMinX;
 	int16_t					tileMaxX;
 	int16_t					tileMinY;
 	int16_t					tileMaxY;
-	uint32_t				touchedTileCount;
-	uint32_t				survivingTileCount;
-	uint32_t				maskOffset;
-	float					polyNdcX[MAX_CLIP_POLY_VERTS];
-	float					polyNdcY[MAX_CLIP_POLY_VERTS];
-	ClipVert_t				nearVerts[MAX_CLIP_POLY_VERTS];
+	TransparencyStream_t	stream;
+	TransparencyFadeMode_t	fadeMode;
+	uint8_t					origVertCount;
+	uint8_t					nearClipCount;
+	uint8_t					flags;
 };
 
 struct SchedNode_t {
@@ -466,8 +537,14 @@ struct FlushedRun_t {
 
 struct TileRingHeader_t {
 	uint32_t	writeCount;
+	uint32_t	writeCursor;
 	uint32_t	rawTouches;
 	uint32_t	keptCount;
+};
+
+struct SortKey_t {
+	float		viewDepth;
+	uint32_t	primIndex;
 };
 
 struct ClippedPrimSlice_t {
@@ -504,6 +581,7 @@ static inline TransparencyStream_t ClassifyTransparencyStream(
 // Persistent reusable workspace eliminating steady-state heap allocations.
 struct TransparencyBatchWorkspace_t {
 	std::vector<detail::PreparedPrim_t>		prepared;
+	std::vector<detail::SortKey_t>			sortKeys;
 	std::vector<uint32_t>					sortedOrder;
 	std::vector<detail::TileRingHeader_t>	tileHeaders[2];
 	std::vector<uint32_t>					tileRingEntries[2];
@@ -593,7 +671,9 @@ inline void BuildTransparencyBatches(
 	const float tileNdcW = 2.0f / static_cast<float>( tilesX );
 	const float tileNdcH = 2.0f / static_cast<float>( tilesY );
 	const float tileNdcArea = tileNdcW * tileNdcH;
-	const float tileAreaPx = static_cast<float>( cfg.tileSize * cfg.tileSize );
+	const float actualTileW = static_cast<float>( cfg.viewportWidth ) / static_cast<float>( tilesX );
+	const float actualTileH = static_cast<float>( cfg.viewportHeight ) / static_cast<float>( tilesY );
+	const float tileAreaPx = actualTileW * actualTileH;
 	const float smallExemptAreaPx = tileAreaPx * cfg.minTileCoverage * 0.25f;
 	const float halfW = 0.5f * static_cast<float>( cfg.viewportWidth );
 	const float halfH = 0.5f * static_cast<float>( cfg.viewportHeight );
@@ -605,9 +685,16 @@ inline void BuildTransparencyBatches(
 	ws.stats.inputPrims = inputCount;
 
 	// -------------------------------------------------------------------------
-	// Phase 1: Project to clip space, near-plane clip, frustum cull, tile bounds
+	// Phase 1: Project xyz to clip space, near-plane clip only if straddling,
+	//          frustum cull, exact viewport area & tile grid bounds (parallel).
 	// -------------------------------------------------------------------------
 	ws.prepared.resize( static_cast<size_t>( inputCount ) );
+	const float mvp0 = worldViewProjMatrix[0], mvp1 = worldViewProjMatrix[1], mvp2 = worldViewProjMatrix[2], mvp3 = worldViewProjMatrix[3];
+	const float mvp4 = worldViewProjMatrix[4], mvp5 = worldViewProjMatrix[5], mvp6 = worldViewProjMatrix[6], mvp7 = worldViewProjMatrix[7];
+	const float mvp8 = worldViewProjMatrix[8], mvp9 = worldViewProjMatrix[9], mvp10 = worldViewProjMatrix[10], mvp11 = worldViewProjMatrix[11];
+	const float mvp12 = worldViewProjMatrix[12], mvp13 = worldViewProjMatrix[13], mvp14 = worldViewProjMatrix[14], mvp15 = worldViewProjMatrix[15];
+	const float mv2 = worldViewMatrix[2], mv6 = worldViewMatrix[6], mv10 = worldViewMatrix[10], mv14 = worldViewMatrix[14];
+
 	auto prepWorker = [&]( int begin, int end ) {
 		for ( int i = begin; i < end; ++i ) {
 			const InputPrimitive_t &src = inputs[i];
@@ -617,99 +704,98 @@ inline void BuildTransparencyBatches(
 			dst.stateIndex = src.stateIndex;
 			dst.sourceSurfIndex = src.sourceSurfIndex;
 			dst.sourcePrimIndex = src.sourcePrimIndex;
-			dst.stream = src.stream;
-			dst.origVertCount = ( src.vertCount == 4 ) ? 4u : 3u;
-			dst.nearClipCount = 0;
-			dst.visible = false;
-			dst.exemptSmall = false;
-			dst.useFastAabbCov = false;
-			dst.noVertexColorFade = ( src.noVertexColorFade != 0u );
+			dst.touchedTileCount = 0;
+			dst.survivingTileCount = 0;
+			dst.maskOffset = 0;
 			dst.viewDepth = 0.0f;
 			dst.avgAlpha = detail::ClampF( src.avgAlpha, 0.0f, 1.0f );
 			dst.uncappedAreaPx = 0.0f;
-			dst.ndcMinX = 0.0f;
-			dst.ndcMaxX = 0.0f;
-			dst.ndcMinY = 0.0f;
-			dst.ndcMaxY = 0.0f;
 			dst.tileMinX = 0;
 			dst.tileMaxX = -1;
 			dst.tileMinY = 0;
 			dst.tileMaxY = -1;
-			dst.touchedTileCount = 0;
-			dst.survivingTileCount = 0;
-			dst.maskOffset = 0;
+			dst.stream = src.stream;
+			dst.fadeMode = src.fadeMode;
+			dst.origVertCount = ( src.vertCount == 4 ) ? 4u : 3u;
+			dst.nearClipCount = 0;
+			dst.flags = 0u;
 
-			detail::ClipVert_t rawVerts[4];
+			detail::ClipPos_t rawPos[4];
 			float depthSum = 0.0f;
 			bool finiteOk = true;
+			bool allInFront = true;
+			bool anyInFront = false;
 			for ( int v = 0; v < static_cast<int>( dst.origVertCount ); ++v ) {
-				const BatchVertex_t &bv = src.verts[v];
-				const float x = bv.xyz[0];
-				const float y = bv.xyz[1];
-				const float z = bv.xyz[2];
-				const float cx = worldViewProjMatrix[0] * x + worldViewProjMatrix[4] * y
-					+ worldViewProjMatrix[8] * z + worldViewProjMatrix[12];
-				const float cy = worldViewProjMatrix[1] * x + worldViewProjMatrix[5] * y
-					+ worldViewProjMatrix[9] * z + worldViewProjMatrix[13];
-				const float cz = worldViewProjMatrix[2] * x + worldViewProjMatrix[6] * y
-					+ worldViewProjMatrix[10] * z + worldViewProjMatrix[14];
-				const float cw = worldViewProjMatrix[3] * x + worldViewProjMatrix[7] * y
-					+ worldViewProjMatrix[11] * z + worldViewProjMatrix[15];
-				const float eyeZ = worldViewMatrix[2] * x + worldViewMatrix[6] * y
-					+ worldViewMatrix[10] * z + worldViewMatrix[14];
+				const float x = src.verts[v].xyz[0];
+				const float y = src.verts[v].xyz[1];
+				const float z = src.verts[v].xyz[2];
+				const float cx = mvp0 * x + mvp4 * y + mvp8 * z + mvp12;
+				const float cy = mvp1 * x + mvp5 * y + mvp9 * z + mvp13;
+				const float cz = mvp2 * x + mvp6 * y + mvp10 * z + mvp14;
+				const float cw = mvp3 * x + mvp7 * y + mvp11 * z + mvp15;
+				const float depth = -( mv2 * x + mv6 * y + mv10 * z + mv14 );
 				if ( !std::isfinite( cx ) || !std::isfinite( cy ) || !std::isfinite( cz )
-						|| !std::isfinite( cw ) || !std::isfinite( eyeZ ) ) {
+						|| !std::isfinite( cw ) || !std::isfinite( depth ) ) {
 					finiteOk = false;
 					break;
 				}
-				depthSum += -eyeZ;
-				detail::ClipVert_t &cv = rawVerts[v];
-				cv.clip[0] = cx;
-				cv.clip[1] = cy;
-				cv.clip[2] = cz;
-				cv.clip[3] = cw;
-				cv.xyz[0] = x;
-				cv.xyz[1] = y;
-				cv.xyz[2] = z;
-				cv.st[0] = bv.st[0];
-				cv.st[1] = bv.st[1];
-				cv.normal[0] = bv.normal[0];
-				cv.normal[1] = bv.normal[1];
-				cv.normal[2] = bv.normal[2];
-				cv.tangent0[0] = bv.tangent0[0];
-				cv.tangent0[1] = bv.tangent0[1];
-				cv.tangent0[2] = bv.tangent0[2];
-				cv.tangent1[0] = bv.tangent1[0];
-				cv.tangent1[1] = bv.tangent1[1];
-				cv.tangent1[2] = bv.tangent1[2];
-				cv.color[0] = static_cast<float>( bv.color[0] );
-				cv.color[1] = static_cast<float>( bv.color[1] );
-				cv.color[2] = static_cast<float>( bv.color[2] );
-				cv.color[3] = static_cast<float>( bv.color[3] );
+				const bool vInFront = ( ( cz + cw ) >= 0.0f && cw >= 1e-4f );
+				allInFront = allInFront && vInFront;
+				anyInFront = anyInFront || vInFront;
+				depthSum += depth;
+				rawPos[v].clip[0] = cx;
+				rawPos[v].clip[1] = cy;
+				rawPos[v].clip[2] = cz;
+				rawPos[v].clip[3] = cw;
+				rawPos[v].depth = depth;
 			}
-			if ( !finiteOk ) {
+			if ( !finiteOk || !anyInFront ) {
 				continue;
 			}
 
-			dst.viewDepth = depthSum / static_cast<float>( dst.origVertCount );
-			const int nearCount = detail::ClipPolygonNear( rawVerts, dst.origVertCount, dst.nearVerts );
-			if ( nearCount < 3 ) {
-				continue;
+			int nearCount = 0;
+			float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+			if ( allInFront ) {
+				nearCount = static_cast<int>( dst.origVertCount );
+				dst.viewDepth = detail::MaxF( 1e-3f, depthSum / static_cast<float>( nearCount ) );
+				for ( int v = 0; v < nearCount; ++v ) {
+					const float invW = 1.0f / rawPos[v].clip[3];
+					const float nx = rawPos[v].clip[0] * invW;
+					const float ny = rawPos[v].clip[1] * invW;
+					dst.polyNdcX[v] = nx;
+					dst.polyNdcY[v] = ny;
+					minX = detail::MinF( minX, nx );
+					maxX = detail::MaxF( maxX, nx );
+					minY = detail::MinF( minY, ny );
+					maxY = detail::MaxF( maxY, ny );
+				}
+			} else {
+				detail::ClipPos_t clippedPos[MAX_CLIP_POLY_VERTS];
+				nearCount = detail::ClipPosNear( rawPos, static_cast<int>( dst.origVertCount ), clippedPos );
+				if ( nearCount < 3 ) {
+					continue;
+				}
+				if ( nearCount > 6 ) {
+					nearCount = 6;
+				}
+				dst.flags |= detail::PRIM_FLAG_NEAR_STRADDLE;
+				float clippedDepthSum = 0.0f;
+				for ( int v = 0; v < nearCount; ++v ) {
+					const float invW = 1.0f / clippedPos[v].clip[3];
+					const float nx = clippedPos[v].clip[0] * invW;
+					const float ny = clippedPos[v].clip[1] * invW;
+					dst.polyNdcX[v] = nx;
+					dst.polyNdcY[v] = ny;
+					minX = detail::MinF( minX, nx );
+					maxX = detail::MaxF( maxX, nx );
+					minY = detail::MinF( minY, ny );
+					maxY = detail::MaxF( maxY, ny );
+					clippedDepthSum += ( clippedPos[v].depth > 0.0f ) ? clippedPos[v].depth : clippedPos[v].clip[3];
+				}
+				dst.viewDepth = detail::MaxF( 1e-3f, clippedDepthSum / static_cast<float>( nearCount ) );
 			}
 			dst.nearClipCount = static_cast<uint8_t>( nearCount );
 
-			float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
-			for ( int v = 0; v < nearCount; ++v ) {
-				const float invW = 1.0f / dst.nearVerts[v].clip[3];
-				const float nx = dst.nearVerts[v].clip[0] * invW;
-				const float ny = dst.nearVerts[v].clip[1] * invW;
-				dst.polyNdcX[v] = nx;
-				dst.polyNdcY[v] = ny;
-				minX = detail::MinF( minX, nx );
-				maxX = detail::MaxF( maxX, nx );
-				minY = detail::MinF( minY, ny );
-				maxY = detail::MaxF( maxY, ny );
-			}
 			if ( maxX < -1.0f || minX > 1.0f || maxY < -1.0f || minY > 1.0f ) {
 				continue;
 			}
@@ -722,25 +808,19 @@ inline void BuildTransparencyBatches(
 				continue;
 			}
 
-			// Exact viewport-clipped pixel area for accurate overdraw telemetry.
-			// Skip 4-plane viewport clipping when the near-clipped quad lies entirely inside [-1, 1]^2.
-			float areaPx = 0.0f;
 			float signedArea2Ndc = 0.0f;
 			for ( int v = 0; v < nearCount; ++v ) {
-				const int vn = ( v + 1 ) % nearCount;
+				const int vn = ( v + 1 < nearCount ) ? ( v + 1 ) : 0;
 				signedArea2Ndc += dst.polyNdcX[v] * dst.polyNdcY[vn] - dst.polyNdcX[vn] * dst.polyNdcY[v];
 			}
 			const float polyAreaNdc = 0.5f * std::fabs( signedArea2Ndc );
+			float areaPx = 0.0f;
 			if ( minX >= -1.0f && maxX <= 1.0f && minY >= -1.0f && maxY <= 1.0f ) {
 				areaPx = polyAreaNdc * halfW * halfH;
 			} else {
-				detail::ClipVert_t screenClipped[MAX_CLIP_POLY_VERTS];
-				const int screenCount = detail::ClipPolygonToNdcBox(
-					dst.nearVerts, nearCount, -1.0f, 1.0f, -1.0f, 1.0f, screenClipped );
-				if ( screenCount < 3 ) {
-					continue;
-				}
-				areaPx = detail::ComputePolygonScreenAreaPx( screenClipped, screenCount, halfW, halfH );
+				const float clipAreaNdc = detail::ComputePolyTileOverlapAreaNdc(
+					dst.polyNdcX, dst.polyNdcY, nearCount, -1.0f, 1.0f, -1.0f, 1.0f );
+				areaPx = clipAreaNdc * halfW * halfH;
 			}
 			if ( areaPx <= 0.01f ) {
 				continue;
@@ -752,13 +832,14 @@ inline void BuildTransparencyBatches(
 			dst.ndcMaxY = clampMaxY;
 
 			// Screen-aligned billboards (area >= 88% of NDC AABB) use O(1) AABB tile overlap;
-			// oblique/rotated quads precompute inward 2D half-space edges for fast accept/reject.
+			// oblique/rotated quads precompute exact inward 2D SAT half-space edges.
 			const float aabbAreaNdc = ( maxX - minX ) * ( maxY - minY );
-			dst.useFastAabbCov = ( aabbAreaNdc > 1e-9f && polyAreaNdc >= 0.88f * aabbAreaNdc );
-			if ( !dst.useFastAabbCov && nearCount <= 6 ) {
+			if ( aabbAreaNdc > 1e-9f && polyAreaNdc >= 0.88f * aabbAreaNdc ) {
+				dst.flags |= detail::PRIM_FLAG_FAST_AABB;
+			} else {
 				const float orient = ( signedArea2Ndc >= 0.0f ) ? 1.0f : -1.0f;
 				for ( int e = 0; e < nearCount; ++e ) {
-					const int en = ( e + 1 ) % nearCount;
+					const int en = ( e + 1 < nearCount ) ? ( e + 1 ) : 0;
 					const float ex = dst.polyNdcX[en] - dst.polyNdcX[e];
 					const float ey = dst.polyNdcY[en] - dst.polyNdcY[e];
 					const float nx = -ey * orient;
@@ -778,7 +859,7 @@ inline void BuildTransparencyBatches(
 			dst.tileMaxX = static_cast<int16_t>( tx1 );
 			dst.tileMinY = static_cast<int16_t>( ty0 );
 			dst.tileMaxY = static_cast<int16_t>( ty1 );
-			dst.visible = true;
+			dst.flags |= detail::PRIM_FLAG_VISIBLE;
 		}
 	};
 
@@ -791,35 +872,40 @@ inline void BuildTransparencyBatches(
 	// -------------------------------------------------------------------------
 	// Phase 2: Gather visible primitives & deterministic back-to-front sort
 	// -------------------------------------------------------------------------
-	ws.sortedOrder.clear();
-	ws.sortedOrder.reserve( static_cast<size_t>( inputCount ) );
+	ws.sortKeys.clear();
+	ws.sortKeys.reserve( static_cast<size_t>( inputCount ) );
 	double totalUncappedPixels = 0.0;
 	for ( int i = 0; i < inputCount; ++i ) {
-		if ( ws.prepared[static_cast<size_t>( i )].visible ) {
-			ws.sortedOrder.push_back( static_cast<uint32_t>( i ) );
-			totalUncappedPixels += static_cast<double>( ws.prepared[static_cast<size_t>( i )].uncappedAreaPx );
+		const detail::PreparedPrim_t &pr = ws.prepared[static_cast<size_t>( i )];
+		if ( ( pr.flags & detail::PRIM_FLAG_VISIBLE ) != 0u ) {
+			ws.sortKeys.push_back( { pr.viewDepth, static_cast<uint32_t>( i ) } );
+			totalUncappedPixels += static_cast<double>( pr.uncappedAreaPx );
 		} else {
 			ws.stats.culledOffscreenPrims++;
 		}
 	}
 	ws.stats.uncappedScreenPixels = totalUncappedPixels;
 
-	const int visCount = static_cast<int>( ws.sortedOrder.size() );
+	const int visCount = static_cast<int>( ws.sortKeys.size() );
 	if ( visCount == 0 ) {
 		return;
 	}
 
-	std::sort( ws.sortedOrder.begin(), ws.sortedOrder.end(), [&]( uint32_t aIdx, uint32_t bIdx ) {
-		const detail::PreparedPrim_t &a = ws.prepared[aIdx];
-		const detail::PreparedPrim_t &b = ws.prepared[bIdx];
+	std::sort( ws.sortKeys.begin(), ws.sortKeys.end(), [&]( const detail::SortKey_t &a, const detail::SortKey_t &b ) {
 		if ( a.viewDepth != b.viewDepth ) {
 			return a.viewDepth > b.viewDepth; // Strictly farthest -> nearest (back-to-front)
 		}
-		if ( a.sourceSurfIndex != b.sourceSurfIndex ) {
-			return a.sourceSurfIndex < b.sourceSurfIndex;
+		const detail::PreparedPrim_t &pa = ws.prepared[a.primIndex];
+		const detail::PreparedPrim_t &pb = ws.prepared[b.primIndex];
+		if ( pa.sourceSurfIndex != pb.sourceSurfIndex ) {
+			return pa.sourceSurfIndex < pb.sourceSurfIndex;
 		}
-		return a.sourcePrimIndex < b.sourcePrimIndex;
+		return pa.sourcePrimIndex < pb.sourcePrimIndex;
 	} );
+	ws.sortedOrder.resize( static_cast<size_t>( visCount ) );
+	for ( int i = 0; i < visCount; ++i ) {
+		ws.sortedOrder[static_cast<size_t>( i )] = ws.sortKeys[static_cast<size_t>( i )].primIndex;
+	}
 
 	// -------------------------------------------------------------------------
 	// Phase 3: Screen-tile fixed ring-buffer overdraw capping
@@ -829,12 +915,14 @@ inline void BuildTransparencyBatches(
 
 	if ( cfg.enableOverdrawCap ) {
 		const int K = cfg.maxLayersPerTile;
+		const size_t ringTotal = static_cast<size_t>( numTiles ) * static_cast<size_t>( K );
 		for ( int s = 0; s < 2; ++s ) {
-			ws.tileHeaders[s].assign( static_cast<size_t>( numTiles ), { 0u, 0u, 0u } );
-			ws.tileRingEntries[s].resize( static_cast<size_t>( numTiles ) * static_cast<size_t>( K ) );
-			ws.tileRingDepths[s].resize( static_cast<size_t>( numTiles ) * static_cast<size_t>( K ) );
-			ws.tileRingCov[s].resize( static_cast<size_t>( numTiles ) * static_cast<size_t>( K ) );
+			ws.tileHeaders[s].assign( static_cast<size_t>( numTiles ), { 0u, 0u, 0u, 0u } );
+			ws.tileRingEntries[s].resize( ringTotal );
 		}
+		// Only allocate arrays actually consumed during ring readback.
+		ws.tileRingCov[STREAM_ABSORBING].resize( ringTotal );
+		ws.tileRingDepths[STREAM_EMISSIVE].resize( ringTotal );
 		ws.tileAbsorbOpaqueDepth.assign( static_cast<size_t>( numTiles ), -1.0f );
 
 		// Assign flat per-primitive surviving/touched mask slices (zero per-prim alloc).
@@ -849,17 +937,19 @@ inline void BuildTransparencyBatches(
 		ws.touchMask.assign( totalMaskBytes, 0u );
 		ws.survMask.assign( totalMaskBytes, 0u );
 
-		// Phase 3A (parallel): Compute per-primitive tile coverage masks into disjoint slices.
+		// Phase 3A (parallel): Compute per-primitive exact SAT tile coverage masks.
 		const float invTileNdcArea = 1.0f / tileNdcArea;
 		auto touchMaskWorker = [&]( int begin, int end ) {
 			for ( int sIdx = begin; sIdx < end; ++sIdx ) {
 				detail::PreparedPrim_t &p = ws.prepared[ws.sortedOrder[static_cast<size_t>( sIdx )]];
 				const int bw = static_cast<int>( p.tileMaxX - p.tileMinX + 1 );
 				const int nc = static_cast<int>( p.nearClipCount );
+				const bool mayBeExemptSmall = ( cfg.minTileCoverage > 0.0f )
+					&& ( p.uncappedAreaPx < smallExemptAreaPx );
 				float maxTileCov = 0.0f;
 				uint32_t touched = 0;
 
-				if ( p.useFastAabbCov ) {
+				if ( ( p.flags & detail::PRIM_FLAG_FAST_AABB ) != 0u ) {
 					for ( int ty = p.tileMinY; ty <= p.tileMaxY; ++ty ) {
 						const float tMinY = -1.0f + static_cast<float>( ty ) * tileNdcH;
 						const float tMaxY = tMinY + tileNdcH;
@@ -876,59 +966,84 @@ inline void BuildTransparencyBatches(
 								continue;
 							}
 							const float cov = detail::ClampF( ( ox * oy ) * invTileNdcArea, 0.0f, 1.0f );
-							maxTileCov = detail::MaxF( maxTileCov, cov );
+							if ( mayBeExemptSmall && cov > maxTileCov ) {
+								maxTileCov = cov;
+							}
 							ws.touchMask[rowBase + static_cast<uint32_t>( tx - p.tileMinX )] =
 								static_cast<uint8_t>( detail::ClampI( static_cast<int>( cov * 255.0f + 0.5f ), 1, 255 ) );
 							touched++;
 						}
 					}
 				} else {
-					const bool hasEdges = ( nc <= 6 );
+					float edgePosXStep[6];
+					float edgeNegXStep[6];
+					for ( int e = 0; e < nc; ++e ) {
+						const float nx = p.edgeNx[e];
+						edgePosXStep[e] = ( nx >= 0.0f ) ? nx * tileNdcW : 0.0f;
+						edgeNegXStep[e] = ( nx < 0.0f ) ? nx * tileNdcW : 0.0f;
+					}
 					for ( int ty = p.tileMinY; ty <= p.tileMaxY; ++ty ) {
 						const float tMinY = -1.0f + static_cast<float>( ty ) * tileNdcH;
 						const float tMaxY = tMinY + tileNdcH;
+						const float oy = detail::MinF( tMaxY, p.ndcMaxY ) - detail::MaxF( tMinY, p.ndcMinY );
+						if ( oy <= 1e-7f ) {
+							continue;
+						}
+						float yMaxC[6];
+						float yMinC[6];
+						for ( int e = 0; e < nc; ++e ) {
+							const float ny = p.edgeNy[e];
+							const float c = p.edgeC[e];
+							yMaxC[e] = ny * ( ( ny >= 0.0f ) ? tMaxY : tMinY ) + c;
+							yMinC[e] = ny * ( ( ny >= 0.0f ) ? tMinY : tMaxY ) + c;
+						}
 						const uint32_t rowBase = p.maskOffset + static_cast<uint32_t>( ( ty - p.tileMinY ) * bw );
+						const float oyInvArea = oy * invTileNdcArea;
 						for ( int tx = p.tileMinX; tx <= p.tileMaxX; ++tx ) {
 							const float tMinX = -1.0f + static_cast<float>( tx ) * tileNdcW;
 							const float tMaxX = tMinX + tileNdcW;
-							float cov = 0.0f;
-							bool needExact = true;
-							if ( hasEdges ) {
-								bool outside = false;
-								bool allInside = true;
-								for ( int e = 0; e < nc; ++e ) {
-									const float nx = p.edgeNx[e];
-									const float ny = p.edgeNy[e];
-									const float c = p.edgeC[e];
-									const float maxD = nx * ( ( nx >= 0.0f ) ? tMaxX : tMinX )
-										+ ny * ( ( ny >= 0.0f ) ? tMaxY : tMinY ) + c;
-									if ( maxD <= 1e-7f ) {
-										outside = true;
-										break;
-									}
-									const float minD = nx * ( ( nx >= 0.0f ) ? tMinX : tMaxX )
-										+ ny * ( ( ny >= 0.0f ) ? tMinY : tMaxY ) + c;
+							const float ox = detail::MinF( tMaxX, p.ndcMaxX ) - detail::MaxF( tMinX, p.ndcMinX );
+							if ( ox <= 1e-7f ) {
+								continue;
+							}
+
+							// Exact 2D convex-polygon vs AABB SAT test using hoisted Y terms (zero divisions).
+							bool outside = false;
+							bool allInside = true;
+							for ( int e = 0; e < nc; ++e ) {
+								const float nx = p.edgeNx[e];
+								const float xBase = nx * tMinX;
+								const float maxD = xBase + edgePosXStep[e] + yMaxC[e];
+								if ( maxD <= 1e-7f ) {
+									outside = true;
+									break;
+								}
+								if ( allInside ) {
+									const float minD = xBase + edgeNegXStep[e] + yMinC[e];
 									if ( minD < 0.0f ) {
 										allInside = false;
 									}
 								}
-								if ( outside ) {
-									continue;
-								}
-								if ( allInside ) {
-									cov = 1.0f;
-									needExact = false;
+							}
+							if ( outside ) {
+								continue;
+							}
+							float cov = 1.0f;
+							if ( !allInside ) {
+								if ( mayBeExemptSmall ) {
+									const float overlapNdc = detail::ComputePolyTileOverlapAreaNdc(
+										p.polyNdcX, p.polyNdcY, nc, tMinX, tMaxX, tMinY, tMaxY );
+									if ( overlapNdc <= 1e-9f ) {
+										continue;
+									}
+									cov = detail::ClampF( overlapNdc * invTileNdcArea, 0.0f, 1.0f );
+								} else {
+									cov = detail::ClampF( ox * oyInvArea * 0.55f, 0.05f, 1.0f );
 								}
 							}
-							if ( needExact ) {
-								const float overlapNdc = detail::ComputePolyTileOverlapAreaNdc(
-									p.polyNdcX, p.polyNdcY, nc, tMinX, tMaxX, tMinY, tMaxY );
-								if ( overlapNdc <= 1e-9f ) {
-									continue;
-								}
-								cov = detail::ClampF( overlapNdc * invTileNdcArea, 0.0f, 1.0f );
+							if ( mayBeExemptSmall && cov > maxTileCov ) {
+								maxTileCov = cov;
 							}
-							maxTileCov = detail::MaxF( maxTileCov, cov );
 							ws.touchMask[rowBase + static_cast<uint32_t>( tx - p.tileMinX )] =
 								static_cast<uint8_t>( detail::ClampI( static_cast<int>( cov * 255.0f + 0.5f ), 1, 255 ) );
 							touched++;
@@ -937,10 +1052,9 @@ inline void BuildTransparencyBatches(
 				}
 
 				p.touchedTileCount = touched;
-				p.exemptSmall = ( touched > 0u )
-					&& ( cfg.minTileCoverage > 0.0f )
-					&& ( p.uncappedAreaPx < smallExemptAreaPx )
-					&& ( maxTileCov < cfg.minTileCoverage );
+				if ( touched > 0u && mayBeExemptSmall && maxTileCov < cfg.minTileCoverage ) {
+					p.flags |= detail::PRIM_FLAG_EXEMPT_SMALL;
+				}
 			}
 		};
 
@@ -952,51 +1066,89 @@ inline void BuildTransparencyBatches(
 		}
 
 		// Phase 3B (sequential integer ring push): Push sorted primitives back-to-front
-		// into fixed-capacity per-tile ring buffers in O(1) per touched tile.
+		// into fixed-capacity per-tile ring buffers in O(1) per touched tile (zero modulo).
+		const uint32_t kU32 = static_cast<uint32_t>( K );
+		detail::TileRingHeader_t *absHdrs = ws.tileHeaders[STREAM_ABSORBING].data();
+		detail::TileRingHeader_t *emHdrs = ws.tileHeaders[STREAM_EMISSIVE].data();
+		uint32_t *absEntries = ws.tileRingEntries[STREAM_ABSORBING].data();
+		uint32_t *emEntries = ws.tileRingEntries[STREAM_EMISSIVE].data();
+		float *absCovs = ws.tileRingCov[STREAM_ABSORBING].data();
+		float *emDepths = ws.tileRingDepths[STREAM_EMISSIVE].data();
+		const uint8_t *touchData = ws.touchMask.data();
+		uint8_t *survData = ws.survMask.data();
+
 		for ( int sIdx = 0; sIdx < visCount; ++sIdx ) {
 			detail::PreparedPrim_t &p = ws.prepared[ws.sortedOrder[static_cast<size_t>( sIdx )]];
 			if ( p.touchedTileCount == 0u ) {
-				p.visible = false;
+				p.flags &= ~detail::PRIM_FLAG_VISIBLE;
 				ws.stats.culledOffscreenPrims++;
 				continue;
 			}
 			const int bw = static_cast<int>( p.tileMaxX - p.tileMinX + 1 );
-			const int streamIdx = static_cast<int>( p.stream );
+			const int tx0 = static_cast<int>( p.tileMinX );
+			const int tx1 = static_cast<int>( p.tileMaxX );
+			const int ty0 = static_cast<int>( p.tileMinY );
+			const int ty1 = static_cast<int>( p.tileMaxY );
 
-			if ( p.exemptSmall ) {
+			if ( ( p.flags & detail::PRIM_FLAG_EXEMPT_SMALL ) != 0u ) {
 				ws.stats.exemptSmallPrims++;
 				p.survivingTileCount = p.touchedTileCount;
-				for ( int ty = p.tileMinY; ty <= p.tileMaxY; ++ty ) {
-					const uint32_t rowBase = p.maskOffset + static_cast<uint32_t>( ( ty - p.tileMinY ) * bw );
+				detail::TileRingHeader_t *hdrs = ( p.stream == STREAM_ABSORBING ) ? absHdrs : emHdrs;
+				for ( int ty = ty0; ty <= ty1; ++ty ) {
+					const uint32_t rowBase = p.maskOffset + static_cast<uint32_t>( ( ty - ty0 ) * bw );
 					const int tileRow = ty * tilesX;
-					for ( int tx = p.tileMinX; tx <= p.tileMaxX; ++tx ) {
-						const uint32_t localIdx = rowBase + static_cast<uint32_t>( tx - p.tileMinX );
-						if ( ws.touchMask[localIdx] != 0u ) {
-							ws.survMask[localIdx] = 1u;
-							ws.tileHeaders[streamIdx][static_cast<size_t>( tileRow + tx )].rawTouches++;
+					for ( int tx = tx0; tx <= tx1; ++tx ) {
+						const uint32_t localIdx = rowBase + static_cast<uint32_t>( tx - tx0 );
+						if ( touchData[localIdx] != 0u ) {
+							survData[localIdx] = 1u;
+							hdrs[tileRow + tx].rawTouches++;
 						}
 					}
 				}
 				continue;
 			}
 
-			for ( int ty = p.tileMinY; ty <= p.tileMaxY; ++ty ) {
-				const uint32_t rowBase = p.maskOffset + static_cast<uint32_t>( ( ty - p.tileMinY ) * bw );
-				const int tileRow = ty * tilesX;
-				for ( int tx = p.tileMinX; tx <= p.tileMaxX; ++tx ) {
-					const uint32_t localIdx = rowBase + static_cast<uint32_t>( tx - p.tileMinX );
-					const uint8_t covByte = ws.touchMask[localIdx];
-					if ( covByte == 0u ) {
-						continue;
+			if ( p.stream == STREAM_ABSORBING ) {
+				for ( int ty = ty0; ty <= ty1; ++ty ) {
+					const uint32_t rowBase = p.maskOffset + static_cast<uint32_t>( ( ty - ty0 ) * bw );
+					const int tileRow = ty * tilesX;
+					for ( int tx = tx0; tx <= tx1; ++tx ) {
+						const uint8_t covByte = touchData[rowBase + static_cast<uint32_t>( tx - tx0 )];
+						if ( covByte == 0u ) {
+							continue;
+						}
+						const int tileIdx = tileRow + tx;
+						detail::TileRingHeader_t &hdr = absHdrs[tileIdx];
+						const uint32_t ringSlot = static_cast<uint32_t>( tileIdx ) * kU32 + hdr.writeCursor;
+						absEntries[ringSlot] = static_cast<uint32_t>( sIdx );
+						absCovs[ringSlot] = static_cast<float>( covByte ) * ( 1.0f / 255.0f );
+						hdr.writeCount++;
+						hdr.rawTouches++;
+						if ( ++hdr.writeCursor == kU32 ) {
+							hdr.writeCursor = 0u;
+						}
 					}
-					const int tileIdx = tileRow + tx;
-					detail::TileRingHeader_t &hdr = ws.tileHeaders[streamIdx][static_cast<size_t>( tileIdx )];
-					const uint32_t ringSlot = static_cast<uint32_t>( tileIdx * K ) + ( hdr.writeCount % static_cast<uint32_t>( K ) );
-					ws.tileRingEntries[streamIdx][ringSlot] = static_cast<uint32_t>( sIdx );
-					ws.tileRingDepths[streamIdx][ringSlot] = p.viewDepth;
-					ws.tileRingCov[streamIdx][ringSlot] = static_cast<float>( covByte ) * ( 1.0f / 255.0f );
-					hdr.writeCount++;
-					hdr.rawTouches++;
+				}
+			} else {
+				const float pDepth = p.viewDepth;
+				for ( int ty = ty0; ty <= ty1; ++ty ) {
+					const uint32_t rowBase = p.maskOffset + static_cast<uint32_t>( ( ty - ty0 ) * bw );
+					const int tileRow = ty * tilesX;
+					for ( int tx = tx0; tx <= tx1; ++tx ) {
+						if ( touchData[rowBase + static_cast<uint32_t>( tx - tx0 )] == 0u ) {
+							continue;
+						}
+						const int tileIdx = tileRow + tx;
+						detail::TileRingHeader_t &hdr = emHdrs[tileIdx];
+						const uint32_t ringSlot = static_cast<uint32_t>( tileIdx ) * kU32 + hdr.writeCursor;
+						emEntries[ringSlot] = static_cast<uint32_t>( sIdx );
+						emDepths[ringSlot] = pDepth;
+						hdr.writeCount++;
+						hdr.rawTouches++;
+						if ( ++hdr.writeCursor == kU32 ) {
+							hdr.writeCursor = 0u;
+						}
+					}
 				}
 			}
 		}
@@ -1006,7 +1158,7 @@ inline void BuildTransparencyBatches(
 		for ( int tileIdx = 0; tileIdx < numTiles; ++tileIdx ) {
 			const int tx = tileIdx % tilesX;
 			const int ty = tileIdx / tilesX;
-			const uint32_t baseSlot = static_cast<uint32_t>( tileIdx * K );
+			const uint32_t baseSlot = static_cast<uint32_t>( tileIdx ) * kU32;
 
 			uint32_t tileRawTotal = 0;
 			uint32_t tileKeptTotal = 0;
@@ -1016,24 +1168,21 @@ inline void BuildTransparencyBatches(
 			//    retaining up to K layers and optionally stopping early once conservative
 			//    nearer opacity saturates opacityCutoff.
 			{
-				detail::TileRingHeader_t &hdr = ws.tileHeaders[STREAM_ABSORBING][static_cast<size_t>( tileIdx )];
+				detail::TileRingHeader_t &hdr = absHdrs[tileIdx];
 				tileRawTotal += hdr.rawTouches;
-				const uint32_t count = ( hdr.writeCount < static_cast<uint32_t>( K ) )
-					? hdr.writeCount : static_cast<uint32_t>( K );
-				if ( hdr.writeCount > static_cast<uint32_t>( K ) ) {
+				const uint32_t count = ( hdr.writeCount < kU32 ) ? hdr.writeCount : kU32;
+				if ( hdr.writeCount > kU32 ) {
 					tileWasCapped = true;
-					ws.stats.droppedTileLayerSlots += static_cast<int>( hdr.writeCount - static_cast<uint32_t>( K ) );
+					ws.stats.droppedTileLayerSlots += static_cast<int>( hdr.writeCount - kU32 );
 				}
-				const uint32_t oldestIdx = ( hdr.writeCount > static_cast<uint32_t>( K ) )
-					? ( hdr.writeCount % static_cast<uint32_t>( K ) ) : 0u;
+				const uint32_t oldestIdx = ( hdr.writeCount > kU32 ) ? hdr.writeCursor : 0u;
 
 				float transmittance = 1.0f;
 				uint32_t kept = 0;
 				for ( uint32_t back = 0; back < count; ++back ) {
-					// Walk from newest (nearest) to oldest (farthest) in the ring.
-					const uint32_t ringPos = ( oldestIdx + count - 1u - back ) % static_cast<uint32_t>( K );
-					const uint32_t sIdx = ws.tileRingEntries[STREAM_ABSORBING][baseSlot + ringPos];
-					const float cov = ws.tileRingCov[STREAM_ABSORBING][baseSlot + ringPos];
+					const uint32_t ringPos = ( oldestIdx + count - 1u - back ) % kU32;
+					const uint32_t sIdx = absEntries[baseSlot + ringPos];
+					const float cov = absCovs[baseSlot + ringPos];
 					detail::PreparedPrim_t &p = ws.prepared[ws.sortedOrder[sIdx]];
 
 					if ( kept >= static_cast<uint32_t>( minKeepBeforeOpacityCutoff )
@@ -1041,20 +1190,24 @@ inline void BuildTransparencyBatches(
 							&& ( 1.0f - transmittance ) >= cfg.opacityCutoff ) {
 						tileWasCapped = true;
 						ws.stats.droppedTileLayerSlots += static_cast<int>( count - back );
-						ws.tileAbsorbOpaqueDepth[static_cast<size_t>( tileIdx )] = p.viewDepth;
+						// Only occlude bright HDR emissives behind truly dense opaque soot
+						// (>= 99% attenuation), never behind translucent smoke puffs.
+						if ( transmittance <= 0.01f ) {
+							ws.tileAbsorbOpaqueDepth[static_cast<size_t>( tileIdx )] = p.viewDepth;
+						}
 						break;
 					}
 
 					const int bw = static_cast<int>( p.tileMaxX - p.tileMinX + 1 );
 					const uint32_t localIdx = p.maskOffset + static_cast<uint32_t>( ( ty - p.tileMinY ) * bw + ( tx - p.tileMinX ) );
-					if ( ws.survMask[localIdx] == 0u ) {
-						ws.survMask[localIdx] = 1u;
+					if ( survData[localIdx] == 0u ) {
+						survData[localIdx] = 1u;
 						p.survivingTileCount++;
 					}
 					kept++;
 
-					// Conservative effective opacity (0.35x accounts for soft circular smoke edges).
-					const float effAlpha = detail::ClampF( p.avgAlpha * cov * 0.35f, 0.0f, 0.90f );
+					// Conservative effective opacity (0.25x accounts for soft circular smoke sprite textures).
+					const float effAlpha = detail::ClampF( p.avgAlpha * cov * 0.25f, 0.0f, 0.85f );
 					transmittance *= ( 1.0f - effAlpha );
 				}
 				hdr.keptCount = kept;
@@ -1063,25 +1216,23 @@ inline void BuildTransparencyBatches(
 
 			// 2. Emissive stream: independent top-K ring buffer so foreground fire/sparks
 			//    are never starved by smoke, while still capping dense additive explosions
-			//    and dropping strictly occluded distant layers behind fully opaque soot.
+			//    and dropping strictly occluded distant layers behind opaque soot walls.
 			{
-				detail::TileRingHeader_t &hdr = ws.tileHeaders[STREAM_EMISSIVE][static_cast<size_t>( tileIdx )];
+				detail::TileRingHeader_t &hdr = emHdrs[tileIdx];
 				tileRawTotal += hdr.rawTouches;
-				const uint32_t count = ( hdr.writeCount < static_cast<uint32_t>( K ) )
-					? hdr.writeCount : static_cast<uint32_t>( K );
-				if ( hdr.writeCount > static_cast<uint32_t>( K ) ) {
+				const uint32_t count = ( hdr.writeCount < kU32 ) ? hdr.writeCount : kU32;
+				if ( hdr.writeCount > kU32 ) {
 					tileWasCapped = true;
-					ws.stats.droppedTileLayerSlots += static_cast<int>( hdr.writeCount - static_cast<uint32_t>( K ) );
+					ws.stats.droppedTileLayerSlots += static_cast<int>( hdr.writeCount - kU32 );
 				}
-				const uint32_t oldestIdx = ( hdr.writeCount > static_cast<uint32_t>( K ) )
-					? ( hdr.writeCount % static_cast<uint32_t>( K ) ) : 0u;
+				const uint32_t oldestIdx = ( hdr.writeCount > kU32 ) ? hdr.writeCursor : 0u;
 				const float opaqueDepth = ws.tileAbsorbOpaqueDepth[static_cast<size_t>( tileIdx )];
 
 				uint32_t kept = 0;
 				for ( uint32_t back = 0; back < count; ++back ) {
-					const uint32_t ringPos = ( oldestIdx + count - 1u - back ) % static_cast<uint32_t>( K );
-					const uint32_t sIdx = ws.tileRingEntries[STREAM_EMISSIVE][baseSlot + ringPos];
-					const float depth = ws.tileRingDepths[STREAM_EMISSIVE][baseSlot + ringPos];
+					const uint32_t ringPos = ( oldestIdx + count - 1u - back ) % kU32;
+					const uint32_t sIdx = emEntries[baseSlot + ringPos];
+					const float depth = emDepths[baseSlot + ringPos];
 					if ( opaqueDepth > 0.0f && depth > opaqueDepth ) {
 						tileWasCapped = true;
 						ws.stats.droppedTileLayerSlots++;
@@ -1090,8 +1241,8 @@ inline void BuildTransparencyBatches(
 					detail::PreparedPrim_t &p = ws.prepared[ws.sortedOrder[sIdx]];
 					const int bw = static_cast<int>( p.tileMaxX - p.tileMinX + 1 );
 					const uint32_t localIdx = p.maskOffset + static_cast<uint32_t>( ( ty - p.tileMinY ) * bw + ( tx - p.tileMinX ) );
-					if ( ws.survMask[localIdx] == 0u ) {
-						ws.survMask[localIdx] = 1u;
+					if ( survData[localIdx] == 0u ) {
+						survData[localIdx] = 1u;
 						p.survivingTileCount++;
 					}
 					kept++;
@@ -1116,8 +1267,9 @@ inline void BuildTransparencyBatches(
 			p.touchedTileCount = 1;
 			p.survivingTileCount = 1;
 			for ( int ty = p.tileMinY; ty <= p.tileMaxY; ++ty ) {
+				const int rowBase = ty * tilesX;
 				for ( int tx = p.tileMinX; tx <= p.tileMaxX; ++tx ) {
-					const int tileIdx = ty * tilesX + tx;
+					const int tileIdx = rowBase + tx;
 					if ( ws.tileRawHeat[static_cast<size_t>( tileIdx )] < 255u ) {
 						ws.tileRawHeat[static_cast<size_t>( tileIdx )]++;
 						ws.tileCappedHeat[static_cast<size_t>( tileIdx )]++;
@@ -1140,7 +1292,7 @@ inline void BuildTransparencyBatches(
 	double totalEmittedPixels = 0.0;
 	for ( int sIdx = 0; sIdx < visCount; ++sIdx ) {
 		const detail::PreparedPrim_t &p = ws.prepared[ws.sortedOrder[static_cast<size_t>( sIdx )]];
-		if ( !p.visible ) {
+		if ( ( p.flags & detail::PRIM_FLAG_VISIBLE ) == 0u ) {
 			continue;
 		}
 		detail::ClippedPrimSlice_t &slice = ws.clipSlices[static_cast<size_t>( sIdx )];
@@ -1148,7 +1300,8 @@ inline void BuildTransparencyBatches(
 			ws.stats.droppedPrims++;
 			continue;
 		}
-		if ( !cfg.enableOverdrawCap || p.exemptSmall || p.survivingTileCount >= p.touchedTileCount ) {
+		if ( !cfg.enableOverdrawCap || ( p.flags & detail::PRIM_FLAG_EXEMPT_SMALL ) != 0u
+				|| p.survivingTileCount >= p.touchedTileCount ) {
 			// Fast path: 100% survived -> emit original unclipped quad/tri directly!
 			slice.scratchVertCount = p.origVertCount;
 			slice.scratchIndexCount = ( p.origVertCount == 4 ) ? 6u : 3u;
@@ -1178,10 +1331,10 @@ inline void BuildTransparencyBatches(
 			? ( static_cast<float>( survCovSum ) / static_cast<float>( totalCovSum ) )
 			: 0.0f;
 
-		// Small/medium sprites (<= 16 tiles) and non-vertexColor-faded stages NEVER get
-		// razor-sliced on 64px tile lines: drop whole when majority-buried, keep whole
-		// intact when majority-visible so flames/puffs preserve natural silhouettes.
-		if ( p.touchedTileCount <= 16u || p.noVertexColorFade ) {
+		// Small/medium sprites (<= 16 tiles) and non-fadeable stages (SVC_IGNORE /
+		// SVC_INVERSE_MODULATE) NEVER get razor-sliced on tile lines: drop whole when
+		// majority-buried, keep whole intact when majority-visible.
+		if ( p.touchedTileCount <= 16u || p.fadeMode == FADE_NONE ) {
 			if ( survFrac < 0.50f ) {
 				ws.stats.droppedPrims++;
 				continue;
@@ -1200,6 +1353,40 @@ inline void BuildTransparencyBatches(
 		if ( survFrac < 0.45f ) {
 			ws.stats.droppedPrims++;
 			continue;
+		}
+
+		// Reconstruct full ClipVert_t polygon on-demand ONLY for the tiny subset
+		// of large clouds entering feathered clipping.
+		detail::ClipVert_t rawClipVerts[4];
+		detail::ClipVert_t nearVertsBuf[MAX_CLIP_POLY_VERTS];
+		const InputPrimitive_t &inp = inputs[p.inputIndex];
+		for ( int v = 0; v < static_cast<int>( p.origVertCount ); ++v ) {
+			const BatchVertex_t &bv = inp.verts[v];
+			const float x = bv.xyz[0], y = bv.xyz[1], z = bv.xyz[2];
+			detail::ClipVert_t &cv = rawClipVerts[v];
+			cv.clip[0] = mvp0 * x + mvp4 * y + mvp8 * z + mvp12;
+			cv.clip[1] = mvp1 * x + mvp5 * y + mvp9 * z + mvp13;
+			cv.clip[2] = mvp2 * x + mvp6 * y + mvp10 * z + mvp14;
+			cv.clip[3] = mvp3 * x + mvp7 * y + mvp11 * z + mvp15;
+			cv.xyz[0] = x; cv.xyz[1] = y; cv.xyz[2] = z;
+			cv.st[0] = bv.st[0]; cv.st[1] = bv.st[1];
+			cv.normal[0] = bv.normal[0]; cv.normal[1] = bv.normal[1]; cv.normal[2] = bv.normal[2];
+			cv.tangent0[0] = bv.tangent0[0]; cv.tangent0[1] = bv.tangent0[1]; cv.tangent0[2] = bv.tangent0[2];
+			cv.tangent1[0] = bv.tangent1[0]; cv.tangent1[1] = bv.tangent1[1]; cv.tangent1[2] = bv.tangent1[2];
+			cv.color[0] = static_cast<float>( bv.color[0] );
+			cv.color[1] = static_cast<float>( bv.color[1] );
+			cv.color[2] = static_cast<float>( bv.color[2] );
+			cv.color[3] = static_cast<float>( bv.color[3] );
+		}
+		const detail::ClipVert_t *nearPolyVerts = rawClipVerts;
+		int nearPolyCount = static_cast<int>( p.origVertCount );
+		if ( ( p.flags & detail::PRIM_FLAG_NEAR_STRADDLE ) != 0u ) {
+			nearPolyCount = detail::ClipPolygonNear( rawClipVerts, nearPolyCount, nearVertsBuf );
+			if ( nearPolyCount < 3 ) {
+				ws.stats.droppedPrims++;
+				continue;
+			}
+			nearPolyVerts = nearVertsBuf;
 		}
 
 		// Large partially occluded cloud (>= 45% visible):
@@ -1297,7 +1484,7 @@ inline void BuildTransparencyBatches(
 
 				detail::ClipVert_t clippedPoly[MAX_CLIP_POLY_VERTS];
 				const int polyN = detail::ClipPolygonToNdcBox(
-					p.nearVerts, static_cast<int>( p.nearClipCount ),
+					nearPolyVerts, nearPolyCount,
 					rectMinX, rectMaxX, rectMinY, rectMaxY, clippedPoly );
 				if ( polyN < 3 ) {
 					continue;
@@ -1325,6 +1512,10 @@ inline void BuildTransparencyBatches(
 		}
 
 		// 2) Emit 1-tile C0-continuous bilinear-feathered border tiles (class == 2).
+		//    Scale ONLY alpha for SRC_ALPHA blends (preventing w^2 dark halos on smoke)
+		//    and ONLY RGB for ONE/ONE additive or screen blends.
+		const bool fadeAlphaOnly = ( p.fadeMode == FADE_ALPHA )
+			|| ( p.fadeMode == FADE_AUTO && p.stream == STREAM_ABSORBING );
 		const float invTileW = 1.0f / tileNdcW;
 		const float invTileH = 1.0f / tileNdcH;
 		for ( int ry = 0; ry < bh; ++ry ) {
@@ -1339,7 +1530,7 @@ inline void BuildTransparencyBatches(
 
 				detail::ClipVert_t clippedPoly[MAX_CLIP_POLY_VERTS];
 				const int polyN = detail::ClipPolygonToNdcBox(
-					p.nearVerts, static_cast<int>( p.nearClipCount ),
+					nearPolyVerts, nearPolyCount,
 					rectMinX, rectMaxX, rectMinY, rectMaxY, clippedPoly );
 				if ( polyN < 3 ) {
 					continue;
@@ -1366,10 +1557,13 @@ inline void BuildTransparencyBatches(
 						+ u * ( 1.0f - vf ) * w10
 						+ ( 1.0f - u ) * vf * w01
 						+ u * vf * w11;
-					clippedPoly[v].color[0] *= w;
-					clippedPoly[v].color[1] *= w;
-					clippedPoly[v].color[2] *= w;
-					clippedPoly[v].color[3] *= w;
+					if ( fadeAlphaOnly ) {
+						clippedPoly[v].color[3] *= w;
+					} else {
+						clippedPoly[v].color[0] *= w;
+						clippedPoly[v].color[1] *= w;
+						clippedPoly[v].color[2] *= w;
+					}
 					BatchVertex_t bv;
 					detail::ClipVertToBatchVert( clippedPoly[v], bv );
 					ws.clipScratchVerts.push_back( bv );
@@ -1533,15 +1727,16 @@ inline void BuildTransparencyBatches(
 		}
 	}
 
-	// Flush remaining open absorbing buckets first, then remaining open emissive buckets.
-	for ( int passStream = 0; passStream < 2; ++passStream ) {
-		for ( size_t b = 0; b < ws.openBuckets.size(); ) {
-			if ( static_cast<int>( ws.openBuckets[b].stream ) == passStream ) {
-				flushOpenBucket( b );
-			} else {
-				++b;
-			}
-		}
+	// Flush remaining open buckets in strict back-to-front order (by firstSortedIndex ASC)
+	// so deeper emissives never flush on top of nearer foreground absorbing smoke!
+	if ( ws.openBuckets.size() > 1u ) {
+		std::sort( ws.openBuckets.begin(), ws.openBuckets.end(),
+			[]( const detail::OpenBucket_t &a, const detail::OpenBucket_t &b ) {
+				return a.firstSortedIndex < b.firstSortedIndex;
+			} );
+	}
+	while ( !ws.openBuckets.empty() ) {
+		flushOpenBucket( 0u );
 	}
 
 	// Compute deterministic exclusive prefix sums into shared vertex buffer and
@@ -1610,12 +1805,24 @@ inline void BuildTransparencyBatches(
 		float bMax[3] = { -1e30f, -1e30f, -1e30f };
 		for ( uint32_t it = fr.itemBegin; it < endIdx; ++it ) {
 			runIndexCount += items[it].indexCount;
-			const detail::PreparedPrim_t &p = ws.prepared[ws.sortedOrder[items[it].sortedIndex]];
-			const InputPrimitive_t &inp = inputs[p.inputIndex];
-			for ( int v = 0; v < static_cast<int>( p.origVertCount ); ++v ) {
-				for ( int c = 0; c < 3; ++c ) {
-					bMin[c] = detail::MinF( bMin[c], inp.verts[v].xyz[c] );
-					bMax[c] = detail::MaxF( bMax[c], inp.verts[v].xyz[c] );
+			const uint32_t sIdx = items[it].sortedIndex;
+			const detail::ClippedPrimSlice_t &sl = ws.clipSlices[sIdx];
+			if ( sl.wasClipped ) {
+				const BatchVertex_t *cv = &ws.clipScratchVerts[sl.scratchVertOffset];
+				for ( uint32_t v = 0; v < sl.scratchVertCount; ++v ) {
+					for ( int c = 0; c < 3; ++c ) {
+						bMin[c] = detail::MinF( bMin[c], cv[v].xyz[c] );
+						bMax[c] = detail::MaxF( bMax[c], cv[v].xyz[c] );
+					}
+				}
+			} else {
+				const detail::PreparedPrim_t &p = ws.prepared[ws.sortedOrder[sIdx]];
+				const InputPrimitive_t &inp = inputs[p.inputIndex];
+				for ( int v = 0; v < static_cast<int>( p.origVertCount ); ++v ) {
+					for ( int c = 0; c < 3; ++c ) {
+						bMin[c] = detail::MinF( bMin[c], inp.verts[v].xyz[c] );
+						bMax[c] = detail::MaxF( bMax[c], inp.verts[v].xyz[c] );
+					}
 				}
 			}
 		}

@@ -20,6 +20,7 @@ static constexpr float TRANSPARENCY_SMOKE_CELL_SIZE = 256.0f;
 struct batchStateKey_t {
 	const idMaterial *							material;
 	int											stageIndex;
+	bool										hasShaderRegisters;
 	uint32_t									stageColorBits[4];
 	bool										hasTexMatrix;
 	uint32_t									texMatrixBits[6];
@@ -38,6 +39,7 @@ struct batchStateKey_t {
 	bool operator==( const batchStateKey_t &o ) const {
 		return material == o.material
 			&& stageIndex == o.stageIndex
+			&& hasShaderRegisters == o.hasShaderRegisters
 			&& std::memcmp( stageColorBits, o.stageColorBits, sizeof( stageColorBits ) ) == 0
 			&& hasTexMatrix == o.hasTexMatrix
 			&& ( !hasTexMatrix || std::memcmp( texMatrixBits, o.texMatrixBits, sizeof( texMatrixBits ) ) == 0 )
@@ -143,6 +145,7 @@ static uint64_t HashStateKey( const batchStateKey_t &k ) {
 	};
 	mix( reinterpret_cast<uintptr_t>( k.material ) );
 	mix( static_cast<uint64_t>( k.stageIndex ) );
+	mix( static_cast<uint64_t>( k.hasShaderRegisters ? 1u : 0u ) );
 	mix( ( static_cast<uint64_t>( k.stageColorBits[0] ) << 32 ) | k.stageColorBits[1] );
 	mix( ( static_cast<uint64_t>( k.stageColorBits[2] ) << 32 ) | k.stageColorBits[3] );
 	mix( static_cast<uint64_t>( k.hasTexMatrix ? 1u : 0u ) );
@@ -494,7 +497,15 @@ static void AppendBandPrimitives( const drawSurf_t *surf, const candidateSurfInf
 	const float *modelMatrix = surf->space->modelMatrix;
 	const bool isIdentity = IsIdentityModelMatrix( modelMatrix );
 	const shaderStage_t *pStage = surf->material->GetStage( info.stageIndex );
-	const bool ignoreVertColor = ( pStage != NULL && pStage->vertexColor == SVC_IGNORE );
+	const int blendBits = ( pStage != NULL )
+		? ( pStage->drawStateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) )
+		: 0;
+	const bool usesSrcAlpha = ( blendBits & GLS_SRCBLEND_BITS ) == GLS_SRCBLEND_SRC_ALPHA;
+	const bool modulateVertColor = ( pStage != NULL && pStage->vertexColor == SVC_MODULATE );
+	const openq4::transparency::TransparencyFadeMode_t fadeMode =
+		!modulateVertColor
+			? openq4::transparency::FADE_NONE
+			: ( usesSrcAlpha ? openq4::transparency::FADE_ALPHA : openq4::transparency::FADE_RGB );
 
 	uint32_t primOrdinal = 0;
 	for ( int k = 0; k + 2 < numIndexes; ) {
@@ -510,19 +521,38 @@ static void AppendBandPrimitives( const drawSurf_t *surf, const candidateSurfInf
 
 		bool isQuad = false;
 		glIndex_t q0 = i0, q1 = i1, q2 = i2, q3 = 0;
-		if ( k + 5 < numIndexes ) {
+		if ( k + 5 < numIndexes && i0 != i1 && i1 != i2 && i0 != i2 ) {
 			const glIndex_t j0 = indexes[k + 3];
 			const glIndex_t j1 = indexes[k + 4];
 			const glIndex_t j2 = indexes[k + 5];
 			if ( j0 < static_cast<glIndex_t>( numVerts )
 					&& j1 < static_cast<glIndex_t>( numVerts )
 					&& j2 < static_cast<glIndex_t>( numVerts ) ) {
-				if ( j0 == i0 && j1 == i2 && j2 != i1 && j2 != i0 && j2 != i2 && i0 != i1 && i1 != i2 ) {
-					isQuad = true;
-					q3 = j2;
-				} else if ( j0 == i2 && j2 == i0 && j1 != i1 && j1 != i0 && j1 != i2 && i0 != i1 && i1 != i2 ) {
-					isQuad = true;
-					q3 = j1;
+				auto isDistinct4 = [&]( glIndex_t cand ) -> bool {
+					return cand != i0 && cand != i1 && cand != i2;
+				};
+				// Match all 3 consistent-winding shared-diagonal quad layouts:
+				// 1) Shared diagonal (i0, i2): standard BSE sprites (0,1,2)+(0,2,3) / (2,3,0) / (3,0,2)
+				if ( j0 == i0 && j1 == i2 && isDistinct4( j2 ) ) {
+					isQuad = true; q3 = j2;
+				} else if ( j0 == i2 && j2 == i0 && isDistinct4( j1 ) ) {
+					isQuad = true; q3 = j1;
+				} else if ( j1 == i0 && j2 == i2 && isDistinct4( j0 ) ) {
+					isQuad = true; q3 = j0;
+				// 2) Shared diagonal (i1, i2): BSE trails/ribbons (b-2,b-1,b)+(b-1,b+1,b)
+				} else if ( j0 == i1 && j2 == i2 && isDistinct4( j1 ) ) {
+					isQuad = true; q0 = i1; q1 = j1; q2 = i2; q3 = i0;
+				} else if ( j1 == i2 && j2 == i1 && isDistinct4( j0 ) ) {
+					isQuad = true; q0 = i1; q1 = j0; q2 = i2; q3 = i0;
+				} else if ( j0 == i2 && j1 == i1 && isDistinct4( j2 ) ) {
+					isQuad = true; q0 = i1; q1 = j2; q2 = i2; q3 = i0;
+				// 3) Shared diagonal (i0, i1): (i0,i1,i2)+(i0,q3,i1)
+				} else if ( j0 == i0 && j2 == i1 && isDistinct4( j1 ) ) {
+					isQuad = true; q0 = i0; q1 = j1; q2 = i1; q3 = i2;
+				} else if ( j1 == i1 && j2 == i0 && isDistinct4( j0 ) ) {
+					isQuad = true; q0 = i0; q1 = j0; q2 = i1; q3 = i2;
+				} else if ( j0 == i1 && j1 == i0 && isDistinct4( j2 ) ) {
+					isQuad = true; q0 = i0; q1 = j2; q2 = i1; q3 = i2;
 				}
 			}
 		}
@@ -534,7 +564,7 @@ static void AppendBandPrimitives( const drawSurf_t *surf, const candidateSurfInf
 		prim.sourcePrimIndex = primOrdinal++;
 		prim.stream = info.stream;
 		prim.vertCount = isQuad ? 4u : 3u;
-		prim.noVertexColorFade = ignoreVertColor ? 1u : 0u;
+		prim.fadeMode = fadeMode;
 
 		CopyTransformVertex( modelMatrix, isIdentity, verts[q0], info.foldStageColor, info.stageColor, prim.verts[0] );
 		CopyTransformVertex( modelMatrix, isIdentity, verts[q1], info.foldStageColor, info.stageColor, prim.verts[1] );
@@ -546,20 +576,35 @@ static void AppendBandPrimitives( const drawSurf_t *surf, const candidateSurfInf
 			k += 3;
 		}
 
-		// Conservative per-primitive opacity estimate for absorbing transmittance cutoff.
+		// Conservative per-primitive opacity estimate matching the stage's actual blend source.
 		float alphaSum = 0.0f;
 		const float stageAlphaScale = info.foldStageColor
 			? 1.0f : openq4::transparency::detail::ClampF( info.stageColor[3], 0.0f, 1.0f );
+		const float stageRgbScale = info.foldStageColor
+			? 1.0f
+			: openq4::transparency::detail::ClampF(
+				openq4::transparency::detail::MaxF( info.stageColor[0],
+					openq4::transparency::detail::MaxF( info.stageColor[1], info.stageColor[2] ) ),
+				0.0f, 1.0f );
+		const bool ignoreVertColor = ( pStage != NULL && pStage->vertexColor == SVC_IGNORE );
+		const bool inverseVertColor = ( pStage != NULL && pStage->vertexColor == SVC_INVERSE_MODULATE );
 		for ( int v = 0; v < static_cast<int>( prim.vertCount ); ++v ) {
 			if ( ignoreVertColor ) {
-				alphaSum += stageAlphaScale;
-			} else if ( info.stream == openq4::transparency::STREAM_ABSORBING ) {
-				alphaSum += ( static_cast<float>( prim.verts[v].color[3] ) * ( 1.0f / 255.0f ) ) * stageAlphaScale;
+				alphaSum += usesSrcAlpha ? stageAlphaScale : stageRgbScale;
+			} else if ( usesSrcAlpha ) {
+				float a = static_cast<float>( prim.verts[v].color[3] ) * ( 1.0f / 255.0f );
+				if ( inverseVertColor ) {
+					a = 1.0f - a;
+				}
+				alphaSum += a * stageAlphaScale;
 			} else {
-				const float r = static_cast<float>( prim.verts[v].color[0] ) * ( 1.0f / 255.0f );
-				const float g = static_cast<float>( prim.verts[v].color[1] ) * ( 1.0f / 255.0f );
-				const float b = static_cast<float>( prim.verts[v].color[2] ) * ( 1.0f / 255.0f );
-				alphaSum += openq4::transparency::detail::MaxF( r, openq4::transparency::detail::MaxF( g, b ) );
+				float r = static_cast<float>( prim.verts[v].color[0] ) * ( 1.0f / 255.0f );
+				float g = static_cast<float>( prim.verts[v].color[1] ) * ( 1.0f / 255.0f );
+				float b = static_cast<float>( prim.verts[v].color[2] ) * ( 1.0f / 255.0f );
+				if ( inverseVertColor ) {
+					r = 1.0f - r; g = 1.0f - g; b = 1.0f - b;
+				}
+				alphaSum += openq4::transparency::detail::MaxF( r, openq4::transparency::detail::MaxF( g, b ) ) * stageRgbScale;
 			}
 		}
 		prim.avgAlpha = openq4::transparency::detail::ClampF(
@@ -765,6 +810,7 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 			std::memset( &key, 0, sizeof( key ) );
 			key.material = ds->material;
 			key.stageIndex = stageIdx;
+			key.hasShaderRegisters = ( ds->shaderRegisters != NULL );
 			if ( foldColor ) {
 				const uint32_t oneBits = FloatBits( 1.0f );
 				key.stageColorBits[0] = oneBits;
@@ -845,6 +891,17 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 			continue;
 		}
 
+		size_t estPrims = 0;
+		for ( size_t c = 0; c < g_bandCandidates.size(); ++c ) {
+			const srfTriangles_t *tri = drawSurfs[g_bandCandidates[c].drawSurfIndex]->geo;
+			if ( tri != NULL && tri->numIndexes >= 3 ) {
+				estPrims += static_cast<size_t>( ( tri->numIndexes + 5 ) / 6 );
+			}
+		}
+		if ( estPrims > g_bandPrims.capacity() ) {
+			g_bandPrims.reserve( estPrims );
+		}
+
 		for ( size_t c = 0; c < g_bandCandidates.size(); ++c ) {
 			const candidateSurfInfo_t &cand = g_bandCandidates[c];
 			g_surfConsumed[static_cast<size_t>( cand.drawSurfIndex - bandStart )] = 1u;
@@ -894,35 +951,51 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 		}
 
 		// Allocate shared frame vertex buffer and separate absorbing / emissive index streams.
-		const int totalVerts = static_cast<int>( g_batchWorkspace.outVerts.size() );
-		const int totalAbsIndexes = static_cast<int>( g_batchWorkspace.outAbsorbingIndexes.size() );
-		const int totalEmIndexes = static_cast<int>( g_batchWorkspace.outEmissiveIndexes.size() );
+		const size_t totalVertsSz = g_batchWorkspace.outVerts.size();
+		const size_t totalAbsIndexesSz = g_batchWorkspace.outAbsorbingIndexes.size();
+		const size_t totalEmIndexesSz = g_batchWorkspace.outEmissiveIndexes.size();
+		const size_t maxSafeVerts = static_cast<size_t>( idMath::INT_MAX - 16 ) / sizeof( idDrawVert );
+		const size_t maxSafeIndexes = static_cast<size_t>( idMath::INT_MAX - 16 ) / sizeof( glIndex_t );
 
 		idDrawVert *frameVerts = NULL;
 		vertCache_t *sharedVertCache = NULL;
 		glIndex_t *frameAbsIndexes = NULL;
 		glIndex_t *frameEmIndexes = NULL;
 		bool bandUploadOk = true;
+		int totalVerts = 0;
 
-		if ( totalVerts > 0 && !g_batchWorkspace.outRuns.empty() ) {
-			const size_t vertBytes = static_cast<size_t>( totalVerts ) * sizeof( idDrawVert );
+		if ( totalVertsSz > maxSafeVerts || totalAbsIndexesSz > maxSafeIndexes || totalEmIndexesSz > maxSafeIndexes ) {
+			bandUploadOk = false;
+		} else if ( totalVertsSz > 0u && !g_batchWorkspace.outRuns.empty() ) {
+			totalVerts = static_cast<int>( totalVertsSz );
+			const int totalAbsIndexes = static_cast<int>( totalAbsIndexesSz );
+			const int totalEmIndexes = static_cast<int>( totalEmIndexesSz );
+			const size_t vertBytes = totalVertsSz * sizeof( idDrawVert );
 			frameVerts = static_cast<idDrawVert *>( R_FrameAlloc( static_cast<int>( vertBytes ) ) );
-			for ( int v = 0; v < totalVerts; ++v ) {
-				const openq4::transparency::BatchVertex_t &sv = g_batchWorkspace.outVerts[static_cast<size_t>( v )];
-				idDrawVert &dv = frameVerts[v];
-				dv.xyz.Set( sv.xyz[0], sv.xyz[1], sv.xyz[2] );
-				dv.st.Set( sv.st[0], sv.st[1] );
-				dv.normal.Set( sv.normal[0], sv.normal[1], sv.normal[2] );
-				dv.tangents[0].Set( sv.tangent0[0], sv.tangent0[1], sv.tangent0[2] );
-				dv.tangents[1].Set( sv.tangent1[0], sv.tangent1[1], sv.tangent1[2] );
-				dv.color[0] = sv.color[0];
-				dv.color[1] = sv.color[1];
-				dv.color[2] = sv.color[2];
-				dv.color[3] = sv.color[3];
-				dv.color2[0] = 0;
-				dv.color2[1] = 0;
-				dv.color2[2] = 0;
-				dv.color2[3] = 0;
+			const openq4::transparency::BatchVertex_t *srcVerts = g_batchWorkspace.outVerts.data();
+			auto copyVertsWorker = [srcVerts, frameVerts]( int begin, int end ) {
+				for ( int v = begin; v < end; ++v ) {
+					const openq4::transparency::BatchVertex_t &sv = srcVerts[v];
+					idDrawVert &dv = frameVerts[v];
+					dv.xyz.Set( sv.xyz[0], sv.xyz[1], sv.xyz[2] );
+					dv.st.Set( sv.st[0], sv.st[1] );
+					dv.normal.Set( sv.normal[0], sv.normal[1], sv.normal[2] );
+					dv.tangents[0].Set( sv.tangent0[0], sv.tangent0[1], sv.tangent0[2] );
+					dv.tangents[1].Set( sv.tangent1[0], sv.tangent1[1], sv.tangent1[2] );
+					dv.color[0] = sv.color[0];
+					dv.color[1] = sv.color[1];
+					dv.color[2] = sv.color[2];
+					dv.color[3] = sv.color[3];
+					dv.color2[0] = 0;
+					dv.color2[1] = 0;
+					dv.color2[2] = 0;
+					dv.color2[3] = 0;
+				}
+			};
+			if ( totalVerts >= 512 ) {
+				parallelExec( totalVerts, copyVertsWorker );
+			} else {
+				copyVertsWorker( 0, totalVerts );
 			}
 			sharedVertCache = vertexCache.AllocFrameTemp( frameVerts, static_cast<int>( vertBytes ) );
 			if ( sharedVertCache == NULL ) {
@@ -930,15 +1003,25 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 			} else {
 				R_TouchVertexCache( sharedVertCache );
 				if ( totalAbsIndexes > 0 ) {
-					frameAbsIndexes = static_cast<glIndex_t *>( R_FrameAlloc( totalAbsIndexes * static_cast<int>( sizeof( glIndex_t ) ) ) );
-					for ( int k = 0; k < totalAbsIndexes; ++k ) {
-						frameAbsIndexes[k] = static_cast<glIndex_t>( g_batchWorkspace.outAbsorbingIndexes[static_cast<size_t>( k )] );
+					const size_t absBytes = totalAbsIndexesSz * sizeof( glIndex_t );
+					frameAbsIndexes = static_cast<glIndex_t *>( R_FrameAlloc( static_cast<int>( absBytes ) ) );
+					if ( sizeof( glIndex_t ) == sizeof( uint32_t ) ) {
+						std::memcpy( frameAbsIndexes, g_batchWorkspace.outAbsorbingIndexes.data(), absBytes );
+					} else {
+						for ( int k = 0; k < totalAbsIndexes; ++k ) {
+							frameAbsIndexes[k] = static_cast<glIndex_t>( g_batchWorkspace.outAbsorbingIndexes[static_cast<size_t>( k )] );
+						}
 					}
 				}
 				if ( totalEmIndexes > 0 ) {
-					frameEmIndexes = static_cast<glIndex_t *>( R_FrameAlloc( totalEmIndexes * static_cast<int>( sizeof( glIndex_t ) ) ) );
-					for ( int k = 0; k < totalEmIndexes; ++k ) {
-						frameEmIndexes[k] = static_cast<glIndex_t>( g_batchWorkspace.outEmissiveIndexes[static_cast<size_t>( k )] );
+					const size_t emBytes = totalEmIndexesSz * sizeof( glIndex_t );
+					frameEmIndexes = static_cast<glIndex_t *>( R_FrameAlloc( static_cast<int>( emBytes ) ) );
+					if ( sizeof( glIndex_t ) == sizeof( uint32_t ) ) {
+						std::memcpy( frameEmIndexes, g_batchWorkspace.outEmissiveIndexes.data(), emBytes );
+					} else {
+						for ( int k = 0; k < totalEmIndexes; ++k ) {
+							frameEmIndexes[k] = static_cast<glIndex_t>( g_batchWorkspace.outEmissiveIndexes[static_cast<size_t>( k )] );
+						}
 					}
 				}
 			}
@@ -1107,7 +1190,7 @@ void R_TransparencyBatch_Status_f( const idCmdArgs &args ) {
 		batchOn ? 1 : 0,
 		capOn ? 1 : 0,
 		r_transparencyMaxLayers.GetInteger(),
-		r_transparencyTileSize.GetInteger(),
+		st.tileSize > 0 ? st.tileSize : r_transparencyTileSize.GetInteger(),
 		st.tilesX,
 		st.tilesY,
 		r_transparencyMinTileCoverage.GetFloat(),

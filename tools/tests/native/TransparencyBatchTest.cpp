@@ -315,8 +315,8 @@ static void TestPartialTileClippingWatertightAnd2DRectMerge() {
 			const float vy = vs[vi]->xyz[1] / 200.0f;
 			const bool onHoleBoundary = ( std::fabs( vx ) <= 0.201f && std::fabs( vy ) <= 0.201f );
 			if ( onHoleBoundary ) {
-				EXPECT_TRUE( vs[vi]->color[3] == 0u && vs[vi]->color[0] == 0u,
-					"evicted hole boundary vertex smoothly feathered to 0 (no sharp seam)" );
+				EXPECT_TRUE( vs[vi]->color[3] == 0u && vs[vi]->color[0] == 220u,
+					"absorbing hole boundary feathers alpha to 0 while keeping RGB un-darkened (zero dark halo)" );
 				zeroFeatheredHoleVerts++;
 			} else if ( std::fabs( vx ) >= 0.799f || std::fabs( vy ) >= 0.799f ) {
 				if ( vs[vi]->color[3] == 140u ) {
@@ -536,6 +536,143 @@ static void TestNonOverlappingAbsorbingRunCoalescing() {
 	EXPECT_TRUE( ws.stats.absorbingRuns == 3, "overlapping different absorbing materials keep exact interleaved order (3 runs)" );
 }
 
+static void TestFinalFlushOrderingAndFadeModes() {
+	const float sqAspect = 1.0f;
+	float mv[16], mvp[16];
+	BuildSimpleCameraMatrices( mv, mvp, sqAspect );
+	TransparencyBatchWorkspace_t ws;
+
+	// 1) Final trailing flush MUST preserve back-to-front order even when
+	//    emissive fireball (220) and foreground absorbing smoke (200) are within flushDepthTol.
+	{
+		std::vector<InputPrimitive_t> prims;
+		prims.push_back( MakeScreenAlignedQuad( -0.3f, 0.3f, -0.3f, 0.3f, 220.0f, sqAspect, 10, 0, 0, STREAM_EMISSIVE, 255 ) );
+		prims.push_back( MakeScreenAlignedQuad( -0.3f, 0.3f, -0.3f, 0.3f, 200.0f, sqAspect, 1, 1, 0, STREAM_ABSORBING, 220 ) );
+		BatchConfig_t cfg = DefaultConfig( true, false, 8, 64 );
+		cfg.viewportWidth = 640;
+		cfg.viewportHeight = 640;
+		BuildTransparencyBatches( prims.data(), static_cast<int>( prims.size() ), mv, mvp, cfg, ws );
+		EXPECT_TRUE( ws.outRuns.size() == 2, "final flush produces 2 runs" );
+		EXPECT_TRUE( ws.outRuns[0].stream == STREAM_EMISSIVE && ws.outRuns[1].stream == STREAM_ABSORBING,
+			"deeper emissive fireball flushes BEFORE nearer foreground absorbing smoke" );
+	}
+
+	// 2) FADE_RGB (emissive ONE|ONE) feathers RGB to 0 while keeping alpha intact;
+	//    FADE_NONE (SVC_IGNORE / SVC_INVERSE_MODULATE) never slices or vertex-feathers.
+	{
+		BatchConfig_t cfg = DefaultConfig( true, true, 4, 64 );
+		cfg.viewportWidth = 640;
+		cfg.viewportHeight = 640;
+		cfg.opacityCutoff = 1.0f;
+
+		std::vector<InputPrimitive_t> emPrims;
+		InputPrimitive_t bgEm = MakeScreenAlignedQuad( -0.8f, 0.8f, -0.8f, 0.8f, 200.0f, sqAspect, 1, 0, 0, STREAM_EMISSIVE, 200 );
+		bgEm.fadeMode = FADE_RGB;
+		emPrims.push_back( bgEm );
+		for ( int i = 0; i < 4; ++i ) {
+			emPrims.push_back( MakeScreenAlignedQuad( -0.2f, 0.2f, -0.2f, 0.2f, 50.0f + 10.0f * i, sqAspect, 2,
+				static_cast<uint32_t>( i + 1 ), 0, STREAM_EMISSIVE, 200 ) );
+		}
+		BuildTransparencyBatches( emPrims.data(), static_cast<int>( emPrims.size() ), mv, mvp, cfg, ws );
+		EXPECT_TRUE( ws.stats.clippedPrims == 1, "FADE_RGB emissive background quad clips cleanly" );
+		int rgbZeroVerts = 0;
+		const BatchRun_t &bgRun = ws.outRuns[0];
+		for ( uint32_t k = 0; k < bgRun.indexCount; ++k ) {
+			const BatchVertex_t &v = ws.outVerts[ws.outEmissiveIndexes[bgRun.firstIndex + k]];
+			const float vx = v.xyz[0] / 200.0f;
+			const float vy = v.xyz[1] / 200.0f;
+			if ( std::fabs( vx ) <= 0.201f && std::fabs( vy ) <= 0.201f ) {
+				EXPECT_TRUE( v.color[0] == 0u && v.color[1] == 0u && v.color[2] == 0u && v.color[3] == 200u,
+					"FADE_RGB feathers RGB to 0 while keeping alpha unchanged" );
+				rgbZeroVerts++;
+			}
+		}
+		EXPECT_TRUE( rgbZeroVerts > 0, "FADE_RGB boundary verts verified" );
+
+		// FADE_NONE (SVC_INVERSE_MODULATE / SVC_IGNORE): must NOT clip/feather.
+		emPrims[0].fadeMode = FADE_NONE;
+		BuildTransparencyBatches( emPrims.data(), static_cast<int>( emPrims.size() ), mv, mvp, cfg, ws );
+		EXPECT_TRUE( ws.stats.clippedPrims == 0, "FADE_NONE stage never vertex-color feathers" );
+		EXPECT_TRUE( ws.stats.survivingPrims == 5, "majority-visible FADE_NONE quad stays whole" );
+	}
+}
+
+static void TestNearStraddleDepthBoundsAndSmallSubview() {
+	const float sqAspect = 1.0f;
+	float mv[16], mvp[16];
+	BuildSimpleCameraMatrices( mv, mvp, sqAspect );
+	TransparencyBatchWorkspace_t ws;
+
+	// 1) Near-plane straddling quad MUST get positive clipped viewDepth (sorting behind z=-10).
+	{
+		std::vector<InputPrimitive_t> prims;
+		InputPrimitive_t straddle = MakeScreenAlignedQuad( -0.9f, 0.9f, -0.9f, 0.9f, 40.0f, sqAspect, 1, 0, 0, STREAM_ABSORBING, 220 );
+		straddle.verts[0].xyz[2] = 200.0f;
+		straddle.verts[1].xyz[2] = 200.0f;
+		prims.push_back( straddle );
+		prims.push_back( MakeScreenAlignedQuad( -0.9f, 0.9f, -0.9f, 0.9f, 10.0f, sqAspect, 2, 1, 0, STREAM_ABSORBING, 220 ) );
+
+		BatchConfig_t cfg = DefaultConfig( true, false, 8, 64 );
+		cfg.viewportWidth = 640;
+		cfg.viewportHeight = 640;
+		BuildTransparencyBatches( prims.data(), 2, mv, mvp, cfg, ws );
+		EXPECT_TRUE( ws.prepared[0].viewDepth > 0.0f, "near-plane straddling quad has positive clipped viewDepth" );
+		EXPECT_TRUE( ws.outRuns.size() == 2 && ws.outRuns[0].stateIndex == 1 && ws.outRuns[1].stateIndex == 2,
+			"near-plane straddling quad sorts behind strictly closer z=-10 quad" );
+	}
+
+	// 2) Clipped run bounds MUST tightly wrap surviving clipped vertices, not unclipped input bounds.
+	{
+		BatchConfig_t cfg = DefaultConfig( true, true, 4, 64 );
+		cfg.viewportWidth = 640;
+		cfg.viewportHeight = 640;
+		cfg.opacityCutoff = 1.0f;
+
+		std::vector<InputPrimitive_t> prims;
+		prims.push_back( MakeScreenAlignedQuad( -1.0f, 1.0f, -1.0f, 1.0f, 200.0f, sqAspect, 1, 0, 0, STREAM_ABSORBING, 140 ) );
+		for ( int i = 0; i < 4; ++i ) {
+			prims.push_back( MakeScreenAlignedQuad( -1.0f, 0.0f, -1.0f, 1.0f, 50.0f + 10.0f * i, sqAspect, 2,
+				static_cast<uint32_t>( i + 1 ), 0, STREAM_ABSORBING, 140 ) );
+		}
+		BuildTransparencyBatches( prims.data(), static_cast<int>( prims.size() ), mv, mvp, cfg, ws );
+		EXPECT_TRUE( ws.stats.clippedPrims == 1 && !ws.outRuns.empty(), "left-occluded background quad clipped" );
+		EXPECT_TRUE( ws.outRuns[0].boundsMin[0] >= -1.0f,
+			"clipped run boundsMin.x reflects surviving right half (>= 0), not unclipped -200" );
+	}
+
+	// 3) Tiny subview (32x32) with tileSize=64 must compute tileAreaPx = 1024 (not 4096)
+	//    so quads covering 18.5% of the subview are capped, not falsely exempt.
+	{
+		BatchConfig_t subCfg = DefaultConfig( true, true, 1, 64 );
+		subCfg.viewportWidth = 32;
+		subCfg.viewportHeight = 32;
+		subCfg.opacityCutoff = 1.0f;
+		std::vector<InputPrimitive_t> prims;
+		prims.push_back( MakeScreenAlignedQuad( -0.43f, 0.43f, -0.43f, 0.43f, 100.0f, sqAspect, 1, 0, 0, STREAM_ABSORBING, 200 ) );
+		prims.push_back( MakeScreenAlignedQuad( -0.43f, 0.43f, -0.43f, 0.43f, 50.0f, sqAspect, 1, 1, 0, STREAM_ABSORBING, 200 ) );
+		BuildTransparencyBatches( prims.data(), 2, mv, mvp, subCfg, ws );
+		EXPECT_TRUE( ws.stats.exemptSmallPrims == 0 && ws.stats.droppedPrims == 1,
+			"tiny 32x32 subview caps large 18.5%-area quads cleanly using actual tile pixel area" );
+	}
+
+	// 4) Non-multiple & ultrawide viewports (1366x768, 3440x1440, 1x1) stay bounds-safe.
+	const int viewDims[3][2] = { { 1366, 768 }, { 3440, 1440 }, { 1, 1 } };
+	std::vector<InputPrimitive_t> edgePrims;
+	for ( int i = 0; i < 16; ++i ) {
+		edgePrims.push_back( MakeScreenAlignedQuad( -0.9f, 0.9f, -0.9f, 0.9f, 20.0f + 10.0f * i, sqAspect,
+			static_cast<uint32_t>( i % 2 ), static_cast<uint32_t>( i ), 0, STREAM_ABSORBING, 160 ) );
+	}
+	for ( int d = 0; d < 3; ++d ) {
+		BatchConfig_t ecfg = DefaultConfig( true, true, 4, 16 );
+		ecfg.viewportWidth = viewDims[d][0];
+		ecfg.viewportHeight = viewDims[d][1];
+		BuildTransparencyBatches( edgePrims.data(), static_cast<int>( edgePrims.size() ), mv, mvp, ecfg, ws );
+		EXPECT_TRUE( ws.stats.tilesX >= 1 && ws.stats.tilesX <= MAX_TILES_X
+			&& ws.stats.tilesY >= 1 && ws.stats.tilesY <= MAX_TILES_Y,
+			"extreme/non-multiple viewport tile grid clamped within bounds" );
+	}
+}
+
 } // namespace
 
 int main() {
@@ -548,11 +685,13 @@ int main() {
 	TestParallelDeterminismAndTSanSafety();
 	TestWorkspaceReuseAcrossVaryingConfigs();
 	TestNonOverlappingAbsorbingRunCoalescing();
+	TestFinalFlushOrderingAndFadeModes();
+	TestNearStraddleDepthBoundsAndSmallSubview();
 
 	if ( g_failures > 0 ) {
 		std::fprintf( stderr, "TransparencyBatchTest: %d failure(s)\n", g_failures );
 		return EXIT_FAILURE;
 	}
-	std::printf( "TransparencyBatchTest: ALL 9/9 suites PASSED\n" );
+	std::printf( "TransparencyBatchTest: ALL 11/11 suites PASSED\n" );
 	return EXIT_SUCCESS;
 }
