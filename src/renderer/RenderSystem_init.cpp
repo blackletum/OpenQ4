@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "OcclusionCulling.h"
 #include "MaterialLightingHelpers.h"
 #include "RasterSmoke.h"
+#include "TransparencyBatch.h"
 #include "VolumetricLighting.h"
 #if !defined( OPENQ4_RENDERER_VK_MODULE ) && !defined( OPENQ4_RENDERER_GLES_MODULE )
 #include "draw_pbr.h"
@@ -812,6 +813,14 @@ idCVar r_smokeDarknessFloor( "r_smokeDarknessFloor", "0.18", CVAR_RENDERER | CVA
 idCVar r_smokeLightStrength( "r_smokeLightStrength", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "modulation strength for nearby scene-light 6-axis cube and prime-light smoke illumination", 0.0f, 2.0f );
 idCVar r_smokeAbsorbDensity( "r_smokeAbsorbDensity", "0.65", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "soot core darkening and alpha-absorption density multiplier for raster smoke", 0.0f, 1.5f );
 idCVar r_smokeForwardScatter( "r_smokeForwardScatter", "0.35", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "Henyey-Greenstein forward-scattering anisotropy g for backlit raster smoke plumes", 0.0f, 0.85f );
+// Opt-in screen-tile transparency overdraw capping & cross-emitter particle batching (REN-29).
+idCVar r_transparencyBatching( "r_transparencyBatching", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable opt-in REN-29 cross-emitter transparent/BSE particle global depth sorting and split absorbing/emissive stream batching (0 = classic per-segment rollback)" );
+idCVar r_transparencyOverdrawCap( "r_transparencyOverdrawCap", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable opt-in REN-29 screen-tile ring-buffer transparency overdraw capping dropping farthest occluded layers per tile (0 = uncapped)" );
+idCVar r_transparencyMaxLayers( "r_transparencyMaxLayers", "8", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "maximum surviving transparent layers per screen tile per optical stream when r_transparencyOverdrawCap is active (1..64)", 1, 64, idCmdSystem::ArgCompletion_Integer<1,64> );
+idCVar r_transparencyTileSize( "r_transparencyTileSize", "64", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "screen-space tile size in pixels for REN-29 transparency overdraw capping (16..256)", 16, 256, idCmdSystem::ArgCompletion_Integer<16,256> );
+idCVar r_transparencyMinTileCoverage( "r_transparencyMinTileCoverage", "0.20", CVAR_RENDERER | CVAR_FLOAT, "minimum fraction of a screen tile covered by a quad before it consumes a ring-buffer eviction slot (protects small foreground sparks/tracers)", 0.0f, 1.0f );
+idCVar r_transparencyOpacityCutoff( "r_transparencyOpacityCutoff", "0.96", CVAR_RENDERER | CVAR_FLOAT, "conservative cumulative absorbing opacity threshold per tile above which strictly farther layers are dropped early (1.0 = layer count cap only)", 0.50f, 1.0f );
+idCVar r_showTransparencyOverdraw( "r_showTransparencyOverdraw", "0", CVAR_RENDERER | CVAR_INTEGER, "REN-29 transparency telemetry: 0 = off, 1 = screen-tile overdraw heatmap overlay, 2 = periodic console stats", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
 idCVar r_enhancedMaterials( "r_enhancedMaterials", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "use enhanced GLSL interaction shading for existing materials when supported" );
 idCVar r_enhancedMaterialNormalScale( "r_enhancedMaterialNormalScale", "1.25", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "tangent-space normal XY scale when enhanced material shading is enabled", 0.5f, 2.0f );
 idCVar r_enhancedMaterialSpecularBoost( "r_enhancedMaterialSpecularBoost", "1.15", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "specular intensity scale when enhanced material shading is enabled", 0.0f, 4.0f );
@@ -7440,6 +7449,7 @@ void R_InitCommands( void ) {
 	cmdSystem->AddCommand( "rendererModernGLSubmitPlanSelfTest", R_RendererModernGLSubmitPlanSelfTest_f, CMD_FL_RENDERER, "run renderer modern GL submit-plan self tests" );
 	cmdSystem->AddCommand( "rendererEmissiveFillStatus", R_EmissiveFill_Status_f, CMD_FL_RENDERER, "prints status and active candidate diagnostics for REN-25 emissive fill lights (pass 'verbose' for per-light details)" );
 	cmdSystem->AddCommand( "rendererSmokeLightingStatus", R_RasterSmoke_Status_f, CMD_FL_RENDERER, "prints status and active smoke surface diagnostics for REN-24 raster smoke lighting (pass 'verbose' for per-surface details)" );
+	cmdSystem->AddCommand( "rendererTransparencyStatus", R_TransparencyBatch_Status_f, CMD_FL_RENDERER, "prints status, draw-call reduction, and tile overdraw capping telemetry for REN-29 transparency batching (pass 'verbose' for per-material details)" );
 	cmdSystem->AddCommand( "rendererOcclusionStatus", R_Occlusion_Status_f, CMD_FL_RENDERER, "prints status and culling/indirect draw-reduction stats for REN-16 occlusion culling (pass 'reset' to clear counters)" );
 	cmdSystem->AddCommand( "modulateLights", R_ModulateLights_f, CMD_FL_RENDERER | CMD_FL_CHEAT, "modifies shader parms on all lights" );
 	cmdSystem->AddCommand( "testImage", R_TestImage_f, CMD_FL_RENDERER | CMD_FL_CHEAT, "displays the given image centered on screen", idCmdSystem::ArgCompletion_ImageName );

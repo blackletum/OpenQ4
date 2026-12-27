@@ -30,7 +30,7 @@ Completion estimates are engineering judgments, accurate to about ±10 points, n
 | [High refresh (HF)](#high-refresh-presentation-and-input) | 82% | 6 / 9 | Quality p99 floor, physical latency and motion review |
 | [Vulkan (VK)](#vulkan-rendering) | 82% | 5 / 9 | Driver breadth, pacing, HDR display check, multi-threaded secondary recording, async compute & Clustered Forward+ |
 | [Ray tracing (RT)](#vulkan-ray-tracing) | 92% | 13 / 14 | Linux/second-vendor RT, Awakening, remaining stock-map Rule 6 breadth |
-| [Modern rendering (REN)](#modern-rendering-engine) | 59% | 15 / 31 | Lighting ownership, parallel front-end, dual-cube/per-face point-shadow caching, G-buffer GTAO/SSR, auto-PBR, transparency overdraw capping, IES lights |
+| [Modern rendering (REN)](#modern-rendering-engine) | 61% | 15 / 31 | Lighting ownership, parallel front-end, dual-cube/per-face point-shadow caching, G-buffer GTAO/SSR, auto-PBR, transparency overdraw capping (partial), IES lights |
 | [Frame rate (FPS)](#frame-rate-recovery-and-performance-budgets) | 80% | 7 / 10 | 0.13.2 regressions, one stall, CPU cost |
 | [Virtual reality (VR)](#virtual-reality) | 74% | 4 / 9 | Real-headset gameplay, comfort and budgets |
 | [Android (AND)](#android-and-mobile-rendering) | 78% | 1 / 5 | Physical Adreno/Mali/SD/portrait breadth, release-signing continuity, Quest headset |
@@ -125,7 +125,7 @@ Shared classic domains, TAA and dynamic resolution, post-processing, GTAO, paral
 - **REN-21** Per-face point-cube cache invalidation. *P2, not started.*
 - **REN-23** G-buffer-backed GTAO and material-aware SSR. *P2, not started.*
 - **REN-28** Stock-asset auto-PBR classification and drop-in sidecar texture maps. *P2, not started.*
-- **REN-29** Screen-tile transparency overdraw capping and cross-emitter particle batching. *P2, not started.*
+- **REN-29** Screen-tile transparency overdraw capping and cross-emitter particle batching. *P2, partial.*
 - **REN-30** IES photometric light profiles. *P2, not started.*
 - **REN-31** Parallel renderer front-end and lock-free per-worker frame allocation (Phase 1). *P2, partial.*
 

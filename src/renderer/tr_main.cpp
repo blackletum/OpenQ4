@@ -33,6 +33,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "FrameMemoryArena.h"
 #include "EmissiveFillLights.h"
 #include "OcclusionCulling.h"
+#include "TransparencyBatch.h"
 #include <atomic>
 #include "RayTracingScene.h"
 #include "LevelShotDepth.h"
@@ -1615,6 +1616,7 @@ void R_RenderView( viewDef_t *parms ) {
 	tr.viewDef = parms;
 	parms->hasSubviewSurfaces = false;
 	parms->emissiveFillGuiRecords = NULL;
+	parms->transparencyOverdrawOverlay = NULL;
 
 	tr.sortOffset = 0;
 
@@ -1758,6 +1760,9 @@ void R_RenderView( viewDef_t *parms ) {
 
 	// sort all the ambient surfaces for translucency ordering
 	R_SortDrawSurfs();
+	if ( R_TransparencyBatch_Active( tr.viewDef ) ) {
+		R_TransparencyBatch_ProcessView( tr.viewDef );
+	}
 	if ( globalImages->PendingMipStreams() > 0 && tr.viewDef != NULL ) {
 		const idVec3 viewOrg = tr.viewDef->renderView.vieworg;
 		const uint32_t visFrame = static_cast<uint32_t>( tr.frameCount );

@@ -33,6 +33,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "GLStateCache.h"
 #include "LevelShotDepth.h"
 #include "Model_local.h"
+#include "TransparencyBatch.h"
 #include "simplex.h"	// line font definition
 
 #define MAX_DEBUG_LINES			16384
@@ -3327,6 +3328,99 @@ static void RB_CaptureLevelshotDepth( void ) {
 #endif
 
 /*
+==================
+RB_ShowTransparencyOverdraw
+
+REN-29 debug visualization: renders a semi-transparent screen-tile heatmap
+showing transparent layer density per tile (green -> yellow -> red/magenta
+for actively capped tiles) on both OpenGL and Vulkan.
+==================
+*/
+static void RB_ShowTransparencyOverdraw( void ) {
+	if ( r_showTransparencyOverdraw.GetInteger() != 1 || backEnd.viewDef == NULL ) {
+		return;
+	}
+	const transparencyOverdrawOverlay_t *ov = backEnd.viewDef->transparencyOverdrawOverlay;
+	if ( ov == NULL || ov->tilesX <= 0 || ov->tilesY <= 0 || ov->rawLayers == NULL || ov->cappedLayers == NULL ) {
+		return;
+	}
+
+	const int tilesX = ov->tilesX;
+	const int tilesY = ov->tilesY;
+	const float capRef = static_cast<float>( ov->maxLayers > 0 ? ov->maxLayers : 8 );
+
+	GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK );
+	GL_Cull( CT_TWO_SIDED );
+	glDisable( GL_TEXTURE_2D );
+	glDisable( GL_DEPTH_TEST );
+
+	glMatrixMode( GL_PROJECTION );
+	glPushMatrix();
+	glLoadIdentity();
+	glOrtho( 0.0, static_cast<double>( tilesX ), 0.0, static_cast<double>( tilesY ), -1.0, 1.0 );
+
+	glMatrixMode( GL_MODELVIEW );
+	glPushMatrix();
+	glLoadIdentity();
+
+	glBegin( GL_QUADS );
+	for ( int ty = 0; ty < tilesY; ++ty ) {
+		for ( int tx = 0; tx < tilesX; ++tx ) {
+			const int idx = ty * tilesX + tx;
+			const int raw = static_cast<int>( ov->rawLayers[idx] );
+			if ( raw <= 0 ) {
+				continue;
+			}
+			const int capped = static_cast<int>( ov->cappedLayers[idx] );
+			const bool wasCapped = ov->cappingActive && ( raw > capped );
+			const float heat = static_cast<float>( raw ) / capRef;
+			float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.28f;
+			if ( wasCapped ) {
+				// Magenta/red highlight for actively capped overdraw tiles.
+				r = 1.0f;
+				g = 0.12f;
+				b = 0.72f;
+				a = 0.42f;
+			} else if ( heat <= 0.5f ) {
+				const float t = heat * 2.0f;
+				r = t * 0.25f;
+				g = 0.75f;
+				b = 0.25f * ( 1.0f - t );
+				a = 0.18f + 0.12f * t;
+			} else {
+				const float t = ( heat - 0.5f ) * 2.0f;
+				const float ct = t > 1.0f ? 1.0f : t;
+				r = 0.25f + 0.75f * ct;
+				g = 0.75f * ( 1.0f - ct * 0.5f );
+				b = 0.05f;
+				a = 0.30f + 0.10f * ct;
+			}
+			glColor4f( r, g, b, a );
+			const float x0 = static_cast<float>( tx );
+			const float y0 = static_cast<float>( ty );
+			const float x1 = x0 + 1.0f;
+			const float y1 = y0 + 1.0f;
+			glVertex2f( x0, y0 );
+			glVertex2f( x1, y0 );
+			glVertex2f( x1, y1 );
+			glVertex2f( x0, y1 );
+		}
+	}
+	glEnd();
+
+	glPopMatrix();
+	glMatrixMode( GL_PROJECTION );
+	glPopMatrix();
+	glMatrixMode( GL_MODELVIEW );
+
+	glEnable( GL_DEPTH_TEST );
+	glEnable( GL_TEXTURE_2D );
+	GL_Cull( CT_FRONT_SIDED );
+	GL_State( GLS_DEFAULT );
+	glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
+}
+
+/*
 =================
 RB_RenderDebugTools
 =================
@@ -3389,6 +3483,7 @@ void RB_RenderDebugTools( drawSurf_t **drawSurfs, int numDrawSurfs ) {
 	RB_ShowDebugLines();
 	RB_ShowDebugText();
 	RB_ShowDebugPolygons();
+	RB_ShowTransparencyOverdraw();
 	RB_ShowTrace( drawSurfs, numDrawSurfs );
 }
 

@@ -562,6 +562,8 @@ typedef struct viewDef_s {
 	// Per-view list of in-world GUI emitters captured during R_RenderGuiSurf
 	// when r_emissiveFillLights is enabled (REN-25).
 	struct emissiveFillGuiRecord_s *emissiveFillGuiRecords;
+	// Frame-allocated tile overdraw heatmap snapshot when r_showTransparencyOverdraw 1 (REN-29).
+	struct transparencyOverdrawOverlay_s *transparencyOverdrawOverlay;
 } viewDef_t;
 
 
@@ -1930,6 +1932,14 @@ extern idCVar r_smokeDarknessFloor;		// minimum unlit smoke floor in pitch-dark 
 extern idCVar r_smokeLightStrength;		// local scene-light 6-axis cube + dominant light modulation strength (0..2)
 extern idCVar r_smokeAbsorbDensity;		// absorbing soot and dense smoke core darkening / opacity boost (0..1.5)
 extern idCVar r_smokeForwardScatter;	// Henyey-Greenstein forward-scatter anisotropy g for backlit smoke (0..0.85)
+// Opt-in screen-tile transparency overdraw capping & cross-emitter particle batching (REN-29)
+extern idCVar r_transparencyBatching;		// 0 = off (classic per-segment rollback), 1 = global depth-sorted cross-emitter absorbing/emissive batching
+extern idCVar r_transparencyOverdrawCap;	// 0 = off (uncapped), 1 = per-tile ring-buffer transparency overdraw capping dropping farthest layers
+extern idCVar r_transparencyMaxLayers;		// per-tile ring buffer capacity (layers per optical stream, 1..64)
+extern idCVar r_transparencyTileSize;		// screen-space tile size in pixels (16..256)
+extern idCVar r_transparencyMinTileCoverage;	// minimum tile coverage for ring-slot eviction (exempts tiny sparks/tracers)
+extern idCVar r_transparencyOpacityCutoff;	// conservative cumulative absorbing opacity threshold per tile (0.5..1.0)
+extern idCVar r_showTransparencyOverdraw;	// 0 = off, 1 = screen-tile heatmap overlay, 2 = periodic console telemetry
 extern idCVar r_enhancedMaterials;		// 1 = use enhanced GLSL interaction shading for stock materials when supported
 extern idCVar r_enhancedMaterialNormalScale;	// tangent-space normal XY scale when enhanced material shading is enabled
 extern idCVar r_enhancedMaterialSpecularBoost;	// specular intensity scale when enhanced material shading is enabled

@@ -1533,6 +1533,19 @@ if get_option('build_native_tests')
     timeout: 30,
   )
 
+  openq4_transparency_batch_test = executable(
+    'openq4-transparency-batch-test',
+    files('tools/tests/native/TransparencyBatchTest.cpp'),
+    include_directories: root_include_dir,
+    dependencies: dependency('threads', required: true),
+    install: false,
+  )
+  test(
+    'openq4-transparency-batch',
+    openq4_transparency_batch_test,
+    timeout: 30,
+  )
+
   openq4_shadow_map_adaptive_core_test = executable(
     'openq4-shadow-map-adaptive-core-test',
     files('tools/tests/native/ShadowMapAdaptiveCoreTest.cpp'),
