@@ -10,6 +10,9 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Highlights
 
+- **Your weapon stays visible after loading a save.** Returning to the
+  main menu and loading again now respects Show Gun, including when you
+  prefer to play with the weapon hidden.
 - **Gun Position keeps Right on the right.** Choose Right to raise the
   weapon above its default Lower Right position, or Centered to line up
   the barrel under the crosshair. If you used either preset in 0.16.0,

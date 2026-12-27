@@ -10575,6 +10575,10 @@ bool idSessionLocal::LoadGame( const char *saveName ) {
 	} saveGameRestoreScope( savegameFile, payload );
 
 	if ( saveMap.Length() > 0 ) {
+		// Returning to the menu clears userInfo. Saves omit it, and unchanged
+		// settings such as ui_showGun won't trigger a refresh on the next tic.
+		mapSpawnData.userInfo[0] = *cvarSystem->MoveCVarsToDict( CVAR_USERINFO );
+
 		// Start loading map
 		mapSpawnData.serverInfo.Clear();
 

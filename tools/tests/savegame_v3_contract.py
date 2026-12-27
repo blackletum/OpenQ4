@@ -304,6 +304,15 @@ def validate_release_layout_contract(session: str, sp: str, mp: str, minimum_bui
     require(session, "OPENQ4_SAVEGAME_V2_FIRST_RELEASE_BUILD : SESSION_OPENQ4_SAVEGAME_MINIMUM_SUPPORTED_BUILD;", "engine per-version floor")
     require(session, "saveGameRestoreScope( savegameFile, payload )", "engine restore layout scope")
     require(session, "openQ4_saveGameRestore.version = payload.version;", "engine restore format scope")
+    # A menu disconnect empties the cached player settings. Restore runs
+    # before the first game tic and the user may have changed nothing (#301).
+    load_start = session.index("bool idSessionLocal::LoadGame(")
+    map_change = session.index("ExecuteSaveGameMapChange(", load_start)
+    require(
+        session[load_start:map_change],
+        "mapSpawnData.userInfo[0] = *cvarSystem->MoveCVarsToDict( CVAR_USERINFO );",
+        "live single-player settings before save restore",
+    )
     for source, context in ((sp, "SP GameLib"), (mp, "MP GameLib")):
         for token in (
             '#include "framework/SaveGameReleases.h"',

@@ -662,6 +662,12 @@ Completion substeps must keep three forms of evidence distinct:
   when rejecting invalid
   saved numbers, duplicate master-table entries and interrupted registrations;
   see [restore identity evidence](../savegame-reliability.md#restore-identity-and-partial-registration).
+  On 27 December, returning to the main menu and loading the same Air Defense 2
+  save reproduced [#301](https://github.com/openQ4/openQ4/issues/301) on Windows
+  OpenGL. The menu had cleared user info while `ui_showGun` stayed at 1. Reading
+  live settings before restore kept the shotgun visible or hidden as requested
+  across eight manual loads. Four more loads of the chapter autosave kept the
+  machinegun visible. Both checks covered OpenGL and Vulkan.
   [Factory-object lifetime tracking](../savegame-reliability.md#ownership-during-an-interrupted-restore)
   now releases remaining objects after map cleanup and retires attached objects
   already deleted by another owner. Native lifecycle/failure controls and a real

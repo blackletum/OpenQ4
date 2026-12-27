@@ -16,6 +16,12 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Show Gun after loading a save (#301)
+
+Returning to the menu and loading a save now respects Show Gun without
+toggling it again. The [campaign checks](roadmap/retail-and-campaigns.md#q4-task-evidence-and-acceptance)
+cover both a manual save and a chapter autosave. Existing saves need no changes.
+
 ## Unreleased — Consecutive map builds (#297)
 
 Map authors can compile several levels in one session without earlier
