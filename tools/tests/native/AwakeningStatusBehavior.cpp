@@ -81,6 +81,7 @@ struct idAnimator {
     idAnimBlend channels[ANIM_NumAnimChannels][ANIM_MaxAnimsPerChannel];
     void SetPlaybackRate(float r){rateMultiplier=r;}
     void SetPlaybackRateScale(float);
+    void ForceUpdate(){}
     idAnimBlend* CurrentAnim(int channel){return &channels[channel][0];}
     int GetJointHandle(const char*){return 0;}
     void StartAnim(int channel,float authored=1){channels[channel][0].rate=authored*rateMultiplier*playbackRateScale;}

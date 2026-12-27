@@ -9314,7 +9314,6 @@ bool VK_ShadowMap_RenderAtlas( const viewDef_t *viewDef ) {
 				VK_ShadowMap_FlushProjectedSegmentParallel( cmd, ctx.slot, casterPipeline, ctx.layout,
 						ri, depth, vkShadowParallelProjItems.Ptr(), vkShadowParallelProjItems.Num(),
 						vkShadowParallelStages.Ptr() );
-				VK_ShadowGpuTiming_EndPhase( cmd, VK_SHADOW_TIMING_MAP_RENDER );
 			} else {
 			vkCmdBeginRendering( cmd, &ri );
 
@@ -9480,9 +9479,9 @@ bool VK_ShadowMap_RenderAtlas( const viewDef_t *viewDef ) {
 				}
 			}
 			vkCmdEndRendering( cmd );
+			}
 			VK_ShadowGpuTiming_EndPhase( cmd,
 					VK_SHADOW_TIMING_MAP_RENDER );
-			}
 		}
 
 		bool haveCacheUpdates = false;
