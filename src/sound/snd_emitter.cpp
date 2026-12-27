@@ -723,27 +723,29 @@ static bool SoundChannelSubtitle( idSoundWorldLocal* world, idSoundEmitterLocal*
 			cursor = sample->LengthInMsec() - 1;
 		}
 	}
-	if( sample->IsDefault() || sample->LengthInMsec() <= 0 ||
-		!SoundIsDialogue( SoundUsesMusicVolume( channel->parms ),
-			( flags & ( SSF_IS_VO | SSF_VO_FOR_PLAYER ) ) != 0, sample->GetName() ) ) return false;
+	if( sample->IsDefault() || sample->LengthInMsec() <= 0 || SoundUsesMusicVolume( channel->parms ) ) return false;
+	const bool dialogue = SoundIsDialogue( false,
+			( flags & ( SSF_IS_VO | SSF_VO_FOR_PLAYER ) ) != 0, sample->GetName() );
+	if( !dialogue && !ui_subtitleClosedCaptions.GetBool() ) return false;
 	float audible = channel->parms.volume * channel->volumeFade.GetVolume( now );
 	if( channel->parms.soundClass >= 0 && channel->parms.soundClass < SOUND_MAX_CLASSES )
 		audible *= world->soundClassFade[channel->parms.soundClass].GetVolume( now );
 	if( !( flags & SSF_GLOBAL ) && !self ) {
 		const bool direct = ( flags & SSF_NO_OCCLUSION ) || !s_useOcclusion.GetBool();
 		SoundWorldApplyDistanceFalloff( audible, direct ? ( emitter->origin - world->listener.pos ).Length() : emitter->spatializedDistance,
-			channel->parms.minDistance, channel->parms.maxDistance );
+				channel->parms.minDistance, channel->parms.maxDistance );
 	}
 	if( !std::isfinite( audible ) || audible <= SOUND_WORLD_VOLUME_EPSILON ) return false;
 	SoundTranscript transcript = SoundTranscript::Undeclared;
-	const bool isCreature = ( flags & SSF_CREATURE_SPEECH ) != 0;
-	const bool isVoiceSample = SoundDialogueSamplePath( sample->GetName() ) || ( flags & ( SSF_IS_VO | SSF_VO_FOR_PLAYER ) ) != 0;
-	if( !ui_subtitleClosedCaptions.GetBool() && ( isCreature || !isVoiceSample ) ) return false;
 	const char* text = SoundTranscriptText( channel->soundShader, sample, sample == channel->leadinSample, &transcript );
-	if( !SoundCaptionAllowed( ( flags & SSF_CREATURE_SPEECH ) != 0, transcript ) ) return false;
+	if( !dialogue ) {
+		if( text == NULL ) return false;
+	} else if( !SoundCaptionAllowed( ( flags & SSF_CREATURE_SPEECH ) != 0, transcript ) ) {
+		return false;
+	}
 	cue = { text, channel->soundShader->GetName(), emitter->Index(), emitter->emitterId,
-		channel->startTime, cursor, sample->LengthInMsec(), IsRadioChatterChannel( channel ),
-		text != NULL, transcript == SoundTranscript::Authored, transcript == SoundTranscript::Script };
+			channel->startTime, cursor, sample->LengthInMsec(), IsRadioChatterChannel( channel ),
+			text != NULL, transcript == SoundTranscript::Authored, transcript == SoundTranscript::Script };
 	return true;
 }
 

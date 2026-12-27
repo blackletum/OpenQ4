@@ -28,7 +28,7 @@ struct Fade{float gain=1;float GetVolume(int)const{return gain;}};
 enum {SSF_PRIVATE_SOUND=1,SSF_ANTI_PRIVATE_SOUND=2,SSF_IS_VO=4,SSF_VO_FOR_PLAYER=8,SSF_GLOBAL=16,SSF_NO_OCCLUSION=32,SSF_MUSIC=64,SSF_CREATURE_SPEECH=128,SSF_NO_CAPTION=256};
 constexpr int SOUND_MAX_CLASSES=4, DECL_LIPSYNC=0;
 constexpr float SOUND_WORLD_VOLUME_EPSILON=.00001f;
-struct Cvar{bool value=true;bool GetBool()const{return value;}}s_useOcclusion,ui_subtitleUntranscribed;
+struct Cvar{bool value=true;bool GetBool()const{return value;}}s_useOcclusion,ui_subtitleUntranscribed,ui_subtitleClosedCaptions{false};
 struct Parms{int soundShaderFlags=0,soundClass=0;float volume=1,minDistance=1,maxDistance=100;};
 struct idSoundSample {const char*name="sound/vo/test.wav";int length=1000;bool fallback=false;const char*GetName()const{return name;}int LengthInMsec()const{return length;}bool IsDefault()const{return fallback;}};
 struct Shader{const char*name="dialogue";int entries=1;const char*script="";int GetNumEntries()const{return entries;}const char*GetName()const{return name;}const char*GetScriptCaption()const{return script;}};
@@ -269,6 +269,50 @@ int main(){
 		speech.stopped=true;fx.startTime=200;report();assert(soundSystemLocal.hardware.voices.size()==2);
 		speech.hardwareVoice=nullptr;fx.hardwareVoice=nullptr;report();assert(diagnostic=="SOUND_DIALOGUE_END channels=0\n");
 		soundSystemLocal.world=nullptr;report();assert(diagnostic=="SOUND_DIALOGUE_END channels=0\n");
+	}
+	 // Closed captions: dialogue stays visible in both modes; explicitly captioned
+	// effects show only when CC is on; uncaptioned effects never get a missing marker.
+	{
+		ui_subtitleUntranscribed.value = true;
+		ui_subtitleClosedCaptions.value = false;
+		manager.decls.clear();
+
+		Shader voiceShader; voiceShader.name = "vo_line";
+		idSoundSample voiceSample; voiceSample.name = "sound/vo/line.wav";
+		idSoundChannel voiceChan; voiceChan.soundShader = &voiceShader; voiceChan.leadinSample = &voiceSample; voiceChan.startTime = 10;
+
+		Shader reloadShader; reloadShader.name = "weapon_reload";
+		idSoundSample reloadSample; reloadSample.name = "sound/weapons/reload.wav";
+		idSoundChannel reloadChan; reloadChan.soundShader = &reloadShader; reloadChan.leadinSample = &reloadSample; reloadChan.startTime = 20;
+
+		Shader uncaptionedShader; uncaptionedShader.name = "weapon_dryfire";
+		idSoundSample uncaptionedSample; uncaptionedSample.name = "sound/weapons/dryfire.wav";
+		idSoundChannel uncaptionedChan; uncaptionedChan.soundShader = &uncaptionedShader; uncaptionedChan.leadinSample = &uncaptionedSample; uncaptionedChan.startTime = 30;
+
+		manager.decls["subtitle/sound/vo/line"] = { "raw", "Move out." };
+		manager.decls["subtitle/sound/weapons/reload"] = { "raw", "[Weapon reload]" };
+
+		idSoundEmitterLocal testEmitter;
+		testEmitter.channels.push_back( &voiceChan );
+		testEmitter.channels.push_back( &reloadChan );
+		testEmitter.channels.push_back( &uncaptionedChan );
+		idSoundWorldLocal testWorld;
+		testWorld.emitters.push_back( &testEmitter );
+		soundSubtitle_t out[4];
+
+		// CC off: only dialogue is shown; reload stays hidden.
+		assert( testWorld.GetSubtitles( out, 4 ) == 1 );
+		assert( std::string( out[0].text ) == "Move out." );
+
+		// CC on: dialogue and captioned reload are shown; uncaptioned dryfire is still hidden (no missing marker).
+		ui_subtitleClosedCaptions.value = true;
+		assert( testWorld.GetSubtitles( out, 4 ) == 2 );
+		assert( std::string( out[0].text ) == "[Weapon reload]" );
+		assert( std::string( out[1].text ) == "Move out." );
+
+		ui_subtitleClosedCaptions.value = false;
+		ui_subtitleUntranscribed.value = false;
+		manager.decls.clear();
 	}
 	std::puts("Production subtitles and dialogue diagnostics: selection, routing, sample reuse, loops, privacy, transcript policy, authored captions, untranscribed markers and held tails passed");
 }
