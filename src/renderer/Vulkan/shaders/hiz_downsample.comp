@@ -1,0 +1,70 @@
+#version 450
+
+// openQ4 REN-16: Conservative MAX Hi-Z Depth Pyramid Downsample.
+//
+// Pass 0 (srcMip < 0): reduces full-res viewport [vpOffset .. vpOffset + srcSize)
+// into power-of-two mip 0 (dstSize), padding out-of-viewport texels with 1.0
+// (far plane, strictly conservative) and normalizing lower-origin sources into
+// canonical Vulkan top-down coordinates via flipY.
+// Pass m >= 1 (srcMip >= 0): reduces power-of-two mip (m - 1) into mip m via
+// exact 2x2 MAX reduction.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrcDepth;
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D uDstHiZ;
+
+layout(push_constant) uniform HiZPush {
+    int srcWidth;
+    int srcHeight;
+    int dstWidth;
+    int dstHeight;
+    int srcMip;
+    int flipY;
+    int vpOffsetX;
+    int vpOffsetY;
+} pc;
+
+float FetchPass0(int sx, int sy) {
+    if (sx < 0 || sy < 0 || sx >= pc.srcWidth || sy >= pc.srcHeight) {
+        return 1.0;
+    }
+    int imgX = pc.vpOffsetX + sx;
+    int imgY = (pc.flipY != 0)
+        ? (pc.vpOffsetY + (pc.srcHeight - 1 - sy))
+        : (pc.vpOffsetY + sy);
+    ivec2 texSize = textureSize(uSrcDepth, 0);
+    imgX = clamp(imgX, 0, max(texSize.x - 1, 0));
+    imgY = clamp(imgY, 0, max(texSize.y - 1, 0));
+    return texelFetch(uSrcDepth, ivec2(imgX, imgY), 0).r;
+}
+
+float FetchPrevMip(int sx, int sy) {
+    int cx = clamp(sx, 0, max(pc.srcWidth - 1, 0));
+    int cy = clamp(sy, 0, max(pc.srcHeight - 1, 0));
+    return texelFetch(uSrcDepth, ivec2(cx, cy), pc.srcMip).r;
+}
+
+void main() {
+    ivec2 dstCoord = ivec2(gl_GlobalInvocationID.xy);
+    if (dstCoord.x >= pc.dstWidth || dstCoord.y >= pc.dstHeight) {
+        return;
+    }
+
+    int baseX = dstCoord.x * 2;
+    int baseY = dstCoord.y * 2;
+    float d00, d10, d01, d11;
+    if (pc.srcMip < 0) {
+        d00 = FetchPass0(baseX + 0, baseY + 0);
+        d10 = FetchPass0(baseX + 1, baseY + 0);
+        d01 = FetchPass0(baseX + 0, baseY + 1);
+        d11 = FetchPass0(baseX + 1, baseY + 1);
+    } else {
+        d00 = FetchPrevMip(baseX + 0, baseY + 0);
+        d10 = FetchPrevMip(baseX + 1, baseY + 0);
+        d01 = FetchPrevMip(baseX + 0, baseY + 1);
+        d11 = FetchPrevMip(baseX + 1, baseY + 1);
+    }
+    float maxDepth = max(max(d00, d10), max(d01, d11));
+    imageStore(uDstHiZ, dstCoord, vec4(maxDepth, 0.0, 0.0, 0.0));
+}

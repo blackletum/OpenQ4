@@ -203,6 +203,11 @@ typedef struct vkDeviceContext_s {
 	uint32_t			maxBindlessSampledImages;
 	bool				fragmentSubgroupArithmeticSupported;
 	bool				scalarBlockLayoutEnabled;
+	// --- GPU-driven visibility & multi-draw indirect (REN-16) ---
+	bool				multiDrawIndirectSupported;
+	bool				drawIndirectFirstInstanceSupported;
+	bool				drawIndirectCountSupported;
+	bool				depthResolveMaxSupported;
 	bool				rayTracingSupported;
 	bool				rayTracingPipelineSupported;
 	bool				rayTracingMaintenance1Supported;

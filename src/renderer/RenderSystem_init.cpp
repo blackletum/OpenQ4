@@ -31,11 +31,15 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "tr_local.h"
 #include "EmissiveFillLights.h"
+#include "OcclusionCulling.h"
 #include "MaterialLightingHelpers.h"
 #include "RasterSmoke.h"
 #include "VolumetricLighting.h"
 #if !defined( OPENQ4_RENDERER_VK_MODULE ) && !defined( OPENQ4_RENDERER_GLES_MODULE )
 #include "draw_pbr.h"
+#endif
+#if !defined( OPENQ4_RENDERER_VK_MODULE )
+#include "OpenGL/gl_GpuDriven.h"
 #endif
 #include "OpenGL/FramebufferSamples.h"
 #include "LevelShotDepth.h"
@@ -573,6 +577,15 @@ idCVar r_emissiveFillWeapon( "r_emissiveFillWeapon", "1", CVAR_RENDERER | CVAR_A
 idCVar r_emissiveFillWeaponRadius( "r_emissiveFillWeaponRadius", "56.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "short-range reach cap in world units for view-weapon emissive fill lights", 16.0f, 160.0f );
 idCVar r_emissiveFillMaxDist( "r_emissiveFillMaxDist", "768.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "maximum camera distance in world units for auto-synthesized emissive fill lights (smooth fade over outer 30%)", 128.0f, 4096.0f );
 idCVar r_showEmissiveFillLights( "r_showEmissiveFillLights", "0", CVAR_RENDERER | CVAR_BOOL, "debug overlay drawing origins, forward normals, and bounds of synthesized emissive fill lights" );
+// Opt-in software SIMD masked occlusion culling + GPU-driven Hi-Z & Multi-Draw Indirect (REN-16).
+idCVar r_occlusionCulling( "r_occlusionCulling", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "opt-in REN-16 occlusion culling & GPU-driven indirect visibility: 0 = off (exact rollback), 1 = auto (skip tightly portal-bounded indoor rooms), 2 = force on all scenes", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar r_occlusionSoftware( "r_occlusionSoftware", "1", CVAR_RENDERER | CVAR_BOOL, "enable backend-neutral SIMD masked software occlusion rasterizer on CORE-18 frame jobs when r_occlusionCulling > 0" );
+idCVar r_occlusionGpuDriven( "r_occlusionGpuDriven", "1", CVAR_RENDERER | CVAR_BOOL, "enable GPU-driven Hi-Z occlusion culling and Multi-Draw Indirect when r_occlusionCulling > 0" );
+idCVar r_occlusionTwoPhase( "r_occlusionTwoPhase", "1", CVAR_RENDERER | CVAR_BOOL, "enable zero-popping two-phase Hi-Z occlusion culling (prev-frame Hi-Z + current-frame disocclusion rescue) when r_occlusionGpuDriven is active" );
+idCVar r_occlusionMinEntities( "r_occlusionMinEntities", "12", CVAR_RENDERER | CVAR_INTEGER, "minimum portal-visible candidate entities before enabling software occlusion culling in auto mode (r_occlusionCulling 1)", 0, 512, idCmdSystem::ArgCompletion_Integer<0,512> );
+idCVar r_occlusionMinSurfaces( "r_occlusionMinSurfaces", "48", CVAR_RENDERER | CVAR_INTEGER, "minimum portal-visible static world surfaces before enabling software occlusion culling in auto mode (r_occlusionCulling 1)", 0, 2048, idCmdSystem::ArgCompletion_Integer<0,2048> );
+idCVar r_occlusionDepthBias( "r_occlusionDepthBias", "0.00005", CVAR_RENDERER | CVAR_FLOAT, "conservative NDC depth epsilon bias for REN-16 occlusion culling tests", 0.0f, 0.02f );
+idCVar r_showOcclusionStats( "r_showOcclusionStats", "0", CVAR_RENDERER | CVAR_INTEGER, "display REN-16 occlusion culling and Multi-Draw Indirect statistics: 0 = off, 1 = periodic summary, 2 = periodic verbose breakdown", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
 idCVar r_crt( "r_crt", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable CRT monitor post-process" );
 idCVar r_crtAmount( "r_crtAmount", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "overall blend amount for the CRT monitor post-process", 0.0f, 1.0f );
 idCVar r_crtScanlineStrength( "r_crtScanlineStrength", "0.55", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "scanline intensity for the CRT monitor post-process", 0.0f, 1.0f );
@@ -6723,6 +6736,9 @@ static void R_ShutdownDeviceForRestart( void ) {
 	R_MaterialResourceTable_Shutdown();
 	R_RenderGraphResources_Shutdown();
 	R_ModernGLExecutor_Shutdown();
+#if !defined( OPENQ4_RENDERER_VK_MODULE )
+	GL_GpuDriven_Shutdown();
+#endif
 	R_GpuSkinning_ContractShutdown();
 	R_RendererUpload_Shutdown();
 	RendererBootstrap_Shutdown();
@@ -7419,6 +7435,7 @@ void R_InitCommands( void ) {
 	cmdSystem->AddCommand( "rendererModernGLSubmitPlanSelfTest", R_RendererModernGLSubmitPlanSelfTest_f, CMD_FL_RENDERER, "run renderer modern GL submit-plan self tests" );
 	cmdSystem->AddCommand( "rendererEmissiveFillStatus", R_EmissiveFill_Status_f, CMD_FL_RENDERER, "prints status and active candidate diagnostics for REN-25 emissive fill lights (pass 'verbose' for per-light details)" );
 	cmdSystem->AddCommand( "rendererSmokeLightingStatus", R_RasterSmoke_Status_f, CMD_FL_RENDERER, "prints status and active smoke surface diagnostics for REN-24 raster smoke lighting (pass 'verbose' for per-surface details)" );
+	cmdSystem->AddCommand( "rendererOcclusionStatus", R_Occlusion_Status_f, CMD_FL_RENDERER, "prints status and culling/indirect draw-reduction stats for REN-16 occlusion culling (pass 'reset' to clear counters)" );
 	cmdSystem->AddCommand( "modulateLights", R_ModulateLights_f, CMD_FL_RENDERER | CMD_FL_CHEAT, "modifies shader parms on all lights" );
 	cmdSystem->AddCommand( "testImage", R_TestImage_f, CMD_FL_RENDERER | CMD_FL_CHEAT, "displays the given image centered on screen", idCmdSystem::ArgCompletion_ImageName );
 	cmdSystem->AddCommand( "testVideo", R_TestVideo_f, CMD_FL_RENDERER | CMD_FL_CHEAT, "displays the given cinematic", idCmdSystem::ArgCompletion_VideoName );
@@ -7899,6 +7916,7 @@ void idRenderSystemLocal::ShutdownOpenGL( void ) {
 	R_MaterialResourceTable_Shutdown();
 	R_RenderGraphResources_Shutdown();
 	R_ModernGLExecutor_Shutdown();
+	GL_GpuDriven_Shutdown();
 	R_RendererUpload_Shutdown();
 	RendererBootstrap_Shutdown();
 	R_PurgeFramebufferCopyFBOs();

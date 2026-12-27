@@ -37,6 +37,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "VolumetricLighting.h"
 #include "draw_pbr.h"
 #include "OpenGL/FramebufferSamples.h"
+#include "OpenGL/gl_GpuDriven.h"
 #include "CelShading.h"
 #include "ClassicGuiDomain.h"
 #include "ClassicCinematicPostDomain.h"
@@ -11586,6 +11587,17 @@ void RB_STD_FillDepthBuffer( drawSurf_t **drawSurfs, int numDrawSurfs ) {
 	glEnable( GL_STENCIL_TEST );
 	glStencilFunc( GL_ALWAYS, 1, 255 );
 
+	static idList<drawSurf_t *> glMdiFallback;
+	int glMdiHandled = 0;
+	if ( GL_GpuDriven_BeginDepthPhase( drawSurfs, numDrawSurfs, NULL, true, glMdiFallback, glMdiHandled ) ) {
+		GL_GpuDriven_DrawDepthPhase1();
+		if ( glMdiFallback.Num() > 0 ) {
+			RB_RenderDrawSurfListWithFunction( glMdiFallback.Ptr(), glMdiFallback.Num(), RB_T_FillDepthBuffer );
+		}
+		GL_GpuDriven_FinishDepthPhase();
+		return;
+	}
+
 	RB_RenderDrawSurfListWithFunction( drawSurfs, numDrawSurfs, RB_T_FillDepthBuffer );
 
 }
@@ -11703,6 +11715,19 @@ static int RB_STD_FillDepthBufferFiltered( drawSurf_t **drawSurfs, int numDrawSu
 	GL_State( GLS_DEPTHFUNC_LESS );
 	glEnable( GL_STENCIL_TEST );
 	glStencilFunc( GL_ALWAYS, 1, 255 );
+
+	static idList<drawSurf_t *> glMdiFallback;
+	int glMdiHandled = 0;
+	const bool isMainWorldFilter = ( filter == RB_SSAOWorldDepthSurfFilter );
+	if ( GL_GpuDriven_BeginDepthPhase( drawSurfs, numDrawSurfs, filter, isMainWorldFilter, glMdiFallback, glMdiHandled ) ) {
+		GL_GpuDriven_DrawDepthPhase1();
+		int fallbackRendered = 0;
+		if ( glMdiFallback.Num() > 0 ) {
+			fallbackRendered = RB_RenderDrawSurfListWithFilter( glMdiFallback.Ptr(), glMdiFallback.Num(), RB_T_FillDepthBuffer, NULL );
+		}
+		GL_GpuDriven_FinishDepthPhase();
+		return glMdiHandled + fallbackRendered;
+	}
 
 	const int rendered = RB_RenderDrawSurfListWithFilter( drawSurfs, numDrawSurfs, RB_T_FillDepthBuffer, filter );
 

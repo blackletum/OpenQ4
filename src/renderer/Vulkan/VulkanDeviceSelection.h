@@ -75,6 +75,7 @@ struct vkDeviceSelection_t {
 	bool hasBufferDeviceAddress;
 	bool hasDescriptorIndexing;
 	bool hasScalarBlockLayout;
+	bool hasDrawIndirectCount;
 	bool hasAccelerationStructure;
 	bool hasDeferredHostOperations;
 	bool hasRayQuery;

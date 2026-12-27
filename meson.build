@@ -1343,6 +1343,19 @@ if get_option('build_native_tests')
     timeout: 30,
   )
 
+  gpu_driven_visibility_test = executable(
+    'openq4-gpu-driven-visibility-test',
+    files('tools/tests/native/GpuDrivenVisibilityTest.cpp'),
+    include_directories: [root_include_dir],
+    dependencies: dependency('threads', required: true),
+    install: false,
+  )
+  test(
+    'openq4-gpu-driven-visibility',
+    gpu_driven_visibility_test,
+    timeout: 30,
+  )
+
   openq4_gpu_frame_timing_test = executable(
     'openq4-gpu-frame-timing-test',
     files('tools/tests/native/GpuFrameTimingTest.cpp'),

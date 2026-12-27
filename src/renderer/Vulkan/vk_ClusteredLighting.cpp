@@ -37,6 +37,7 @@
 #include "vk_ExecutorHooks.h"
 #include "vk_ShadowMap.h"
 #include "vk_HDRScene.h"
+#include "vk_GpuDriven.h"
 #include "vk_ClusteredLighting.h"
 #include "shaders/clustered_shaders_spv.h"
 
@@ -93,9 +94,19 @@ struct vkClusteredStats_t {
 	}
 };
 
+static const uint32_t VK_CLUSTERED_INDIRECT_MAX_TEXTURES = 512u;
+
+struct vkClusteredIndirectMetaGpu_t {
+	float		mvp[ 16 ];
+	uint32_t	texIndices[ 4 ];
+};
+static_assert( sizeof( vkClusteredIndirectMetaGpu_t ) == 80, "vkClusteredIndirectMetaGpu_t must be 80 bytes" );
+
 struct vkClusteredState_t {
 	bool					initialized;
 	bool					initFailed;
+	bool					indirectInitialized;
+	bool					indirectInitFailed;
 	VkShaderModule			binCompModule;
 	VkShaderModule			vertModule;
 	VkShaderModule			classicFragModule;
@@ -110,6 +121,11 @@ struct vkClusteredState_t {
 	VkDescriptorSetLayout	viewDataSetLayout;
 	VkDescriptorSetLayout	bindlessSetLayout;
 	VkPipelineLayout		graphicsPipelineLayout;
+
+	VkDescriptorSetLayout	indirectSetLayout;
+	VkDescriptorSetLayout	emptySetLayout;
+	VkPipelineLayout		indirectGraphicsPipelineLayout;
+	VkDescriptorPool		indirectPool;
 
 	VkDescriptorPool		fixedPool;
 	VkDescriptorPool		bindlessPool;
@@ -126,10 +142,12 @@ struct vkClusteredState_t {
 	vkClusteredBuffer_t		lightsBuffers[ VK_FRAMES_IN_FLIGHT ];
 	vkClusteredBuffer_t		shadowsBuffers[ VK_FRAMES_IN_FLIGHT ];
 	vkClusteredBuffer_t		drawsBuffers[ VK_FRAMES_IN_FLIGHT ];
+	vkClusteredBuffer_t		indirectMetaBuffers[ VK_FRAMES_IN_FLIGHT ];
 
 	VkDescriptorSet			computeSets[ VK_FRAMES_IN_FLIGHT ][ VK_CLUSTERED_MAX_VIEWS_PER_FRAME ];
 	VkDescriptorSet			viewDataSets[ VK_FRAMES_IN_FLIGHT ][ VK_CLUSTERED_MAX_VIEWS_PER_FRAME ];
 	VkDescriptorSet			bindlessSets[ VK_FRAMES_IN_FLIGHT ][ VK_CLUSTERED_MAX_VIEWS_PER_FRAME ];
+	VkDescriptorSet			indirectSets[ VK_FRAMES_IN_FLIGHT ][ VK_CLUSTERED_MAX_VIEWS_PER_FRAME ];
 
 	uint32_t				viewsUsedInSlot[ VK_FRAMES_IN_FLIGHT ];
 	uint32_t				drawsUsedInSlot[ VK_FRAMES_IN_FLIGHT ];
@@ -139,13 +157,6 @@ struct vkClusteredState_t {
 static vkClusteredState_t vkClustered;
 static vkClusteredStats_t vkClusteredStats;
 static std::mutex vkClusteredStatsMutex;
-
-// Forward-declare executor pipeline creation hook (vk_GuiExecutor.cpp).
-VkPipeline VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModule,
-		VkShaderModule fragModule, VkShaderModule hdrFragModule,
-		VkPipelineLayout layout, bool isPBR,
-		uint32_t specFlags, uint32_t projFilterMode,
-		uint32_t pointFilterMode, uint32_t debugMode );
 
 // Forward-declare shadow debug mode helper (vk_ShadowMap.cpp / tr_local.h).
 static float VK_Clustered_ShadowDebugModeValue( void ) {
@@ -651,6 +662,175 @@ static bool VK_Clustered_EnsureInit( void ) {
 	return true;
 }
 
+static bool VK_Clustered_EnsureIndirectInit( void ) {
+	if ( vkClustered.indirectInitialized ) {
+		return true;
+	}
+	if ( vkClustered.indirectInitFailed || !vkClustered.initialized || vkCtx.device == VK_NULL_HANDLE ) {
+		return false;
+	}
+	if ( vkCtx.maxBindlessSampledImages < 1024u ) {
+		vkClustered.indirectInitFailed = true;
+		return false;
+	}
+	if ( VK_GpuDriven_GetClusteredIndirectVert() == VK_NULL_HANDLE
+			|| VK_GpuDriven_GetClusteredClassicIndirectFrag( false ) == VK_NULL_HANDLE
+			|| VK_GpuDriven_GetClusteredClassicIndirectFrag( true ) == VK_NULL_HANDLE
+			|| VK_GpuDriven_GetClusteredPBRIndirectFrag( false ) == VK_NULL_HANDLE
+			|| VK_GpuDriven_GetClusteredPBRIndirectFrag( true ) == VK_NULL_HANDLE ) {
+		vkClustered.indirectInitFailed = true;
+		return false;
+	}
+
+	auto failIndirect = []( const char *reason ) -> bool {
+		common->Warning( "Vulkan: Clustered Forward+ GPU-driven indirect init failed (%s); falling back to direct clustered draws", reason );
+		if ( vkCtx.device != VK_NULL_HANDLE ) {
+			if ( vkClustered.indirectGraphicsPipelineLayout != VK_NULL_HANDLE ) {
+				vkDestroyPipelineLayout( vkCtx.device, vkClustered.indirectGraphicsPipelineLayout, NULL );
+				vkClustered.indirectGraphicsPipelineLayout = VK_NULL_HANDLE;
+			}
+			if ( vkClustered.indirectPool != VK_NULL_HANDLE ) {
+				vkDestroyDescriptorPool( vkCtx.device, vkClustered.indirectPool, NULL );
+				vkClustered.indirectPool = VK_NULL_HANDLE;
+			}
+			if ( vkClustered.indirectSetLayout != VK_NULL_HANDLE ) {
+				vkDestroyDescriptorSetLayout( vkCtx.device, vkClustered.indirectSetLayout, NULL );
+				vkClustered.indirectSetLayout = VK_NULL_HANDLE;
+			}
+			if ( vkClustered.emptySetLayout != VK_NULL_HANDLE ) {
+				vkDestroyDescriptorSetLayout( vkCtx.device, vkClustered.emptySetLayout, NULL );
+				vkClustered.emptySetLayout = VK_NULL_HANDLE;
+			}
+		}
+		for ( int s = 0; s < VK_FRAMES_IN_FLIGHT; ++s ) {
+			VK_Clustered_DestroyBuffer( vkClustered.indirectMetaBuffers[ s ] );
+		}
+		vkClustered.indirectInitFailed = true;
+		return false;
+	};
+
+	// Set 0 layout: binding 0 = indirect meta SSBO, binding 1 = bindless surface sampler2D[512].
+	{
+		VkDescriptorSetLayoutBinding bindings[ 2 ];
+		memset( bindings, 0, sizeof( bindings ) );
+		bindings[ 0 ].binding = 0u;
+		bindings[ 0 ].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		bindings[ 0 ].descriptorCount = 1u;
+		bindings[ 0 ].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+		bindings[ 1 ].binding = 1u;
+		bindings[ 1 ].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		bindings[ 1 ].descriptorCount = VK_CLUSTERED_INDIRECT_MAX_TEXTURES;
+		bindings[ 1 ].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+		VkDescriptorBindingFlags bflags[ 2 ] = {
+			0u,
+			VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT
+		};
+		VkDescriptorSetLayoutBindingFlagsCreateInfo bfci;
+		memset( &bfci, 0, sizeof( bfci ) );
+		bfci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+		bfci.bindingCount = 2u;
+		bfci.pBindingFlags = bflags;
+
+		VkDescriptorSetLayoutCreateInfo dslci;
+		memset( &dslci, 0, sizeof( dslci ) );
+		dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+		dslci.pNext = &bfci;
+		dslci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+		dslci.bindingCount = 2u;
+		dslci.pBindings = bindings;
+		if ( vkCreateDescriptorSetLayout( vkCtx.device, &dslci, NULL, &vkClustered.indirectSetLayout ) != VK_SUCCESS ) {
+			return failIndirect( "indirectSetLayout" );
+		}
+	}
+	{
+		VkDescriptorSetLayoutCreateInfo emptyCi;
+		memset( &emptyCi, 0, sizeof( emptyCi ) );
+		emptyCi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+		if ( vkCreateDescriptorSetLayout( vkCtx.device, &emptyCi, NULL, &vkClustered.emptySetLayout ) != VK_SUCCESS ) {
+			return failIndirect( "emptySetLayout" );
+		}
+	}
+	{
+		VkDescriptorSetLayout setLayouts[ 6 ] = {
+			vkClustered.indirectSetLayout,
+			vkClustered.emptySetLayout,
+			vkClustered.emptySetLayout,
+			vkClustered.emptySetLayout,
+			vkClustered.viewDataSetLayout,
+			vkClustered.bindlessSetLayout
+		};
+		VkPipelineLayoutCreateInfo plci;
+		memset( &plci, 0, sizeof( plci ) );
+		plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+		plci.setLayoutCount = 6u;
+		plci.pSetLayouts = setLayouts;
+		if ( vkCreatePipelineLayout( vkCtx.device, &plci, NULL, &vkClustered.indirectGraphicsPipelineLayout ) != VK_SUCCESS ) {
+			return failIndirect( "indirectGraphicsPipelineLayout" );
+		}
+	}
+
+	const uint32_t totalSlices = static_cast<uint32_t>( VK_FRAMES_IN_FLIGHT ) * VK_CLUSTERED_MAX_VIEWS_PER_FRAME;
+	{
+		VkDescriptorPoolSize poolSizes[ 2 ];
+		poolSizes[ 0 ].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		poolSizes[ 0 ].descriptorCount = totalSlices;
+		poolSizes[ 1 ].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		poolSizes[ 1 ].descriptorCount = totalSlices * VK_CLUSTERED_INDIRECT_MAX_TEXTURES;
+
+		VkDescriptorPoolCreateInfo dpci;
+		memset( &dpci, 0, sizeof( dpci ) );
+		dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+		dpci.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+		dpci.maxSets = totalSlices;
+		dpci.poolSizeCount = 2u;
+		dpci.pPoolSizes = poolSizes;
+		if ( vkCreateDescriptorPool( vkCtx.device, &dpci, NULL, &vkClustered.indirectPool ) != VK_SUCCESS ) {
+			return failIndirect( "indirectPool" );
+		}
+	}
+
+	for ( int s = 0; s < VK_FRAMES_IN_FLIGHT; ++s ) {
+		if ( !VK_Clustered_CreateBuffer( vkClustered.indirectMetaBuffers[ s ],
+				VK_CLUSTERED_MAX_DRAWS_PER_SLOT * sizeof( vkClusteredIndirectMetaGpu_t ),
+				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, false, "ClusteredIndirectMeta" ) ) {
+			return failIndirect( "indirectMetaBuffer" );
+		}
+		VkDescriptorSetLayout layouts[ VK_CLUSTERED_MAX_VIEWS_PER_FRAME ];
+		for ( uint32_t v = 0u; v < VK_CLUSTERED_MAX_VIEWS_PER_FRAME; ++v ) {
+			layouts[ v ] = vkClustered.indirectSetLayout;
+		}
+		VkDescriptorSetAllocateInfo dsai;
+		memset( &dsai, 0, sizeof( dsai ) );
+		dsai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+		dsai.descriptorPool = vkClustered.indirectPool;
+		dsai.descriptorSetCount = VK_CLUSTERED_MAX_VIEWS_PER_FRAME;
+		dsai.pSetLayouts = layouts;
+		if ( vkAllocateDescriptorSets( vkCtx.device, &dsai, vkClustered.indirectSets[ s ] ) != VK_SUCCESS ) {
+			return failIndirect( "indirectSets" );
+		}
+		for ( uint32_t v = 0u; v < VK_CLUSTERED_MAX_VIEWS_PER_FRAME; ++v ) {
+			VkDescriptorBufferInfo metaInfo = {
+				vkClustered.indirectMetaBuffers[ s ].buffer,
+				0u,
+				vkClustered.indirectMetaBuffers[ s ].size
+			};
+			VkWriteDescriptorSet w;
+			memset( &w, 0, sizeof( w ) );
+			w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+			w.dstSet = vkClustered.indirectSets[ s ][ v ];
+			w.dstBinding = 0u;
+			w.descriptorCount = 1u;
+			w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+			w.pBufferInfo = &metaInfo;
+			vkUpdateDescriptorSets( vkCtx.device, 1u, &w, 0u, NULL );
+		}
+	}
+
+	vkClustered.indirectInitialized = true;
+	return true;
+}
+
 void VK_Clustered_BeginFrame( int slot ) {
 	if ( slot >= 0 && slot < VK_FRAMES_IN_FLIGHT ) {
 		vkClustered.viewsUsedInSlot[ slot ] = 0u;
@@ -669,11 +849,17 @@ void VK_Clustered_Shutdown( void ) {
 		if ( vkClustered.graphicsPipelineLayout != VK_NULL_HANDLE ) {
 			vkDestroyPipelineLayout( vkCtx.device, vkClustered.graphicsPipelineLayout, NULL );
 		}
+		if ( vkClustered.indirectGraphicsPipelineLayout != VK_NULL_HANDLE ) {
+			vkDestroyPipelineLayout( vkCtx.device, vkClustered.indirectGraphicsPipelineLayout, NULL );
+		}
 		if ( vkClustered.fixedPool != VK_NULL_HANDLE ) {
 			vkDestroyDescriptorPool( vkCtx.device, vkClustered.fixedPool, NULL );
 		}
 		if ( vkClustered.bindlessPool != VK_NULL_HANDLE ) {
 			vkDestroyDescriptorPool( vkCtx.device, vkClustered.bindlessPool, NULL );
+		}
+		if ( vkClustered.indirectPool != VK_NULL_HANDLE ) {
+			vkDestroyDescriptorPool( vkCtx.device, vkClustered.indirectPool, NULL );
 		}
 		if ( vkClustered.computeSetLayout != VK_NULL_HANDLE ) {
 			vkDestroyDescriptorSetLayout( vkCtx.device, vkClustered.computeSetLayout, NULL );
@@ -683,6 +869,12 @@ void VK_Clustered_Shutdown( void ) {
 		}
 		if ( vkClustered.bindlessSetLayout != VK_NULL_HANDLE ) {
 			vkDestroyDescriptorSetLayout( vkCtx.device, vkClustered.bindlessSetLayout, NULL );
+		}
+		if ( vkClustered.indirectSetLayout != VK_NULL_HANDLE ) {
+			vkDestroyDescriptorSetLayout( vkCtx.device, vkClustered.indirectSetLayout, NULL );
+		}
+		if ( vkClustered.emptySetLayout != VK_NULL_HANDLE ) {
+			vkDestroyDescriptorSetLayout( vkCtx.device, vkClustered.emptySetLayout, NULL );
 		}
 		if ( vkClustered.binCompModule != VK_NULL_HANDLE ) {
 			vkDestroyShaderModule( vkCtx.device, vkClustered.binCompModule, NULL );
@@ -710,6 +902,7 @@ void VK_Clustered_Shutdown( void ) {
 		VK_Clustered_DestroyBuffer( vkClustered.lightsBuffers[ s ] );
 		VK_Clustered_DestroyBuffer( vkClustered.shadowsBuffers[ s ] );
 		VK_Clustered_DestroyBuffer( vkClustered.drawsBuffers[ s ] );
+		VK_Clustered_DestroyBuffer( vkClustered.indirectMetaBuffers[ s ] );
 	}
 	memset( &vkClustered, 0, sizeof( vkClustered ) );
 }
@@ -1403,8 +1596,11 @@ struct vkClusteredSurfEntry_t {
 };
 
 struct vkClusteredDrawItem_t {
+	const drawSurf_t *	surf;
 	VkPipeline			pipeline;
+	VkPipeline			indirectPipeline;
 	VkDescriptorSet		sets[ 4 ];
+	unsigned int		imageHandles[ 4 ];
 	VkBuffer			vertBuf;
 	VkDeviceSize		vertOff;
 	VkBuffer			idxBuf;
@@ -2005,10 +2201,20 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 	}
 	const uint32_t specPointFilterMode = viewPointFilterGeneral ? 1u : 0u;
 	const uint32_t specDebugMode = ( r_vkClusteredDebug.GetInteger() > 0 ) ? 1u : 0u;
+	const bool wantIndirect = VK_GpuDriven_Active()
+			&& !viewDef->isSubview && !viewDef->isMirror && !viewDef->obliqueNearPlane
+			&& ( viewDef->renderFlags & ( RF_PORTAL_SKY | RF_INDEPENDENT_VIEW ) ) == 0
+			&& !vkCtx.pipelineStatisticsEnabled
+			&& VK_Clustered_EnsureIndirectInit();
+
 	VkPipeline classicPipeCache[ 8 ];
 	VkPipeline pbrPipeCache[ 8 ];
+	VkPipeline classicIndirectPipeCache[ 8 ];
+	VkPipeline pbrIndirectPipeCache[ 8 ];
 	memset( classicPipeCache, 0, sizeof( classicPipeCache ) );
 	memset( pbrPipeCache, 0, sizeof( pbrPipeCache ) );
+	memset( classicIndirectPipeCache, 0, sizeof( classicIndirectPipeCache ) );
+	memset( pbrIndirectPipeCache, 0, sizeof( pbrIndirectPipeCache ) );
 
 	auto resolveSpecializedPipeline = [&]( bool usePBR, bool hasProj, bool hasPoint, bool hasExtras ) -> VkPipeline {
 		const int idx = ( hasProj ? 1 : 0 ) | ( hasPoint ? 2 : 0 ) | ( hasExtras ? 4 : 0 );
@@ -2031,7 +2237,38 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				sFlags,
 				hasProj ? specProjFilterMode : 0u,
 				hasPoint ? specPointFilterMode : 0u,
-				specDebugMode );
+				specDebugMode,
+				false );
+		cache[ idx ] = pipe;
+		return pipe;
+	};
+
+	auto resolveSpecializedIndirectPipeline = [&]( bool usePBR, bool hasProj, bool hasPoint, bool hasExtras ) -> VkPipeline {
+		if ( !wantIndirect ) {
+			return VK_NULL_HANDLE;
+		}
+		const int idx = ( hasProj ? 1 : 0 ) | ( hasPoint ? 2 : 0 ) | ( hasExtras ? 4 : 0 );
+		VkPipeline *cache = usePBR ? pbrIndirectPipeCache : classicIndirectPipeCache;
+		if ( cache[ idx ] != VK_NULL_HANDLE ) {
+			return cache[ idx ];
+		}
+		uint32_t sFlags = baseSpecViewFlags;
+		if ( hasProj ) { sFlags |= VK_CLUSTERED_SPEC_PROJ_SHADOW; }
+		if ( hasPoint ) { sFlags |= VK_CLUSTERED_SPEC_POINT_SHADOW; }
+		if ( hasExtras ) { sFlags |= VK_CLUSTERED_SPEC_EXTRAS; }
+		if ( !hasProj && !hasPoint ) {
+			sFlags &= ~VK_CLUSTERED_SPEC_MOMENTS;
+		}
+		VkPipeline pipe = VK_Exec_CreateClusteredInteractionPipeline(
+				VK_GpuDriven_GetClusteredIndirectVert(),
+				usePBR ? VK_GpuDriven_GetClusteredPBRIndirectFrag( false ) : VK_GpuDriven_GetClusteredClassicIndirectFrag( false ),
+				usePBR ? VK_GpuDriven_GetClusteredPBRIndirectFrag( true ) : VK_GpuDriven_GetClusteredClassicIndirectFrag( true ),
+				vkClustered.indirectGraphicsPipelineLayout, usePBR,
+				sFlags,
+				hasProj ? specProjFilterMode : 0u,
+				hasPoint ? specPointFilterMode : 0u,
+				specDebugMode,
+				true );
 		cache[ idx ] = pipe;
 		return pipe;
 	};
@@ -2189,18 +2426,21 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 					pbrDataFlags |= 32 | ( screenAOFlip ? 64 : 0 );
 				}
 
+				unsigned int handle0 = globalImages->specularTableImage->GetDeviceHandle();
 				VkDescriptorSet set0 = specTableSet;
 				if ( usePBR && pbr.metallicImage != NULL ) {
-					set0 = VK_Exec_ImageDescriptorMemoized( 0, pbr.metallicImage->GetDeviceHandle(), true );
+					handle0 = pbr.metallicImage->GetDeviceHandle();
+					set0 = VK_Exec_ImageDescriptorMemoized( 0, handle0, true );
 				} else if ( screenAO != NULL ) {
-					set0 = VK_Exec_ImageDescriptorMemoized( 0, screenAO->GetDeviceHandle(), true );
+					handle0 = screenAO->GetDeviceHandle();
+					set0 = VK_Exec_ImageDescriptorMemoized( 0, handle0, true );
 				}
-				VkDescriptorSet set1 = VK_Exec_ImageDescriptorMemoized( 1,
-						( usePBR ? pbr.normalImage : bumpImg )->GetDeviceHandle(), true );
-				VkDescriptorSet set2 = VK_Exec_ImageDescriptorMemoized( 2,
-						( usePBR ? pbr.albedoImage : diffImg )->GetDeviceHandle(), true );
-				VkDescriptorSet set3 = VK_Exec_ImageDescriptorMemoized( 3,
-						( usePBR ? pbrDataImg : specImg )->GetDeviceHandle(), true );
+				const unsigned int handle1 = ( usePBR ? pbr.normalImage : bumpImg )->GetDeviceHandle();
+				const unsigned int handle2 = ( usePBR ? pbr.albedoImage : diffImg )->GetDeviceHandle();
+				const unsigned int handle3 = ( usePBR ? pbrDataImg : specImg )->GetDeviceHandle();
+				VkDescriptorSet set1 = VK_Exec_ImageDescriptorMemoized( 1, handle1, true );
+				VkDescriptorSet set2 = VK_Exec_ImageDescriptorMemoized( 2, handle2, true );
+				VkDescriptorSet set3 = VK_Exec_ImageDescriptorMemoized( 3, handle3, true );
 				if ( set0 == VK_NULL_HANDLE || set1 == VK_NULL_HANDLE
 						|| set2 == VK_NULL_HANDLE || set3 == VK_NULL_HANDLE ) {
 					return true;
@@ -2264,16 +2504,25 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				if ( chosenPipe == VK_NULL_HANDLE ) {
 					return false;
 				}
+				VkPipeline chosenIndirectPipe = ( wantIndirect && !translucentPass && !weaponRange && !polyOffset )
+						? resolveSpecializedIndirectPipeline( usePBR, tupleHasProj, tupleHasPoint, tupleHasExtras )
+						: VK_NULL_HANDLE;
 
 				const uint32_t drawIdx = drawsCursor++;
 				drawsBase[ drawIdx ] = rec;
 
 				vkClusteredDrawItem_t &item = vkClusteredDrawItems.Alloc();
+				item.surf = surf;
 				item.pipeline = chosenPipe;
+				item.indirectPipeline = chosenIndirectPipe;
 				item.sets[ 0 ] = set0;
 				item.sets[ 1 ] = set1;
 				item.sets[ 2 ] = set2;
 				item.sets[ 3 ] = set3;
+				item.imageHandles[ 0 ] = handle0;
+				item.imageHandles[ 1 ] = handle1;
+				item.imageHandles[ 2 ] = handle2;
+				item.imageHandles[ 3 ] = handle3;
 				item.vertBuf = vb;
 				item.vertOff = vbo;
 				item.idxBuf = ib;
@@ -2368,7 +2617,6 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 	}
 
 	vkClustered.drawsUsedInSlot[ slot ] = drawsCursor;
-	const uint32_t numClusteredDraws = static_cast<uint32_t>( vkClusteredDrawItems.Num() );
 
 	// 4. Write View UBO, flush host-mapped buffers, and update Set 4 aux + Set 5 bindless sets.
 	vkClusteredViewParams_t *viewUbo = reinterpret_cast<vkClusteredViewParams_t *>(
@@ -2548,9 +2796,339 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 	}
 	vkUpdateDescriptorSets( vkCtx.device, writeCount, writes, 0u, NULL );
 
-	// 5. Record clustered draws (parallel secondary command buffers when eligible,
-	//    otherwise streamlined inline primary recording with cached Set 4/5).
-	const int totalDraws = static_cast<int>( numClusteredDraws );
+	// 5. Record clustered draws:
+	//    5a. GPU-driven Hi-Z + Multi-Draw Indirect (REN-16) for eligible opaque full-scissor
+	//        draws using Set 0 bindless surface textures + current-frame Hi-Z culling.
+	//    5b. Parallel secondary command buffers (or inline primary) for remaining draws
+	//        (weapon, translucents, tight scissors, polygon offset, or overflow).
+	int mdiDrawCount = 0;
+	int mdiShadowDrawCount = 0;
+	int mdiNativePBRDrawCount = 0;
+
+	const int minClusteredMdi = ( r_occlusionCulling.GetInteger() == 1 )
+			? Max( 4, r_occlusionMinSurfaces.GetInteger() ) : 4;
+	if ( wantIndirect && opaqueDrawCount >= minClusteredMdi ) {
+		const VkRect2D viewScissor = VK_Exec_ComputeScissorRect( viewDef, viewDef->scissor, fbHeight, lowerOrigin );
+		const VkFrontFace canonicalFront = VK_Exec_CanonicalFrontFace();
+		const VkFrontFace flippedFront = ( canonicalFront == VK_FRONT_FACE_CLOCKWISE )
+				? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+
+		struct vkClMdiBucket_t {
+			VkPipeline		pipeline;
+			VkBuffer		vertBuf;
+			VkBuffer		idxBuf;
+			VkCullModeFlags	cullMode;
+			bool			mirrored;
+			uint32_t		firstCandidate;
+			uint32_t		candidateCount;
+		};
+		struct vkClMdiItem_t {
+			int				srcIndex;
+			uint32_t		bucketIdx;
+			uint32_t		texIndices[ 4 ];
+		};
+
+		static idList<vkClMdiItem_t> mdiItems;
+		static idList<vkClusteredDrawItem_t> directItems;
+		static idList<vkGpuDrivenCandidate_t> mdiCands;
+		mdiItems.SetNum( 0, false );
+		directItems.SetNum( 0, false );
+
+		vkClMdiBucket_t mdiBuckets[ VK_GPU_DRIVEN_MAX_BATCHES ];
+		uint32_t mdiBucketCount = 0u;
+
+		VkDescriptorImageInfo surfTexInfos[ VK_CLUSTERED_INDIRECT_MAX_TEXTURES ];
+		uint32_t surfTexCount = 0u;
+
+		auto findOrAddSurfTex = [&]( unsigned int handle ) -> int {
+			const vkImageEntry_t *ent = VK_Image_GetEntry( handle );
+			if ( ent == NULL || ent->view == VK_NULL_HANDLE || ent->sampler == VK_NULL_HANDLE ) {
+				return -1;
+			}
+			const VkImageLayout layout = ( ent->layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL )
+					? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+					: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			for ( uint32_t t = 0u; t < surfTexCount; ++t ) {
+				if ( surfTexInfos[ t ].imageView == ent->view
+						&& surfTexInfos[ t ].sampler == ent->sampler
+						&& surfTexInfos[ t ].imageLayout == layout ) {
+					return static_cast<int>( t );
+				}
+			}
+			if ( surfTexCount >= VK_CLUSTERED_INDIRECT_MAX_TEXTURES ) {
+				return -1;
+			}
+			const uint32_t idx = surfTexCount++;
+			surfTexInfos[ idx ].sampler = ent->sampler;
+			surfTexInfos[ idx ].imageView = ent->view;
+			surfTexInfos[ idx ].imageLayout = layout;
+			return static_cast<int>( idx );
+		};
+
+		auto findOrAddBucket = [&]( VkPipeline pipe, VkBuffer vb, VkBuffer ib,
+				VkCullModeFlags cull, bool mir ) -> int {
+			for ( uint32_t b = 0u; b < mdiBucketCount; ++b ) {
+				if ( mdiBuckets[ b ].pipeline == pipe
+						&& mdiBuckets[ b ].vertBuf == vb
+						&& mdiBuckets[ b ].idxBuf == ib
+						&& mdiBuckets[ b ].cullMode == cull
+						&& mdiBuckets[ b ].mirrored == mir ) {
+					return static_cast<int>( b );
+				}
+			}
+			if ( mdiBucketCount >= VK_GPU_DRIVEN_MAX_BATCHES ) {
+				return -1;
+			}
+			const uint32_t b = mdiBucketCount++;
+			mdiBuckets[ b ].pipeline = pipe;
+			mdiBuckets[ b ].vertBuf = vb;
+			mdiBuckets[ b ].idxBuf = ib;
+			mdiBuckets[ b ].cullMode = cull;
+			mdiBuckets[ b ].mirrored = mir;
+			mdiBuckets[ b ].firstCandidate = 0u;
+			mdiBuckets[ b ].candidateCount = 0u;
+			return static_cast<int>( b );
+		};
+
+		for ( int i = 0; i < vkClusteredDrawItems.Num(); ++i ) {
+			const vkClusteredDrawItem_t &d = vkClusteredDrawItems[ i ];
+			const bool eligible = ( i < opaqueDrawCount )
+					&& d.indirectPipeline != VK_NULL_HANDLE
+					&& d.surf != NULL && d.surf->geo != NULL && d.surf->space != NULL
+					&& !d.surf->geo->bounds.IsCleared()
+					&& d.depthCompareOp == VK_COMPARE_OP_EQUAL
+					&& !d.weaponDepthRange
+					&& !d.depthBiasEnable
+					&& d.scissor.extent.width > 0u
+					&& d.scissor.extent.height > 0u
+					&& ( d.vertOff % sizeof( idDrawVert ) ) == 0u
+					&& ( d.idxOff % sizeof( glIndex_t ) ) == 0u
+					&& ( d.vertOff / sizeof( idDrawVert ) ) <= static_cast<VkDeviceSize>( INT32_MAX )
+					&& ( d.idxOff / sizeof( glIndex_t ) ) <= static_cast<VkDeviceSize>( UINT32_MAX )
+					&& static_cast<uint32_t>( mdiItems.Num() ) < VK_GPU_DRIVEN_MAX_CANDIDATES;
+			if ( !eligible ) {
+				directItems.Append( d );
+				continue;
+			}
+
+			const uint32_t savedTexCount = surfTexCount;
+			uint32_t tIdx[ 4 ] = { 0u, 0u, 0u, 0u };
+			bool texOk = true;
+			for ( int t = 0; t < 4; ++t ) {
+				const int slotTex = findOrAddSurfTex( d.imageHandles[ t ] );
+				if ( slotTex < 0 ) {
+					texOk = false;
+					break;
+				}
+				tIdx[ t ] = static_cast<uint32_t>( slotTex );
+			}
+			if ( !texOk ) {
+				surfTexCount = savedTexCount;
+				directItems.Append( d );
+				continue;
+			}
+
+			const int bIdx = findOrAddBucket( d.indirectPipeline, d.vertBuf, d.idxBuf, d.cullMode, d.mirrored );
+			if ( bIdx < 0 ) {
+				directItems.Append( d );
+				continue;
+			}
+
+			vkClMdiItem_t mi;
+			mi.srcIndex = i;
+			mi.bucketIdx = static_cast<uint32_t>( bIdx );
+			memcpy( mi.texIndices, tIdx, sizeof( tIdx ) );
+			mdiItems.Append( mi );
+		}
+
+		const uint32_t mdiCount = static_cast<uint32_t>( mdiItems.Num() );
+		if ( mdiCount >= 4u && mdiBucketCount > 0u ) {
+			if ( mdiBucketCount > 1u ) {
+				std::stable_sort( mdiItems.Ptr(), mdiItems.Ptr() + mdiCount,
+						[]( const vkClMdiItem_t &a, const vkClMdiItem_t &b ) {
+							return a.bucketIdx < b.bucketIdx;
+						} );
+			}
+
+			const bool hasCurrHiZ = VK_GpuDriven_EnsureCurrentHiZ( viewDef );
+			vkClusteredIndirectMetaGpu_t *metaBase = reinterpret_cast<vkClusteredIndirectMetaGpu_t *>(
+					vkClustered.indirectMetaBuffers[ slot ].mapped );
+
+			mdiCands.SetNum( static_cast<int>( mdiCount ), false );
+			int mdiIndexesSum = 0;
+			int mdiVertsSum = 0;
+			int mdiPbrSum = 0;
+			int mdiShadowSum = 0;
+
+			for ( uint32_t i = 0u; i < mdiCount; ++i ) {
+				const vkClMdiItem_t &mi = mdiItems[ i ];
+				const vkClusteredDrawItem_t &d = vkClusteredDrawItems[ mi.srcIndex ];
+				const uint32_t b = mi.bucketIdx;
+				if ( mdiBuckets[ b ].candidateCount == 0u ) {
+					mdiBuckets[ b ].firstCandidate = i;
+				}
+				mdiBuckets[ b ].candidateCount++;
+
+				vkClusteredIndirectMetaGpu_t &meta = metaBase[ d.push.drawIndex ];
+				memcpy( meta.mvp, d.push.mvp, sizeof( meta.mvp ) );
+				memcpy( meta.texIndices, mi.texIndices, sizeof( meta.texIndices ) );
+
+				float wMin[ 3 ], wMax[ 3 ];
+				VK_GpuDriven_TransformBounds(
+						d.surf->space->modelMatrix,
+						d.surf->geo->bounds[ 0 ].ToFloatPtr(),
+						d.surf->geo->bounds[ 1 ].ToFloatPtr(),
+						wMin, wMax );
+				const float pad = 1.0f;
+				vkGpuDrivenCandidate_t &cand = mdiCands[ i ];
+				cand.boundsMin[ 0 ] = wMin[ 0 ] - pad;
+				cand.boundsMin[ 1 ] = wMin[ 1 ] - pad;
+				cand.boundsMin[ 2 ] = wMin[ 2 ] - pad;
+				const uint32_t drawIndex = d.push.drawIndex;
+				memcpy( &cand.boundsMin[ 3 ], &drawIndex, sizeof( uint32_t ) );
+				cand.boundsMax[ 0 ] = wMax[ 0 ] + pad;
+				cand.boundsMax[ 1 ] = wMax[ 1 ] + pad;
+				cand.boundsMax[ 2 ] = wMax[ 2 ] + pad;
+				memcpy( &cand.boundsMax[ 3 ], &b, sizeof( uint32_t ) );
+				cand.indexCount = d.drawIndexCount;
+				cand.firstIndex = static_cast<uint32_t>( d.idxOff / sizeof( glIndex_t ) );
+				cand.vertexOffset = static_cast<int32_t>( d.vertOff / sizeof( idDrawVert ) );
+				cand.flags = VK_GPU_DRIVEN_CAND_FLAG_ALLOW_FRUSTUM
+						| ( hasCurrHiZ ? VK_GPU_DRIVEN_CAND_FLAG_ALLOW_HIZ : 0u );
+
+				mdiIndexesSum += d.rawIndexCount;
+				mdiVertsSum += d.rawVertCount;
+				if ( d.isNativePBR ) { ++mdiPbrSum; }
+				if ( d.isShadowed ) { ++mdiShadowSum; }
+			}
+
+			if ( drawsCursor > drawsStart ) {
+				(void)vmaFlushAllocation( vkCtx.allocator, vkClustered.indirectMetaBuffers[ slot ].allocation,
+						static_cast<VkDeviceSize>( drawsStart ) * sizeof( vkClusteredIndirectMetaGpu_t ),
+						static_cast<VkDeviceSize>( drawsCursor - drawsStart ) * sizeof( vkClusteredIndirectMetaGpu_t ) );
+			}
+			if ( surfTexCount > 0u ) {
+				VkWriteDescriptorSet texWrite;
+				memset( &texWrite, 0, sizeof( texWrite ) );
+				texWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				texWrite.dstSet = vkClustered.indirectSets[ slot ][ viewSlice ];
+				texWrite.dstBinding = 1u;
+				texWrite.descriptorCount = surfTexCount;
+				texWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				texWrite.pImageInfo = surfTexInfos;
+				vkUpdateDescriptorSets( vkCtx.device, 1u, &texWrite, 0u, NULL );
+			}
+
+			vkGpuDrivenIndirectBatchIn_t batchIns[ VK_GPU_DRIVEN_MAX_BATCHES ];
+			vkGpuDrivenIndirectBatchOut_t batchOuts[ VK_GPU_DRIVEN_MAX_BATCHES ];
+			for ( uint32_t b = 0u; b < mdiBucketCount; ++b ) {
+				batchIns[ b ].firstCandidate = mdiBuckets[ b ].firstCandidate;
+				batchIns[ b ].candidateCount = mdiBuckets[ b ].candidateCount;
+			}
+
+			float worldVP[ 16 ];
+			bool clipZeroToOne = false;
+			VK_GpuDriven_BuildWorldVP( viewDef, worldVP, clipZeroToOne );
+
+			if ( VK_GpuDriven_CullSinglePhase( slot, viewDef, worldVP, clipZeroToOne,
+					hasCurrHiZ, true, mdiCands.Ptr(), mdiCount,
+					batchIns, mdiBucketCount, batchOuts ) ) {
+				if ( !VK_Exec_MainRenderingScopeOpen() ) {
+					(void)VK_Exec_BeginMainRendering( false );
+				}
+				VkCommandBuffer cmd = VK_Exec_ActiveCmd();
+				if ( cmd != VK_NULL_HANDLE ) {
+					vkDebugLabelScope label( cmd, "Clustered.Interactions.GPUDrivenMDI", 0.35f, 0.90f, 0.55f, 1.0f );
+					VK_Exec_InvalidateStateCache();
+					vkCmdSetDepthTestEnable( cmd, VK_TRUE );
+					vkCmdSetDepthWriteEnable( cmd, VK_FALSE );
+					vkCmdSetDepthCompareOp( cmd, VK_COMPARE_OP_EQUAL );
+					vkCmdSetStencilTestEnable( cmd, VK_FALSE );
+					vkCmdSetDepthBiasEnable( cmd, VK_FALSE );
+					if ( vkCtx.depthBoundsSupported ) {
+						vkCmdSetDepthBoundsTestEnable( cmd, VK_FALSE );
+					}
+					VkViewport vp;
+					vp.x = static_cast<float>( vpX );
+					vp.y = static_cast<float>( lowerOrigin ? vpYGL : fbHeight - vpYGL );
+					vp.width = static_cast<float>( vpW );
+					vp.height = lowerOrigin ? static_cast<float>( vpH ) : -static_cast<float>( vpH );
+					vp.minDepth = 0.0f;
+					vp.maxDepth = 1.0f;
+					vkCmdSetViewport( cmd, 0, 1, &vp );
+					vkCmdSetScissorClamped( cmd, 0, 1, &viewScissor );
+
+					const VkPipelineLayout indLayout = vkClustered.indirectGraphicsPipelineLayout;
+					const VkDescriptorSet indSet0 = vkClustered.indirectSets[ slot ][ viewSlice ];
+					const VkDescriptorSet indSharedSets[ 2 ] = {
+						vkClustered.viewDataSets[ slot ][ viewSlice ],
+						vkClustered.bindlessSets[ slot ][ viewSlice ]
+					};
+					vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, indLayout,
+							0u, 1u, &indSet0, 0u, NULL );
+					vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, indLayout,
+							4u, 2u, indSharedSets, 0u, NULL );
+
+					VkPipeline boundPipe = VK_NULL_HANDLE;
+					VkBuffer boundVB = VK_NULL_HANDLE, boundIB = VK_NULL_HANDLE;
+					VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
+					VkFrontFace boundFront = (VkFrontFace)~0u;
+					const VkDeviceSize zeroOff = 0u;
+
+					for ( uint32_t b = 0u; b < mdiBucketCount; ++b ) {
+						const vkClMdiBucket_t &bk = mdiBuckets[ b ];
+						if ( bk.candidateCount == 0u ) {
+							continue;
+						}
+						if ( bk.pipeline != boundPipe ) {
+							boundPipe = bk.pipeline;
+							vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipe );
+						}
+						if ( bk.vertBuf != boundVB ) {
+							boundVB = bk.vertBuf;
+							vkCmdBindVertexBuffers( cmd, 0u, 1u, &boundVB, &zeroOff );
+						}
+						if ( bk.idxBuf != boundIB ) {
+							boundIB = bk.idxBuf;
+							vkCmdBindIndexBuffer( cmd, boundIB, 0u, VK_INDEX_TYPE_UINT32 );
+						}
+						if ( bk.cullMode != boundCull ) {
+							boundCull = bk.cullMode;
+							vkCmdSetCullMode( cmd, boundCull );
+						}
+						const VkFrontFace wantFront = bk.mirrored ? flippedFront : canonicalFront;
+						if ( wantFront != boundFront ) {
+							boundFront = wantFront;
+							vkCmdSetFrontFace( cmd, boundFront );
+						}
+						VK_GpuDriven_IssueIndirectBatch( cmd, batchOuts[ b ] );
+					}
+					if ( boundFront != canonicalFront ) {
+						vkCmdSetFrontFace( cmd, canonicalFront );
+					}
+					VK_Exec_InvalidateStateCache();
+
+					backEnd.pc.c_drawElements += static_cast<int>( mdiBucketCount );
+					backEnd.pc.c_drawIndexes += mdiIndexesSum;
+					backEnd.pc.c_drawVertexes += mdiVertsSum;
+					VK_Exec_PassTraceNoteDraw();
+
+					mdiDrawCount = static_cast<int>( mdiBucketCount );
+					mdiShadowDrawCount = mdiShadowSum;
+					mdiNativePBRDrawCount = mdiPbrSum;
+
+					// Replace draw items list with only the residual non-MDI draws.
+					vkClusteredDrawItems.SetNum( directItems.Num(), false );
+					if ( directItems.Num() > 0 ) {
+						memcpy( vkClusteredDrawItems.Ptr(), directItems.Ptr(),
+								static_cast<size_t>( directItems.Num() ) * sizeof( vkClusteredDrawItem_t ) );
+					}
+				}
+			}
+		}
+	}
+
+	const int totalDraws = vkClusteredDrawItems.Num();
 	if ( totalDraws > 0 ) {
 		VkViewport baseViewport;
 		baseViewport.x = static_cast<float>( vpX );
@@ -2812,6 +3390,10 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		}
 		VK_Exec_InvalidateStateCache();
 	}
+
+	outDrawCount += mdiDrawCount;
+	outShadowDrawCount += mdiShadowDrawCount;
+	outNativePBRDrawCount += mdiNativePBRDrawCount;
 
 	{
 		std::lock_guard<std::mutex> lock( vkClusteredStatsMutex );

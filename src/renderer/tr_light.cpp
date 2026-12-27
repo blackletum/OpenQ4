@@ -4035,6 +4035,10 @@ static void R_AddAmbientDrawsurfs( viewEntity_t *vEntity ) {
 		if ( r_singleSurface.GetInteger() >= 0 && i != r_singleSurface.GetInteger() ) {
 			continue;
 		}
+		if ( vEntity->occludedSurfaceMask != NULL && i < vEntity->occludedSurfaceCount
+				&& vEntity->occludedSurfaceMask[ i ] != 0 ) {
+			continue;
+		}
 
 		tri = surf->geometry;
 		if ( !tri ) {
@@ -5527,6 +5531,10 @@ static void R_ParallelAmbientShaderEvalJob( const idFrameJobContext &ctx ) {
 				continue;
 			}
 			if ( batch->singleSurface >= 0 && i != batch->singleSurface ) {
+				continue;
+			}
+			if ( vEntity->occludedSurfaceMask != NULL && i < vEntity->occludedSurfaceCount
+					&& vEntity->occludedSurfaceMask[ i ] != 0 ) {
 				continue;
 			}
 

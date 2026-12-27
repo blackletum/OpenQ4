@@ -23,6 +23,26 @@ const uint kSpecBitHasContactShadows = 1u << 3;
 const uint kSpecBitHasExtras         = 1u << 4;
 const uint kSpecBitUseSubgroup       = 1u << 5;
 
+#ifdef VK_CLUSTERED_INDIRECT
+// GPU-driven Multi-Draw Indirect (REN-16): Set 0 carries per-draw indirect metadata
+// and a bindless surface texture table (UPDATE_AFTER_BIND, PARTIALLY_BOUND), keeping
+// Sets 4 and 5 at their exact canonical indices.
+struct ClusteredIndirectMeta {
+    mat4  mvp;
+    uvec4 texIndices; // x=specTable/extra, y=bump, z=diffuse, w=specular
+};
+layout(set = 0, binding = 0, std430) readonly buffer ClusteredIndirectMetaBuf {
+    ClusteredIndirectMeta meta[];
+} indirectMeta;
+layout(set = 0, binding = 1) uniform sampler2D uSurfaceTextures[512];
+layout(location = 11) flat in uint vDrawIndex;
+#define CL_DRAW_INDEX vDrawIndex
+#define CL_DRAW_FLAGS drawBuf.draws[vDrawIndex].flagsAndMeta.x
+#define specularTableMap uSurfaceTextures[nonuniformEXT(indirectMeta.meta[vDrawIndex].texIndices.x)]
+#define bumpMap          uSurfaceTextures[nonuniformEXT(indirectMeta.meta[vDrawIndex].texIndices.y)]
+#define diffuseMap       uSurfaceTextures[nonuniformEXT(indirectMeta.meta[vDrawIndex].texIndices.z)]
+#define specularMap      uSurfaceTextures[nonuniformEXT(indirectMeta.meta[vDrawIndex].texIndices.w)]
+#else
 // Per-surface material samplers (Sets 0..3; unchanged across all clustered lights).
 layout(set = 0, binding = 0) uniform sampler2D specularTableMap;
 layout(set = 1, binding = 0) uniform sampler2D bumpMap;
@@ -36,6 +56,9 @@ layout(push_constant) uniform ClusteredPushConstants {
     uint pad0;
     uint pad1;
 } pc;
+#define CL_DRAW_INDEX pc.drawIndex
+#define CL_DRAW_FLAGS pc.drawFlags
+#endif
 
 // Set 4: Per-view clustered data & fixed auxiliary samplers (bound once per view).
 layout(set = 4, binding = 0, std140) uniform ClusteredViewParams {

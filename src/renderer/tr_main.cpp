@@ -32,6 +32,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "tr_local.h"
 #include "FrameMemoryArena.h"
 #include "EmissiveFillLights.h"
+#include "OcclusionCulling.h"
 #include <atomic>
 #include "RayTracingScene.h"
 #include "LevelShotDepth.h"
@@ -1690,6 +1691,9 @@ void R_RenderView( viewDef_t *parms ) {
 
 	// constrain the view frustum to the view lights and entities
 	R_ConstrainViewFrustum();
+	if ( r_occlusionCulling.GetInteger() > 0 ) {
+		R_Occlusion_CullViewFrontEnd( tr.viewDef );
+	}
 	if ( reportViewBuildTimes ) {
 		const int now = Sys_Milliseconds();
 		viewBuildConstrainMsec = now - viewBuildLastMark;
@@ -1819,6 +1823,9 @@ void R_RenderView( viewDef_t *parms ) {
 	R_AddSpecialEffects( parms );
 	R_RayTracing_BuildSceneSet( parms );
 	R_AddDrawViewCmd( parms );
+	if ( !parms->isSubview && parms == tr.primaryView ) {
+		R_Occlusion_MaybePrintPeriodicStats( tr.frameCount );
+	}
 	if ( reportViewBuildTimes ) {
 		const int now = Sys_Milliseconds();
 		viewBuildCommandMsec = now - viewBuildLastMark;

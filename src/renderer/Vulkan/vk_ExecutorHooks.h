@@ -138,7 +138,17 @@ VkPipeline			VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModu
 							VkShaderModule fragModule, VkShaderModule hdrFragModule,
 							VkPipelineLayout layout, bool isPBR,
 							uint32_t specFlags, uint32_t projFilterMode,
-							uint32_t pointFilterMode, uint32_t debugMode );
+							uint32_t pointFilterMode, uint32_t debugMode,
+							bool indirect = false );
+VkPipeline			VK_Exec_CreateGpuDrivenDepthPipeline( VkShaderModule vertModule,
+							VkShaderModule fragModule, VkPipelineLayout layout,
+							bool colorWriteOff );
+VkFormat			VK_Exec_ActiveDepthFormat( void );
+bool				VK_Exec_CaptureConservativeHiZDepth( VkImage dstDepthImage,
+							VkImageView dstAttachView, VkFormat dstFormat,
+							uint32_t dstWidth, uint32_t dstHeight,
+							VkImageLayout &ioDstLayout, bool &outLowerOrigin,
+							uint32_t &outActiveWidth, uint32_t &outActiveHeight );
 bool				VK_Exec_CaptureViewColor( const viewDef_t *viewDef );
 bool				VK_Exec_DrawFullViewTexture( const viewDef_t *viewDef, VkDescriptorSet imageSet );
 bool				VK_Exec_DrawFullViewTextureCAS( const viewDef_t *viewDef, VkDescriptorSet imageSet,

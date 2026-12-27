@@ -120,7 +120,7 @@ Shared classic domains, TAA and dynamic resolution, post-processing, GTAO, paral
 - **REN-09** Shadowed volumetric lighting. *P2, partial.*
 - **REN-12** Depth of field. *P2, partial.*
 - **REN-13** Dynamic depth of field in the campaign's cinematics. *P2, partial.*
-- **REN-16** Software and hierarchical-Z occlusion culling for open scenes and stereo views. *P2, not started.*
+- **REN-16** Software and hierarchical-Z occlusion culling for open scenes and stereo views. *P2, partial.*
 - **REN-20** Copy-free dual-cube static/dynamic point-shadow split. *P2, not started.*
 - **REN-21** Per-face point-cube cache invalidation. *P2, not started.*
 - **REN-23** G-buffer-backed GTAO and material-aware SSR. *P2, not started.*

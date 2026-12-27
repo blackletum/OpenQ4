@@ -123,6 +123,7 @@ RENDERER_VK_SOURCE_GLOBS = [
 RENDERER_VK_REQUIRED_SOURCES = (
     "renderer/Vulkan/VulkanGpuFrameTiming.cpp",
     "renderer/Vulkan/vk_ClusteredLighting.cpp",
+    "renderer/Vulkan/vk_GpuDriven.cpp",
     "renderer/Vulkan/vk_HDRScene.cpp",
     "renderer/Vulkan/vk_RayTracing.cpp",
     "renderer/Vulkan/vk_RayTracingPasses.cpp",

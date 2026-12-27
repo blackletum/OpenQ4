@@ -214,6 +214,8 @@ static void VK_ShadowMap_BeginFrame(){}
 // ray-tracing slot retirement and ring growth are not this double's business
 static void VK_RayTracing_BeginFrame(int){}
 static void VK_Clustered_BeginFrame(int){}
+static void VK_GpuDriven_BeginFrame(int){}
+static void VK_GpuDriven_InvalidateHistory(){}
 static void VK_Ring_MaybeGrowVertexRing(int){}
 static void VK_Ring_MaybeGrowIndexRing(int){}
 static bool VK_Device_WaitSlotAsyncComputeIdle(int){return true;}

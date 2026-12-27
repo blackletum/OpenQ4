@@ -84,6 +84,7 @@
 #include "vk_MaterialPrograms.h"
 #include "vk_RayTracing.h"
 #include "vk_ClusteredLighting.h"
+#include "vk_GpuDriven.h"
 #include "shaders/gui_shaders_spv.h"
 #include "shaders/pbr_blend_spv.h"
 #include "shaders/pbr_blend_hdr_spv.h"
@@ -338,7 +339,7 @@ static const int VK_MAX_ENV_PIPELINES = 32;
 // evicted authored versions return their entries.
 static const int VK_MAX_PROGRAM_PIPELINES = 512;
 static const int VK_MAX_BLEND_LIGHT_PIPELINES = 32;
-static const int VK_MAX_SPECIAL_PIPELINES = 128;
+static const int VK_MAX_SPECIAL_PIPELINES = 192;
 static const int VK_MAX_TEMPORAL_RESOLVE_PIPELINES = 8;
 static const int VK_MAX_POST_PIPELINES = 256;
 static const int VK_MAX_DESCRIPTOR_SETS = VK_MAX_IMAGES;
@@ -477,7 +478,11 @@ enum vkSpecialPipelineKind_t {
 	VK_SPECIAL_RT_LIT_PARTICLE,
 	// Native Vulkan Clustered Forward+ single-pass direct lighting
 	VK_SPECIAL_CLUSTERED_CLASSIC,
-	VK_SPECIAL_CLUSTERED_PBR
+	VK_SPECIAL_CLUSTERED_PBR,
+	VK_SPECIAL_CLUSTERED_CLASSIC_INDIRECT,
+	VK_SPECIAL_CLUSTERED_PBR_INDIRECT,
+	// REN-16 GPU-driven indirect solid depth fill
+	VK_SPECIAL_GPU_DRIVEN_DEPTH
 };
 
 typedef struct vkSpecialPipeline_s {
@@ -4132,10 +4137,12 @@ VkPipeline VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModule
 		VkShaderModule fragModule, VkShaderModule hdrFragModule,
 		VkPipelineLayout layout, bool isPBR,
 		uint32_t specFlags, uint32_t projFilterMode,
-		uint32_t pointFilterMode, uint32_t debugMode ) {
+		uint32_t pointFilterMode, uint32_t debugMode,
+		bool indirect ) {
 	const vkPipelineTarget_t target = VK_Exec_CurrentPipelineTarget();
-	const vkSpecialPipelineKind_t kind = isPBR
-			? VK_SPECIAL_CLUSTERED_PBR : VK_SPECIAL_CLUSTERED_CLASSIC;
+	const vkSpecialPipelineKind_t kind = indirect
+			? ( isPBR ? VK_SPECIAL_CLUSTERED_PBR_INDIRECT : VK_SPECIAL_CLUSTERED_CLASSIC_INDIRECT )
+			: ( isPBR ? VK_SPECIAL_CLUSTERED_PBR : VK_SPECIAL_CLUSTERED_CLASSIC );
 	const uint64_t specKey = static_cast<uint64_t>( specFlags )
 			| ( static_cast<uint64_t>( projFilterMode & 0xFu ) << 32u )
 			| ( static_cast<uint64_t>( pointFilterMode & 0xFu ) << 36u )
@@ -4170,6 +4177,51 @@ VkPipeline VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModule
 				false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, VK_POLYGON_MODE_FILL,
 				VK_NULL_HANDLE, &fragSpec ),
 			specKey );
+}
+
+VkPipeline VK_Exec_CreateGpuDrivenDepthPipeline( VkShaderModule vertModule,
+		VkShaderModule fragModule, VkPipelineLayout layout, bool colorWriteOff ) {
+	const vkPipelineTarget_t target = VK_Exec_CurrentPipelineTarget();
+	const uint64_t specKey = colorWriteOff ? 1ULL : 0ULL;
+	VkPipeline cached = VK_Exec_FindSpecialPipeline( VK_SPECIAL_GPU_DRIVEN_DEPTH, target, specKey );
+	if ( cached == VK_NULL_HANDLE && VK_Exec_SpecialPipelineSetFull() ) {
+		return VK_NULL_HANDLE;
+	}
+	if ( cached != VK_NULL_HANDLE ) {
+		return cached;
+	}
+	if ( vertModule == VK_NULL_HANDLE || fragModule == VK_NULL_HANDLE || layout == VK_NULL_HANDLE ) {
+		return VK_NULL_HANDLE;
+	}
+	VkVertexInputBindingDescription binding;
+	binding.binding = 0u;
+	binding.stride = sizeof( idDrawVert );
+	binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+	VkVertexInputAttributeDescription attr;
+	attr.location = 0u;
+	attr.binding = 0u;
+	attr.format = VK_FORMAT_R32G32B32_SFLOAT;
+	attr.offset = offsetof( idDrawVert, xyz );
+	VkPipelineVertexInputStateCreateInfo vertexInput;
+	memset( &vertexInput, 0, sizeof( vertexInput ) );
+	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+	vertexInput.vertexBindingDescriptionCount = 1u;
+	vertexInput.pVertexBindingDescriptions = &binding;
+	vertexInput.vertexAttributeDescriptionCount = 1u;
+	vertexInput.pVertexAttributeDescriptions = &attr;
+
+	const int blendBits = colorWriteOff ? ( GLS_COLORMASK | GLS_ALPHAMASK ) : 0;
+	return VK_Exec_StoreSpecialPipeline( VK_SPECIAL_GPU_DRIVEN_DEPTH, target,
+			VK_Exec_CreatePipeline( vertModule, fragModule, &vertexInput,
+				blendBits, layout, false, false, target ),
+			specKey );
+}
+
+VkFormat VK_Exec_ActiveDepthFormat( void ) {
+	if ( vkExec.activeRenderTexture != NULL ) {
+		return vkExec.activeDepthEntry != NULL ? vkExec.activeDepthEntry->format : VK_FORMAT_UNDEFINED;
+	}
+	return vkCtx.depthFormat;
 }
 
 VkPipeline VK_Exec_CreateRTVolumetricPipeline( VkShaderModule vertModule,
@@ -7139,6 +7191,7 @@ void VK_GuiExecutor_Shutdown( void ) {
 		memset( &vkExec, 0, sizeof( vkExec ) );
 		return;
 	}
+	VK_GpuDriven_Shutdown();
 	VK_Clustered_Shutdown();
 	VK_RayTracing_Shutdown();
 	VK_ShadowMap_Shutdown();
@@ -7595,6 +7648,8 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 				return false;
 			}
 			windowUsable = false;
+		} else {
+			VK_GpuDriven_InvalidateHistory();
 		}
 	}
 	const bool temporalOutputKnown = vkExec.temporalNativeWidth > 0
@@ -7726,6 +7781,7 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 	VK_ShadowMap_BeginFrame();
 	VK_RayTracing_BeginFrame( slot );
 	VK_Clustered_BeginFrame( slot );
+	VK_GpuDriven_BeginFrame( slot );
 	VK_Ring_MaybeGrowVertexRing( slot );
 	VK_Ring_MaybeGrowIndexRing( slot );
 	if ( vkExec.numRetiredSets[ slot ] > 0 ) {
@@ -11354,6 +11410,249 @@ static bool VK_Exec_ResolveDepthImage( vkImageEntry_t *sourceDepth,
 	return true;
 }
 
+bool VK_Exec_CaptureConservativeHiZDepth( VkImage dstDepthImage, VkImageView dstAttachView,
+		VkFormat dstFormat, uint32_t dstWidth, uint32_t dstHeight,
+		VkImageLayout &ioDstLayout, bool &outLowerOrigin,
+		uint32_t &outActiveWidth, uint32_t &outActiveHeight ) {
+	outLowerOrigin = false;
+	outActiveWidth = 0u;
+	outActiveHeight = 0u;
+	if ( dstDepthImage == VK_NULL_HANDLE || vkExec.cmd == VK_NULL_HANDLE ) {
+		return false;
+	}
+
+	vkImageEntry_t *sourceEntry = vkExec.activeRenderTexture != NULL ? vkExec.activeDepthEntry : NULL;
+	if ( vkExec.activeRenderTexture != NULL && sourceEntry == NULL ) {
+		return false;
+	}
+	VkImage sourceImage = sourceEntry != NULL ? sourceEntry->image : VK_Exec_DefaultDepthImage();
+	const VkFormat sourceFormat = sourceEntry != NULL ? sourceEntry->format : vkCtx.depthFormat;
+	const uint32_t sourceWidth = static_cast<uint32_t>( Max( 0, VK_Exec_ActiveFramebufferWidth() ) );
+	const uint32_t sourceHeight = static_cast<uint32_t>( Max( 0, VK_Exec_ActiveFramebufferHeight() ) );
+	const bool isMsaa = sourceEntry != NULL && sourceEntry->samples != VK_SAMPLE_COUNT_1_BIT;
+	if ( sourceImage == VK_NULL_HANDLE || sourceFormat != dstFormat
+			|| sourceWidth == 0u || sourceHeight == 0u
+			|| dstWidth < sourceWidth || dstHeight < sourceHeight ) {
+		return false;
+	}
+	if ( isMsaa ) {
+		if ( !vkCtx.depthResolveMaxSupported || sourceEntry->attachmentView == VK_NULL_HANDLE
+				|| dstAttachView == VK_NULL_HANDLE || sourceEntry->numLayers != 1 ) {
+			return false;
+		}
+	} else {
+		if ( ( sourceEntry == NULL && !vkCtx.depthTransferSrc )
+				|| ( sourceEntry != NULL && ( sourceEntry->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ) == 0 ) ) {
+			return false;
+		}
+	}
+
+	VK_Exec_EndMainRendering();
+
+	const VkImageAspectFlags dstAspect = VK_IMAGE_ASPECT_DEPTH_BIT
+			| ( ( dstFormat == VK_FORMAT_D16_UNORM_S8_UINT
+				|| dstFormat == VK_FORMAT_D24_UNORM_S8_UINT
+				|| dstFormat == VK_FORMAT_D32_SFLOAT_S8_UINT )
+				? VK_IMAGE_ASPECT_STENCIL_BIT : 0u );
+
+	if ( isMsaa ) {
+		VkImageMemoryBarrier2 pre[ 2 ];
+		VkSampleLocationsInfoEXT srcLoc;
+		memset( pre, 0, sizeof( pre ) );
+
+		pre[ 0 ].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		if ( VK_Device_SampleLocations( sourceEntry->samples, srcLoc ) ) {
+			pre[ 0 ].pNext = &srcLoc;
+		}
+		VK_Exec_LayoutAccess( sourceEntry->layout, pre[ 0 ].srcStageMask, pre[ 0 ].srcAccessMask );
+		pre[ 0 ].dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+				| VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+		pre[ 0 ].dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+				| VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+		pre[ 0 ].oldLayout = sourceEntry->layout;
+		pre[ 0 ].newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		pre[ 0 ].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		pre[ 0 ].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		pre[ 0 ].image = sourceEntry->image;
+		pre[ 0 ].subresourceRange.aspectMask = VK_Exec_BarrierAspectMask( sourceEntry );
+		pre[ 0 ].subresourceRange.levelCount = static_cast<uint32_t>( sourceEntry->numMips );
+		pre[ 0 ].subresourceRange.layerCount = static_cast<uint32_t>( sourceEntry->numLayers );
+
+		pre[ 1 ].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		pre[ 1 ].srcStageMask = ( ioDstLayout == VK_IMAGE_LAYOUT_UNDEFINED )
+				? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		pre[ 1 ].srcAccessMask = ( ioDstLayout == VK_IMAGE_LAYOUT_UNDEFINED )
+				? VK_ACCESS_2_NONE : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+		pre[ 1 ].dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+		pre[ 1 ].dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+				| VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+		pre[ 1 ].oldLayout = ioDstLayout;
+		pre[ 1 ].newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		pre[ 1 ].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		pre[ 1 ].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		pre[ 1 ].image = dstDepthImage;
+		pre[ 1 ].subresourceRange.aspectMask = dstAspect;
+		pre[ 1 ].subresourceRange.levelCount = 1u;
+		pre[ 1 ].subresourceRange.layerCount = 1u;
+
+		VkDependencyInfo preDep;
+		memset( &preDep, 0, sizeof( preDep ) );
+		preDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		preDep.imageMemoryBarrierCount = 2u;
+		preDep.pImageMemoryBarriers = pre;
+		vkCmdPipelineBarrier2( vkExec.cmd, &preDep );
+		sourceEntry->layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+		VkRenderingAttachmentInfo depthAtt;
+		memset( &depthAtt, 0, sizeof( depthAtt ) );
+		depthAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+		depthAtt.imageView = sourceEntry->attachmentView;
+		depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		depthAtt.resolveMode = VK_RESOLVE_MODE_MAX_BIT;
+		depthAtt.resolveImageView = dstAttachView;
+		depthAtt.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		depthAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+		VkRenderingInfo ri;
+		memset( &ri, 0, sizeof( ri ) );
+		ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+		ri.renderArea.extent.width = sourceWidth;
+		ri.renderArea.extent.height = sourceHeight;
+		ri.layerCount = 1u;
+		ri.pDepthAttachment = &depthAtt;
+		VK_Exec_BeginRenderingTracked( vkExec.cmd, &ri, "hiz-depth-resolve-max" );
+		vkCmdEndRendering( vkExec.cmd );
+
+		VkImageMemoryBarrier2 post[ 2 ];
+		memset( post, 0, sizeof( post ) );
+		post[ 0 ].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		if ( VK_Device_SampleLocations( sourceEntry->samples, srcLoc ) ) {
+			post[ 0 ].pNext = &srcLoc;
+		}
+		post[ 0 ].srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT
+				| VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+		post[ 0 ].srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+				| VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+		post[ 0 ].dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+				| VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+		post[ 0 ].dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+				| VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		post[ 0 ].oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		post[ 0 ].newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		post[ 0 ].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		post[ 0 ].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		post[ 0 ].image = sourceEntry->image;
+		post[ 0 ].subresourceRange.aspectMask = VK_Exec_BarrierAspectMask( sourceEntry );
+		post[ 0 ].subresourceRange.levelCount = static_cast<uint32_t>( sourceEntry->numMips );
+		post[ 0 ].subresourceRange.layerCount = static_cast<uint32_t>( sourceEntry->numLayers );
+
+		post[ 1 ].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		post[ 1 ].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+		post[ 1 ].srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+				| VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+		post[ 1 ].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		post[ 1 ].dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+		post[ 1 ].oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		post[ 1 ].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		post[ 1 ].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		post[ 1 ].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		post[ 1 ].image = dstDepthImage;
+		post[ 1 ].subresourceRange.aspectMask = dstAspect;
+		post[ 1 ].subresourceRange.levelCount = 1u;
+		post[ 1 ].subresourceRange.layerCount = 1u;
+
+		VkDependencyInfo postDep;
+		memset( &postDep, 0, sizeof( postDep ) );
+		postDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		postDep.imageMemoryBarrierCount = 2u;
+		postDep.pImageMemoryBarriers = post;
+		vkCmdPipelineBarrier2( vkExec.cmd, &postDep );
+	} else {
+		if ( sourceEntry != NULL ) {
+			VK_Exec_TransitionImage( sourceEntry, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL );
+		} else {
+			VK_Exec_TransitionSwapchainDepth( VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+					VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL );
+		}
+
+		VkImageMemoryBarrier2 dstToTransfer;
+		memset( &dstToTransfer, 0, sizeof( dstToTransfer ) );
+		dstToTransfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		dstToTransfer.srcStageMask = ( ioDstLayout == VK_IMAGE_LAYOUT_UNDEFINED )
+				? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		dstToTransfer.srcAccessMask = ( ioDstLayout == VK_IMAGE_LAYOUT_UNDEFINED )
+				? VK_ACCESS_2_NONE : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+		dstToTransfer.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+		dstToTransfer.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+		dstToTransfer.oldLayout = ioDstLayout;
+		dstToTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+		dstToTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		dstToTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		dstToTransfer.image = dstDepthImage;
+		dstToTransfer.subresourceRange.aspectMask = dstAspect;
+		dstToTransfer.subresourceRange.levelCount = 1u;
+		dstToTransfer.subresourceRange.layerCount = 1u;
+		VkDependencyInfo dep1;
+		memset( &dep1, 0, sizeof( dep1 ) );
+		dep1.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dep1.imageMemoryBarrierCount = 1u;
+		dep1.pImageMemoryBarriers = &dstToTransfer;
+		vkCmdPipelineBarrier2( vkExec.cmd, &dep1 );
+
+		VkImageCopy region;
+		memset( &region, 0, sizeof( region ) );
+		region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+		region.srcSubresource.baseArrayLayer = ( sourceEntry != NULL && sourceEntry->isCube )
+				? static_cast<uint32_t>( vkExec.activeCubeFace ) : 0u;
+		region.srcSubresource.layerCount = 1u;
+		region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+		region.dstSubresource.layerCount = 1u;
+		region.extent.width = sourceWidth;
+		region.extent.height = sourceHeight;
+		region.extent.depth = 1u;
+		vkCmdCopyImage( vkExec.cmd,
+				sourceImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+				dstDepthImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+				1u, &region );
+
+		if ( sourceEntry != NULL ) {
+			VK_Exec_TransitionImage( sourceEntry, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL );
+		} else {
+			VK_Exec_TransitionSwapchainDepth( VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+					VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL );
+		}
+
+		VkImageMemoryBarrier2 dstToRead;
+		memset( &dstToRead, 0, sizeof( dstToRead ) );
+		dstToRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		dstToRead.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+		dstToRead.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+		dstToRead.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		dstToRead.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+		dstToRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+		dstToRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		dstToRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		dstToRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		dstToRead.image = dstDepthImage;
+		dstToRead.subresourceRange.aspectMask = dstAspect;
+		dstToRead.subresourceRange.levelCount = 1u;
+		dstToRead.subresourceRange.layerCount = 1u;
+		VkDependencyInfo dep2;
+		memset( &dep2, 0, sizeof( dep2 ) );
+		dep2.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dep2.imageMemoryBarrierCount = 1u;
+		dep2.pImageMemoryBarriers = &dstToRead;
+		vkCmdPipelineBarrier2( vkExec.cmd, &dep2 );
+	}
+
+	ioDstLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	outLowerOrigin = VK_Exec_ActiveLowerOrigin();
+	outActiveWidth = sourceWidth;
+	outActiveHeight = sourceHeight;
+	return true;
+}
+
 /*
 ====================
 VK_Exec_QueueStencilReadback
@@ -12511,6 +12810,7 @@ bool VK_GuiExecutor_ReadPixels( int x, int y, int width, int height, void *pixel
 		}
 		VK_RayTracing_BeginFrame( submittedSlot );
 		VK_Clustered_BeginFrame( submittedSlot );
+		VK_GpuDriven_BeginFrame( submittedSlot );
 		VK_Ring_MaybeGrowVertexRing( submittedSlot );
 		VK_Ring_MaybeGrowIndexRing( submittedSlot );
 		if ( vkExec.numRetiredSets[ submittedSlot ] > 0 ) {
@@ -23709,7 +24009,64 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 		VK_Exec_CmdSetCullMode( cmd, viewDef->isMirror ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT );
 
 		int parallelPhaseDrawn = 0;
-		if ( VK_Exec_FillDepthPhaseParallel( slot, viewDef, drawSurfs, numDrawSurfs, fbHeight,
+		idList<int> gpuDrivenFallbacks;
+		int gpuDrivenHandled = 0;
+		if ( VK_GpuDriven_PrepareDepthPhase( slot, viewDef, drawSurfs, numDrawSurfs, fbWidth, fbHeight,
+				fill.viewport, fillPhase, worldDepthCaptures, filterPhase, snapshotOnlyPhase,
+				gpuDrivenFallbacks, gpuDrivenHandled ) ) {
+			cmd = vkExec.cmd;
+			const VkRect2D viewScissorRect = VK_Exec_ComputeScissorRect( viewDef, viewDef->scissor,
+					fbHeight, VK_Exec_ActiveLowerOrigin() );
+			// PrepareDepthPhase suspended and resumed dynamic rendering (which resets
+			// dynamic state to the 2D baseline). Re-latch exact depth-fill state before
+			// drawing non-MDI fallback surfaces (alpha-tested, weapon, decals, subviews).
+			VK_Exec_InvalidateStateCache();
+			fill.currentSpace = NULL;
+			fill.weaponDepthRange = false;
+			fill.viewport.maxDepth = 1.0f;
+			fill.boundPipeline = VK_NULL_HANDLE;
+			fill.boundSet = VK_NULL_HANDLE;
+			VK_Exec_CmdSetViewport( cmd, fill.viewport );
+			VK_Exec_CmdSetDepthTestEnable( cmd, VK_TRUE );
+			VK_Exec_CmdSetDepthWriteEnable( cmd, VK_TRUE );
+			VK_Exec_CmdSetDepthCompareOp( cmd, VK_COMPARE_OP_LESS_OR_EQUAL );
+			VK_Exec_CmdSetDepthBiasEnable( cmd, VK_FALSE );
+			VK_Exec_CmdSetStencilTestEnable( cmd, VK_FALSE );
+			if ( vkCtx.depthBoundsSupported ) {
+				vkCmdSetDepthBoundsTestEnable( cmd, VK_FALSE );
+			}
+			VK_Exec_CmdSetFrontFace( cmd, VK_Exec_CanonicalFrontFace() );
+			VK_Exec_CmdSetCullMode( cmd, viewDef->isMirror ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT );
+			// Phase 1: draw non-MDI fallback surfaces (alpha-tested, weapon, portal-scissored, subviews)
+			// plus Phase 1 GPU-culled MDI opaque surfaces.
+			for ( int fi = 0; fi < gpuDrivenFallbacks.Num(); ++fi ) {
+				const drawSurf_t *drawSurf = drawSurfs[ gpuDrivenFallbacks[ fi ] ];
+				if ( VK_Exec_FillDepthSurface( cmd, slot, viewDef, drawSurf, fbHeight, fill, snapshotOnlyPhase ) ) {
+					fillPhaseDrawn[ fillPhase ]++;
+				}
+			}
+			vkExec.alphaToCoverageSurface = false;
+			// Fallback draws may have ended on a weapon viewmodel (maxDepth = 0.5f).
+			// Restore full [0, 1] world depth range before Phase 1 / Phase 2 MDI depth buckets.
+			fill.weaponDepthRange = false;
+			fill.viewport.maxDepth = 1.0f;
+			VK_GpuDriven_DrawDepthPhase1( cmd, fill.viewport, viewScissorRect, snapshotOnlyPhase );
+			// Build current-frame Hi-Z & execute Phase 2 disocclusion rescue (zero popping!).
+			bool phase2Ran = false;
+			VK_GpuDriven_FinishDepthAndBuildHiZ( viewDef, fill.viewport, viewScissorRect, snapshotOnlyPhase, phase2Ran );
+			cmd = vkExec.cmd;
+			if ( phase2Ran ) {
+				backEnd.currentDepthCopied = false;
+				vkExec.currentDepthClean = false;
+				++vkExec.currentDepthSerial;
+			}
+			fillPhaseDrawn[ fillPhase ] += gpuDrivenHandled;
+			fill.currentSpace = NULL;
+			fill.weaponDepthRange = false;
+			fill.viewport.maxDepth = 1.0f;
+			fill.boundPipeline = VK_NULL_HANDLE;
+			fill.boundSet = VK_NULL_HANDLE;
+		} else if ( VK_Exec_FillDepthPhaseParallel( slot, viewDef, drawSurfs, numDrawSurfs, fbHeight,
 				fill.viewport, fillPhase, worldDepthCaptures, filterPhase, snapshotOnlyPhase, parallelPhaseDrawn ) ) {
 			fillPhaseDrawn[ fillPhase ] += parallelPhaseDrawn;
 			fill.currentSpace = NULL;
@@ -23772,6 +24129,21 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 	}
 
 	depthTiming.End();
+
+	// REN-16: ensure current-frame Hi-Z pyramid exists for Clustered Forward+
+	// even if the depth prepass fell back on this view (respecting Auto-mode threshold).
+	if ( VK_GpuDriven_Active() && VK_Clustered_ViewRequested( viewDef )
+			&& ( r_occlusionCulling.GetInteger() != 1
+				|| numDrawSurfs >= Max( 4, r_occlusionMinSurfaces.GetInteger() ) )
+			&& !VK_GpuDriven_ViewHasCurrentHiZ( viewDef ) ) {
+		if ( VK_GpuDriven_EnsureCurrentHiZ( viewDef ) ) {
+			cmd = vkExec.cmd;
+			currentSpace = NULL;
+			weaponDepthRange = false;
+			viewport.maxDepth = 1.0f;
+			VK_Exec_CmdSetViewport( cmd, viewport );
+		}
+	}
 
 	// VK-09: kick GTAO/SSAO onto the dedicated async compute queue right after
 	// Depth Fill so depth-pack, occlusion, and bilateral filter overlap with

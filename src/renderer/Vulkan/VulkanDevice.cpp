@@ -3571,7 +3571,11 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		enableAntiLag = antiLagFeatures.antiLag == VK_TRUE;
 	}
 
-	const bool enableFeatures12 = enableCoreShaderOutputLayer || enableDescriptorIndexing || enableRayTracing || enableTimelineSemaphore;
+	const bool enableDrawIndirectCount = selected.hasDrawIndirectCount;
+	if ( enableDrawIndirectCount ) {
+		features12.drawIndirectCount = VK_TRUE;
+	}
+	const bool enableFeatures12 = enableCoreShaderOutputLayer || enableDescriptorIndexing || enableRayTracing || enableTimelineSemaphore || enableDrawIndirectCount;
 	if ( enableFeatures12 && selected.hasShaderViewportIndexLayer ) {
 		// VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-02835: when
 		// VK_EXT_shader_viewport_index_layer is enabled alongside Vulkan12Features,
@@ -3735,6 +3739,9 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	features2.features.largePoints = supported.largePoints;
 	// r_showShadows 1/3 draws the volumes as wireframe, like GLS_POLYMODE_LINE
 	features2.features.fillModeNonSolid = supported.fillModeNonSolid;
+	// REN-16: GPU-driven multi-draw indirect and gl_InstanceIndex base-instance addressing
+	features2.features.multiDrawIndirect = supported.multiDrawIndirect;
+	features2.features.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
 	vkCtx.depthClampSupported = supported.depthClamp == VK_TRUE;
 
 	// OpenGL-convention clip depth in hardware. Remapping each projection's
@@ -3821,9 +3828,29 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	vkCtx.bufferDeviceAddressEnabled = enableRayTracing;
 	vkCtx.descriptorIndexingEnabled = enableDescriptorIndexing || enableRayTracing;
 	vkCtx.scalarBlockLayoutEnabled = enableRayTracing && selected.hasScalarBlockLayout;
+	vkCtx.multiDrawIndirectSupported = supported.multiDrawIndirect == VK_TRUE;
+	vkCtx.drawIndirectFirstInstanceSupported = supported.drawIndirectFirstInstance == VK_TRUE;
+	vkCtx.drawIndirectCountSupported = enableDrawIndirectCount && vkCmdDrawIndexedIndirectCount != NULL;
+	{
+		VkPhysicalDeviceDepthStencilResolveProperties dsResolveProps;
+		memset( &dsResolveProps, 0, sizeof( dsResolveProps ) );
+		dsResolveProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES;
+		VkPhysicalDeviceProperties2 dsPropsQuery;
+		memset( &dsPropsQuery, 0, sizeof( dsPropsQuery ) );
+		dsPropsQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+		dsPropsQuery.pNext = &dsResolveProps;
+		vkGetPhysicalDeviceProperties2( vkCtx.physicalDevice, &dsPropsQuery );
+		vkCtx.depthResolveMaxSupported =
+				( dsResolveProps.supportedDepthResolveModes & VK_RESOLVE_MODE_MAX_BIT ) != 0u;
+	}
 	common->Printf( "Vulkan: descriptor indexing %s (uabBindlessCap=%u)\n",
 			vkCtx.descriptorIndexingEnabled ? "enabled" : "unavailable",
 			vkCtx.maxBindlessSampledImages );
+	common->Printf( "Vulkan: GPU-driven indirect (multiDraw=%d firstInstance=%d indirectCount=%d depthResolveMax=%d)\n",
+			vkCtx.multiDrawIndirectSupported ? 1 : 0,
+			vkCtx.drawIndirectFirstInstanceSupported ? 1 : 0,
+			vkCtx.drawIndirectCountSupported ? 1 : 0,
+			vkCtx.depthResolveMaxSupported ? 1 : 0 );
 	vkCtx.rayTracingSupported = enableRayTracing
 			&& vkCreateAccelerationStructureKHR != NULL
 			&& vkDestroyAccelerationStructureKHR != NULL

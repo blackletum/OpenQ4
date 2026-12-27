@@ -113,6 +113,7 @@ VkResult CheckCandidate( const vkDeviceSelectionApi_t &api, VkSurfaceKHR surface
 			&& features12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE
 			&& features12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
 	candidate.hasScalarBlockLayout = features12.scalarBlockLayout == VK_TRUE;
+	candidate.hasDrawIndirectCount = features12.drawIndirectCount == VK_TRUE;
 	reason = "dynamic rendering unsupported";
 	if ( !features13.dynamicRendering ) { return VK_ERROR_FEATURE_NOT_PRESENT; }
 	reason = "synchronization2 unsupported";

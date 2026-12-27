@@ -1,0 +1,324 @@
+#version 450
+
+// openQ4 REN-16: GPU-Driven Frustum + Conservative Hi-Z Occlusion Culling
+// & Multi-Draw Indirect Compaction Compute Shader.
+//
+// Modes (view.hizParams.z):
+//   0 = Phase 1 Depth Prepass:
+//       - Frustum cull against current view frustum planes.
+//       - If prevHiZ is valid, reproject AABB via prevVP and test prevHiZ:
+//           * Visible (or near-plane / off-screen in prevVP) -> emit into outCmds.
+//           * Occluded -> enqueue candidate index into phase2Queue (if two-phase).
+//   1 = Phase 2 Disocclusion Rescue:
+//       - Reads phase2Queue[0..phase2Count-1], projects AABB via currVP against currHiZ.
+//       - Any disoccluded candidate is emitted into Phase 2 outCmds (zero popping!).
+//   2 = Single-Phase Frustum + Optional Current-Frame Hi-Z:
+//       - Used by Clustered Forward+ (currHiZ) and Shadow Map Casters (frustum-only).
+//
+// Supports BOTH vkCmdDrawIndexedIndirectCount (atomic compaction into per-batch
+// ranges) and vkCmdDrawIndexedIndirect fallback (in-place instanceCount = 0/1).
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+const uint kCandAllowHiZ     = 1u << 0;
+const uint kCandAllowFrustum = 1u << 1;
+
+const uint kViewFlagClipZeroToOne   = 1u << 0;
+const uint kViewFlagIndirectCount   = 1u << 1;
+const uint kViewFlagTwoPhase        = 1u << 2;
+const uint kViewFlagStatsClustered  = 1u << 3;
+
+layout(set = 0, binding = 0, std140) uniform CullViewUniforms {
+    mat4  currVP;
+    mat4  prevVP;
+    vec4  frustumPlanes[6];
+    vec4  viewportDims;   // x=vpW, y=vpH, z=hizW0, w=hizH0
+    vec4  hizParams;      // x=mipCount, y=hasHiZ, z=mode (0/1/2), w=depthBias
+    uvec4 cullCounts;     // x=candidateCount, y=batchCount, z=viewFlags, w=reserved
+} view;
+
+struct Candidate {
+    vec4 boundsMin;       // xyz=world min, w=uintBitsToFloat(drawDataIndex)
+    vec4 boundsMax;       // xyz=world max, w=uintBitsToFloat(batchIndex)
+    uint indexCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint flags;
+};
+
+struct BatchRange {
+    uint outCmdOffset;
+    uint maxCmds;
+    uint firstCandidate;
+    uint reserved;
+};
+
+struct DrawIndexedIndirectCmd {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+layout(set = 0, binding = 1, std430) readonly buffer CandidatesBuf {
+    Candidate candidates[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer BatchRangesBuf {
+    BatchRange batches[];
+};
+
+layout(set = 0, binding = 3, std430) writeonly buffer OutIndirectCmdsBuf {
+    DrawIndexedIndirectCmd outCmds[];
+};
+
+layout(set = 0, binding = 4, std430) buffer OutDrawCountsBuf {
+    uint outCounts[];
+};
+
+layout(set = 0, binding = 5, std430) buffer Phase2QueueBuf {
+    uint phase2Count;
+    uint phase2Indices[];
+};
+
+layout(set = 0, binding = 6, std430) buffer StatsBuf {
+    uint stats[8];
+};
+
+layout(set = 0, binding = 7) uniform sampler2D uHiZ;
+
+bool FrustumIntersectsAABB(vec3 bMin, vec3 bMax) {
+    for (int p = 0; p < 6; ++p) {
+        vec4 plane = view.frustumPlanes[p];
+        vec3 positive = vec3(
+            plane.x >= 0.0 ? bMax.x : bMin.x,
+            plane.y >= 0.0 ? bMax.y : bMin.y,
+            plane.z >= 0.0 ? bMax.z : bMin.z);
+        if (dot(plane.xyz, positive) + plane.w < 0.0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Conservative Hi-Z occlusion test matching VulkanGpuDrivenMath.h bit-for-bit.
+// Returns true ONLY when the box is proven strictly behind uHiZ across its entire
+// 1-px-padded screen-space bounding rectangle.
+bool HiZOccludesAABB(mat4 vp, vec3 bMin, vec3 bMax, bool clipZeroToOne) {
+    int vpW = int(view.viewportDims.x);
+    int vpH = int(view.viewportDims.y);
+    int hizW0 = int(view.viewportDims.z);
+    int hizH0 = int(view.viewportDims.w);
+    int mipCount = int(view.hizParams.x);
+    if (vpW <= 0 || vpH <= 0 || hizW0 <= 0 || hizH0 <= 0 || mipCount <= 0) {
+        return false;
+    }
+
+    const float nearSafety = 1.0e-2;
+    float minX = 1.0e30;
+    float maxX = -1.0e30;
+    float minY = 1.0e30;
+    float maxY = -1.0e30;
+    float minZ = 1.0;
+
+    for (int c = 0; c < 8; ++c) {
+        vec3 corner = vec3(
+            (c & 1) != 0 ? bMax.x : bMin.x,
+            (c & 2) != 0 ? bMax.y : bMin.y,
+            (c & 4) != 0 ? bMax.z : bMin.z);
+        vec4 clip = vp * vec4(corner, 1.0);
+        float nearCheck = clipZeroToOne ? clip.z : (clip.z + clip.w);
+        if (clip.w <= nearSafety || nearCheck <= nearSafety) {
+            return false;
+        }
+        float invW = 1.0 / clip.w;
+        vec3 ndc = clip.xyz * invW;
+        float sx = (ndc.x * 0.5 + 0.5) * float(vpW);
+        float sy = (0.5 - ndc.y * 0.5) * float(vpH);
+        float sz = clipZeroToOne ? ndc.z : (ndc.z * 0.5 + 0.5);
+        minX = min(minX, sx);
+        maxX = max(maxX, sx);
+        minY = min(minY, sy);
+        maxY = max(maxY, sy);
+        minZ = min(minZ, sz);
+    }
+
+    // Off-screen in reference matrix => never cull (handles rapid turns into frustum).
+    if (maxX < 0.0 || minX >= float(vpW) || maxY < 0.0 || minY >= float(vpH)) {
+        return false;
+    }
+
+    int px0 = clamp(int(floor(minX)) - 1, 0, vpW - 1);
+    int py0 = clamp(int(floor(minY)) - 1, 0, vpH - 1);
+    int px1 = clamp(int(ceil(maxX)) + 1, 0, vpW - 1);
+    int py1 = clamp(int(ceil(maxY)) + 1, 0, vpH - 1);
+    if (px0 > px1 || py0 > py1) {
+        return false;
+    }
+
+    // Exact integer mip selection: guarantees <= 2x2 texels cover [px0..px1] x [py0..py1].
+    int mip = 0;
+    int tx0 = px0 >> 1;
+    int ty0 = py0 >> 1;
+    int tx1 = px1 >> 1;
+    int ty1 = py1 >> 1;
+    while (mip + 1 < mipCount && ((tx1 - tx0) > 1 || (ty1 - ty0) > 1)) {
+        tx0 >>= 1;
+        ty0 >>= 1;
+        tx1 >>= 1;
+        ty1 >>= 1;
+        ++mip;
+    }
+
+    int mipW = max(hizW0 >> mip, 1);
+    int mipH = max(hizH0 >> mip, 1);
+    tx0 = clamp(tx0, 0, mipW - 1);
+    ty0 = clamp(ty0, 0, mipH - 1);
+    tx1 = clamp(tx1, tx0, mipW - 1);
+    ty1 = clamp(ty1, ty0, mipH - 1);
+
+    float d00 = texelFetch(uHiZ, ivec2(tx0, ty0), mip).r;
+    float d10 = texelFetch(uHiZ, ivec2(tx1, ty0), mip).r;
+    float d01 = texelFetch(uHiZ, ivec2(tx0, ty1), mip).r;
+    float d11 = texelFetch(uHiZ, ivec2(tx1, ty1), mip).r;
+    float maxHiZ = max(max(d00, d10), max(d01, d11));
+
+    float testZ = clamp(minZ - view.hizParams.w, 0.0, 1.0);
+    return testZ > maxHiZ;
+}
+
+void EmitDraw(uint candIndex, Candidate cand, bool visible, bool compactCount) {
+    uint drawDataIndex = floatBitsToUint(cand.boundsMin.w);
+    uint batchIndex = floatBitsToUint(cand.boundsMax.w);
+    if (batchIndex >= view.cullCounts.y) {
+        return;
+    }
+    BatchRange br = batches[batchIndex];
+    if (compactCount) {
+        if (!visible) {
+            return;
+        }
+        uint localSlot = atomicAdd(outCounts[batchIndex], 1u);
+        if (localSlot < br.maxCmds) {
+            DrawIndexedIndirectCmd cmd;
+            cmd.indexCount = cand.indexCount;
+            cmd.instanceCount = 1u;
+            cmd.firstIndex = cand.firstIndex;
+            cmd.vertexOffset = cand.vertexOffset;
+            cmd.firstInstance = drawDataIndex;
+            outCmds[br.outCmdOffset + localSlot] = cmd;
+        }
+    } else {
+        uint localSlot = candIndex - br.firstCandidate;
+        if (localSlot < br.maxCmds) {
+            DrawIndexedIndirectCmd cmd;
+            cmd.indexCount = cand.indexCount;
+            cmd.instanceCount = visible ? 1u : 0u;
+            cmd.firstIndex = cand.firstIndex;
+            cmd.vertexOffset = cand.vertexOffset;
+            cmd.firstInstance = drawDataIndex;
+            outCmds[br.outCmdOffset + localSlot] = cmd;
+        }
+    }
+}
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint mode = uint(view.hizParams.z + 0.5);
+    bool hasHiZ = view.hizParams.y > 0.5;
+    bool clipZeroToOne = (view.cullCounts.z & kViewFlagClipZeroToOne) != 0u;
+    bool compactCount = (view.cullCounts.z & kViewFlagIndirectCount) != 0u;
+    bool twoPhase = (view.cullCounts.z & kViewFlagTwoPhase) != 0u;
+    bool statsClustered = (view.cullCounts.z & kViewFlagStatsClustered) != 0u;
+
+    if (mode == 1u) {
+        // Phase 2: Disocclusion Rescue against current-frame Hi-Z.
+        uint p2Total = min(phase2Count, view.cullCounts.x);
+        if (gid >= p2Total) {
+            return;
+        }
+        uint candIdx = phase2Indices[gid];
+        if (candIdx >= view.cullCounts.x) {
+            return;
+        }
+        Candidate cand = candidates[candIdx];
+        uint tris = cand.indexCount / 3u;
+        bool occluded = hasHiZ
+            && ((cand.flags & kCandAllowHiZ) != 0u)
+            && HiZOccludesAABB(view.currVP, cand.boundsMin.xyz, cand.boundsMax.xyz, clipZeroToOne);
+        if (!occluded) {
+            atomicAdd(stats[3], 1u); // phase2Rescued
+            EmitDraw(candIdx, cand, true, compactCount);
+        } else {
+            atomicAdd(stats[4], 1u); // phase2ConfirmedOccluded
+            atomicAdd(stats[6], tris); // trisCulled
+            if (!compactCount) {
+                EmitDraw(candIdx, cand, false, false);
+            }
+        }
+        return;
+    }
+
+    if (gid >= view.cullCounts.x) {
+        return;
+    }
+    Candidate cand = candidates[gid];
+    uint tris = cand.indexCount / 3u;
+    atomicAdd(stats[5], tris); // trisSubmitted
+
+    // 1. Current-frame frustum cull.
+    if ((cand.flags & kCandAllowFrustum) != 0u) {
+        if (!FrustumIntersectsAABB(cand.boundsMin.xyz, cand.boundsMax.xyz)) {
+            atomicAdd(stats[0], 1u); // frustumCulled
+            atomicAdd(stats[6], tris);
+            if (!compactCount) {
+                EmitDraw(gid, cand, false, false);
+            }
+            return;
+        }
+    }
+
+    if (mode == 0u) {
+        // Phase 1 Depth Prepass: reproject against prevHiZ using prevVP.
+        bool occludedPrev = hasHiZ
+            && ((cand.flags & kCandAllowHiZ) != 0u)
+            && HiZOccludesAABB(view.prevVP, cand.boundsMin.xyz, cand.boundsMax.xyz, clipZeroToOne);
+        if (occludedPrev) {
+            atomicAdd(stats[2], 1u); // phase1HiZOccluded
+            if (twoPhase) {
+                uint qIdx = atomicAdd(phase2Count, 1u);
+                if (qIdx < view.cullCounts.x) {
+                    phase2Indices[qIdx] = gid;
+                }
+            } else {
+                atomicAdd(stats[6], tris);
+            }
+            if (!compactCount) {
+                EmitDraw(gid, cand, false, false);
+            }
+            return;
+        }
+        atomicAdd(stats[1], 1u); // phase1Passed
+        EmitDraw(gid, cand, true, compactCount);
+        return;
+    }
+
+    // Mode 2: Single-phase frustum + optional current-frame Hi-Z (Clustered / Shadows).
+    bool occludedCurr = hasHiZ
+        && ((cand.flags & kCandAllowHiZ) != 0u)
+        && HiZOccludesAABB(view.currVP, cand.boundsMin.xyz, cand.boundsMax.xyz, clipZeroToOne);
+    if (occludedCurr) {
+        if (statsClustered) {
+            atomicAdd(stats[7], 1u); // clusteredHiZCulled
+        } else {
+            atomicAdd(stats[4], 1u);
+        }
+        atomicAdd(stats[6], tris);
+        if (!compactCount) {
+            EmitDraw(gid, cand, false, false);
+        }
+        return;
+    }
+    EmitDraw(gid, cand, true, compactCount);
+}

@@ -380,6 +380,11 @@ typedef struct viewEntity_s {
 	const float *		shaderRegisterMemoRegs[16];
 	int					numShaderRegisterMemos;
 
+	// REN-16: per-view frame-allocated mask of software-occluded static world
+	// surfaces (1 = occluded from camera; shadow casting remains untouched).
+	byte *				occludedSurfaceMask;
+	int					occludedSurfaceCount;
+
 	// openQ4: a GUI drawn on a surface. Its model matrix maps the GUI's
 	// y-down 640x480 plane through the surface's texture axes, a reflection
 	// for the usual mapping, and the GUI's quads are wound to suit it; the
@@ -2022,6 +2027,15 @@ extern idCVar r_emissiveFillWeapon;
 extern idCVar r_emissiveFillWeaponRadius;
 extern idCVar r_emissiveFillMaxDist;
 extern idCVar r_showEmissiveFillLights;
+// Opt-in software SIMD masked occlusion culling + GPU-driven Hi-Z & Multi-Draw Indirect (REN-16).
+extern idCVar r_occlusionCulling;
+extern idCVar r_occlusionSoftware;
+extern idCVar r_occlusionGpuDriven;
+extern idCVar r_occlusionTwoPhase;
+extern idCVar r_occlusionMinEntities;
+extern idCVar r_occlusionMinSurfaces;
+extern idCVar r_occlusionDepthBias;
+extern idCVar r_showOcclusionStats;
 extern idCVar r_useLightGrid;			// enable indirect diffuse from precomputed irradiance volumes
 extern idCVar r_lightGridIntensity;		// scales baked light-grid indirect diffuse contribution
 extern idCVar r_lightGridVisibilityFloor;	// minimum light-grid probe visibility after falloff
