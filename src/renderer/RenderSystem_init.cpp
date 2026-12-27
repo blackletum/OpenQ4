@@ -7346,6 +7346,7 @@ void R_InitCommands( void ) {
 	extern void R_RendererVulkanPresentTiming_f( const idCmdArgs &args );
 	extern void R_RendererVulkanRTInfo_f( const idCmdArgs &args );
 	extern void R_RTResetAccumulation_f( const idCmdArgs &args );
+	extern void R_RendererVulkanClusteredInfo_f( const idCmdArgs &args );
 	extern void R_RendererVulkanCheckpoints_f( const idCmdArgs &args );
 	extern void R_RendererVulkanPipelineStats_f( const idCmdArgs &args );
 	cmdSystem->AddCommand( "rendererPresentTiming", R_RendererVulkanPresentTiming_f,
@@ -7358,6 +7359,8 @@ void R_InitCommands( void ) {
 			CMD_FL_RENDERER, "report Vulkan hardware ray tracing availability, mode, BLAS/TLAS counts, memory, and calibration" );
 	cmdSystem->AddCommand( "rtResetAccumulation", R_RTResetAccumulation_f,
 			CMD_FL_RENDERER, "reset Vulkan ray tracing temporal history and converged reference accumulation" );
+	cmdSystem->AddCommand( "rendererVulkanClusteredInfo", R_RendererVulkanClusteredInfo_f,
+			CMD_FL_RENDERER, "report Vulkan Clustered Forward+ single-pass lighting status, binning queue, draw reduction, and bindless peaks [reset]" );
 	cmdSystem->AddCommand( "rendererVulkanCheckpoints", R_RendererVulkanCheckpoints_f,
 			CMD_FL_RENDERER, "report VK_NV_device_diagnostic_checkpoints status, active queue checkpoints and recent breadcrumbs [count]" );
 	cmdSystem->AddCommand( "rendererVulkanPipelineStats", R_RendererVulkanPipelineStats_f,

@@ -11070,4 +11070,104 @@ void VK_ShadowMap_DebugOverlayDraw( const viewDef_t *viewDef ) {
 	VK_Exec_SetViewScissor( draw.cmd, viewDef, fbHeight );
 }
 
+bool VK_ShadowMap_GetPassSampleResources( const vkShadowLightState_t *lightState,
+		const vkShadowPassState_t *passState, vkShadowPassSampleResources_t &out ) {
+	memset( &out, 0, sizeof( out ) );
+	if ( lightState == NULL || passState == NULL || !passState->valid
+			|| vkShadow.compareSampler == VK_NULL_HANDLE
+			|| vkShadow.rawSampler == VK_NULL_HANDLE ) {
+		return false;
+	}
+	out.compareSampler = vkShadow.compareSampler;
+	out.rawSampler = vkShadow.rawSampler;
+	out.isCube = lightState->pointLight;
+
+	if ( lightState->pointLight ) {
+		if ( passState->cubeIndex >= 0 && passState->cubeIndex < VK_SHADOW_MAX_POINT_CUBES ) {
+			const vkPointShadowCube_t &cube = vkShadow.pointCubes[ passState->cubeIndex ];
+			if ( cube.cubeSampleView == VK_NULL_HANDLE ) {
+				return false;
+			}
+			out.sampleView = cube.cubeSampleView;
+			out.imageLayout = ( cube.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL )
+					? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+					: VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+			return true;
+		}
+		if ( passState->cacheEntry >= 0 && passState->cacheEntry < VK_SHADOW_MAX_CACHE_SLOTS ) {
+			const vkPointShadowCacheEntry_t &entry = vkShadow.pointCache[ passState->cacheEntry ];
+			if ( !entry.valid || entry.cube.cubeSampleView == VK_NULL_HANDLE ) {
+				return false;
+			}
+			out.sampleView = entry.cube.cubeSampleView;
+			out.imageLayout = ( entry.cube.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL )
+					? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+					: VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+			out.isResident = true;
+			return true;
+		}
+		return false;
+	}
+
+	if ( passState->composeTileSlot > 0 && passState->composeTileSlot <= VK_SHADOW_MAX_COMPOSE_TILES ) {
+		const vkProjectedComposeTile_t &tile = vkShadow.composeTiles[ passState->composeTileSlot - 1 ];
+		if ( tile.sampleView == VK_NULL_HANDLE ) {
+			return false;
+		}
+		out.sampleView = tile.sampleView;
+		out.imageLayout = ( tile.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL )
+				? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+				: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		out.isResident = true;
+		out.invMapSize = passState->invMapSize;
+		return true;
+	}
+	if ( passState->residentSet != VK_NULL_HANDLE && passState->cacheEntry >= 0
+			&& passState->cacheEntry < VK_SHADOW_MAX_CACHE_SLOTS ) {
+		const vkProjectedShadowCacheEntry_t &entry = vkShadow.projectedCache[ passState->cacheEntry ];
+		if ( !entry.valid || entry.sampleView == VK_NULL_HANDLE ) {
+			return false;
+		}
+		out.sampleView = entry.sampleView;
+		out.imageLayout = ( entry.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL )
+				? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+				: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		out.isResident = true;
+		out.invMapSize = passState->invMapSize;
+		return true;
+	}
+	if ( vkShadow.atlasSampleView == VK_NULL_HANDLE ) {
+		return false;
+	}
+	out.sampleView = vkShadow.atlasSampleView;
+	out.imageLayout = ( vkShadow.atlasLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL )
+			? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+			: VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+	out.isResident = false;
+	out.invMapSize = lightState->invAtlasSize[ 0 ];
+	return true;
+}
+
+bool VK_ShadowMap_GetSharedAuxResources( VkImageView outMomentViews[ 3 ],
+		VkSampler &outMomentSampler, VkImageView &outBlueNoiseView,
+		VkSampler &outBlueNoiseSampler ) {
+	if ( vkShadow.momentPlaceholderView == VK_NULL_HANDLE
+			|| vkShadow.momentSampler == VK_NULL_HANDLE
+			|| vkShadow.blueNoiseView == VK_NULL_HANDLE
+			|| vkShadow.blueNoiseSampler == VK_NULL_HANDLE ) {
+		return false;
+	}
+	const bool atlas = vkShadow.momentAtlasSize > 0
+			&& vkShadow.momentViews[ 0 ] != VK_NULL_HANDLE
+			&& vkShadow.momentViews[ 1 ] != VK_NULL_HANDLE
+			&& vkShadow.momentViews[ 2 ] != VK_NULL_HANDLE;
+	for ( int i = 0; i < 3; ++i ) {
+		outMomentViews[ i ] = atlas ? vkShadow.momentViews[ i ] : vkShadow.momentPlaceholderView;
+	}
+	outMomentSampler = vkShadow.momentSampler;
+	outBlueNoiseView = vkShadow.blueNoiseView;
+	outBlueNoiseSampler = vkShadow.blueNoiseSampler;
+	return true;
+}
+
 #endif /* OPENQ4_RENDERER_VK_MODULE */

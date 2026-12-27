@@ -50,6 +50,7 @@
 #include "vk_PBRProbes.h"
 #include "vk_MaterialPrograms.h"
 #include "vk_RayTracing.h"
+#include "vk_ClusteredLighting.h"
 #include "VulkanWindowReconcile.h"
 #include <atomic>
 #include <chrono>
@@ -2176,6 +2177,12 @@ void R_RTResetAccumulation_f( const idCmdArgs &args ) {
 	R_RenderThread_Sync( "ray tracing reset" );
 	VK_RayTracing_ResetAccumulation();
 	common->Printf( "Vulkan RT: temporal/reference accumulation reset\n" );
+}
+
+void R_RendererVulkanClusteredInfo_f( const idCmdArgs &args ) {
+	R_RenderThread_Sync( "clustered info" );
+	const bool reset = args.Argc() > 1 && idStr::Icmp( args.Argv( 1 ), "reset" ) == 0;
+	VK_Clustered_PrintInfo( reset );
 }
 
 void R_RenderGraphResources_DumpLatest( void ) {

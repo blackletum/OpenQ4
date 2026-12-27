@@ -2,7 +2,13 @@
  "schema": 1,
  "about": "Defaults of the cvars with a performance cost, read from the sources by tools/tests/performance_cvar_defaults.py (FPS-09). Do not edit by hand: --update accepts the tree's defaults and lists each changed one under `pending` until a release note names it; --release clears `pending`.",
  "released_through": "2026-12-25",
- "pending": [],
+ "pending": [
+  {
+   "name": "r_rendererModernClassicShapes",
+   "old": "127",
+   "new": "1023"
+  }
+ ],
  "cvars": {
   "bse_cullPortalSky": "1",
   "bse_culledLoopServiceMaxMsec": "1000",
@@ -475,7 +481,7 @@
   "r_rendererHiZ": "1",
   "r_rendererMetrics": "0",
   "r_rendererModernAutoPromote": "0",
-  "r_rendererModernClassicShapes": "127",
+  "r_rendererModernClassicShapes": "1023",
   "r_rendererModernDeferred": "0",
   "r_rendererModernDeferredDebug": "0",
   "r_rendererModernDepthDebug": "0",
@@ -861,6 +867,10 @@
   "r_vkAsyncComputeSSAO": "1",
   "r_vkAsyncComputeSkinning": "1",
   "r_vkAsyncPipelineWarmup": "1",
+  "r_vkClusteredAsyncCompute": "1",
+  "r_vkClusteredDebug": "0",
+  "r_vkClusteredForwardPlus": "0",
+  "r_vkClusteredSubgroup": "1",
   "r_vkCopyResolveScratchReference": "0",
   "r_vkDebugUtils": "-1",
   "r_vkDedicatedTransferQueue": "0",

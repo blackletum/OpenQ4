@@ -59,6 +59,7 @@ struct vkAsyncComputeStats_t {
 	uint64_t	ssaoDepthDirtyInvalidations;
 	uint64_t	skinningDispatches;
 	uint64_t	rtPrepareDispatches;
+	uint64_t	clusteredBinDispatches;
 	uint64_t	splitGraphicsSubmits;
 	uint64_t	timelineSignals;
 	uint64_t	timelineWaits;

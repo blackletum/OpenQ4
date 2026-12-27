@@ -3322,6 +3322,42 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures;
 	memset( &rayQueryFeatures, 0, sizeof( rayQueryFeatures ) );
 	rayQueryFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+	bool enableDescriptorIndexing = false;
+	vkCtx.maxBindlessSampledImages = 0u;
+	vkCtx.fragmentSubgroupArithmeticSupported = false;
+	if ( selected.hasDescriptorIndexing ) {
+		VkPhysicalDeviceDescriptorIndexingProperties diProps;
+		memset( &diProps, 0, sizeof( diProps ) );
+		diProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
+		VkPhysicalDeviceSubgroupProperties sgProps;
+		memset( &sgProps, 0, sizeof( sgProps ) );
+		sgProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+		diProps.pNext = &sgProps;
+		VkPhysicalDeviceProperties2 diPropsQuery;
+		memset( &diPropsQuery, 0, sizeof( diPropsQuery ) );
+		diPropsQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+		diPropsQuery.pNext = &diProps;
+		vkGetPhysicalDeviceProperties2( vkCtx.physicalDevice, &diPropsQuery );
+
+		vkCtx.fragmentSubgroupArithmeticSupported =
+				( sgProps.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT ) != 0u
+				&& ( sgProps.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT ) != 0u;
+
+		uint32_t maxUab = Min( diProps.maxDescriptorSetUpdateAfterBindSampledImages,
+				diProps.maxDescriptorSetUpdateAfterBindSamplers );
+		maxUab = Min( maxUab, diProps.maxPerStageDescriptorUpdateAfterBindSampledImages );
+		maxUab = Min( maxUab, diProps.maxPerStageDescriptorUpdateAfterBindSamplers );
+		vkCtx.maxBindlessSampledImages = maxUab;
+		if ( maxUab >= 384u ) {
+			enableDescriptorIndexing = true;
+			features12.descriptorIndexing = VK_TRUE;
+			features12.runtimeDescriptorArray = VK_TRUE;
+			features12.descriptorBindingPartiallyBound = VK_TRUE;
+			features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+			features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+		}
+	}
+
 	bool enableRayTracing = false;
 	vkCtx.rtSubgroupBallotSupported = false;
 	vkCtx.rtBlueNoiseFormat = VK_FORMAT_UNDEFINED;
@@ -3535,7 +3571,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		enableAntiLag = antiLagFeatures.antiLag == VK_TRUE;
 	}
 
-	const bool enableFeatures12 = enableCoreShaderOutputLayer || enableRayTracing || enableTimelineSemaphore;
+	const bool enableFeatures12 = enableCoreShaderOutputLayer || enableDescriptorIndexing || enableRayTracing || enableTimelineSemaphore;
 	if ( enableFeatures12 && selected.hasShaderViewportIndexLayer ) {
 		// VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-02835: when
 		// VK_EXT_shader_viewport_index_layer is enabled alongside Vulkan12Features,
@@ -3783,8 +3819,11 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	volkLoadDevice( vkCtx.device );
 	vkCtx.depthClipNegativeOneToOne = depthClipControl;
 	vkCtx.bufferDeviceAddressEnabled = enableRayTracing;
-	vkCtx.descriptorIndexingEnabled = enableRayTracing;
+	vkCtx.descriptorIndexingEnabled = enableDescriptorIndexing || enableRayTracing;
 	vkCtx.scalarBlockLayoutEnabled = enableRayTracing && selected.hasScalarBlockLayout;
+	common->Printf( "Vulkan: descriptor indexing %s (uabBindlessCap=%u)\n",
+			vkCtx.descriptorIndexingEnabled ? "enabled" : "unavailable",
+			vkCtx.maxBindlessSampledImages );
 	vkCtx.rayTracingSupported = enableRayTracing
 			&& vkCreateAccelerationStructureKHR != NULL
 			&& vkDestroyAccelerationStructureKHR != NULL
@@ -6305,6 +6344,7 @@ void VK_Device_NoteAsyncComputeStat( int kind ) {
 		case 4: vkAsyncStats.splitGraphicsSubmits++; break;
 		case 5: vkAsyncStats.timelineWaits++; break;
 		case 6: vkAsyncStats.timelineSignals++; break;
+		case 7: vkAsyncStats.clusteredBinDispatches++; break;
 		default: break;
 	}
 }
@@ -6390,7 +6430,7 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			static_cast<unsigned long long>( parallelCopy.secondaryDrawsRecorded ),
 			static_cast<unsigned long long>( parallelCopy.fallbacksCapacity ),
 			static_cast<unsigned long long>( parallelCopy.fallbacksThreshold ) );
-	common->Printf( "Vulkan async compute: active=%d dedicatedQueue=%d family=%u (gfx=%u) timeline=%d cvars(all=%d ssao=%d skin=%d rt=%d) submits=%llu splits=%llu ssao=%llu(dirty=%llu) skin=%llu rt=%llu timeline(sig=%llu wait=%llu) fallbacks(noq=%llu cap=%llu)\n",
+	common->Printf( "Vulkan async compute: active=%d dedicatedQueue=%d family=%u (gfx=%u) timeline=%d cvars(all=%d ssao=%d skin=%d rt=%d) submits=%llu splits=%llu ssao=%llu(dirty=%llu) skin=%llu rt=%llu clusterBin=%llu timeline(sig=%llu wait=%llu) fallbacks(noq=%llu cap=%llu)\n",
 			VK_Device_AsyncComputeActive() ? 1 : 0,
 			vkCtx.dedicatedComputeQueueActive ? 1 : 0,
 			vkCtx.computeQueueFamily,
@@ -6406,6 +6446,7 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			static_cast<unsigned long long>( asyncCopy.ssaoDepthDirtyInvalidations ),
 			static_cast<unsigned long long>( asyncCopy.skinningDispatches ),
 			static_cast<unsigned long long>( asyncCopy.rtPrepareDispatches ),
+			static_cast<unsigned long long>( asyncCopy.clusteredBinDispatches ),
 			static_cast<unsigned long long>( asyncCopy.timelineSignals ),
 			static_cast<unsigned long long>( asyncCopy.timelineWaits ),
 			static_cast<unsigned long long>( asyncCopy.fallbacksNoQueue ),

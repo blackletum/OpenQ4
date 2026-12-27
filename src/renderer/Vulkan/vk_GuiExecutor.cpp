@@ -83,6 +83,7 @@
 #include "vk_HDRScene.h"
 #include "vk_MaterialPrograms.h"
 #include "vk_RayTracing.h"
+#include "vk_ClusteredLighting.h"
 #include "shaders/gui_shaders_spv.h"
 #include "shaders/pbr_blend_spv.h"
 #include "shaders/pbr_blend_hdr_spv.h"
@@ -473,12 +474,16 @@ enum vkSpecialPipelineKind_t {
 	VK_SPECIAL_RT_SHADOW_INTERACTION_BLEND,
 	// Post-TAAU zero-VRAM RCAS present & 3D world-space RT-lit translucent BSE particles
 	VK_SPECIAL_RT_PRESENT_CAS,
-	VK_SPECIAL_RT_LIT_PARTICLE
+	VK_SPECIAL_RT_LIT_PARTICLE,
+	// Native Vulkan Clustered Forward+ single-pass direct lighting
+	VK_SPECIAL_CLUSTERED_CLASSIC,
+	VK_SPECIAL_CLUSTERED_PBR
 };
 
 typedef struct vkSpecialPipeline_s {
 	vkSpecialPipelineKind_t kind;
 	vkPipelineTarget_t target;
+	uint64_t		specKey;
 	VkPipeline		pipeline;
 } vkSpecialPipeline_t;
 
@@ -3276,9 +3281,10 @@ static void VK_Exec_InteractionVertexInput( VkVertexInputBindingDescription &bin
 }
 
 static VkPipeline VK_Exec_FindSpecialPipeline( vkSpecialPipelineKind_t kind,
-		const vkPipelineTarget_t &target ) {
+		const vkPipelineTarget_t &target, uint64_t specKey = 0u ) {
 	for ( int i = 0; i < vkExec.numSpecialPipelines; i++ ) {
 		if ( vkExec.specialPipelines[ i ].kind == kind
+				&& vkExec.specialPipelines[ i ].specKey == specKey
 				&& VK_Exec_PipelineTargetsMatch( vkExec.specialPipelines[ i ].target, target ) ) {
 			return vkExec.specialPipelines[ i ].pipeline;
 		}
@@ -3320,7 +3326,7 @@ static bool VK_Exec_SpecialPipelineSetFull( void ) {
 }
 
 static VkPipeline VK_Exec_StoreSpecialPipeline( vkSpecialPipelineKind_t kind,
-		const vkPipelineTarget_t &target, VkPipeline pipeline ) {
+		const vkPipelineTarget_t &target, VkPipeline pipeline, uint64_t specKey = 0u ) {
 	if ( pipeline == VK_NULL_HANDLE ) {
 		return VK_NULL_HANDLE;
 	}
@@ -3331,6 +3337,7 @@ static VkPipeline VK_Exec_StoreSpecialPipeline( vkSpecialPipelineKind_t kind,
 	vkSpecialPipeline_t &entry = vkExec.specialPipelines[ vkExec.numSpecialPipelines++ ];
 	entry.kind = kind;
 	entry.target = target;
+	entry.specKey = specKey;
 	entry.pipeline = pipeline;
 	return pipeline;
 }
@@ -4119,6 +4126,50 @@ VkPipeline VK_Exec_CreateRTShadowInteractionPipeline( VkShaderModule vertModule,
 	return VK_Exec_StoreSpecialPipeline( kind, target,
 			VK_Exec_CreatePipeline( vertModule, chosenFrag, &vertexInput, blendBits,
 				layout, false, false, target ) );
+}
+
+VkPipeline VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModule,
+		VkShaderModule fragModule, VkShaderModule hdrFragModule,
+		VkPipelineLayout layout, bool isPBR,
+		uint32_t specFlags, uint32_t projFilterMode,
+		uint32_t pointFilterMode, uint32_t debugMode ) {
+	const vkPipelineTarget_t target = VK_Exec_CurrentPipelineTarget();
+	const vkSpecialPipelineKind_t kind = isPBR
+			? VK_SPECIAL_CLUSTERED_PBR : VK_SPECIAL_CLUSTERED_CLASSIC;
+	const uint64_t specKey = static_cast<uint64_t>( specFlags )
+			| ( static_cast<uint64_t>( projFilterMode & 0xFu ) << 32u )
+			| ( static_cast<uint64_t>( pointFilterMode & 0xFu ) << 36u )
+			| ( static_cast<uint64_t>( debugMode & 0xFu ) << 40u );
+	VkPipeline cached = VK_Exec_FindSpecialPipeline( kind, target, specKey );
+	if ( cached == VK_NULL_HANDLE && VK_Exec_SpecialPipelineSetFull() ) { return VK_NULL_HANDLE; }
+	if ( cached != VK_NULL_HANDLE ) {
+		return cached;
+	}
+	VkShaderModule chosenFrag = ( target.hdrAccumulation && hdrFragModule != VK_NULL_HANDLE )
+			? hdrFragModule : fragModule;
+	if ( vertModule == VK_NULL_HANDLE || chosenFrag == VK_NULL_HANDLE || layout == VK_NULL_HANDLE ) {
+		return VK_NULL_HANDLE;
+	}
+
+	VkVertexInputBindingDescription binding;
+	VkVertexInputAttributeDescription attrs[ 6 ];
+	VkPipelineVertexInputStateCreateInfo vertexInput;
+	VK_Exec_InteractionVertexInput( binding, attrs, vertexInput );
+
+	vkPostSpecInfo_t fragSpec;
+	fragSpec.count = 4;
+	fragSpec.values[ 0 ] = static_cast<int32_t>( specFlags );
+	fragSpec.values[ 1 ] = static_cast<int32_t>( projFilterMode );
+	fragSpec.values[ 2 ] = static_cast<int32_t>( pointFilterMode );
+	fragSpec.values[ 3 ] = static_cast<int32_t>( debugMode );
+
+	return VK_Exec_StoreSpecialPipeline( kind, target,
+			VK_Exec_CreatePipeline( vertModule, chosenFrag, &vertexInput,
+				GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE,
+				layout, false, false, target,
+				false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, VK_POLYGON_MODE_FILL,
+				VK_NULL_HANDLE, &fragSpec ),
+			specKey );
 }
 
 VkPipeline VK_Exec_CreateRTVolumetricPipeline( VkShaderModule vertModule,
@@ -7088,6 +7139,7 @@ void VK_GuiExecutor_Shutdown( void ) {
 		memset( &vkExec, 0, sizeof( vkExec ) );
 		return;
 	}
+	VK_Clustered_Shutdown();
 	VK_RayTracing_Shutdown();
 	VK_ShadowMap_Shutdown();
 	VK_GpuSkinning_DestroyResources();
@@ -7673,6 +7725,7 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 	// before this frame records anything that could bind the old resources.
 	VK_ShadowMap_BeginFrame();
 	VK_RayTracing_BeginFrame( slot );
+	VK_Clustered_BeginFrame( slot );
 	VK_Ring_MaybeGrowVertexRing( slot );
 	VK_Ring_MaybeGrowIndexRing( slot );
 	if ( vkExec.numRetiredSets[ slot ] > 0 ) {
@@ -12457,6 +12510,7 @@ bool VK_GuiExecutor_ReadPixels( int x, int y, int width, int height, void *pixel
 			}
 		}
 		VK_RayTracing_BeginFrame( submittedSlot );
+		VK_Clustered_BeginFrame( submittedSlot );
 		VK_Ring_MaybeGrowVertexRing( submittedSlot );
 		VK_Ring_MaybeGrowIndexRing( submittedSlot );
 		if ( vkExec.numRetiredSets[ submittedSlot ] > 0 ) {
@@ -23791,6 +23845,7 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 	vkGpuPhaseScope lightTiming( cmd, VK_GPU_PHASE_WORLD_LIGHTS, profileMainView );
 	const bool sharedWorldInteractionOwned =
 		!rtViewReady
+		&& !VK_Clustered_ViewRequested( viewDef )
 		&& !r_contactShadows.GetBool()
 		&& !r_skinSubsurface.GetBool()
 		&& !vkExec.decalSurfaceMaskValid

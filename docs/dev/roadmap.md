@@ -28,7 +28,7 @@ Completion estimates are engineering judgments, accurate to about ±10 points, n
 | --- | ---: | ---: | --- |
 | [Governance (GOV)](#governance-and-baseline-evidence) | 100% | 3 / 3 | None; maintenance only |
 | [High refresh (HF)](#high-refresh-presentation-and-input) | 82% | 6 / 9 | Quality p99 floor, physical latency and motion review |
-| [Vulkan (VK)](#vulkan-rendering) | 78% | 5 / 9 | Driver breadth, pacing, HDR display check, multi-threaded secondary recording & async compute |
+| [Vulkan (VK)](#vulkan-rendering) | 82% | 5 / 9 | Driver breadth, pacing, HDR display check, multi-threaded secondary recording, async compute & Clustered Forward+ |
 | [Ray tracing (RT)](#vulkan-ray-tracing) | 92% | 13 / 14 | Linux/second-vendor RT, Awakening, remaining stock-map Rule 6 breadth |
 | [Modern rendering (REN)](#modern-rendering-engine) | 59% | 15 / 31 | Lighting ownership, parallel front-end, dual-cube/per-face point-shadow caching, G-buffer GTAO/SSR, auto-PBR, transparency overdraw capping, IES lights |
 | [Frame rate (FPS)](#frame-rate-recovery-and-performance-budgets) | 80% | 7 / 10 | 0.13.2 regressions, one stall, CPU cost |
@@ -92,7 +92,7 @@ Stable on Windows x64, experimental on Linux and macOS. Authored material parity
 - **VK-01** Extend the supported driver/platform matrix. *P1, partial.*
 - **VK-02** Visible presentation pacing. *P1, partial.*
 - **VK-08** HDR display output. *P2, partial.*
-- **VK-09** Multi-threaded Vulkan secondary command buffer recording and async compute queue overlap (Phase 2). *P2, partial.*
+- **VK-09** Multi-threaded Vulkan secondary command buffer recording, async compute queue overlap, and native Clustered Forward+ single-pass lighting (Phase 2). *P2, partial.*
 
 Closed: VK-03, VK-04, VK-05, VK-06, VK-07.
 
