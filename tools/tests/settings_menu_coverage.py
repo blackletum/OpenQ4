@@ -727,11 +727,21 @@ def validate_scripted_pseudo_setting_adapters(game_gui: str, session_menu: str) 
         "g_gunY",
         "g_gunZ",
         "g_weaponFovEffect",
-        "1.0f, 2.0f, -1.0f",
-        "1.0f, 0.0f, -1.0f, true, 1",
-        "1.0f, 0.0f, -1.0f, true, 2",
     ):
         require(session_menu, token, "Gun Position typed adapter")
+
+    # Values are indices shared by the stock and retained menus. The Right
+    # hold must sit above Lower Right without moving toward the center (#308).
+    presets = session_menu.split("MAINMENU_GUN_POSITION_PRESETS[] = {", 1)[1].split("};", 1)[0]
+    rows = [tuple(value.strip() for value in row.split(","))
+            for row in re.findall(r"\{([^{}]+)\}", presets)]
+    if rows != [
+        ("1.0f", "0.0f", "0.0f", "true", "0"),   # Right
+        ("1.0f", "0.0f", "-1.0f", "true", "1"),  # Centered
+        ("1.0f", "0.0f", "-1.0f", "true", "0"),  # Lower Right
+        ("1.0f", "0.0f", "-1.0f", "true", "2"),  # Left
+    ]:
+        raise AssertionError(f"Unexpected Gun Position menu order or offsets: {rows}")
 
     require(game_gui, 'set "cmd" "applyCorpseTimeChoice"', "Corpse Time typed adapter command")
     reject(game_gui, 'consoleCMD "seta g_corpseRemoveDelaySP', "Corpse Time GUI SP cvar ladder")

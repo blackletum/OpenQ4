@@ -62,6 +62,10 @@ Completion must advance through the existing dependencies:
   effect/readback, persistence, cancel/revert, failed Apply,
   interrupted writes, restart, device/capability changes and stale-owner rejection
   in SP/MP. Localize every display string and preserve current working pages.
+  On 27 December, the [Gun Position](../../user/display-settings.md#view-weapon-position-and-field-of-view)
+  adapter read back all four choices and preserved a custom lateral adjustment.
+  In Air Defense 2 the machinegun and shotgun stayed on the right when raised
+  above Lower Right. The previous Right offset brought both toward the center.
   Progress, 23 October: [external settings refresh](../ui/external-settings-refresh.md)
   closes the stale selection recorded on 22 October after console
   `applyPerformancePreset`. Clean pages adopt current values; dirty drafts and

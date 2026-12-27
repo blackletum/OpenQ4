@@ -501,7 +501,10 @@ files when you distribute the map. The original campaign needs no changes.
 ## First-person weapon position (post-0.16.0), 25 December 2026
 
 Gun Position now offers Left and lines up Centered with each weapon's barrel.
-Lower Right remains the default. The setting applies to the flat-screen
+Right raises the weapon above the default Lower Right position without
+pulling it toward the crosshair ([#308](https://github.com/openQ4/openQ4/issues/308)).
+Reselect Right or Centered once to replace the offset saved in 0.16.0.
+The setting applies to the flat-screen
 view in both game modes and leaves VR controller selection alone.
 See [view weapon settings](../user/display-settings.md#view-weapon-position-and-field-of-view).
 

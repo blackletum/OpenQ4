@@ -532,7 +532,8 @@ static menuControllerRepeat_t menuControllerRepeat = { 0, false, 0 };
 
 static const int MENU_SETTINGS_PAGE_SCROLL_STEP = 6;
 static const mainMenuGunPositionPreset_t MAINMENU_GUN_POSITION_PRESETS[] = {
-	{ 1.0f, 2.0f, -1.0f, true, 0 },	// Right
+	// Raise the default right-hand hold. Positive Y would pull it left.
+	{ 1.0f, 0.0f, 0.0f, true, 0 },	// Right
 	{ 1.0f, 0.0f, -1.0f, true, 1 },	// Centered
 	{ 1.0f, 0.0f, -1.0f, true, 0 },	// Lower Right (default)
 	{ 1.0f, 0.0f, -1.0f, true, 2 }	// Left

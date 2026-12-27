@@ -482,7 +482,9 @@ seta gui_textBackgroundPadding 2
 
 ## View weapon position and field of view
 
-Open **Settings → Game Options → View Weapon → Gun Position**. Choose **Centered** to line up the barrel under the crosshair, or **Left** to hold the weapon in your left hand. **Lower Right** restores the default view. **Right** moves the gun a little closer to the middle.
+Open **Settings → Game Options → View Weapon → Gun Position**. **Lower Right** restores the default view. **Right** raises the weapon on the same side. Choose **Centered** to line up the barrel under the crosshair, or **Left** to hold the weapon in your left hand.
+
+If you used **Right** or **Centered** in 0.16.0, select it again after upgrading to apply the new position. Your fine adjustments stay in place.
 
 The new positions work in the campaign and multiplayer. Your aim and the weapon other players see stay the same. In VR, use **Weapon Hand** instead.
 
