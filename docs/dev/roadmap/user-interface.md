@@ -1,6 +1,6 @@
 # New user interface
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
+> This page tracks work in the source tree. See [release status](../../user/release-status.md) for what shipped in 0.16.0. The 0.14.0 release was withdrawn.
 
 Part of the [openQ4 development roadmap](../roadmap.md), which carries the summary and the open-task list. This document holds the full checkpoints, acceptance conditions and evidence; update both together, as [maintaining the roadmap](maintaining.md) describes.
 
@@ -391,6 +391,12 @@ Completion must advance through the existing dependencies:
   per-entity instances, projected density
   and input, saves/checkpoints and exactly-once commands. Require accepted behavior
   and artwork for every resource; conversion counts do not close migration.
+  On 27 December the [weapon wheel](../ui/weapon-wheels.md) passed the
+  [Lightning Gun check](https://github.com/openQ4/openQ4/issues/316#issuecomment-8126927931)
+  in Air Defense 2 on OpenGL and Vulkan. The center and wedge showed 400 coils,
+  then 390 after firing and switching weapons. With Turbo on, a longer burst
+  left 261 of 400 coils on Vulkan. The gauge was about two-thirds full.
+  The machinegun showed 40 loaded and 260 in reserve, or 300 in Turbo.
   As of 22 December the client plays the [startup movies](../../user/startup-movies.md)
   in 1080p directly from the retail PK4s. The client and optional AVI
   exporter use the same camera track to widen the id close-up.

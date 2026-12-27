@@ -16,6 +16,12 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Lightning Gun ammo (#316)
+
+The single-player weapon wheel now shows how many coils you have left,
+even after you switch away from the Lightning Gun. In Turbo mode, the
+wheel shows one ammo count for each gun because you never need to reload.
+
 ## Unreleased — Frame timing in the console (#258)
 
 Turning on `com_speeds` now waits for a complete frame interval before

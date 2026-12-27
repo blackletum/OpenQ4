@@ -207,7 +207,35 @@ struct idUsercmdGenLocal {
     bool ScoreboardScrolls(){return scoreboardScrolls;}void ScrollScoreboard(int rows){scrolled+=rows;}
 };
 @JOYSTICK@
+// Use the wheel's inventory calculation and its actual center readout.
+static void CheckWheelAmmo(rvWeapon* weapon,int clipSize,int savedClip,int totalAmmo,int expected,const char* text) {
+    struct {int ammo[2],clip[1];} inventory={{0,totalAmmo},{savedClip}};
+    struct Definition {struct {int size;int GetInt(const char*)const{return size;}} dict;};
+    const Definition def={{clipSize}},*decl=&def;
+    const int slot=0,currentWeapon=weapon?slot:1,ammoType=1;
+    const bool owned=true;
+    owner.inventory.ammo=totalAmmo;
+    @WHEEL_AMMO@
+    assert(reserve==expected && readout.s==text);
+}
 int main() {
+    // A clipless gun can cache its entire ammo pool in the clip slot (#316).
+    vars.SetCVarBool("g_turboMode",false);
+    rvWeapon gun;gun.clipSize=0;
+    CheckWheelAmmo(&gun,0,0,400,400,"400");
+    CheckWheelAmmo(&gun,0,0,390,390,"390");
+    CheckWheelAmmo(nullptr,0,390,390,390,"390");
+    CheckWheelAmmo(&gun,0,0,0,0,"0");
+    CheckWheelAmmo(&gun,0,0,-1,-1,"\xE2\x88\x9E");
+    gun.clipSize=40;gun.ammoClip=32;
+    CheckWheelAmmo(&gun,40,0,300,268,"32 / 268");
+    CheckWheelAmmo(nullptr,40,32,300,268,"32 / 268");
+    vars.SetCVarBool("g_turboMode",true);
+    CheckWheelAmmo(&gun,40,32,300,300,"300");
+    CheckWheelAmmo(nullptr,40,32,300,300,"300");
+    gameLocal.isMultiplayer=true;
+    CheckWheelAmmo(&gun,40,32,300,300,"300");
+    gameLocal.isMultiplayer=false;owner.inventory.ammo=40;
     // Scale follows the HUD preference, but physical ring bounds stay inside
     // every safe inset and both viewport dimensions without saving a clamp.
     for(float aspect:{.5625f,4.0f/3.0f,16.0f/9.0f,32.0f/9.0f})for(float scale:{.5f,1.0f,1.25f,2.0f})for(float inset:{0.0f,2.5f,10.0f})for(float preference:{-40.0f,0.0f,27.0f,40.0f}) {
@@ -399,7 +427,10 @@ def main():
     rocket_guard = rocket.split("{", 1)[1].split("\tenum", 1)[0]
     capture = function(session, "void idSessionLocal::StartNewGame(")
     capture = capture[capture.index('\t\treloadArgs.AppendArg( "openq4_startSingleplayer" );'):capture.index('\t\tcmdSystem->SetupReloadGameModule')]
+    draw = function(player, "bool idPlayer::DrawRetainedWeaponWheel(")
     substitutions = {
+        "WHEEL_AMMO": draw[draw.index("const int total ="):draw.index('weaponWheelGui->SetStateBool( va( "slot%d.owned"')] +
+                      draw[draw.index("idStr readout;"):draw.index('weaponWheelGui->SetStateString( "ammo",')],
         "TURBO": function(read(GAME / "src/game/Game_local.cpp"), "bool OpenQ4_TurboModeActive("),
         "WEAPON": "\n".join(function(weapon, signature) for signature in (
             "int rvWeapon::AmmoAvailable(", "int rvWeapon::AmmoInClip(", "int\trvWeapon::ClipSize(",

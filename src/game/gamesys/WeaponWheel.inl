@@ -155,7 +155,12 @@ bool idPlayer::DrawRetainedWeaponWheel() {
 		const int ammoType = decl ? inventory.AmmoIndexForWeaponClass( spawnArgs.GetString( va( "def_weapon%d", slot ) ) ) : 0;
 		const int maximum = ammoType > 0 ? inventory.MaxAmmoForAmmoClass( this, rvWeapon::GetAmmoNameForIndex( ammoType ) ) : 0;
 		const int total = ammoType > 0 ? inventory.ammo[ammoType] : -1;
-		const int clip = gameLocal.isMultiplayer ? 0 : Max( 0, currentWeapon == slot && weapon ? weapon->AmmoInClip() : inventory.clip[slot] );
+		// AmmoInClip returns the entire pool for clipless weapons, and that
+		// value can remain in inventory.clip after switching weapons.
+		const bool equipped = currentWeapon == slot && weapon;
+		const bool hasClip = !gameLocal.isMultiplayer && ( equipped ? weapon->ClipSize() > 0 :
+			decl && decl->dict.GetInt( "clipSize" ) > 0 && !OpenQ4_TurboModeActive() );
+		const int clip = hasClip ? Max( 0, equipped ? weapon->AmmoInClip() : inventory.clip[slot] ) : 0;
 		const int reserve = total < 0 ? -1 : Max( 0, total - clip );
 		weaponWheelGui->SetStateBool( va( "slot%d.owned", slot ), owned );
 		weaponWheelGui->SetStateInt( va( "slot%d.count", slot ), count );
@@ -169,7 +174,7 @@ bool idPlayer::DrawRetainedWeaponWheel() {
 			if ( owned && total < 0 ) {
 				readout = "\xE2\x88\x9E"; // infinity; the native document draws its vector glyph
 			} else if ( owned ) {
-				if ( !gameLocal.isMultiplayer && decl && decl->dict.GetInt( "clipSize" ) > 0 ) readout = va( "%d / %d", clip, reserve );
+				if ( hasClip ) readout = va( "%d / %d", clip, reserve );
 				else readout = va( "%d", reserve );
 			}
 			weaponWheelGui->SetStateString( "ammo", readout );
