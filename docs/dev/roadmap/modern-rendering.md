@@ -52,7 +52,7 @@ capping with cross-emitter batching, and IES photometric light profiles.
 | REN-13 — Partial | Engine-driven cinematic focus (`CinematicDepthOfFieldCore.h`, `CinematicDepthOfField.h/.inl`) and per-scene campaign/Awakening direction table (`CinematicDepthOfFieldTable.h`, 25 rules) implemented on top of REN-12's thin lens with zero save-format or stock-script changes: tracks live animated head/eye joints, prioritizes lip-syncing/voice speakers, detects authored and geometric camera cuts, pulls focus smoothly in log space, supports held subjects, rack focus, and logo-card exclusions, and yields cleanly to explicit `sys.setDepthOfField*` scripts and `r_depthOfField 0`. Verified via `openq4-cinematic-depth-of-field-core` and `tools/tests/renderer_cinematic_dof.py` on `airdefense1` and `dispersal` across GL and Vulkan (0 validation errors, byte-identical off rollback, 0.06–0.16 level GL/VK parity, reviewed captures; 8 December 2026). | Remaining stock campaign cinematics' reviewed captures (beyond `airdefense1` and `dispersal`), direct `sys.setDepthOfField*` calls in Awakening `scripts/openq4/` scripts where desired, and owner visual review. |
 | REN-14 — Closed | Load-time crease-aware Phong subdivision of animated MD5 bind-pose meshes (`Md5MeshRefinementCore.h`, `Model_md5.cpp`) behind opt-in `r_md5Subdivision` (`0` off default, `1` Medium 4×, `2` High 16×), exposed as **Character Mesh Detail** under **Settings → Display → Experimental** across all 12 language tables, plus console tuning (`r_md5SubdivisionCreaseAngle`, `r_md5SubdivisionStrength`, `r_md5SubdivisionScope`, `rendererMd5RefinementStatus`). Cross-submesh 3D position welding, canonical seam weights, per-sector planar-cap cylinder overrides (`KEEP_SHARP` / `SMOOTH_FULLY`), lockstep floating decal patch inheritance (marine shoulder/chest insignia), top-4 normalized joint-weight capping (`0` GPU-skinning residual-weight fallbacks), untouched unrefined bounds and `InstantiateBaseTraceModel` trace fallback, and on-demand Vulkan index-ring growth (8–48 MiB). Windows x64 GL & Vulkan validated with byte-identical off/live-rollback captures, exact bounds/trace/projectile hit invariance, stencil/shadow-map/wound-overlay parity, 24-case skinning/shadow benchmarks, and reviewed close-up captures (3 December 2026). | Physical Linux/macOS/Android GLES runs and project-owner visual review belong to platform/release qualification; hardware tessellation remains deferred. |
 | REN-15 — Closed | Shared 64×64 periodic Void-and-Cluster blue-noise tile (`BlueNoiseCore.h`, `_blueNoise`, `openq4-blue-noise-core`) paired with triangular-PDF (TPDF) output dithering (`r_dither`, default `0`; `r_ditherStrength`, default `1.0`) in OpenGL (`bloom.fs`, `RB_ApplyColorMappingsToBackBuffer`) and Vulkan (`post_bloom_composite.frag`, `display_color_mapping.frag`) final 8-bit SDR passes, automatically bypassed whenever `VK-08` HDR10/scRGB output is active (`!VK_HDROutput_Active()` / `!vkCtx.hdrOutput`) and on GLES / Apple GL 2.1. Validated 20 December 2026 on Windows x64 OpenGL & Vulkan (RTX 4060, `r_vkValidation 1`, `r_ignoreGLErrors 0`, `0` errors) via `tools/tests/renderer_filmic_tonemap_dither.py` and `vk_display_color_mapping.py`: `0` changed pixels (`SHA-256` match) on opt-off rollback and static non-TAA repeats, zero pure-black lift, `-0.005` mean bias, `-27.3%` (GL) / `-27.4%` (Vulkan) fewer dark-corridor flat-banding runs (`7.27 -> 7.89` GL / `7.30 -> 7.93` Vulkan 8×8 levels), standalone display-mapping `max_channel_delta = 1` (GL) / `2` (Vulkan), byte-identical `VK-08` HDR10 PFM bypass (`dither=0`), and `+0.024–0.031 ms` isolated 2560×1440 Vulkan composite cost (`< 0.05 ms` budget). | Physical Linux/macOS/Android GLES runs and default-preset review belong to platform qualification (GLES and Apple GL 2.1 decline automatically). |
-| REN-16 — Partial | Windows x64 RTX 4060 + Intel Iris Xe + WSL2 Linux Clang 18 TSan/ASan+UBSan (27 December 2026): opt-in (`r_occlusionCulling` default `0`, `1 = auto`, `2 = force`) backend-neutral SIMD masked software occlusion rasterizer (`OcclusionCullingCore.h`, `OcclusionCulling.{h,cpp}`, `256×144` two-layer masked Hi-Z on `CORE-18` `idJobSystem`, SSE2/NEON/scalar, culling entities, non-global lights and static world sub-surfaces) + Vulkan conservative MAX Hi-Z pyramid, compute frustum/Hi-Z culling, and Multi-Draw Indirect (`vkCmdDrawIndexedIndirectCount` + `vkCmdDrawIndexedIndirect` fallback) across two-phase depth prepass (prevHiZ Phase 1 + currHiZ Phase 2 disocclusion rescue), single-phase Clustered Forward+ (Set 0 bindless textures), and projected/CSM shadow casters (`VulkanGpuDrivenMath.h`, `vk_GpuDriven.{h,cpp}`, `vk_ClusteredLighting.cpp`, `vk_ShadowMap.cpp`, 11 pinned SPIR-V shaders) + desktop OpenGL 4.3/4.6 conservative Hi-Z and `GL_ARB_multi_draw_indirect` two-phase depth prepass (`gl_GpuDriven.{h,cpp}`). Verified: `395/395` MSVC native tests (`openq4-gpu-driven-visibility`), WSL2 Clang 18 TSan `13/13` (`0` races) + ASan+UBSan `13/13` (`0` errors) + scalar `-mno-sse2` `7/7`, all CI contracts, live headless Khronos Core+SyncVal+ThreadSafety (`r_vkValidation 1`, `0` errors) on RTX 4060 & Intel Iris Xe and OpenGL (`r_glDebug 1`, `0` errors) including MSAA 4×, `r_stereo3D 1`, live resize/`vid_restart`, live Horde wave 1, and 4-cascade CSM shadow MDI (`196 -> 4` calls/frame, `49×` reduction); `0.000000` SHA-256 exact master-off rollback and frozen parity across `q4dm1`, `airdefense1`, `airdefense2`, `mcc_landing`, `convoy1`, `hub2`; rapid 1-frame snap sweeps proving Phase 2 rescue (`p2Rescue=5–10`) with zero false-occlusion popping; `r_occlusionCulling 1` auto-skipping tight indoor rooms (`hub2`: `0` SW views, `0` Hi-Z builds). | Reduce per-frame GPU Hi-Z downsample barrier and render-pass split overhead (single-pass SPD downsample) plus parallel SW occluder prep so paired ABBA whole-frame ms beats baseline on fast stock scenes (currently `+0.12–0.77 ms` GPU / `+0.24–0.91 ms` CPU despite `49×–141×` MDI compaction and `8–25%` draw / up to `15.9%` `3.16M` tri culling on `convoy1`); physical Linux GPU, Awakening `m01_stranarus_trench1`, and physical VR headset (`VR-04`) qualification before any default-on promotion. |
+| REN-16 — Partial | Windows x64 RTX 4060 + Intel Iris Xe + WSL2 Linux Clang 18 TSan/ASan+UBSan (27 December 2026): opt-in (`r_occlusionCulling` default `0`, `1 = auto`, `2 = force`; plus `r_occlusionIndirectCount` default `1`) backend-neutral SIMD masked software occlusion rasterizer (`OcclusionCullingCore.h`, `OcclusionCulling.{h,cpp}`, `512×288` 1-texel guard-banded two-layer masked Hi-Z on `CORE-18` `idJobSystem`, SSE2/NEON/scalar, coplanar quad merging and parallel `OccPrep`, culling entities, non-global lights and static world sub-surfaces) + Vulkan 5-mip-per-dispatch LDS conservative MAX Hi-Z pyramid (3 dispatches), compute frustum/Hi-Z culling, and Multi-Draw Indirect (`vkCmdDrawIndexedIndirectCount` + live-verified `vkCmdDrawIndexedIndirect` fallback) across two-phase depth prepass (per-scissor-bucket `prevHiZ` Phase 1 + `currHiZ` Phase 2 disocclusion rescue, gated on `r_occlusionTwoPhase` & MAX resolve support), single-phase Clustered Forward+ (Set 0 bindless textures + quad-derivative-safe per-draw `scissorRect` clipping), and projected/CSM shadow casters (`VulkanGpuDrivenMath.h`, `vk_GpuDriven.{h,cpp}`, `vk_ClusteredLighting.cpp`, `vk_ShadowMap.cpp`, 11 pinned SPIR-V shaders) + desktop OpenGL 4.3/4.6 5-mip LDS conservative Hi-Z (per-eye stereo pyramids, cross-map mesh cache reset, dual-slot fence stats ring) and scissor-bucketed `GL_ARB_multi_draw_indirect` two-phase depth prepass (`gl_GpuDriven.{h,cpp}`). Verified: `395/395` MSVC native tests (`openq4-gpu-driven-visibility` `9/9`), WSL2 Clang 18 TSan `13/13` (`0` races) + ASan+UBSan `13/13` (`0` errors, LSan `0` leaks on `openq4-gpu-driven-visibility`) + scalar `-mno-sse2` `9/9`, all 13 CI contracts, live headless Khronos Core+SyncVal+ThreadSafety (`r_vkValidation 1`, `0` errors) on RTX 4060 & Intel Iris Xe and OpenGL (`r_glDebug 1`, `0` errors) including MSAA 4×, `r_occlusionIndirectCount 0` live fallback, portal-jamb scissor parity (`0.000000` SHA-256), `r_stereo3D 1` (`twoPhase=1`, `p2Rescue=0`), 4-map OpenGL reload, live resize/`vid_restart`, live Horde wave 1 (`21.0%` SW entities culled), and 4-cascade CSM shadow MDI (`196 -> 4` calls/frame, `49×` compaction); `0.000000` SHA-256 exact master-off rollback and frozen parity across `q4dm1`, `airdefense1`, `mcc_1`, `mcc_landing`, `convoy1`, `hub2`; rapid 1-frame snap sweeps proving Phase 2 rescue (`p2Rescue=5–7`) with zero popping; `r_occlusionCulling 1` auto-skipping tight indoor `hub2` (`0` SW views, `0` Hi-Z builds). Low-drift (`2.22%`) paired ABBA on `convoy1` 2560×1440 GPU-only (`r_occlusionSoftware 0`) achieves **`-11.48%` wall-clock (`6.216 -> 5.503 ms`, `+12.97%` FPS, `-8.97%` CPU, `+0.053 ms` GPU, culling `26.0%` depth / `26.2%` Clustered draws and `3.34M` / `16.8%` tris)** and `q4dm1` 1440p GPU-only saves `-1.44%` GPU / `-0.60%` wall. | Cut `512×288` SW occlusion CPU cost (`260–881 µs` on fast stock scenes, currently `+11.2%–33.8%` wall-clock when SW is enabled) and remaining 1280×720 GPU fixed cost (`+0.092 ms` GPU-only on `q4dm1`), add physical Linux GPU, Awakening `m01_stranarus_trench1`, and physical VR headset (`VR-04`) qualification before any default-on promotion. |
 | REN-17 — Closed | Shared clean-room 64×64 periodic Void-and-Cluster blue-noise generator (`BlueNoiseCore.h`, `openq4-blue-noise-core` native test) feeding OpenGL (`_blueNoise` on texture unit 11 with IGN fallback when `maxTextureImageUnits <= 11`) and Vulkan (`set 7, binding 6` persistent RGBA8 `NEAREST`/`REPEAT` tile). Opt-in golden-angle Vogel-disk PCF on point-light depth cubes (`r_shadowMapPointFilterMode 2`) and non-PCSS projected shadow maps (`r_shadowMapFilterMode 3`) with deterministic static spatial rotation when `!viewDef->temporalJitterEnabled` and 64-frame golden-ratio temporal phase stepping under `REN-04` TAA. Validated 10 December 2026 on Windows x64 OpenGL and Vulkan (`r_vkValidation 1`, `0` errors) across stock `game/airdefense2` (point & spotlight) and `game/airdefense1` (projected/CSM) via `tools/tests/renderer_shadow_vogel_pcf.py`: `0` changed pixels on live opt-off rollback and static non-TAA repeats, improved 5- and 9-tap penumbra gradation (`12.92 -> 14.01` Vulkan / `13.66 -> 14.86` GL 8×8 levels at 5 taps), `90/90` live TAA history resolves (`0` fallbacks), and steady-state 1280×720 GPU parity (`6.327` vs `6.388 ms` Vulkan 9-tap point, `6.515` vs `6.753 ms` Vulkan 5-tap projected, `4.957` vs `4.987 ms` GL 9-tap point). | Physical Linux/macOS/Android GLES runs and default-preset review belong to platform qualification (GLES and Apple GL 2.1 decline shadow maps to stencil automatically). |
 | REN-18 — Not started | None yet. | Opt-in per-light radius-adaptive and distance/screen-coverage shadow-map resolution tiers plus VRAM-aware auto-budgeting with dual-watermark (e.g., 80%–90%) hysteresis-smoothed farthest-light downscaling to preserve world-space texel density and prevent point-cache thrash/spill while keeping near-light sharpness and exact uniform-size rollback. |
 | REN-19 — Closed | Shared backend-neutral contact-shadow projection/light packing (`MaterialLightingHelpers.h`, `openq4-material-lighting-helpers`) folded directly into OpenGL (`draw_common.cpp`, `draw_arb2.cpp`, `draw_pbr.cpp`, `material_interaction.fs`, `shadow_interaction.fs`, `shadow_point_interaction.fs`, depth unit 12) and Vulkan (`vk_GuiExecutor.cpp`, `vk_Interactions.cpp`, `interaction_effects.glsl`, `interaction.frag`, `interaction_shadow.frag`, `interaction_shadow_point.frag`, `pbr_direct.glsl`, isolated per-slot set-6 effects layout) behind opt-in `r_contactShadows` (default `0`, **Settings → Display → Effects → Contact Shadows** across all 12 locales) plus length/thickness/steps/strength/softness/bias/fade CVars. Uses soft per-step occlusion ramps and 2×2 quad-staggered Bayer offsets with depth-guarded derivative quad averaging, preserves weapon `[0,0.5]` depth-hack and off-axis VR projections, skips subviews/mirrors/ambient lights, degrades cleanly on GLES/Apple GL 2.1, and auto-bypasses when `r_rayTracing 1` hardware RT shadows are active. Validated 20 December 2026 on Windows x64 OpenGL (`r_ignoreGLErrors 0`) and Vulkan (`r_vkValidation 1`, inline + `r_vkRenderThread 2`, `0` errors): `0` changed pixels on live opt-off rollback on both backends, `0` changed pixels (`maxAbsDiff=0`) under `r_rayTracing 1` RT auto-bypass, and matching GL/Vulkan grounding on studio boots/crates (`-0.0430/-0.0341/-0.0254` GL vs `-0.0419/-0.0332/-0.0249` VK mean dRGB, `0` brighter px) and `game/airdefense2` corridor/weapon trim (`25,576` px, `0` brighter px). | Physical Linux/macOS/Android GLES runs and default-preset review belong to platform qualification. |
@@ -1786,68 +1786,95 @@ capping with cross-emitter batching, and IES photometric light profiles.
   reference workloads (`FPS-01`/`VR-04`) on Windows and Linux with zero Vulkan
   validation errors.
   Progress, 27 December 2026 (Windows x64 RTX 4060 + Intel Iris Xe + WSL2
-  Linux Clang 18 TSan/ASan+UBSan): implemented the full opt-in `REN-16`
+  Linux Clang 18 TSan/ASan+UBSan): implemented and hardened the opt-in `REN-16`
   visibility stack behind master `r_occlusionCulling` (default `0`; `1 = auto`,
   `2 = force`, plus `r_occlusionSoftware`, `r_occlusionGpuDriven`,
-  `r_occlusionTwoPhase`, `r_occlusionMinEntities`, `r_occlusionMinSurfaces`,
-  `r_occlusionDepthBias` default `0.00005`, `r_showOcclusionStats`, and
-  `rendererOcclusionStatus`):
+  `r_occlusionTwoPhase`, `r_occlusionIndirectCount` default `1`,
+  `r_occlusionMinEntities`, `r_occlusionMinSurfaces`, `r_occlusionDepthBias`
+  default `0.00005`, `r_showOcclusionStats`, and `rendererOcclusionStatus`):
   - **Backend-neutral SIMD masked software occlusion (`CORE-18` `idJobSystem`):**
     `src/renderer/OcclusionCullingCore.h` and `OcclusionCulling.{h,cpp}`
-    rasterize front-to-back world occluders across disjoint horizontal tile
-    bands (`OccRaster`) into an L1-resident `256×144` two-layer masked depth
-    hierarchy (SSE2/NEON/scalar, watertight pixel-center edge coverage paired
-    with ±1 full-texel conservative box dilation) and query entities,
-    non-global lights, and non-occluder static world sub-surfaces in parallel
-    (`OccEntQuery`, `OccLightQuery`, `OccSurfQuery`), auto-skipping tight
-    indoor rooms in mode `1` (`hub2`: `skipIndoor=260`, `0.0 us`).
-  - **Vulkan conservative Hi-Z + GPU compute culling & Multi-Draw Indirect:**
-    `src/renderer/Vulkan/VulkanGpuDrivenMath.h`, `vk_GpuDriven.{h,cpp}`,
-    `vk_ClusteredLighting.cpp`, `vk_ShadowMap.cpp`, `vk_GuiExecutor.cpp`,
-    `VulkanDeviceSelection.{h,cpp}`, `VulkanDevice.{h,cpp}`, and 11 pinned
-    SPIR-V shaders (`gpu_driven_shaders_spv.h`, `vk_shader_header_pin.py: ok`)
-    build a power-of-two exact MAX Hi-Z pyramid (using `VK_RESOLVE_MODE_MAX_BIT`
-    under MSAA) and run `vkCmdDrawIndexedIndirectCount` (with automatic
-    `vkCmdDrawIndexedIndirect` fallback) across two-phase depth prepass
-    (`prevHiZ` Phase 1 + `currHiZ` Phase 2 disocclusion rescue), single-phase
-    Clustered Forward+ (Set 0 bindless surface textures), and projected/CSM
+    frustum-cull and solid-angle-sort world occluders, merge coplanar brush
+    triangles into 4-edge convex quads in parallel (`OccPrep`), rasterize
+    front-to-back across disjoint horizontal tile bands (`OccRaster`) into an
+    L1-resident `512×288` 1-texel guard-banded two-layer masked depth hierarchy
+    (`36 KiB`, active viewport `[1..511]×[1..287]`, SSE2/NEON/scalar,
+    watertight pixel-center coverage paired with ±1-texel query dilation so
+    viewport-border walls and narrow sub-0.8/256 slits never falsely occlude
+    visible targets), validate opaque diffuse stages via
+    `GetConstantRegisterValue` while rejecting alpha-tested materials, and query
+    entities, non-global lights, and non-occluder static world sub-surfaces in
+    parallel (`OccEntQuery`, `OccLightQuery`, `OccSurfQuery`), auto-skipping
+    tight indoor rooms in mode `1` (`hub2`: `skipIndoor=25–260`, `0.0 us`).
+  - **Vulkan 5-mip LDS conservative Hi-Z + GPU compute culling & Multi-Draw
+    Indirect:** `src/renderer/Vulkan/VulkanGpuDrivenMath.h`,
+    `vk_GpuDriven.{h,cpp}`, `vk_ClusteredLighting.cpp`, `vk_ShadowMap.cpp`,
+    `vk_GuiExecutor.cpp`, `VulkanDeviceSelection.{h,cpp}`,
+    `VulkanDevice.{h,cpp}`, and 11 pinned SPIR-V shaders
+    (`gpu_driven_shaders_spv.h`, `vk_shader_header_pin.py: ok`) build a
+    power-of-two exact MAX Hi-Z pyramid in 3 compute dispatches using a
+    5-mip-per-dispatch LDS `16×16` reduction (`VK_RESOLVE_MODE_MAX_BIT` under
+    MSAA, cached descriptor sets, single render-pass resume) and run
+    `vkCmdDrawIndexedIndirectCount` (with live-verified
+    `vkCmdDrawIndexedIndirect` fallback via `r_occlusionIndirectCount 0`) across
+    two-phase depth prepass (per-`VkRect2D` scissor-bucketed `prevHiZ` Phase 1 +
+    `currHiZ` Phase 2 disocclusion rescue, cleanly gated on
+    `r_occlusionTwoPhase` and MAX depth resolve support), single-phase Clustered
+    Forward+ (Set 0 bindless surface textures + quad-derivative-safe per-draw
+    `scissorRect` fragment masking inside 1 MDI call/frame), and projected/CSM
     shadow casters, with automatic single-queue fallback on Intel Iris Xe and
     auto-mode tight-room skip (`0` Hi-Z builds on `hub2`).
-  - **Desktop OpenGL 4.3/4.6 conservative Hi-Z + `GL_ARB_multi_draw_indirect`:**
-    `src/renderer/OpenGL/gl_GpuDriven.{h,cpp}` wired into `draw_common.cpp`
-    runs two-phase depth prepass GPU compute culling and
-    `glMultiDrawElementsIndirectCount` / `glMultiDrawElementsIndirect` with
-    `invariant ftransform()` depth parity and non-blocking fence stats
-    readback.
+  - **Desktop OpenGL 4.3/4.6 5-mip LDS conservative Hi-Z +
+    `GL_ARB_multi_draw_indirect`:** `src/renderer/OpenGL/gl_GpuDriven.{h,cpp}`
+    wired into `draw_common.cpp` runs 5-mip LDS Hi-Z construction (per-eye
+    stereo pyramids for `r_stereo3D 1`, automatic mesh-cache reset across map
+    reloads, static `ambientCache` tag guard, zero-stall sample lookup via
+    `R_DefaultFramebufferSamples()`), scissor-bucketed two-phase depth prepass
+    GPU compute culling and `glMultiDrawElementsIndirectCount` /
+    `glMultiDrawElementsIndirect` with `invariant ftransform()` depth parity,
+    and a dual-slot fence-retired non-blocking GPU stats readback ring.
   - **Verification:** `395/395` MSVC native tests (including
-    `openq4-gpu-driven-visibility`), WSL2 Clang 18 TSan `13/13` (`0` races) +
-    ASan+UBSan `13/13` (`0` errors) + scalar `-mno-sse2` `7/7`, and all CI
-    contract suites pass. Live headless Khronos Core + Synchronization +
-    ThreadSafety validation (`r_vkValidation 1`, `0` errors) passes on RTX 4060
-    and Intel Iris Xe across `airdefense1`, `airdefense2`, `mcc_landing`,
-    `convoy1`, `hub2`, `mp/q4dm1`, MSAA 4×, `ui_showGun 1`,
-    `r_vkClusteredForwardPlus 1`, `r_vkRenderThread 0/1/2`, `r_stereo3D 1`,
-    live resize & `vid_restart`, live Horde wave 1 (`101` frames, `0` errors),
-    and 4-cascade CSM shadow MDI (`196 -> 4` calls/frame, `49×` compaction);
-    OpenGL `r_glDebug 1` passes with `0` errors. Exact `0.000000` SHA-256
-    master-off rollback and frozen parity hold on both Vulkan and OpenGL across
-    all tested maps; 1-frame rapid-snap camera sweeps (`+90°`, `+180°`, strafe)
-    prove Phase 2 disocclusion rescue (`p2Rescue=5–10`) with zero
-    false-occlusion popping.
+    `openq4-gpu-driven-visibility` `9/9`: border guard-band, narrow-slit,
+    coplanar quad-merge, 5-mip LDS bit-exact, frustum/Hi-Z math, and indirect
+    fallback tests), WSL2 Clang 18 TSan `13/13` (`0` races) + ASan+UBSan
+    `13/13` (`0` errors, LSan `0` leaks on `openq4-gpu-driven-visibility`) +
+    scalar `-mno-sse2` `9/9`, and all 13 CI contract suites pass. Live headless
+    Khronos Core + Synchronization + ThreadSafety validation (`r_vkValidation 1`,
+    `0` errors) passes on RTX 4060 and Intel Iris Xe across `airdefense1`,
+    `airdefense2`, `mcc_1`, `mcc_landing`, `convoy1`, `hub2`, `mp/q4dm1`, MSAA
+    4×, `ui_showGun 1`, `r_vkClusteredForwardPlus 1`, `r_vkRenderThread 0/1/2`,
+    `r_occlusionIndirectCount 0` live fallback (RTX, Intel Xe, OpenGL),
+    `r_stereo3D 1` (`twoPhase=1`, `p2Rescue=0` on both Vulkan and OpenGL),
+    4-map consecutive OpenGL reload, live resize & `vid_restart`, live Horde
+    wave 1 (`96` frames, `21.0%` SW entities culled, `0` errors), and 4-cascade
+    CSM shadow MDI (`196 -> 4` calls/frame, `49×` compaction); OpenGL
+    `r_glDebug 1` passes with `0` errors. Exact `0.000000` SHA-256 master-off
+    rollback and same-tick frozen parity hold on both Vulkan and OpenGL across
+    all tested maps including MSAA 4× portal-jamb scissor stress views
+    (`setviewpos -3216 3760 260 90`); 1-frame rapid-snap camera sweeps (`+90°`,
+    `+180°`, strafe) prove Phase 2 disocclusion rescue (`p2Rescue=5–7`) with
+    zero false-occlusion popping.
   - **Honest paired ABBA (`OFF -> ON -> ON -> OFF`) performance status &
-    remaining work:** while draw-call compaction (`49×–141×`) and real culling
-    (`q4dm1`: `13.0%` SW entities, `8.8%` SW world surfs, `8.3%` depth & `8.1%`
-    Clustered GPU draws; `airdefense1` hall: `20.0%` SW lights, `11.1%` SW
-    entities, `8.5%` depth; `convoy1`: `25.1%` depth & `25.5%` Clustered draws,
-    `3.16M` / `15.9%` GPU tris) work cleanly, low-drift paired ABBA whole-frame
-    timings on stock Quake 4 scenes (`1.2–5.7 ms` baseline) currently show net
-    overhead (`+0.12–0.77 ms` GPU, `+0.24–0.91 ms` CPU) from sequential 10-mip
-    Hi-Z compute barriers, dynamic-rendering pass splits, and main-thread SW
-    occluder prep (`r_occlusionCulling 1` auto-skips tight indoor `hub2` at `0`
-    views / `0` Hi-Z builds). `r_occlusionCulling` therefore stays opt-in (`0`)
-    and `REN-16` stays `Partial` pending single-pass SPD Hi-Z downsampling,
-    parallel SW occluder prep, physical Linux GPU validation, Awakening
-    `m01_stranarus_trench1`, and physical VR headset (`VR-04`) qualification.
+    remaining work:** replacing 1-mip-per-dispatch Hi-Z with 5-mip LDS
+    downsampling unlocked a verified low-drift (`2.22%`) net wall-clock win in
+    GPU-only mode (`r_occlusionSoftware 0, r_occlusionGpuDriven 1`) on
+    `convoy1` 2560×1440 (`6.216 -> 5.503 ms`, **`-11.48%` wall-clock /
+    `+12.97%` FPS**, `-8.97%` CPU, `+0.053 ms` GPU, culling `26.0%` depth /
+    `26.2%` Clustered draws and `3.34M` / `16.8%` GPU tris), with `convoy1`
+    720p (`-1.75%` wall, `+0.010 ms` GPU) and `q4dm1` 1440p (`-0.60%` wall,
+    `-1.44%` GPU, `141×` Clustered draw compaction) also at parity or slightly
+    ahead, while `q4dm1` 720p GPU-only overhead shrank to `+0.092 ms` GPU
+    (`+7.86%` wall, `drift=5.05%`). With `512×288` SW occlusion enabled
+    (`r_occlusionSoftware 1`), SW entity culling reaches `21.7%` (`q4dm1`),
+    `16.7%` (`airdefense1` hall), `29.4%` (`mcc_1`), and `21.0%` (Horde wave 1),
+    and OpenGL `q4dm1` GPU delta is `+0.075 ms` (`+2.09%`, `drift=3.13%`), but
+    SW CPU rasterization (`260–881 us`) still yields `+11.2%–33.8%` net
+    wall-clock cost on fast stock views (`1.3–5.1 ms` baseline), and `hub2`
+    auto-mode (`r_occlusionCulling 1`) skips tight indoor rooms at `0` views /
+    `0` Hi-Z builds. `r_occlusionCulling` therefore stays opt-in (`0`) and
+    `REN-16` stays `Partial` pending lower-cost SW occlusion (or GPU-only auto
+    tiering), physical Linux GPU validation, Awakening `m01_stranarus_trench1`,
+    and physical VR headset (`VR-04`) qualification.
 - [x] **REN-17 — P2, implementation: blue-noise Vogel-disk shadow PCF.**
   Build on the shared clean-room 64×64 periodic Void-and-Cluster blue-noise
   texture hoisted in `REN-15` to add an opt-in golden-angle Vogel-disk PCF

@@ -4,6 +4,7 @@
 #include "tr_local.h"
 #include "OcclusionCulling.h"
 #include "OcclusionCullingCore.h"
+#include "Vulkan/VulkanGpuDrivenMath.h"
 
 #include <algorithm>
 #include <chrono>
@@ -13,18 +14,36 @@
 
 namespace {
 
-static constexpr int OCC_MAX_OCCLUDER_SURFACES = 192;
-static constexpr int OCC_MAX_PREPARED_TRIS = 4096;
-static constexpr float OCC_MIN_OCCLUDER_TRI_AREA_PX = 6.0f;
-static constexpr float OCC_MIN_OCCLUDER_SURF_EXTENT = 32.0f;
+static constexpr int OCC_MAX_OCCLUDER_SURFACES = 96;
+static constexpr int OCC_MAX_RAW_TRIS_SCANNED = 4096;
+static constexpr int OCC_MAX_PREPARED_TRIS = 1536;
+static constexpr float OCC_MIN_OCCLUDER_TRI_AREA_PX = 24.0f;
+static constexpr float OCC_MIN_OCCLUDER_SURF_EXTENT = 48.0f;
 
 struct occWorldSurfCandidate_t {
 	viewEntity_t *			vEntity;
 	int						surfIndex;
 	const srfTriangles_t *	tri;
 	int						cullMode;
-	float					distSq;
+	float					score;		// projected solid-angle heuristic (larger = better occluder)
 	bool					isOccluder;
+};
+
+struct occInputPrim_t {
+	const idDrawVert *	verts;
+	int					i0;
+	int					i1;
+	int					i2;
+	int					i3;		// >= 0 => coplanar quad (i0,i1,i2,i3); < 0 => triangle
+	int					cullMode;
+	int					candIndex;
+};
+
+struct occPrepBatch_t {
+	const float *									worldVP;
+	const occInputPrim_t *							prims;
+	openq4::occlusion::PreparedOccluderTri_t *		outSlots;	// 2 slots per prim
+	uint8_t *										outCounts;	// 0, 1, or 2
 };
 
 struct occEntityQueryItem_t {
@@ -75,6 +94,107 @@ struct occWorldSurfQueryBatch_t {
 
 static std::mutex g_occStatsMutex;
 static occlusionStats_t g_occStats = {};
+
+static void R_Occ_PrepPrimsJob( const idFrameJobContext &ctx ) {
+	occPrepBatch_t *batch = static_cast<occPrepBatch_t *>( ctx.data );
+	const float *vp = batch->worldVP;
+	for ( int i = ctx.rangeStart; i < ctx.rangeEnd; ++i ) {
+		const occInputPrim_t &p = batch->prims[ i ];
+		openq4::occlusion::PreparedOccluderTri_t *dst = &batch->outSlots[ i * 2 ];
+		int emitted = 0;
+		if ( p.i3 >= 0 ) {
+			emitted = openq4::occlusion::PrepareOccluderQuad(
+					vp,
+					p.verts[ p.i0 ].xyz.ToFloatPtr(),
+					p.verts[ p.i1 ].xyz.ToFloatPtr(),
+					p.verts[ p.i2 ].xyz.ToFloatPtr(),
+					p.verts[ p.i3 ].xyz.ToFloatPtr(),
+					p.cullMode,
+					OCC_MIN_OCCLUDER_TRI_AREA_PX,
+					dst );
+		} else {
+			emitted = openq4::occlusion::PrepareOccluderTriangle(
+					vp,
+					p.verts[ p.i0 ].xyz.ToFloatPtr(),
+					p.verts[ p.i1 ].xyz.ToFloatPtr(),
+					p.verts[ p.i2 ].xyz.ToFloatPtr(),
+					p.cullMode,
+					OCC_MIN_OCCLUDER_TRI_AREA_PX,
+					dst );
+		}
+		batch->outCounts[ i ] = static_cast<uint8_t>( emitted );
+	}
+}
+
+// Attempt to merge consecutive coplanar convex triangles (a0,a1,a2) and (b0,b1,b2)
+// sharing a directed opposite edge into one 4-vertex quad (q0,q1,q2,q3) preserving
+// exact winding. Eliminates diagonal cracks and halves rasterizer primitive count.
+static inline bool R_Occ_TryMergeCoplanarQuad(
+		const idDrawVert *verts, int numVerts,
+		int a0, int a1, int a2,
+		int b0, int b1, int b2,
+		int &q0, int &q1, int &q2, int &q3 ) {
+	if ( b0 < 0 || b0 >= numVerts || b1 < 0 || b1 >= numVerts || b2 < 0 || b2 >= numVerts ) {
+		return false;
+	}
+	const int ta[ 3 ] = { a0, a1, a2 };
+	const int tb[ 3 ] = { b0, b1, b2 };
+	int matchA = -1, matchB = -1;
+	for ( int ea = 0; ea < 3; ++ea ) {
+		const int au = ta[ ea ];
+		const int av = ta[ ( ea + 1 ) % 3 ];
+		for ( int eb = 0; eb < 3; ++eb ) {
+			if ( tb[ eb ] == av && tb[ ( eb + 1 ) % 3 ] == au ) {
+				matchA = ea;
+				matchB = eb;
+				break;
+			}
+		}
+		if ( matchA >= 0 ) {
+			break;
+		}
+	}
+	if ( matchA < 0 ) {
+		return false;
+	}
+	// Resulting 4-gon in original winding order:
+	// ta[matchA] -> oppB -> ta[(matchA+1)%3] -> oppA
+	const int v0 = ta[ matchA ];
+	const int v1 = tb[ ( matchB + 2 ) % 3 ];
+	const int v2 = ta[ ( matchA + 1 ) % 3 ];
+	const int v3 = ta[ ( matchA + 2 ) % 3 ];
+	if ( v0 == v1 || v1 == v2 || v2 == v3 || v3 == v0 || v0 == v2 || v1 == v3 ) {
+		return false;
+	}
+	const idVec3 &p0 = verts[ v0 ].xyz;
+	const idVec3 &p1 = verts[ v1 ].xyz;
+	const idVec3 &p2 = verts[ v2 ].xyz;
+	const idVec3 &p3 = verts[ v3 ].xyz;
+	const idVec3 nA = ( p2 - p0 ).Cross( p3 - p0 );
+	const idVec3 nB = ( p1 - p0 ).Cross( p2 - p0 );
+	const float lenSqA = nA.LengthSqr();
+	const float lenSqB = nB.LengthSqr();
+	if ( lenSqA < 1.0e-4f || lenSqB < 1.0e-4f ) {
+		return false;
+	}
+	const float dotN = nA * nB;
+	if ( dotN <= 0.0f || ( dotN * dotN ) < 0.998f * lenSqA * lenSqB ) {
+		return false;
+	}
+	// Verify all 4 corners lie on the same plane within 0.05 world units and are strictly convex.
+	const idVec3 c0 = ( p1 - p0 ).Cross( p2 - p1 );
+	const idVec3 c1 = ( p2 - p1 ).Cross( p3 - p2 );
+	const idVec3 c2 = ( p3 - p2 ).Cross( p0 - p3 );
+	const idVec3 c3 = ( p0 - p3 ).Cross( p1 - p0 );
+	if ( ( c0 * nB ) <= 0.0f || ( c1 * nB ) <= 0.0f || ( c2 * nB ) <= 0.0f || ( c3 * nB ) <= 0.0f ) {
+		return false;
+	}
+	q0 = v0;
+	q1 = v1;
+	q2 = v2;
+	q3 = v3;
+	return true;
+}
 
 static void R_Occ_RasterTileRowsJob( const idFrameJobContext &ctx ) {
 	occRasterBatch_t *batch = static_cast<occRasterBatch_t *>( ctx.data );
@@ -160,30 +280,29 @@ static bool R_Occ_SurfaceEligibleAsOccluder( const idMaterial *shader, const srf
 	if ( tg == TG_SKYBOX_CUBE || tg == TG_WOBBLESKY_CUBE || tg == TG_GLASSWARP || tg == TG_SCREEN || tg == TG_SCREEN2 ) {
 		return false;
 	}
-	// Require at least one unconditionally active stage (avoid conditioned toggle walls/forcefields).
+	// Require zero alpha-tested stages and at least one stage whose conditionRegister
+	// is a compile-time non-zero constant (allows materials whose other stages animate
+	// while rejecting toggled/conditioned walls and never assuming EXP_REG_NUM_PREDEFINED == 1).
 	const int stageCount = shader->GetNumStages();
 	if ( stageCount <= 0 ) {
 		return false;
 	}
-	if ( shader->ConstantRegisters() == NULL ) {
-		bool hasUnconditionalStage = false;
-		for ( int s = 0; s < stageCount; ++s ) {
-			const shaderStage_t *st = shader->GetStage( s );
-			if ( st != NULL && !st->hasAlphaTest && st->conditionRegister == EXP_REG_NUM_PREDEFINED ) {
-				hasUnconditionalStage = true;
-				break;
-			}
+	bool hasActiveStage = false;
+	for ( int s = 0; s < stageCount; ++s ) {
+		const shaderStage_t *st = shader->GetStage( s );
+		if ( st == NULL ) {
+			continue;
 		}
-		if ( !hasUnconditionalStage ) {
+		if ( st->hasAlphaTest ) {
 			return false;
 		}
-	} else {
-		for ( int s = 0; s < stageCount; ++s ) {
-			const shaderStage_t *st = shader->GetStage( s );
-			if ( st != NULL && st->hasAlphaTest ) {
-				return false;
-			}
+		float condVal = 0.0f;
+		if ( shader->GetConstantRegisterValue( st->conditionRegister, condVal ) && condVal != 0.0f ) {
+			hasActiveStage = true;
 		}
+	}
+	if ( !hasActiveStage ) {
+		return false;
 	}
 
 	const idVec3 size = tri->bounds[ 1 ] - tri->bounds[ 0 ];
@@ -254,10 +373,14 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 	// Reusable per-thread scratch (re-entrancy guarded for nested views).
 	static thread_local openq4::occlusion::MaskedOcclusionBuffer_t scratchBuffer;
 	static thread_local std::vector<occWorldSurfCandidate_t> scratchWorldSurfs;
+	static thread_local std::vector<occInputPrim_t> scratchInputPrims;
+	static thread_local std::vector<openq4::occlusion::PreparedOccluderTri_t> scratchPrepSlots;
+	static thread_local std::vector<uint8_t> scratchPrepCounts;
 	static thread_local std::vector<openq4::occlusion::PreparedOccluderTri_t> scratchPreparedTris;
 	static thread_local std::vector<occEntityQueryItem_t> scratchEntities;
 	static thread_local std::vector<occLightQueryItem_t> scratchLights;
 	static thread_local std::vector<occWorldSurfQueryItem_t> scratchWorldQueries;
+	static thread_local std::vector<byte> scratchOccluderSurfMark;
 	static thread_local bool scratchInUse = false;
 
 	if ( scratchInUse ) {
@@ -270,10 +393,16 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 	scratchInUse = true;
 
 	scratchWorldSurfs.clear();
+	scratchInputPrims.clear();
 	scratchPreparedTris.clear();
 	scratchEntities.clear();
 	scratchLights.clear();
 	scratchWorldQueries.clear();
+
+	float worldVP[ 16 ];
+	openq4::occlusion::MultiplyMatrix4x4( viewDef->projectionMatrix, viewDef->worldSpace.modelViewMatrix, worldVP );
+	float frustumPlanes[ 6 ][ 4 ];
+	VK_GpuDriven_ExtractFrustumPlanes( worldVP, false, frustumPlanes );
 
 	const idVec3 viewOrg = viewDef->renderView.vieworg;
 	const int viewID = viewDef->renderView.viewID;
@@ -312,12 +441,18 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 				}
 				int cullMode = openq4::occlusion::OCC_CULL_FRONT_CW;
 				if ( R_Occ_SurfaceEligibleAsOccluder( shader, ms->geometry, viewDef->isMirror, cullMode ) ) {
+					const idBounds &sb = ms->geometry->bounds;
+					if ( !VK_GpuDriven_FrustumIntersectsAABB( frustumPlanes, sb[ 0 ].ToFloatPtr(), sb[ 1 ].ToFloatPtr() ) ) {
+						continue;
+					}
+					const idVec3 diag = sb[ 1 ] - sb[ 0 ];
+					const float distSq = ( sb.GetCenter() - viewOrg ).LengthSqr();
 					occWorldSurfCandidate_t cand;
 					cand.vEntity = vEnt;
 					cand.surfIndex = si;
 					cand.tri = ms->geometry;
 					cand.cullMode = cullMode;
-					cand.distSq = ( ms->geometry->bounds.GetCenter() - viewOrg ).LengthSqr();
+					cand.score = diag.LengthSqr() / Max( distSq, 64.0f );
 					cand.isOccluder = false;
 					scratchWorldSurfs.push_back( cand );
 				}
@@ -393,53 +528,88 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 		return;
 	}
 
-	// 2. Sort occluder surfaces front-to-back so nearest walls/hills fill the
-	//    masked depth buffer first and maximize early-Z tile skips.
+	// 2. Sort frustum-visible occluder surfaces by projected solid-angle score
+	//    descending so the largest nearby walls/hills fill the masked depth buffer
+	//    first, merge consecutive coplanar triangles into crack-free quads, and
+	//    prepare occluder primitives in parallel on CORE-18 workers.
 	if ( scratchWorldSurfs.size() > 1 ) {
 		std::sort( scratchWorldSurfs.begin(), scratchWorldSurfs.end(),
 				[]( const occWorldSurfCandidate_t &a, const occWorldSurfCandidate_t &b ) {
-					return a.distSq < b.distSq;
+					return a.score > b.score;
 				} );
 	}
 
-	float worldVP[ 16 ];
-	openq4::occlusion::MultiplyMatrix4x4( viewDef->projectionMatrix, viewDef->worldSpace.modelViewMatrix, worldVP );
-
 	const int maxOccluders = Min( static_cast<int>( scratchWorldSurfs.size() ), OCC_MAX_OCCLUDER_SURFACES );
-	for ( int oi = 0; oi < maxOccluders && static_cast<int>( scratchPreparedTris.size() ) < OCC_MAX_PREPARED_TRIS; ++oi ) {
-		occWorldSurfCandidate_t &cand = scratchWorldSurfs[ oi ];
+	int rawTrisScanned = 0;
+	for ( int oi = 0; oi < maxOccluders && rawTrisScanned < OCC_MAX_RAW_TRIS_SCANNED; ++oi ) {
+		const occWorldSurfCandidate_t &cand = scratchWorldSurfs[ oi ];
 		const srfTriangles_t *tri = cand.tri;
 		const idDrawVert *verts = tri->verts;
 		const glIndex_t *indexes = tri->indexes;
 		const int numIndexes = tri->numIndexes;
-		bool contributed = false;
+		const int numVerts = tri->numVerts;
 
-		for ( int k = 0; k + 2 < numIndexes; k += 3 ) {
-			if ( static_cast<int>( scratchPreparedTris.size() ) + 2 > OCC_MAX_PREPARED_TRIS ) {
-				break;
-			}
+		for ( int k = 0; k + 2 < numIndexes && rawTrisScanned < OCC_MAX_RAW_TRIS_SCANNED; ) {
 			const int i0 = indexes[ k + 0 ];
 			const int i1 = indexes[ k + 1 ];
 			const int i2 = indexes[ k + 2 ];
-			if ( i0 < 0 || i0 >= tri->numVerts || i1 < 0 || i1 >= tri->numVerts || i2 < 0 || i2 >= tri->numVerts ) {
+			if ( i0 < 0 || i0 >= numVerts || i1 < 0 || i1 >= numVerts || i2 < 0 || i2 >= numVerts ) {
+				k += 3;
+				++rawTrisScanned;
 				continue;
 			}
-			openq4::occlusion::PreparedOccluderTri_t clipped[ 2 ];
-			const int emitted = openq4::occlusion::PrepareOccluderTriangle(
-					worldVP,
-					verts[ i0 ].xyz.ToFloatPtr(),
-					verts[ i1 ].xyz.ToFloatPtr(),
-					verts[ i2 ].xyz.ToFloatPtr(),
-					cand.cullMode,
-					OCC_MIN_OCCLUDER_TRI_AREA_PX,
-					clipped );
-			for ( int e = 0; e < emitted; ++e ) {
-				scratchPreparedTris.push_back( clipped[ e ] );
-				contributed = true;
+			occInputPrim_t prim;
+			prim.verts = verts;
+			prim.cullMode = cand.cullMode;
+			prim.candIndex = oi;
+			int q0 = 0, q1 = 0, q2 = 0, q3 = 0;
+			if ( k + 5 < numIndexes
+					&& R_Occ_TryMergeCoplanarQuad( verts, numVerts,
+						i0, i1, i2, indexes[ k + 3 ], indexes[ k + 4 ], indexes[ k + 5 ],
+						q0, q1, q2, q3 ) ) {
+				prim.i0 = q0;
+				prim.i1 = q1;
+				prim.i2 = q2;
+				prim.i3 = q3;
+				k += 6;
+				rawTrisScanned += 2;
+			} else {
+				prim.i0 = i0;
+				prim.i1 = i1;
+				prim.i2 = i2;
+				prim.i3 = -1;
+				k += 3;
+				++rawTrisScanned;
 			}
+			scratchInputPrims.push_back( prim );
 		}
-		if ( contributed ) {
-			cand.isOccluder = true;
+	}
+
+	const int numInputPrims = static_cast<int>( scratchInputPrims.size() );
+	if ( numInputPrims > 0 ) {
+		scratchPrepSlots.resize( static_cast<size_t>( numInputPrims ) * 2u );
+		scratchPrepCounts.resize( static_cast<size_t>( numInputPrims ) );
+		occPrepBatch_t prepBatch;
+		prepBatch.worldVP = worldVP;
+		prepBatch.prims = scratchInputPrims.data();
+		prepBatch.outSlots = scratchPrepSlots.data();
+		prepBatch.outCounts = scratchPrepCounts.data();
+		if ( R_ParallelFrontEndEnabled() && numInputPrims >= 256 ) {
+			common->RunFrameParallelForNamed( numInputPrims, R_Occ_PrepPrimsJob, &prepBatch, 64,
+					JOB_LANE_FOREGROUND, "OccPrep", JOB_TRACE_CAT_RENDER );
+		} else {
+			idFrameJobContext ctx = { &prepBatch, 0, numInputPrims, 0, 0 };
+			R_Occ_PrepPrimsJob( ctx );
+		}
+		for ( int i = 0; i < numInputPrims && static_cast<int>( scratchPreparedTris.size() ) < OCC_MAX_PREPARED_TRIS; ++i ) {
+			const uint8_t cnt = scratchPrepCounts[ i ];
+			if ( cnt == 0u ) {
+				continue;
+			}
+			scratchWorldSurfs[ scratchInputPrims[ i ].candIndex ].isOccluder = true;
+			for ( uint8_t e = 0u; e < cnt && static_cast<int>( scratchPreparedTris.size() ) < OCC_MAX_PREPARED_TRIS; ++e ) {
+				scratchPreparedTris.push_back( scratchPrepSlots[ i * 2 + e ] );
+			}
 		}
 	}
 
@@ -450,8 +620,8 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 		return;
 	}
 
-	// 3. Rasterize prepared occluders into the L1-resident 256x144 masked depth buffer
-	//    across disjoint horizontal tile rows on CORE-18 idJobSystem workers.
+	// 3. Rasterize prepared occluders into the L1-resident 512x288 guard-banded
+	//    masked depth buffer across disjoint horizontal tile rows on CORE-18 workers.
 	scratchBuffer.Clear();
 	occRasterBatch_t rasterBatch;
 	rasterBatch.buffer = &scratchBuffer;
@@ -459,7 +629,7 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 	rasterBatch.numTris = numPreparedTris;
 	if ( R_ParallelFrontEndEnabled() && numPreparedTris >= 128 ) {
 		common->RunFrameParallelForNamed( openq4::occlusion::OCC_TILES_Y,
-				R_Occ_RasterTileRowsJob, &rasterBatch, 3,
+				R_Occ_RasterTileRowsJob, &rasterBatch, 6,
 				JOB_LANE_FOREGROUND, "OccRaster", JOB_TRACE_CAT_RENDER );
 	} else {
 		scratchBuffer.RasterizeTileBand( scratchPreparedTris.data(), numPreparedTris, 0, openq4::occlusion::OCC_TILES_Y );
@@ -549,19 +719,19 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 			continue;
 		}
 		// Build fast skip table for surfaces that were rasterized as occluders (never self-cull).
-		std::vector<byte> occluderSurfMark( static_cast<size_t>( numSurfs ), 0 );
+		scratchOccluderSurfMark.assign( static_cast<size_t>( numSurfs ), 0 );
 		for ( size_t oi = 0; oi < scratchWorldSurfs.size(); ++oi ) {
 			if ( scratchWorldSurfs[ oi ].isOccluder
 					&& scratchWorldSurfs[ oi ].vEntity == vEnt
 					&& scratchWorldSurfs[ oi ].surfIndex >= 0
 					&& scratchWorldSurfs[ oi ].surfIndex < numSurfs ) {
-				occluderSurfMark[ scratchWorldSurfs[ oi ].surfIndex ] = 1;
+				scratchOccluderSurfMark[ scratchWorldSurfs[ oi ].surfIndex ] = 1;
 			}
 		}
 
 		const idRenderEntityLocal *def = vEnt->entityDef;
 		for ( int si = 0; si < numSurfs; ++si ) {
-			if ( occluderSurfMark[ si ] != 0 ) {
+			if ( scratchOccluderSurfMark[ si ] != 0 ) {
 				continue;
 			}
 			const modelSurface_t *ms = model->Surface( si );

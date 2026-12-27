@@ -30,6 +30,7 @@ const uint kSpecBitUseSubgroup       = 1u << 5;
 struct ClusteredIndirectMeta {
     mat4  mvp;
     uvec4 texIndices; // x=specTable/extra, y=bump, z=diffuse, w=specular
+    vec4  scissorRect; // Vulkan framebuffer pixel scissor [x0, y0, x1, y1)
 };
 layout(set = 0, binding = 0, std430) readonly buffer ClusteredIndirectMetaBuf {
     ClusteredIndirectMeta meta[];

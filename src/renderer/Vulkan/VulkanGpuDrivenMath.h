@@ -33,10 +33,12 @@
 #include <math.h>
 
 static constexpr uint32_t VK_GPU_DRIVEN_MAX_HIZ_MIPS = 14u;
+static constexpr uint32_t VK_GPU_DRIVEN_HIZ_MIPS_PER_PASS = 5u;
+static constexpr uint32_t VK_GPU_DRIVEN_MAX_HIZ_PASSES = 3u;		// 3 * 5 = 15 >= 14 mips
 static constexpr uint32_t VK_GPU_DRIVEN_MAX_EYES = 2u;				// mono/left = 0, right = 1
 static constexpr uint32_t VK_GPU_DRIVEN_MAX_CANDIDATES = 16384u;	// per view/slot
 static constexpr uint32_t VK_GPU_DRIVEN_MAX_BATCHES = 128u;			// per dispatch
-static constexpr uint32_t VK_GPU_DRIVEN_MAX_PASSES_PER_SLOT = 8u;	// depth + clustered + shadows
+static constexpr uint32_t VK_GPU_DRIVEN_MAX_PASSES_PER_SLOT = 32u;	// depth + clustered + CSM/spot shadows + stereo
 static constexpr uint32_t VK_GPU_DRIVEN_WORKGROUP_SIZE = 64u;
 
 // Candidate flags
@@ -125,8 +127,9 @@ struct vkGpuDrivenHiZPush_t {
 	int32_t		flipY;
 	int32_t		vpOffsetX;
 	int32_t		vpOffsetY;
+	int32_t		numOutMips;
 };
-static_assert( sizeof( vkGpuDrivenHiZPush_t ) == 32, "vkGpuDrivenHiZPush_t layout mismatch" );
+static_assert( sizeof( vkGpuDrivenHiZPush_t ) == 36, "vkGpuDrivenHiZPush_t layout mismatch" );
 
 struct vkGpuDrivenStatsGpu_t {
 	uint32_t	counters[ 8 ];
@@ -143,7 +146,7 @@ struct vkGpuDrivenHiZLevel_t {
 static inline uint32_t VK_GpuDriven_ComputeHiZMips(
 		uint32_t vpWidth, uint32_t vpHeight,
 		vkGpuDrivenHiZLevel_t outLevels[ VK_GPU_DRIVEN_MAX_HIZ_MIPS ] ) {
-	if ( vpWidth == 0u || vpHeight == 0u ) {
+	if ( vpWidth == 0u || vpHeight == 0u || vpWidth > 8192u || vpHeight > 8192u ) {
 		return 0u;
 	}
 	uint32_t w = ( vpWidth + 1u ) >> 1u;
@@ -206,7 +209,7 @@ static inline uint32_t VK_GpuDriven_ComputePow2HiZ(
 		vkGpuDrivenHiZLevel_t outLevels[ VK_GPU_DRIVEN_MAX_HIZ_MIPS ] ) {
 	outW0 = 0u;
 	outH0 = 0u;
-	if ( vpWidth == 0u || vpHeight == 0u ) {
+	if ( vpWidth == 0u || vpHeight == 0u || vpWidth > 8192u || vpHeight > 8192u ) {
 		return 0u;
 	}
 	uint32_t w = VK_GpuDriven_NextPow2( ( vpWidth + 1u ) >> 1u );

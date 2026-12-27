@@ -16,6 +16,7 @@ layout(location = 5) in vec2 inTexCoord;
 struct ClusteredIndirectMeta {
     mat4  mvp;
     uvec4 texIndices;
+    vec4  scissorRect;
 };
 
 layout(set = 0, binding = 0, std430) readonly buffer ClusteredIndirectMetaBuf {

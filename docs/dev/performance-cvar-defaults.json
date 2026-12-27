@@ -429,6 +429,7 @@
   "r_occlusionCulling": "0",
   "r_occlusionDepthBias": "0.00005",
   "r_occlusionGpuDriven": "1",
+  "r_occlusionIndirectCount": "1",
   "r_occlusionMinEntities": "12",
   "r_occlusionMinSurfaces": "48",
   "r_occlusionSoftware": "1",

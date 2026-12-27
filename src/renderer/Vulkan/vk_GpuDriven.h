@@ -95,7 +95,9 @@ void	VK_GpuDriven_FinishDepthAndBuildHiZ(
 
 // Build current-frame Hi-Z pyramid if Depth Prepass did not already build it for this view
 // (so Clustered Forward+ can still Hi-Z cull on views whose depth fill fell back).
-bool	VK_GpuDriven_EnsureCurrentHiZ( const struct viewDef_s *viewDef );
+// When resumeRendering is false, leaves the main dynamic rendering scope suspended if it
+// had to build Hi-Z (eliminating an extra suspend/resume cycle before CullSinglePhase).
+bool	VK_GpuDriven_EnsureCurrentHiZ( const struct viewDef_s *viewDef, bool resumeRendering = true );
 
 // Generic single-phase GPU compute frustum (+ optional current-frame Hi-Z) cull and
 // indirect command compaction for Clustered Forward+ and Shadow Map Casters.

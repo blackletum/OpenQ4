@@ -72,7 +72,22 @@ void main() {
     float eyeDepth = vDepthAndLocalZ.x;
     uint clusterBase = ClusteredComputeClusterBase(fragGL, eyeDepth);
 
+#ifdef VK_CLUSTERED_INDIRECT
+    vec4 scRect = indirectMeta.meta[vDrawIndex].scissorRect;
+    bool inScissor = (gl_FragCoord.x >= scRect.x && gl_FragCoord.y >= scRect.y
+            && gl_FragCoord.x < scRect.z && gl_FragCoord.y < scRect.w);
+#endif
+
     if (kSpecDebugMode != 0u && view.enhancedParams.w > 0.5) {
+#ifdef VK_CLUSTERED_INDIRECT
+        if (!inScissor) {
+            outColor = vec4(0.0);
+#ifdef VK_HDR_DOMAIN_MRT
+            outPBRColor = vec4(0.0);
+#endif
+            return;
+        }
+#endif
         uint activeCount = 0u;
         for (uint w = 0u; w < maskWords; ++w) {
             uint m = gridBuf.clusterBits[clusterBase + w] & drawBuf.draws[CL_DRAW_INDEX].lightMask[w];
@@ -99,6 +114,11 @@ void main() {
             anyWordMask |= m;
         }
     }
+#ifdef VK_CLUSTERED_INDIRECT
+    if (!inScissor) {
+        anyWordMask = 0u;
+    }
+#endif
     if ((kSpecFlags & kSpecBitUseSubgroup) != 0u) {
         if (subgroupOr(anyWordMask) == 0u) {
             outColor = vec4(0.0);

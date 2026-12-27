@@ -2032,6 +2032,7 @@ extern idCVar r_occlusionCulling;
 extern idCVar r_occlusionSoftware;
 extern idCVar r_occlusionGpuDriven;
 extern idCVar r_occlusionTwoPhase;
+extern idCVar r_occlusionIndirectCount;
 extern idCVar r_occlusionMinEntities;
 extern idCVar r_occlusionMinSurfaces;
 extern idCVar r_occlusionDepthBias;

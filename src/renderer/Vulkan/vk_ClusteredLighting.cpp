@@ -99,8 +99,9 @@ static const uint32_t VK_CLUSTERED_INDIRECT_MAX_TEXTURES = 512u;
 struct vkClusteredIndirectMetaGpu_t {
 	float		mvp[ 16 ];
 	uint32_t	texIndices[ 4 ];
+	float		scissorRect[ 4 ];	// Vulkan framebuffer pixel scissor [x0, y0, x1, y1)
 };
-static_assert( sizeof( vkClusteredIndirectMetaGpu_t ) == 80, "vkClusteredIndirectMetaGpu_t must be 80 bytes" );
+static_assert( sizeof( vkClusteredIndirectMetaGpu_t ) == 96, "vkClusteredIndirectMetaGpu_t must be 96 bytes" );
 
 struct vkClusteredState_t {
 	bool					initialized;
@@ -2950,7 +2951,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 						} );
 			}
 
-			const bool hasCurrHiZ = VK_GpuDriven_EnsureCurrentHiZ( viewDef );
+			const bool hasCurrHiZ = VK_GpuDriven_EnsureCurrentHiZ( viewDef, false );
 			vkClusteredIndirectMetaGpu_t *metaBase = reinterpret_cast<vkClusteredIndirectMetaGpu_t *>(
 					vkClustered.indirectMetaBuffers[ slot ].mapped );
 
@@ -2972,6 +2973,12 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				vkClusteredIndirectMetaGpu_t &meta = metaBase[ d.push.drawIndex ];
 				memcpy( meta.mvp, d.push.mvp, sizeof( meta.mvp ) );
 				memcpy( meta.texIndices, mi.texIndices, sizeof( meta.texIndices ) );
+				meta.scissorRect[ 0 ] = static_cast<float>( d.scissor.offset.x );
+				meta.scissorRect[ 1 ] = static_cast<float>( d.scissor.offset.y );
+				meta.scissorRect[ 2 ] = static_cast<float>( d.scissor.offset.x )
+						+ static_cast<float>( d.scissor.extent.width );
+				meta.scissorRect[ 3 ] = static_cast<float>( d.scissor.offset.y )
+						+ static_cast<float>( d.scissor.extent.height );
 
 				float wMin[ 3 ], wMax[ 3 ];
 				VK_GpuDriven_TransformBounds(
@@ -3124,6 +3131,8 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 								static_cast<size_t>( directItems.Num() ) * sizeof( vkClusteredDrawItem_t ) );
 					}
 				}
+			} else if ( !VK_Exec_MainRenderingScopeOpen() ) {
+				(void)VK_Exec_BeginMainRendering( false );
 			}
 		}
 	}
