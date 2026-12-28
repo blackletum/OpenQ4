@@ -180,7 +180,7 @@ static int unzlocal_getShort( FILE *fin, uint16_t *pX )
 	uint8_t bytes[2];
 	if ( fread( bytes, 1, sizeof( bytes ), fin ) != sizeof( bytes ) ) {
 		*pX = 0;
-		return ferror( fin ) ? UNZ_ERRNO : UNZ_EOF;
+		return ferror( fin ) ? UNZ_ERRNO : UNZ_BADZIPFILE;
 	}
 
 	const uint16_t value = static_cast<uint16_t>( bytes[0] ) |
@@ -194,7 +194,7 @@ static int unzlocal_getLong( FILE *fin, uint32_t *pX )
 	uint8_t bytes[4];
 	if ( fread( bytes, 1, sizeof( bytes ), fin ) != sizeof( bytes ) ) {
 		*pX = 0;
-		return ferror( fin ) ? UNZ_ERRNO : UNZ_EOF;
+		return ferror( fin ) ? UNZ_ERRNO : UNZ_BADZIPFILE;
 	}
 
 	const uint32_t value = static_cast<uint32_t>( bytes[0] ) |
@@ -210,7 +210,7 @@ static int unzlocal_getLong64( FILE *fin, uint64_t *pX )
 	uint8_t bytes[8];
 	if ( fread( bytes, 1, sizeof( bytes ), fin ) != sizeof( bytes ) ) {
 		*pX = 0;
-		return ferror( fin ) ? UNZ_ERRNO : UNZ_EOF;
+		return ferror( fin ) ? UNZ_ERRNO : UNZ_BADZIPFILE;
 	}
 
 	const uint64_t value = static_cast<uint64_t>( bytes[0] ) |
@@ -719,7 +719,7 @@ namespace {
 				return UNZ_ERRNO;
 			}
 			if ( got == 0 ) {
-				return UNZ_EOF;
+				return UNZ_BADZIPFILE;
 			}
 			done += static_cast<size_t>( got );
 		}
@@ -734,7 +734,7 @@ namespace {
 				return UNZ_ERRNO;
 			}
 			if ( got == 0 ) {
-				return UNZ_EOF;
+				return UNZ_BADZIPFILE;
 			}
 			done += static_cast<size_t>( got );
 		}
@@ -2195,6 +2195,9 @@ extern int unzReadCurrentFile( unzFile file, void *buf, unsigned len )
 			// bytes runs out of input with output still wanted; stop cleanly.
 			if ( pfile_in_zip_read_info->stream.avail_in == 0 &&
 				 pfile_in_zip_read_info->rest_read_compressed == 0 ) {
+				if ( pfile_in_zip_read_info->rest_read_uncompressed != 0 ) {
+					return UNZ_BADZIPFILE;
+				}
 				return ( iRead == 0 ) ? UNZ_EOF : static_cast<int>( iRead );
 			}
 
@@ -2242,6 +2245,9 @@ extern int unzReadCurrentFile( unzFile file, void *buf, unsigned len )
 			}
 
 			if ( err == Z_STREAM_END ) {
+				if ( pfile_in_zip_read_info->rest_read_uncompressed != 0 ) {
+					return UNZ_BADZIPFILE;
+				}
 				return ( iRead == 0 ) ? UNZ_EOF : static_cast<int>( iRead );
 			}
 			if ( err != Z_OK ) {

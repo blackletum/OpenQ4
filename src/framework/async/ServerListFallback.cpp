@@ -40,6 +40,10 @@ struct idServerListFallback::job_t {
 
 static void RunServerListFetch( std::shared_ptr<idServerListFallback::job_t> job );
 
+idServerListFallback::~idServerListFallback( void ) {
+	Clear();
+}
+
 void idServerListFallback::Start( const char *url ) {
 	if ( url == NULL || url[ 0 ] == '\0' ) {
 		return;
@@ -48,9 +52,15 @@ void idServerListFallback::Start( const char *url ) {
 		common->Printf( "server list: net_serverListUrl must start with https://; not read\n" );
 		return;
 	}
+	if ( worker.joinable() ) {
+		if ( !job || !job->done.load() ) {
+			return;
+		}
+		worker.join();
+	}
 	job = std::make_shared<job_t>();
-	job->url = url;
-	std::thread( RunServerListFetch, job ).detach();
+	job->url = std::string( "https://" ) + ( url + 8 );
+	worker = std::thread( RunServerListFetch, job );
 }
 
 // Worker thread: touches only its own job.
@@ -82,6 +92,9 @@ bool idServerListFallback::Poll( std::vector<std::string> &addresses, std::strin
 	if ( !job || !job->done ) {
 		return false;
 	}
+	if ( worker.joinable() ) {
+		worker.join();
+	}
 	addresses = std::move( job->addresses );
 	url = std::move( job->url );
 	error = std::move( job->error );
@@ -90,10 +103,16 @@ bool idServerListFallback::Poll( std::vector<std::string> &addresses, std::strin
 }
 
 void idServerListFallback::Clear( void ) {
+	if ( worker.joinable() ) {
+		worker.join();
+	}
 	job.reset();
 }
 
 #else
+
+idServerListFallback::~idServerListFallback( void ) {
+}
 
 void idServerListFallback::Start( const char * ) {
 }

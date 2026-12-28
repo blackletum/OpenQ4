@@ -309,10 +309,12 @@ struct idDict {
 struct sysEvent_t { int evType = 0, evValue = 0, evValue2 = 0; };
 
 struct idUserInterface {
+    std::string source = "guis/gameover.gui";
     idDict state;
     bool active = true;
     int handleEventCalls = 0, activateFalseCalls = 0;
     std::vector<std::string> namedEvents;
+    const char* Name() const { return source.c_str(); }
     const idDict& State() const { return state; }
     const char* HandleEvent(const sysEvent_t* ev, int) {
         assert(ev && ev->evType == SE_NONE);
@@ -371,8 +373,10 @@ struct Common {
     int quits = 0;
     void Quit() { ++quits; }
     void DPrintf(const char*, ...) {}
+    void Warning(const char*, ...) {}
     int GetPresentationTime() const { return 4321; }
 } commonObject, *common = &commonObject;
+static bool FS_AllowGuiCommands(const char* path) { return path && std::string(path) == "guis/gameover.gui"; }
 
 struct SoundWorld {
     int fadeCalls = 0, lastSoundClass = -1;
@@ -484,6 +488,15 @@ int main() {
     ingameGui.active = true;
     s.DispatchCommand(&ingameGui, " ; close");
     assert(s.guiActive == nullptr && !ingameGui.active && ingameGui.handleEventCalls == 1 && ingameGui.activateFalseCalls == 1);
+
+    // Untrusted restart/gameover GUIs must never execute console commands via exec.
+    idUserInterface untrustedGui;
+    untrustedGui.source = "guis/maps/downloaded_map.gui";
+    s.guiGameOver = &untrustedGui;
+    s.guiActive = &untrustedGui;
+    cmdSystemObject.buffer.clear();
+    s.DispatchCommand(&untrustedGui, " ; exec quit");
+    assert(cmdSystemObject.buffer.empty());
 
     std::puts("Gameover credits dispatch: guiGameOver exec disconnect, fadeSound music fade, newline framing and timed close passed");
 }

@@ -148,7 +148,10 @@ jpeg_make_d_derived_tbl (j_decompress_ptr cinfo, JHUFF_TBL * htbl,
 
   p = 0;
   for (l = 1; l <= 16; l++) {
-    for (i = 1; i <= (int) htbl->bits[l]; i++)
+    i = (int) htbl->bits[l];
+    if (i < 0 || p + i > 256)
+      ERREXIT(cinfo, JERR_DHT_COUNTS);
+    while (i--)
       huffsize[p++] = (char) l;
   }
   huffsize[p] = 0;
@@ -164,6 +167,9 @@ jpeg_make_d_derived_tbl (j_decompress_ptr cinfo, JHUFF_TBL * htbl,
       huffcode[p++] = code;
       code++;
     }
+    /* Enforce the Kraft inequality: codes of length si cannot exceed 2^si. */
+    if (si < 1 || si > 16 || code > (1U << si))
+      ERREXIT(cinfo, JERR_DHT_COUNTS);
     code <<= 1;
     si++;
   }
@@ -197,8 +203,13 @@ jpeg_make_d_derived_tbl (j_decompress_ptr cinfo, JHUFF_TBL * htbl,
     for (i = 1; i <= (int) htbl->bits[l]; i++, p++) {
       /* l = current code's length, p = its index in huffcode[] & huffval[]. */
       /* Generate left-justified code followed by all possible bit sequences */
-      lookbits = huffcode[p] << (HUFF_LOOKAHEAD-l);
-      for (ctr = 1 << (HUFF_LOOKAHEAD-l); ctr > 0; ctr--) {
+      ctr = 1 << (HUFF_LOOKAHEAD-l);
+      if (huffcode[p] >= (1U << l))
+	ERREXIT(cinfo, JERR_DHT_COUNTS);
+      lookbits = (int) (huffcode[p] << (HUFF_LOOKAHEAD-l));
+      if (lookbits < 0 || lookbits + ctr > (1 << HUFF_LOOKAHEAD))
+	ERREXIT(cinfo, JERR_DHT_COUNTS);
+      for (; ctr > 0; ctr--) {
 	dtbl->look_nbits[lookbits] = l;
 	dtbl->look_sym[lookbits] = htbl->huffval[p];
 	lookbits++;

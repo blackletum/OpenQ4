@@ -31,6 +31,7 @@ struct Mailbox {
 		return true;
 	}
 	int Take( uint8_t* output, uint32_t now, int maxBytes = MaxBatch ) {
+		if ( !output || maxBytes < 1 ) { Clear(); return 0; }
 		const int budget = ( maxBytes < MaxBatch ) ? maxBytes : MaxBatch;
 		int length = 1;
 		output[0] = 0;

@@ -259,7 +259,7 @@ static int SysCon_Scale(int designUnits) {
 ** light frame, which is still correct, just less cohesive.
 */
 static void SysCon_ApplyDarkWindowFrame(HWND hWnd) {
-	HMODULE dwmapi = LoadLibraryA("dwmapi.dll");
+	HMODULE dwmapi = LoadLibraryExW( L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	if (dwmapi != NULL) {
 		typedef HRESULT (WINAPI *DwmSetWindowAttributeFn)(HWND, DWORD, LPCVOID, DWORD);
 		DwmSetWindowAttributeFn dwmSetWindowAttribute =
@@ -277,7 +277,7 @@ static void SysCon_ApplyDarkWindowFrame(HWND hWnd) {
 }
 
 static void SysCon_ApplyDarkScrollbars(HWND hWnd) {
-	HMODULE uxtheme = LoadLibraryA("uxtheme.dll");
+	HMODULE uxtheme = LoadLibraryExW( L"uxtheme.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	if (uxtheme == NULL) {
 		return;
 	}

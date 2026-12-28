@@ -244,7 +244,7 @@ struct Symbols {
 			return ready;
 		}
 		tried = true;
-		HMODULE dll = LoadLibraryA( "dbghelp.dll" );
+		HMODULE dll = LoadLibraryExW( L"dbghelp.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 		if ( dll == nullptr ) {
 			return false;
 		}

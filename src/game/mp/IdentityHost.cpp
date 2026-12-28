@@ -66,6 +66,26 @@ static const int MP_ID_PROOF_BITS		= ( 1 + MP_ID_PUBLIC_KEY_BYTES + MP_ID_SIGNAT
 // the player's fingerprint on the server they are connected to, for "identity"
 static char identityLocalFingerprint[ MP_ID_FINGERPRINT_TEXT_BYTES ];
 
+typedef struct mpIdClientSeatLock_s {
+	bool			answered;
+	int				slot;
+	unsigned int	connection;
+	int				sends;
+	unsigned char	nonce[ MP_ID_NONCE_BYTES ];
+} mpIdClientSeatLock_t;
+
+static idStr				identityClientEndpoint;
+static bool					identityClientHasServerId = false;
+static unsigned char		identityClientServerId[ MP_ID_SERVER_ID_BYTES ];
+static mpIdClientSeatLock_t	identityClientSeats[ idGameLocal::MAX_LOCAL_SEATS ];
+
+static void IdentityResetClientChallengeLock( void ) {
+	identityClientEndpoint.Clear();
+	identityClientHasServerId = false;
+	idCrypto::SecureWipe( identityClientServerId, sizeof( identityClientServerId ) );
+	idCrypto::SecureWipe( identityClientSeats, sizeof( identityClientSeats ) );
+}
+
 /*
 ===============================================================================
 
@@ -825,6 +845,10 @@ bool idMultiplayerGame::IdentityLoadSeed( unsigned char seed[ MP_ID_SEED_BYTES ]
 	return true;
 }
 
+void idMultiplayerGame::IdentityClientResetSession( void ) {
+	IdentityResetClientChallengeLock();
+}
+
 /*
 ================
 idMultiplayerGame::ClientReceiveIdentityChallenge
@@ -845,21 +869,58 @@ void idMultiplayerGame::ClientReceiveIdentityChallenge( const idBitMsg &msg ) {
 	msg.ReadData( nonce, sizeof( nonce ) );
 	const int slot = msg.ReadByte();
 	const unsigned int connection = static_cast<unsigned int>( msg.ReadLong() );
-	if ( !gameLocal.IsLocalSeatClient( slot ) || !ui_identity.GetBool() ) {
+	if ( msg.IsReadOverflowed() || !gameLocal.IsLocalSeatClient( slot ) || !ui_identity.GetBool() ) {
 		return;
+	}
+	const int seatIdx = gameLocal.SeatIndexForClient( slot );
+	if ( seatIdx < 0 || seatIdx >= idGameLocal::MAX_LOCAL_SEATS ) {
+		return;
+	}
+	const char *endpointRaw = networkSystem ? networkSystem->GetServerAddress() : "";
+	const char *endpoint = endpointRaw != NULL ? endpointRaw : "";
+	if ( identityClientEndpoint.Icmp( endpoint ) != 0 ) {
+		IdentityResetClientChallengeLock();
+		identityClientEndpoint = endpoint;
+	}
+	if ( identityClientHasServerId ) {
+		if ( memcmp( identityClientServerId, serverId, MP_ID_SERVER_ID_BYTES ) != 0 ) {
+			common->Warning( "identity: ignoring challenge with changed server identity within the same session" );
+			return;
+		}
+	} else {
+		memcpy( identityClientServerId, serverId, MP_ID_SERVER_ID_BYTES );
+		identityClientHasServerId = true;
+	}
+	mpIdClientSeatLock_t &seatLock = identityClientSeats[ seatIdx ];
+	if ( seatLock.answered ) {
+		const bool sameChallenge = ( seatLock.slot == slot ) &&
+			( seatLock.connection == connection ) &&
+			( memcmp( seatLock.nonce, nonce, MP_ID_NONCE_BYTES ) == 0 );
+		if ( !sameChallenge || seatLock.sends >= MP_ID_CHALLENGE_SENDS ) {
+			common->Warning( "identity: ignoring unexpected repeat challenge for slot %d", slot );
+			return;
+		}
 	}
 	unsigned char seed[ MP_ID_SEED_BYTES ];
 	if ( !IdentityLoadSeed( seed, true ) ) {
 		idCrypto::SecureWipe( seed, sizeof( seed ) );
 		return;
 	}
-	const int seatIdx = gameLocal.SeatIndexForClient( slot );
 	if ( seatIdx > 0 ) {
 		seed[ 0 ] ^= static_cast<unsigned char>( 0xA0u + seatIdx );
 	}
 	unsigned char publicKey[ MP_ID_PUBLIC_KEY_BYTES ], signature[ MP_ID_SIGNATURE_BYTES ];
-	MPIdSignProof( seed, serverId, nonce, slot, connection, publicKey, signature );
+	MPIdSignProofForEndpoint( seed, serverId, endpoint, nonce, slot, connection, publicKey, signature );
 	idCrypto::SecureWipe( seed, sizeof( seed ) );
+	if ( !seatLock.answered ) {
+		seatLock.answered = true;
+		seatLock.slot = slot;
+		seatLock.connection = connection;
+		memcpy( seatLock.nonce, nonce, MP_ID_NONCE_BYTES );
+		seatLock.sends = 1;
+	} else {
+		seatLock.sends++;
+	}
 	char fingerprint[ MP_ID_FINGERPRINT_TEXT_BYTES ];
 	MPIdFingerprint( publicKey, fingerprint );
 	if ( seatIdx == 0 ) {
@@ -919,6 +980,7 @@ void idMultiplayerGame::IdentityReset_f( const idCmdArgs &args ) {
 	}
 	idCrypto::SecureWipe( seed, sizeof( seed ) );
 	identityLocalFingerprint[ 0 ] = '\0';
+	IdentityResetClientChallengeLock();
 	common->Printf( "%s\n", common->GetLocalizedString( ID_STR_RESET_DONE ) );
 }
 

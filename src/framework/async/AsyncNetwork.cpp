@@ -280,7 +280,8 @@ messages still come from slot 0 alone.
 ==================
 */
 bool idAsyncNetwork::IsServerListMaster( const netadr_t from ) {
-	if ( Sys_CompareNetAdrBase( from, GetMasterAddress() ) ) {
+	const netadr_t primary = GetMasterAddress();
+	if ( Sys_CompareNetAdrBase( from, GetMasterAddress() ) && ( primary.port == 0 || from.port == primary.port ) ) {
 		return true;
 	}
 	for ( int index = 1; index < MAX_MASTER_SERVERS; index++ ) {
@@ -289,7 +290,7 @@ bool idAsyncNetwork::IsServerListMaster( const netadr_t from ) {
 				|| master.var->IsModified() || master.address.type == NA_BAD ) {
 			continue;
 		}
-		if ( Sys_CompareNetAdrBase( from, master.address ) ) {
+		if ( Sys_CompareNetAdrBase( from, master.address ) && ( master.address.port == 0 || from.port == master.address.port ) ) {
 			return true;
 		}
 	}

@@ -24,11 +24,17 @@ License, or (at your option) any later version.
 
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 class idServerListFallback {
 public:
-	// Starts a fetch of url; one still running is left to finish unheard.
+						idServerListFallback( void ) = default;
+						~idServerListFallback( void );
+						idServerListFallback( const idServerListFallback & ) = delete;
+	idServerListFallback &operator=( const idServerListFallback & ) = delete;
+
+	// Starts a fetch of url; one still running is joined or left to finish cleanly.
 	void				Start( const char *url );
 	// True once, on the main thread, when the fetch has ended: its addresses,
 	// or the reason there are none.
@@ -39,6 +45,7 @@ public:
 
 private:
 	std::shared_ptr<job_t>	job;
+	std::thread				worker;
 };
 
 #endif /* !__SERVERLISTFALLBACK_H__ */

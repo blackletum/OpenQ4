@@ -32,6 +32,7 @@ If you have questions concerning this license or the applicable additional terms
 #include <algorithm>
 #include <vector>
 
+#include "CommandSource.h"
 #include "NativeInputDispatch.h"
 #include "Session_local.h"
 #include "SplitscreenSystem.h"
@@ -4573,6 +4574,11 @@ void idSessionLocal::HandleRestartMenuCommands( const char *menuCommand ) {
 					}
 					continue;
 				}
+				if ( guiActive == NULL || !FS_AllowGuiCommands( guiActive->Name() ) ) {
+					common->Warning( "HandleRestartMenuCommands: blocked exec from untrusted GUI '%s'",
+						guiActive ? guiActive->Name() : "<null>" );
+					continue;
+				}
 				idStr execCmd( execTarget );
 				if ( execCmd.Length() > 0 ) {
 					if ( execCmd[ execCmd.Length() - 1 ] != '\n' ) {
@@ -5589,6 +5595,15 @@ void idSessionLocal::HandleMainMenuCommands( const char *menuCommand ) {
 		}
 
 		if ( !idStr::Icmp ( cmd, "exec" ) ) {
+			if ( icmd >= args.Argc() ) {
+				continue;
+			}
+			if ( guiActive == NULL || !FS_AllowGuiCommands( guiActive->Name() ) ) {
+				common->Warning( "HandleMainMenuCommands: blocked exec from untrusted GUI '%s'",
+					guiActive ? guiActive->Name() : "<null>" );
+				icmd++;
+				continue;
+			}
 
 			//Backup the language so we can restore it after defaults.
 			idStr lang = cvarSystem->GetCVarString("sys_lang");

@@ -29,6 +29,7 @@ If you have questions concerning this license or the applicable additional terms
 
 
 
+#include "../framework/CommandSource.h"
 #include "DeviceContext.h"
 #include "Window.h"
 #include "UserInterfaceLocal.h"
@@ -739,6 +740,12 @@ void idEditWindow::InitCvar( ) {
 		common->Warning( "idEditWindow::InitCvar: gui '%s' window '%s' references undefined cvar '%s'", gui ? gui->GetSourceFile() : "<null>", name.c_str(), cvarStr.c_str() );
 		return;
 	}
+	const bool trustedGui = ( gui != NULL && FS_AllowGuiCommands( gui->GetSourceFile() ) );
+	if ( !trustedGui && ( cvar->GetFlags() & CVAR_PRIVATE ) != 0 ) {
+		common->Warning( "idEditWindow::InitCvar: blocked private cvar '%s' in untrusted gui '%s'", cvarStr.c_str(), gui ? gui->GetSourceFile() : "<null>" );
+		cvar = NULL;
+		return;
+	}
 }
 
 /*
@@ -756,9 +763,20 @@ void idEditWindow::UpdateCvar( bool read, bool force ) {
 	}
 	if ( force || liveUpdate ) {
 		if ( cvar ) {
+			const bool trustedGui = ( gui != NULL && FS_AllowGuiCommands( gui->GetSourceFile() ) );
+			const int cvarFlags = cvar->GetFlags();
 			if ( read ) {
+				if ( !trustedGui && ( cvarFlags & CVAR_PRIVATE ) != 0 ) {
+					return;
+				}
 				text = cvar->GetString();
 			} else {
+				const int blockedWriteFlags = trustedGui
+					? ( CVAR_ROM | CVAR_INIT )
+					: ( CVAR_ROM | CVAR_INIT | CVAR_SYSTEM | CVAR_PRIVATE | CVAR_NETWORKSYNC | CVAR_CHEAT );
+				if ( ( cvarFlags & blockedWriteFlags ) != 0 ) {
+					return;
+				}
 				cvar->SetString( text );
 				if ( cvarMax && ( cvar->GetInteger() > cvarMax ) ) {
 					cvar->SetInteger( cvarMax );

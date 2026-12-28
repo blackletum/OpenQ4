@@ -159,6 +159,7 @@ private:
 	int					clientNum;					// client number on server
 	int					localSeatClients[4];		// openQ4 MP-25: client slots owned by local seats 0..3
 	int					numLocalSeats;				// openQ4 MP-25: active local seat count (1..4)
+	int					requestedConnectSeats;		// openQ4: seat count requested in SetupConnection
 	clientState_t		clientState;				// client state
 	int					clientPrediction;			// how far the client predicts ahead
 	int					clientPredictTime;			// prediction time used to send user commands

@@ -704,14 +704,6 @@ bool idMsgChannel::Process( const netadr_t from, int time, idBitMsg &msg, int &s
 		return false;
 	}
 
-	// the IP port can't be used to differentiate them, because
-	// some address translating routers periodically change UDP
-	// port assignments
-	if ( remoteAddress.port != from.port ) {
-		common->Printf( "idMsgChannel::Process: fixing up a translated port\n" );
-		remoteAddress.port = from.port;
-	}
-
 	// update incoming rate
 	UpdateIncomingRate( time, msg.GetSize() );
 
@@ -845,12 +837,20 @@ bool idMsgChannel::Process( const netadr_t from, int time, idBitMsg &msg, int &s
 	fragMsg.SetSize( fragmentLength );
 	fragMsg.BeginReading();
 
-	incomingSequence = sequence;
-
-	// read the message data
+	// read the message data before committing sequence or translated port
 	if ( !ReadMessageData( msg, fragMsg ) ) {
 		lastPacketMalformed = true;
 		return false;
+	}
+
+	incomingSequence = sequence;
+
+	// the IP port can't be used to differentiate them, because
+	// some address translating routers periodically change UDP
+	// port assignments
+	if ( remoteAddress.port != from.port ) {
+		common->Printf( "idMsgChannel::Process: fixing up a translated port\n" );
+		remoteAddress.port = from.port;
 	}
 
 	return true;

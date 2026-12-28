@@ -16,12 +16,22 @@ SUPPORT = r'''
 #include <cctype>
 #include <climits>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
 #include <vector>
+inline bool Sys_GetSecureRandomBytes( void *buf, size_t len ) {
+    static uint32_t state = 0x13579bdfu;
+    uint8_t *out = static_cast<uint8_t *>( buf );
+    for ( size_t i = 0; i < len; ++i ) {
+        state = state * 1664525u + 1013904223u;
+        out[ i ] = static_cast<uint8_t>( state >> 24 );
+    }
+    return true;
+}
 class idStr {
 public:
     std::string value;

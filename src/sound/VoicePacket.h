@@ -73,10 +73,11 @@ struct Admission {
 			const uint32_t elapsed = now - lastArrival;
 			creditMsec = (std::min)( 3 * FrameMsec, creditMsec + int( (std::min)( elapsed, 1000u ) ) );
 			lastArrival = now;
+			if ( creditMsec < FrameMsec ) return false;
 			// Keep the latency baseline across PTT gaps. Relearning it after an
 			// idle second would admit a delayed backlog as a fresh utterance.
 			if ( offset - clockOffset >= 0x80000000u ) clockOffset = offset;
-			if ( offset - clockOffset > MaxAgeMsec || creditMsec < FrameMsec ) return false;
+			if ( offset - clockOffset > MaxAgeMsec ) return false;
 			// Independent monotonic clocks drift. Slew the baseline upward by
 			// at most 2 ms per second of accepted, active traffic; otherwise a
 			// slower sender eventually exceeds MaxAgeMsec forever. Do not bank

@@ -1085,7 +1085,10 @@ void idPhysics_StaticMulti::ReadFromSnapshot( const idBitMsgDelta &msg ) {
 	idCQuat quat, localQuat;
 
 	num = msg.ReadByte();
-	assert( num == current.Num() );
+	if ( msg.IsReadOverflowed() || num != current.Num() ) {
+		gameLocal.Warning( "idPhysics_StaticMulti::ReadFromSnapshot: mismatched clip model count %d (expected %d)", num, current.Num() );
+		return;
+	}
 
 	for ( i = 0; i < num; i++ ) {
 		idVec3 origin, localOrigin;
@@ -1101,6 +1104,14 @@ void idPhysics_StaticMulti::ReadFromSnapshot( const idBitMsgDelta &msg ) {
 		localQuat.x = msg.ReadDeltaFloat( quat.x );
 		localQuat.y = msg.ReadDeltaFloat( quat.y );
 		localQuat.z = msg.ReadDeltaFloat( quat.z );
+
+		if ( msg.IsReadOverflowed() ||
+			 !std::isfinite( origin[0] ) || !std::isfinite( origin[1] ) || !std::isfinite( origin[2] ) ||
+			 !std::isfinite( localOrigin[0] ) || !std::isfinite( localOrigin[1] ) || !std::isfinite( localOrigin[2] ) ||
+			 !std::isfinite( quat.x ) || !std::isfinite( quat.y ) || !std::isfinite( quat.z ) ||
+			 !std::isfinite( localQuat.x ) || !std::isfinite( localQuat.y ) || !std::isfinite( localQuat.z ) ) {
+			return;
+		}
 
 		if ( i < current.Num() ) {
 			current[i].origin = origin;

@@ -3411,6 +3411,14 @@ int idFileSystemLocal::ReadFileStamped( const char *relativePath, void **buffer,
 		return len;
 	}
 
+	static const int MAX_READFILE_BYTES = 512 * 1024 * 1024;
+	if ( len < 0 || len > MAX_READFILE_BYTES ) {
+		common->Warning( "idFileSystemLocal::ReadFile: refusing to buffer '%s' of %d bytes", relativePath, len );
+		CloseFile( f );
+		*buffer = NULL;
+		return -1;
+	}
+
 	loadCount++;
 	loadStack++;
 
@@ -3868,8 +3876,9 @@ pack_t *idFileSystemLocal::LoadZipFileFromHandle( const char *zipfile, unzFile u
 			zipIndexValid = false;
 			break;
 		}
-		if ( file_info.uncompressed_size > static_cast<uint64_t>( idMath::INT_MAX ) ) {
-			common->Warning( "File %d in pk4 '%s' is too large for the legacy file interface", i, zipfile );
+		static const uint64_t MAX_PK4_ENTRY_BYTES = 512ULL * 1024ULL * 1024ULL;
+		if ( file_info.uncompressed_size > MAX_PK4_ENTRY_BYTES ) {
+			common->Warning( "File %d in pk4 '%s' exceeds maximum supported entry size", i, zipfile );
 			zipIndexValid = false;
 			break;
 		}
@@ -3918,7 +3927,8 @@ pack_t *idFileSystemLocal::LoadZipFileFromHandle( const char *zipfile, unzFile u
 			pack->addon = true;			
 			idFile_InZip *file = ReadFileFromZip( pack, pakFile, ADDON_CONFIG );
 			// may be just an empty file if you don't bother about the mapDef
-			if ( file && file->Length() ) {
+			static const int MAX_ADDON_CONF_BYTES = 1 * 1024 * 1024;
+			if ( file && file->Length() > 0 && file->Length() <= MAX_ADDON_CONF_BYTES ) {
 				char *buf;
 				buf = new char[ file->Length() + 1 ];
 				// openQ4: a damaged entry reads short; parse only a whole read,
@@ -3944,11 +3954,38 @@ pack_t *idFileSystemLocal::LoadZipFileFromHandle( const char *zipfile, unzFile u
 
 	// A pack name, search order or server-supplied checksum is not authority
 	// to execute commands. Runtime packs earn it separately at validation.
+	// Retail base packs only earn command trust when loaded from a read-only
+	// install root (not strictly inside writable fs_savepath).
 	idStr baseName = pack->pakFilename;
 	baseName.StripPath();
 	const officialPk4Info_t *official = FindOfficialPk4Info( baseName.c_str() );
+	auto pathUnderRoot = []( const char *candidate, const char *root ) -> bool {
+		if ( !candidate || !candidate[ 0 ] || !root || !root[ 0 ] ) {
+			return false;
+		}
+		idStr normPath( candidate );
+		idStr normRoot( root );
+		normPath.BackSlashesToSlashes();
+		normRoot.BackSlashesToSlashes();
+		normRoot.StripTrailing( '/' );
+		if ( normRoot.IsEmpty() || normPath.Length() <= normRoot.Length() ) {
+			return false;
+		}
+		if ( normPath[ normRoot.Length() ] != '/' ) {
+			return false;
+		}
+#if defined( _WIN32 ) || defined( __APPLE__ )
+		return idStr::Icmpn( normPath.c_str(), normRoot.c_str(), normRoot.Length() ) == 0;
+#else
+		return idStr::Cmpn( normPath.c_str(), normRoot.c_str(), normRoot.Length() ) == 0;
+#endif
+	};
+	const bool inSavePath = pathUnderRoot( pack->pakFilename.c_str(), fs_savepath.GetString() );
+	const bool inReadOnlyInstall = pathUnderRoot( pack->pakFilename.c_str(), fs_basepath.GetString() ) ||
+		pathUnderRoot( pack->pakFilename.c_str(), fs_cdpath.GetString() );
+	const bool writableSaveOnly = inSavePath && !inReadOnlyInstall;
 	pack->trustedCommands = official && static_cast<unsigned int>( pack->checksum ) == official->checksum &&
-		IsBaseGamePack( pack );
+		IsBaseGamePack( pack ) && !writableSaveOnly;
 
 	Mem_Free( fs_headerLongs );
 
@@ -4012,6 +4049,19 @@ int idFileSystemLocal::AddZipFile( const char *path ) {
 }
 
 int idFileSystemLocal::AddZipFileVerified( const char *path, int expectedChecksum ) {
+	if ( path == NULL || path[ 0 ] == '\0' || path[ 0 ] == '/' || path[ 0 ] == '\\' ) {
+		common->Warning( "AddZipFile rejected invalid relative path" );
+		return 0;
+	}
+	{
+		idStr check( path );
+		check.BackSlashesToSlashes();
+		if ( check.Find( ".." ) >= 0 || check.Find( ':' ) >= 0 || check.Length() <= 4 ||
+			 idStr::Icmp( check.c_str() + check.Length() - 4, ".pk4" ) != 0 ) {
+			common->Warning( "AddZipFile rejected unsafe path '%s'", path );
+			return 0;
+		}
+	}
 	idStr			fullpath = fs_savepath.GetString();
 	pack_t			*pak;
 	searchpath_t	*search, *last;
@@ -4022,6 +4072,8 @@ int idFileSystemLocal::AddZipFileVerified( const char *path, int expectedChecksu
 		common->Warning( "AddZipFile %s failed\n", path );
 		return 0;
 	}
+	// Downloaded or dynamically added packs never gain command-execution authority.
+	pak->trustedCommands = false;
 	const int checksum = pak->checksum;
 	if ( expectedChecksum != 0 && ( !checksum || checksum != expectedChecksum ) ) {
 		FreePack( pak );
@@ -6373,28 +6425,17 @@ idFileSystemLocal::IsGameDirPack
 ================
 */
 bool idFileSystemLocal::IsGameDirPack( const pack_t *pak, const char *gameDir ) const {
-	idStr path;
-	idStr gameDirSegment;
-
 	if ( !pak || !gameDir || !gameDir[ 0 ] ) {
 		return false;
 	}
 
-	path = pak->pakFilename;
-	path.BackSlashesToSlashes();
-	path.ToLower();
-
-	gameDirSegment = "/";
-	gameDirSegment += gameDir;
-	gameDirSegment += "/";
-	gameDirSegment.ToLower();
-
-	if ( path.Find( gameDirSegment.c_str() ) >= 0 ) {
-		return true;
-	}
-
-	gameDirSegment.StripLeading( '/' );
-	return !idStr::Icmpn( path.c_str(), gameDirSegment.c_str(), gameDirSegment.Length() );
+	idStr dir = pak->pakFilename;
+	dir.BackSlashesToSlashes();
+	dir.StripFilename();
+	dir.StripTrailing( '/' );
+	const int lastSlash = dir.Last( '/' );
+	const char *parent = ( lastSlash >= 0 ) ? ( dir.c_str() + lastSlash + 1 ) : dir.c_str();
+	return idStr::Icmp( parent, gameDir ) == 0;
 }
 
 /*
@@ -10207,7 +10248,13 @@ void idFileSystemLocal::FindMapScreenshot( const char *path, char *buf, int len 
 		if ( file ) {
 			// save it out to an addon splash directory, unless an earlier
 			// launch already did: the same size, written since the addon
+			static const int MAX_ADDON_SPLASH_BYTES = 16 * 1024 * 1024;
 			int dlen = file->Length();
+			if ( dlen <= 0 || dlen > MAX_ADDON_SPLASH_BYTES ) {
+				CloseFile( file );
+				idStr::Copynz( buf, "gfx/guis/loadscreens/generic.tga", len );
+				return;
+			}
 			const ID_TIME_T addonTime = file->Timestamp();
 			idStr::snPrintf( buf, len, "guis/assets/splash/addon/%s.tga", mapname.c_str() );
 			ID_TIME_T extractedTime = FILE_NOT_FOUND_TIMESTAMP;
@@ -10216,9 +10263,13 @@ void idFileSystemLocal::FindMapScreenshot( const char *path, char *buf, int len 
 				return;
 			}
 			char *data = new char[ dlen ];
-			file->Read( data, dlen );
+			const int readBytes = file->Read( data, dlen );
 			CloseFile( file );
-			WriteFile( buf, data, dlen );
+			if ( readBytes == dlen ) {
+				WriteFile( buf, data, dlen );
+			} else {
+				idStr::Copynz( buf, "gfx/guis/loadscreens/generic.tga", len );
+			}
 			delete[] data;
 		} else {
 			idStr::Copynz( buf, "gfx/guis/loadscreens/generic.tga", len );

@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "OutOfBandReply.h"
 #include "Rcon2Protocol.h"
 
+#include "../ConfigSafety.h"
 #include "../Session_local.h"
 #include "../SplitscreenSystem.h"
 #include "../../sys/NetworkEndpoint.h"
@@ -63,6 +64,9 @@ const int RCON2_RATE_MAX_CHALLENGES = 5;
 const int RCON2_FAILURE_WINDOW_MSEC = 60000;
 const int RCON2_FAILURE_MAX_ATTEMPTS = 5;
 const int RCON2_FAILURE_BLOCK_MSEC = 30000;
+const int JOIN_PASS_FAILURE_WINDOW_MSEC = 60000;
+const int JOIN_PASS_FAILURE_MAX_ATTEMPTS = 5;
+const int JOIN_PASS_FAILURE_BLOCK_MSEC = 30000;
 const int OOB_RATE_WINDOW_MSEC = 1000;
 const int OOB_INFO_MAX_PER_SOURCE = 16;
 const int OOB_CHALLENGE_MAX_PER_SOURCE = 4;
@@ -284,6 +288,7 @@ idAsyncServer::idAsyncServer( void ) {
 	AsyncServer_ClearChallenges( challenges );
 	memset( rcon2Challenges, 0, sizeof( rcon2Challenges ) );
 	memset( rconRateLimits, 0, sizeof( rconRateLimits ) );
+	memset( joinPassRateLimits, 0, sizeof( joinPassRateLimits ) );
 	memset( oobRateLimits, 0, sizeof( oobRateLimits ) );
 	memset( userCmds, 0, sizeof( userCmds ) );
 	for ( i = 0; i < MAX_ASYNC_CLIENTS; i++ ) {
@@ -396,6 +401,7 @@ void idAsyncServer::Spawn( void ) {
 	AsyncServer_ClearChallenges( challenges );
 	memset( rcon2Challenges, 0, sizeof( rcon2Challenges ) );
 	memset( rconRateLimits, 0, sizeof( rconRateLimits ) );
+	memset( joinPassRateLimits, 0, sizeof( joinPassRateLimits ) );
 	memset( oobRateLimits, 0, sizeof( oobRateLimits ) );
 	oobWindowStart = serverTime;
 	oobInfoResponses = 0;
@@ -533,6 +539,7 @@ void idAsyncServer::Kill( void ) {
 	}
 
 	active = false;
+	memset( joinPassRateLimits, 0, sizeof( joinPassRateLimits ) );
 	ClearRconSecurityState( true );
 
 	// Dedicated servers keep their UDP port open so remote rcon can restart
@@ -3291,6 +3298,102 @@ void idAsyncServer::RecordRconFailure( const netadr_t from ) {
 
 /*
 ==================
+idAsyncServer::IsJoinPasswordBlocked
+==================
+*/
+bool idAsyncServer::IsJoinPasswordBlocked( const netadr_t from ) {
+	for ( int index = 0; index < MAX_JOIN_PASS_RATE_LIMITS; ++index ) {
+		rconRateLimit_t &limit = joinPassRateLimits[ index ];
+		if ( !limit.active || !AsyncServer_SameRateSource( from, limit.address ) ) {
+			continue;
+		}
+		if ( limit.blockedUntil != 0 ) {
+			if ( AsyncServer_TimeBefore( serverTime, limit.blockedUntil ) ) {
+				return true;
+			}
+			limit.blockedUntil = 0;
+		}
+		return false;
+	}
+	return false;
+}
+
+/*
+==================
+idAsyncServer::RecordJoinPasswordFailure
+==================
+*/
+void idAsyncServer::RecordJoinPasswordFailure( const netadr_t from ) {
+	int slot = -1;
+	int victim = -1;
+	bool victimFree = false;
+	std::uint32_t victimAge = 0;
+	for ( int index = 0; index < MAX_JOIN_PASS_RATE_LIMITS; ++index ) {
+		const rconRateLimit_t &limit = joinPassRateLimits[ index ];
+		if ( limit.active && AsyncServer_SameRateSource( from, limit.address ) ) {
+			slot = index;
+			break;
+		}
+		if ( victimFree ) {
+			continue;
+		}
+		if ( !limit.active ) {
+			victim = index;
+			victimFree = true;
+			continue;
+		}
+		const bool blocked = limit.blockedUntil != 0 && AsyncServer_TimeBefore( serverTime, limit.blockedUntil );
+		const bool activeWindow = limit.failureCount > 0 &&
+			AsyncServer_Elapsed( serverTime, limit.failureWindowStart ) < JOIN_PASS_FAILURE_WINDOW_MSEC;
+		if ( blocked || activeWindow ) {
+			continue;
+		}
+		const std::uint32_t age = AsyncServer_Elapsed( serverTime, limit.failureWindowStart );
+		if ( victim < 0 || age > victimAge ) {
+			victim = index;
+			victimAge = age;
+		}
+	}
+	if ( slot < 0 ) {
+		if ( victim < 0 ) {
+			return;
+		}
+		slot = victim;
+		memset( &joinPassRateLimits[ slot ], 0, sizeof( joinPassRateLimits[ slot ] ) );
+		joinPassRateLimits[ slot ].active = true;
+		joinPassRateLimits[ slot ].address = from;
+		joinPassRateLimits[ slot ].failureWindowStart = serverTime;
+	}
+	rconRateLimit_t &limit = joinPassRateLimits[ slot ];
+	if ( AsyncServer_Elapsed( serverTime, limit.failureWindowStart ) >= JOIN_PASS_FAILURE_WINDOW_MSEC ) {
+		limit.failureWindowStart = serverTime;
+		limit.failureCount = 0;
+	}
+	limit.failureCount++;
+	if ( limit.failureCount >= JOIN_PASS_FAILURE_MAX_ATTEMPTS ) {
+		limit.blockedUntil = static_cast<int>( static_cast<std::uint32_t>( serverTime ) +
+			static_cast<std::uint32_t>( JOIN_PASS_FAILURE_BLOCK_MSEC ) );
+		limit.failureCount = 0;
+		limit.failureWindowStart = serverTime;
+	}
+}
+
+/*
+==================
+idAsyncServer::ClearJoinPasswordFailure
+==================
+*/
+void idAsyncServer::ClearJoinPasswordFailure( const netadr_t from ) {
+	for ( int index = 0; index < MAX_JOIN_PASS_RATE_LIMITS; ++index ) {
+		if ( joinPassRateLimits[ index ].active && AsyncServer_SameRateSource( from, joinPassRateLimits[ index ].address ) ) {
+			memset( &joinPassRateLimits[ index ], 0, sizeof( joinPassRateLimits[ index ] ) );
+			return;
+		}
+	}
+}
+
+/*
+==================
 idAsyncServer::ProcessChallengeMessage
 ==================
 */
@@ -3682,8 +3785,16 @@ void idAsyncServer::ProcessConnectMessage( const netadr_t from, const idBitMsg &
 							common->DPrintf( "connect from %s rejected: truncated splitscreen guest metadata\n", Sys_NetAdrToString( from ) );
 							return;
 						}
-						requestedGuestNames[s] = guestNameBuf;
-						requestedGuestModels[s] = guestModelBuf;
+						if ( oq4config::ValidValue( guestNameBuf ) ) {
+							requestedGuestNames[s] = guestNameBuf;
+						} else if ( guestNameBuf[0] != '\0' ) {
+							common->DPrintf( "connect from %s: sanitized invalid splitscreen guest name\n", Sys_NetAdrToString( from ) );
+						}
+						if ( oq4config::ValidValue( guestModelBuf ) ) {
+							requestedGuestModels[s] = guestModelBuf;
+						} else if ( guestModelBuf[0] != '\0' ) {
+							common->DPrintf( "connect from %s: sanitized invalid splitscreen guest model\n", Sys_NetAdrToString( from ) );
+						}
 					}
 				}
 			}
@@ -3763,11 +3874,22 @@ void idAsyncServer::ProcessConnectMessage( const netadr_t from, const idBitMsg &
 		}
 	}
 
+	if ( IsJoinPasswordBlocked( from ) ) {
+		idCrypto::SecureZero( password, sizeof( password ) );
+		AsyncServer_ClearChallenge( challenges[ ichallenge ] );
+		common->DPrintf( "connect from %s throttled after repeated bad join passwords\n", Sys_NetAdrToString( from ) );
+		return;
+	}
+
 	char reason[MAX_STRING_CHARS];
 	allowReply_t reply = game->ServerAllowClient(clientId, numClients, Sys_NetAdrToString( from ), guid, password, password, reason );
 	idCrypto::SecureZero( password, sizeof( password ) );
 	if ( reply != ALLOW_YES ) {
 		common->DPrintf( "game denied connection for %s\n", Sys_NetAdrToString( from ) );
+		if ( reply == ALLOW_BADPASS ) {
+			RecordJoinPasswordFailure( from );
+			AsyncServer_ClearChallenge( challenges[ ichallenge ] );
+		}
 
 		// SERVER_PRINT_GAMEDENY passes the game opcode through. Don't use PrintOOB
 		outMsg.Init( msgBuf, sizeof( msgBuf ) );
@@ -3780,6 +3902,7 @@ void idAsyncServer::ProcessConnectMessage( const netadr_t from, const idBitMsg &
 
 		return;
 	}
+	ClearJoinPasswordFailure( from );
 
 	// enter pure checks if necessary
 	if ( sessLocal.mapSpawnData.serverInfo.GetInt( "si_pure" ) && challenges[ ichallenge ].authState != CDK_PUREOK ) {
@@ -4924,6 +5047,10 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 	const int idlePassStartTime = serverTime;
 
 	// spin in place processing incoming packets until enough time lapsed to run a new game frame
+	static const int SERVER_MAX_PACKETS_PER_FRAME = 512;
+	static const int SERVER_MAX_PACKET_DRAIN_MSEC = 8;
+	int packetsProcessedThisFrame = 0;
+	int drainStartTime = 0;
 	do {
 
 		do {
@@ -4962,12 +5089,16 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 			}
 
 			if ( newPacket ) {
+				if ( packetsProcessedThisFrame == 0 ) {
+					drainStartTime = Sys_Milliseconds();
+				}
 				msg.Init( msgBuf, sizeof( msgBuf ) );
 				msg.SetSize( size );
 				msg.BeginReading();
 				if ( ProcessMessage( from, msg ) ) {
 					return;	// return because rcon was used
 				}
+				packetsProcessedThisFrame++;
 			}
 
 			const bool stillPauseEmpty = ShouldPauseEmptyDedicated();
@@ -4983,9 +5114,14 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 				}
 			}
 
+			if ( packetsProcessedThisFrame >= SERVER_MAX_PACKETS_PER_FRAME ||
+				 ( packetsProcessedThisFrame > 0 && ( Sys_Milliseconds() - drainStartTime ) >= SERVER_MAX_PACKET_DRAIN_MSEC ) ) {
+				break;
+			}
+
 		} while( newPacket );
 
-		if ( !allowBlocking ) {
+		if ( !allowBlocking || packetsProcessedThisFrame >= SERVER_MAX_PACKETS_PER_FRAME ) {
 			break;
 		}
 

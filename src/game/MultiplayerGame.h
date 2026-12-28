@@ -1300,6 +1300,7 @@ public:
 	void			IdentityServerFrame( void );
 	void			IdentityNewMatch( void );
 	void			IdentityMatchEnded( void );
+	void			IdentityClientResetSession( void );
 	void			ServerReceiveIdentity( int clientNum, const idBitMsg &msg );
 	void			ClientReceiveIdentityChallenge( const idBitMsg &msg );
 	const char *	ClientIdentity( int clientNum ) const;	// sixteen hex digits, or "" when none was proved

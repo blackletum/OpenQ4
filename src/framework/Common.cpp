@@ -1891,6 +1891,25 @@ void idCommonLocal::VPrintf( const char *fmt, va_list args ) {
 				}
 			}
 
+			idStr safeLogName = fileNameToOpen;
+			safeLogName.BackSlashesToSlashes();
+			bool logNameSafe = !safeLogName.IsEmpty() &&
+				safeLogName[ 0 ] != '/' &&
+				safeLogName.Find( ".." ) < 0 &&
+				safeLogName.Find( ':' ) < 0 &&
+				safeLogName.Length() > 4 &&
+				idStr::Icmp( safeLogName.c_str() + safeLogName.Length() - 4, ".log" ) == 0;
+			for ( int idx = 0; logNameSafe && idx < safeLogName.Length(); ++idx ) {
+				const unsigned char c = static_cast<unsigned char>( safeLogName[ idx ] );
+				if ( c < 32 || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' ) {
+					logNameSafe = false;
+				}
+			}
+			if ( !logNameSafe ) {
+				safeLogName = "qconsole.log";
+			}
+			fileNameToOpen = safeLogName.c_str();
+
 			// fileSystem->OpenFileWrite can cause recursive prints into here
 			recursing = true;
 
@@ -1899,7 +1918,8 @@ void idCommonLocal::VPrintf( const char *fmt, va_list args ) {
 					: fileSystem->OpenFileWrite( fileNameToOpen );
 			if ( !logFile ) {
 				logFileFailed = true;
-				FatalError( "failed to open log file '%s'\n", fileNameToOpen );
+				recursing = false;
+				return;
 			}
 
 			recursing = false;
@@ -2594,9 +2614,31 @@ void idCommonLocal::DumpWarnings( void ) {
 		fileSystem->CloseFile( warningFile );
 
 #if defined(_WIN32) && !defined(_DEBUG)
-		idStr	osPath;
-		osPath = fileSystem->RelativePathToOSPath( "warnings.txt", "fs_savepath" );
-		WinExec( va( "Notepad.exe %s", osPath.c_str() ), SW_SHOW );
+		idStr osPath = fileSystem->RelativePathToOSPath( "warnings.txt", "fs_savepath" );
+		wchar_t sysDir[ MAX_PATH ];
+		const UINT sysLen = GetSystemDirectoryW( sysDir, MAX_PATH );
+		if ( sysLen > 0 && sysLen < MAX_PATH - 16 ) {
+			std::wstring appPath( sysDir, sysLen );
+			appPath += L"\\notepad.exe";
+			const int wideLen = MultiByteToWideChar( CP_UTF8, 0, osPath.c_str(), -1, NULL, 0 );
+			if ( wideLen > 0 ) {
+				std::wstring widePath( static_cast<size_t>( wideLen ), L'\0' );
+				MultiByteToWideChar( CP_UTF8, 0, osPath.c_str(), -1, &widePath[ 0 ], wideLen );
+				if ( !widePath.empty() && widePath.back() == L'\0' ) {
+					widePath.pop_back();
+				}
+				std::wstring cmdLine = L"\"" + appPath + L"\" \"" + widePath + L"\"";
+				std::vector<wchar_t> cmdBuf( cmdLine.begin(), cmdLine.end() );
+				cmdBuf.push_back( L'\0' );
+				STARTUPINFOW si = {};
+				si.cb = sizeof( si );
+				PROCESS_INFORMATION pi = {};
+				if ( CreateProcessW( appPath.c_str(), cmdBuf.data(), NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ) ) {
+					CloseHandle( pi.hThread );
+					CloseHandle( pi.hProcess );
+				}
+			}
+		}
 #endif
 	}
 }

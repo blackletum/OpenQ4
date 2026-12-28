@@ -492,7 +492,8 @@ pngResult_t PNG_DecodeRGBA8( const uint8_t *data, size_t size, uint8_t *rgba, si
 			maxRowBytes = passes[i].rowBytes;
 		}
 	}
-	if ( filteredBytes > (uint64_t)SIZE_MAX || maxRowBytes > ( (uint64_t)SIZE_MAX >> 2 ) ) {
+	static const uint64_t PNG_MAX_FILTERED_BYTES = 256ULL * 1024ULL * 1024ULL;
+	if ( filteredBytes > PNG_MAX_FILTERED_BYTES || filteredBytes > (uint64_t)SIZE_MAX || maxRowBytes > ( (uint64_t)SIZE_MAX >> 2 ) ) {
 		free( cv );
 		return PNG_ERR_TOO_LARGE;
 	}

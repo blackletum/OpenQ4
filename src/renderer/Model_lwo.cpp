@@ -1014,6 +1014,11 @@ read requests until flen is reset.
 ====================================================================== */
 
 #define FLEN_ERROR -9999
+static const int LWO_MAX_CHUNK_BYTES = 64 * 1024 * 1024;
+static const int LWO_MAX_POINTS = 4 * 1024 * 1024;
+static const int LWO_MAX_POLYS = 4 * 1024 * 1024;
+static const int LWO_MAX_VERTS = 16 * 1024 * 1024;
+static const int LWO_MAX_TAGS = 262144;
 
 static thread_local int flen;
 
@@ -1026,7 +1031,13 @@ void *getbytes( idFile *fp, int size )
    void *data;
 
    if ( flen == FLEN_ERROR ) return NULL;
-   if ( size < 0 ) {
+   if ( size < 0 || size > LWO_MAX_CHUNK_BYTES ) {
+      flen = FLEN_ERROR;
+      return NULL;
+   }
+   const int fileLen = fp->Length();
+   const int filePos = fp->Tell();
+   if ( fileLen >= 0 && ( filePos < 0 || filePos > fileLen || size > fileLen - filePos ) ) {
       flen = FLEN_ERROR;
       return NULL;
    }
@@ -2524,8 +2535,9 @@ int lwGetPoints( idFile *fp, int cksize, lwPointList *point )
 
 	/* extend the point array to hold the new points */
 
+	if ( cksize < 0 || cksize > LWO_MAX_CHUNK_BYTES ) return 0;
 	np = cksize / 12;
-	if ( np > 0x7fffffff - point->count ) return 0;
+	if ( point->count < 0 || np > LWO_MAX_POINTS - point->count ) return 0;
 	point->offset = point->count;
 	point->count += np;
 	lwPoint *oldpt = point->pt;
@@ -2603,6 +2615,8 @@ int lwAllocPolygons( lwPolygonList *plist, int npols, int nverts )
 		plist->voffset = plist->vcount;
 		return 1;
 	}
+	if ( plist->count < 0 || npols > LWO_MAX_POLYS - plist->count ) return 0;
+	if ( plist->vcount < 0 || nverts > LWO_MAX_VERTS - plist->vcount ) return 0;
 	if ( plist->count + npols <= 0 ) return 0;
 
 	plist->offset = plist->count;
@@ -3018,6 +3032,7 @@ int lwGetTags( idFile *fp, int cksize, lwTagList *tlist )
 
 	/* expand the string array to hold the new tags */
 
+	if ( tlist->count < 0 || ntags < 0 || ntags > LWO_MAX_TAGS - tlist->count ) goto Fail;
 	tlist->offset = tlist->count;
 	tlist->count += ntags;
 	oldtag = tlist->tag;

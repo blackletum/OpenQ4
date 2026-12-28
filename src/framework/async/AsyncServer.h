@@ -95,6 +95,7 @@ typedef struct challenge_s {
 
 const int MAX_RCON2_CHALLENGES = 64;
 const int MAX_RCON_RATE_LIMITS = 64;
+const int MAX_JOIN_PASS_RATE_LIMITS = 64;
 const int MAX_OOB_RATE_LIMITS = 128;
 
 typedef struct rcon2Challenge_s {
@@ -309,6 +310,7 @@ private:
 	challenge_t			challenges[MAX_CHALLENGES];	// to prevent invalid IPs from connecting
 	rcon2Challenge_t	rcon2Challenges[MAX_RCON2_CHALLENGES];
 	rconRateLimit_t	rconRateLimits[MAX_RCON_RATE_LIMITS];
+	rconRateLimit_t	joinPassRateLimits[MAX_JOIN_PASS_RATE_LIMITS];
 	oobRateLimit_t		oobRateLimits[MAX_OOB_RATE_LIMITS];
 	serverClient_t		clients[MAX_ASYNC_CLIENTS];	// clients
 	usercmd_t			userCmds[MAX_USERCMD_BACKUP][MAX_ASYNC_CLIENTS];
@@ -391,6 +393,9 @@ private:
 	bool				AllowRconChallenge( const netadr_t from );
 	bool				AllowRconProofAttempt( const netadr_t from );
 	void				RecordRconFailure( const netadr_t from );
+	bool				IsJoinPasswordBlocked( const netadr_t from );
+	void				RecordJoinPasswordFailure( const netadr_t from );
+	void				ClearJoinPasswordFailure( const netadr_t from );
 	void				ClearRconSecurityState( bool clearRateLimits );
 	void				ExecuteRemoteConsoleCommand( const netadr_t from, const char *command, bool authenticated );
 	void				SendRemoteConsole2Complete( const netadr_t to, const byte clientNonce[16], const byte serverNonce[16] );

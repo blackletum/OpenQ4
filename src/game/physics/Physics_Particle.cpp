@@ -1069,7 +1069,16 @@ bool rvPhysics_Particle::DecodeSnapshotState( const idBitMsgDelta &msg, particle
 		decoded.localOrigin[0] = msg.ReadDeltaFloat( decoded.origin[0] );
 		decoded.localOrigin[1] = msg.ReadDeltaFloat( decoded.origin[1] );
 		decoded.localOrigin[2] = msg.ReadDeltaFloat( decoded.origin[2] );
+		if ( !std::isfinite( localQuat.x ) || !std::isfinite( localQuat.y ) || !std::isfinite( localQuat.z ) ||
+			 !std::isfinite( decoded.localOrigin[0] ) || !std::isfinite( decoded.localOrigin[1] ) || !std::isfinite( decoded.localOrigin[2] ) ) {
+			return false;
+		}
 		decoded.localAxis = localQuat.ToMat3();
+	}
+	if ( !std::isfinite( decoded.origin[0] ) || !std::isfinite( decoded.origin[1] ) || !std::isfinite( decoded.origin[2] ) ||
+		 !std::isfinite( decoded.velocity[0] ) || !std::isfinite( decoded.velocity[1] ) || !std::isfinite( decoded.velocity[2] ) ||
+		 !std::isfinite( decoded.pushVelocity[0] ) || !std::isfinite( decoded.pushVelocity[1] ) || !std::isfinite( decoded.pushVelocity[2] ) ) {
+		return false;
 	}
 	return !msg.IsReadOverflowed();
 }

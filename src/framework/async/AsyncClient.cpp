@@ -242,6 +242,7 @@ static bool AsyncClient_IsSafeDownloadPath( const char *path ) {
 	}
 
 	const char *segmentStart = path;
+	int segmentIndex = 0;
 	for ( const char *scan = path; ; scan++ ) {
 		const char c = *scan;
 		if ( c == '\\' || c == ':' ) {
@@ -266,10 +267,17 @@ static bool AsyncClient_IsSafeDownloadPath( const char *path ) {
 		if ( AsyncClient_IsWindowsDevicePathSegment( segmentStart, segmentLength ) ) {
 			return false;
 		}
+		if ( segmentIndex == 0 && c == '/' ) {
+			if ( ( segmentLength == static_cast<int>( strlen( BASE_GAMEDIR ) ) && idStr::Icmpn( segmentStart, BASE_GAMEDIR, segmentLength ) == 0 ) ||
+				 ( segmentLength == 7 && idStr::Icmpn( segmentStart, "q4xbase", 7 ) == 0 ) ) {
+				return false;
+			}
+		}
 		if ( c == '\0' ) {
 			return segmentLength > 4 && idStr::Icmp( scan - 4, ".pk4" ) == 0;
 		}
 		segmentStart = scan + 1;
+		segmentIndex++;
 	}
 }
 
@@ -452,6 +460,7 @@ void idAsyncClient::Clear( void ) {
 		localSeatClients[s] = -1;
 	}
 	numLocalSeats = 0;
+	requestedConnectSeats = 1;
 	clientState = CS_DISCONNECTED;
 	clientPrediction = 0;
 	clientPredictTime = 0;
@@ -2161,6 +2170,25 @@ void idAsyncClient::ProcessReliableServerMessages( void ) {
 					AsyncClient_StopAfterProtocolError();
 					return;
 				}
+				{
+					static const int MAX_CLIENT_USERINFO_KEYS = 256;
+					static const int MAX_CLIENT_USERINFO_BYTES = 16384;
+					int totalDictBytes = 0;
+					const int numKeys = info.GetNumKeyVals();
+					bool dictTooLarge = ( numKeys > MAX_CLIENT_USERINFO_KEYS );
+					for ( int k = 0; !dictTooLarge && k < numKeys; ++k ) {
+						const idKeyValue *kv = info.GetKeyVal( k );
+						totalDictBytes += kv->GetKey().Length() + kv->GetValue().Length() + 2;
+						if ( totalDictBytes > MAX_CLIENT_USERINFO_BYTES ) {
+							dictTooLarge = true;
+						}
+					}
+					if ( dictTooLarge ) {
+						common->Warning( "SERVER_RELIABLE_MESSAGE_CLIENTINFO: userinfo dictionary exceeds client bounds" );
+						AsyncClient_StopAfterProtocolError();
+						return;
+					}
+				}
 
 				// server forces us to a different userinfo
 				if ( clientNum == idAsyncClient::clientNum ) {
@@ -2182,6 +2210,25 @@ void idAsyncClient::ProcessReliableServerMessages( void ) {
 					common->Warning( "SERVER_RELIABLE_MESSAGE_SYNCEDCVARS: malformed CVar dictionary" );
 					AsyncClient_StopAfterProtocolError();
 					return;
+				}
+				{
+					static const int MAX_SYNCED_CVAR_KEYS = 256;
+					static const int MAX_SYNCED_CVAR_BYTES = 16384;
+					int totalDictBytes = 0;
+					const int numKeys = info.GetNumKeyVals();
+					bool dictTooLarge = ( numKeys > MAX_SYNCED_CVAR_KEYS );
+					for ( int k = 0; !dictTooLarge && k < numKeys; ++k ) {
+						const idKeyValue *kv = info.GetKeyVal( k );
+						totalDictBytes += kv->GetKey().Length() + kv->GetValue().Length() + 2;
+						if ( totalDictBytes > MAX_SYNCED_CVAR_BYTES ) {
+							dictTooLarge = true;
+						}
+					}
+					if ( dictTooLarge ) {
+						common->Warning( "SERVER_RELIABLE_MESSAGE_SYNCEDCVARS: CVar dictionary exceeds client bounds" );
+						AsyncClient_StopAfterProtocolError();
+						return;
+					}
 				}
 				if ( !hasSavedSyncedCVars ) {
 					const idDict *localSynced = cvarSystem->MoveCVarsToDict( CVAR_NETWORKSYNC );
@@ -2557,12 +2604,15 @@ void idAsyncClient::ProcessConnectResponseMessage( const netadr_t from, const id
 					}
 					assigned[s] = slot;
 				}
-				if ( valid ) {
+				if ( valid && requestedConnectSeats > 1 && assignedSeats == requestedConnectSeats ) {
 					for ( int s = 0; s < assignedSeats; ++s ) {
 						localSeatClients[s] = assigned[s];
 					}
 					numLocalSeats = assignedSeats;
 					common->Printf( "splitscreen remote connect accepted: %d seats\n", numLocalSeats );
+				} else if ( valid ) {
+					common->Warning( "ignoring unsolicited splitscreen seat assignment (%d seats; requested %d)",
+						assignedSeats, requestedConnectSeats );
 				}
 			}
 		}
@@ -2826,15 +2876,60 @@ void idAsyncClient::ProcessPrintMessage( const netadr_t from, const idBitMsg &ms
 idAsyncClient::ProcessServersListMessage
 ==================
 */
+static bool AsyncClient_IsValidMasterServerEntry( const netadr_t &entry, bool allowLocalTargets ) {
+	if ( entry.port == 0 ) {
+		return false;
+	}
+	if ( entry.type == NA_LOOPBACK ) {
+		return allowLocalTargets;
+	}
+	if ( entry.type == NA_IP ) {
+		const unsigned char a = entry.ip[ 0 ];
+		const unsigned char b = entry.ip[ 1 ];
+		// Reject unspecified (0.0.0.0/8), link-local (169.254.0.0/16), multicast/reserved/broadcast (224.0.0.0/3).
+		if ( a == 0 || ( a == 169 && b == 254 ) || a >= 224 ) {
+			return false;
+		}
+		if ( !allowLocalTargets && ( a == 127 || Sys_IsLANAddress( entry ) ) ) {
+			return false;
+		}
+		return true;
+	}
+	if ( entry.type == NA_IP6 ) {
+		if ( idNetworkEndpoint::IsIPv6Unspecified( entry.ip6 ) ) {
+			return false;
+		}
+		// Reject IPv6 multicast (ff00::/8) and link-local (fe80::/10).
+		if ( entry.ip6[ 0 ] == 0xff || ( entry.ip6[ 0 ] == 0xfe && ( entry.ip6[ 1 ] & 0xc0 ) == 0x80 ) ) {
+			return false;
+		}
+		if ( !allowLocalTargets && Sys_IsLANAddress( entry ) ) {
+			return false;
+		}
+		return true;
+	}
+	return false;
+}
+
 void idAsyncClient::ProcessServersListMessage( const netadr_t from, const idBitMsg &msg ) {
 	if ( !idAsyncNetwork::IsServerListMaster( from ) ) {
 		common->DPrintf( "received a server list from %s - not a valid master\n", Sys_NetAdrToString( from ) );
 		return;
 	}
+	const bool allowLocalTargets = Sys_IsLANAddress( from );
 	while ( msg.GetRemaingData() >= 6 ) {
-		int a,b,c,d;
-		a = msg.ReadByte(); b = msg.ReadByte(); c = msg.ReadByte(); d = msg.ReadByte();
-		serverList.AddServer( serverList.Num(), va( "%i.%i.%i.%i:%i", a, b, c, d, msg.ReadUShort() ) );
+		netadr_t server;
+		memset( &server, 0, sizeof( server ) );
+		server.type = NA_IP;
+		server.ip[ 0 ] = msg.ReadByte();
+		server.ip[ 1 ] = msg.ReadByte();
+		server.ip[ 2 ] = msg.ReadByte();
+		server.ip[ 3 ] = msg.ReadByte();
+		server.port = msg.ReadUShort();
+		if ( !AsyncClient_IsValidMasterServerEntry( server, allowLocalTargets ) ) {
+			continue;
+		}
+		serverList.AddServer( serverList.Num(), va( "%i.%i.%i.%i:%i", server.ip[ 0 ], server.ip[ 1 ], server.ip[ 2 ], server.ip[ 3 ], server.port ) );
 	}
 	if ( msg.GetRemaingData() != 0 ) {
 		common->DPrintf( "received a malformed server list from %s - trailing address data ignored\n", Sys_NetAdrToString( from ) );
@@ -2860,6 +2955,7 @@ void idAsyncClient::ProcessServersListExtMessage( const netadr_t from, const idB
 		return;
 	}
 
+	const bool allowLocalTargets = Sys_IsLANAddress( from );
 	bool malformed = false;
 	while ( msg.GetRemaingData() > 0 ) {
 		const int separator = msg.ReadByte();
@@ -2906,6 +3002,9 @@ void idAsyncClient::ProcessServersListExtMessage( const netadr_t from, const idB
 			continue;
 		}
 		if ( server.type == NA_IP6 && idNetworkEndpoint::IsIPv6Unspecified( server.ip6 ) ) {
+			continue;
+		}
+		if ( !AsyncClient_IsValidMasterServerEntry( server, allowLocalTargets ) ) {
 			continue;
 		}
 
@@ -3138,6 +3237,13 @@ void idAsyncClient::ConnectionlessMessage( const netadr_t from, const idBitMsg &
 
 	// info response from a server, are accepted from any source
 	if ( idStr::Icmp( string, "infoResponse" ) == 0 ) {
+		if ( serverList.GetState() == idServerScan::LAN_SCAN &&
+			 !Sys_IsLANAddress( from ) &&
+			 ( !active || ( clientState != CS_CHALLENGING && clientState != CS_CONNECTING ) ||
+			   !AsyncClient_SameEndpoint( from, serverAddress ) ) ) {
+			common->DPrintf( "ignoring non-LAN infoResponse from %s during LAN scan\n", Sys_NetAdrToString( from ) );
+			return;
+		}
 		ProcessInfoResponseMessage( from, msg );
 		return;
 	}
@@ -3403,6 +3509,7 @@ void idAsyncClient::SetupConnection( void ) {
 				}
 			}
 		}
+		requestedConnectSeats = requestedSeats;
 		if ( requestedSeats > 1 ) {
 			msg.WriteByte( requestedSeats );
 			for ( int s = 1; s < requestedSeats; ++s ) {
@@ -3541,6 +3648,10 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 	gameTimeResidual += msec;
 
 	// spin in place processing incoming packets until enough time lapsed to run a new game frame
+	static const int CLIENT_MAX_PACKETS_PER_FRAME = 512;
+	static const int CLIENT_MAX_PACKET_DRAIN_MSEC = 8;
+	int packetsProcessedThisFrame = 0;
+	int drainStartTime = 0;
 	do {
 
 		do {
@@ -3551,18 +3662,27 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 			// continue between the authoritative 60 Hz client/server game frames.
 			newPacket = clientPort.GetPacketBlocking( from, msgBuf, size, sizeof( msgBuf ), packetTimeout );
 			if ( newPacket ) {
+				if ( packetsProcessedThisFrame == 0 ) {
+					drainStartTime = Sys_Milliseconds();
+				}
 				msg.Init( msgBuf, sizeof( msgBuf ) );
 				msg.SetSize( size );
 				msg.BeginReading();
 				ProcessMessage( from, msg );
+				packetsProcessedThisFrame++;
 			}
 
 			msec = UpdateTime( CLIENT_FRAME_CLAMP_MSEC );
 			gameTimeResidual += msec;
 
+			if ( packetsProcessedThisFrame >= CLIENT_MAX_PACKETS_PER_FRAME ||
+				 ( packetsProcessedThisFrame > 0 && ( Sys_Milliseconds() - drainStartTime ) >= CLIENT_MAX_PACKET_DRAIN_MSEC ) ) {
+				break;
+			}
+
 		} while( newPacket );
 
-		if ( !allowBlocking ) {
+		if ( !allowBlocking || packetsProcessedThisFrame >= CLIENT_MAX_PACKETS_PER_FRAME ) {
 			break;
 		}
 
@@ -3578,10 +3698,24 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 			if ( !listError.empty() ) {
 				common->Printf( "server list: %s: %s\n", listUrl.c_str(), listError.c_str() );
 			} else {
+				const bool allowLocalTargets = listUrl.compare( 0, 18, "https://127.0.0.1:" ) == 0 ||
+					listUrl.compare( 0, 18, "https://127.0.0.1/" ) == 0 ||
+					listUrl.compare( 0, 18, "https://localhost:" ) == 0 ||
+					listUrl.compare( 0, 18, "https://localhost/" ) == 0 ||
+					listUrl.compare( 0, 14, "https://[::1]:" ) == 0 ||
+					listUrl.compare( 0, 14, "https://[::1]/" ) == 0;
+				int accepted = 0;
 				for ( size_t i = 0; i < listed.size(); i++ ) {
+					netadr_t parsed;
+					memset( &parsed, 0, sizeof( parsed ) );
+					if ( !Sys_StringToNetAdr( listed[ i ].c_str(), &parsed, false ) ||
+						 !AsyncClient_IsValidMasterServerEntry( parsed, allowLocalTargets ) ) {
+						continue;
+					}
 					serverList.AddServer( serverList.Num(), listed[ i ].c_str() );
+					accepted++;
 				}
-				common->Printf( "server list: %d server(s) from %s\n", static_cast<int>( listed.size() ), listUrl.c_str() );
+				common->Printf( "server list: %d server(s) from %s\n", accepted, listUrl.c_str() );
 			}
 		}
 	}

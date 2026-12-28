@@ -2069,11 +2069,17 @@ void idPlayer::SetWeapon( int weaponIndex ) {
 	idTypeInfo*	typeInfo;
 	weaponDef = GetWeaponDef( currentWeapon );
 	if ( !weaponDef ) {
-		gameLocal.Error( "Weapon definition not found for weapon %d", currentWeapon ) ;
+		gameLocal.Warning( "Weapon definition not found for weapon %d", currentWeapon );
+		currentWeapon = -1;
+		weaponGone = true;
+		return;
 	}
 	typeInfo = idClass::GetClass( weaponDef->dict.GetString( "weaponclass", "rvWeapon" ) );
 	if ( !typeInfo || !typeInfo->IsType( rvWeapon::GetClassType() ) ) {
-		gameLocal.Error( "Invalid weapon class '%s' specified for weapon '%s'", animPrefix.c_str(), weaponDef->dict.GetString ( "weaponclass", "rvWeapon" ) );
+		gameLocal.Warning( "Invalid weapon class '%s' specified for weapon '%s'", animPrefix.c_str(), weaponDef->dict.GetString ( "weaponclass", "rvWeapon" ) );
+		currentWeapon = -1;
+		weaponGone = true;
+		return;
 	}
 	weapon = static_cast<rvWeapon*>( typeInfo->CreateInstance() );
 	weapon->Init( this, weaponDef, currentWeapon, isStrogg );
@@ -20165,6 +20171,10 @@ void idPlayer::ReadFromSnapshot( const idBitMsgDelta &msg ) {
 	decodedDeltaViewAngles[0] = msg.ReadDeltaFloat( 0.0f );
 	decodedDeltaViewAngles[1] = msg.ReadDeltaFloat( 0.0f );
 	decodedDeltaViewAngles[2] = msg.ReadDeltaFloat( 0.0f );
+	if ( !std::isfinite( decodedDeltaViewAngles[0] ) || !std::isfinite( decodedDeltaViewAngles[1] ) || !std::isfinite( decodedDeltaViewAngles[2] ) ) {
+		msg.MarkReadOverflowed();
+		return;
+	}
 	decodedHealth = msg.ReadShort();
 	decodedArmor = msg.ReadByte();
 	// openQ4 MP-22: Quake 4 1.4.2 had no classic ruleset fields
@@ -20180,10 +20190,19 @@ void idPlayer::ReadFromSnapshot( const idBitMsgDelta &msg ) {
 			decodedHookDir[2] = msg.ReadFloat();
 			decodedHookFireTime = msg.ReadLong();
 			decodedHookOrigin = decodedHookStart;
+			if ( !std::isfinite( decodedHookStart[0] ) || !std::isfinite( decodedHookStart[1] ) || !std::isfinite( decodedHookStart[2] ) ||
+				 !std::isfinite( decodedHookDir[0] ) || !std::isfinite( decodedHookDir[1] ) || !std::isfinite( decodedHookDir[2] ) ) {
+				msg.MarkReadOverflowed();
+				return;
+			}
 		} else if ( decodedHookState == CLASSIC_HOOK_ATTACHED ) {
 			decodedHookOrigin[0] = msg.ReadFloat();
 			decodedHookOrigin[1] = msg.ReadFloat();
 			decodedHookOrigin[2] = msg.ReadFloat();
+			if ( !std::isfinite( decodedHookOrigin[0] ) || !std::isfinite( decodedHookOrigin[1] ) || !std::isfinite( decodedHookOrigin[2] ) ) {
+				msg.MarkReadOverflowed();
+				return;
+			}
 		} else if ( decodedHookState != CLASSIC_HOOK_NONE ) {
 			msg.MarkReadOverflowed();
 		}
@@ -20197,7 +20216,8 @@ void idPlayer::ReadFromSnapshot( const idBitMsgDelta &msg ) {
 	decodedLastDamageDir = msg.ReadDir( 9 );
 	decodedLastDamageLocation = msg.ReadShort();
 	newIdealWeapon = msg.ReadBits( -idMath::BitsForInteger( MAX_WEAPONS ) );
-	if ( msg.IsReadOverflowed() || newIdealWeapon < -1 || newIdealWeapon >= MAX_WEAPONS ) {
+	if ( msg.IsReadOverflowed() || newIdealWeapon < -1 || newIdealWeapon >= MAX_WEAPONS ||
+		 ( newIdealWeapon >= 0 && GetWeaponDef( newIdealWeapon ) == NULL ) ) {
 		gameLocal.Warning( "ReadFromSnapshot: invalid ideal weapon %d", newIdealWeapon );
 		msg.MarkReadOverflowed();
 		return;
@@ -20661,12 +20681,20 @@ void idPlayer::ReadPlayerStateFromSnapshot( const idBitMsgDelta &msg ) {
 		exactVelocity[0] = msg.ReadDeltaFloat( 0.0f );
 		exactVelocity[1] = msg.ReadDeltaFloat( 0.0f );
 		exactVelocity[2] = msg.ReadDeltaFloat( 0.0f );
-		physicsObj.SetLinearVelocity( exactVelocity );
+		if ( !msg.IsReadOverflowed() &&
+			 std::isfinite( exactVelocity[0] ) && std::isfinite( exactVelocity[1] ) && std::isfinite( exactVelocity[2] ) ) {
+			physicsObj.SetLinearVelocity( exactVelocity );
+		}
 	}
 
 	bobCycle = msg.ReadDeltaByte( 0 );
 	stepUpTime = msg.ReadDeltaLong( 0 );
-	stepUpDelta = msg.ReadDeltaFloat( 0.0f );
+	{
+		const float decodedStepUpDelta = msg.ReadDeltaFloat( 0.0f );
+		if ( !msg.IsReadOverflowed() && std::isfinite( decodedStepUpDelta ) ) {
+			stepUpDelta = decodedStepUpDelta;
+		}
+	}
 
 	inventory.weapons = msg.ReadShort();
 	inventory.armor = msg.ReadByte();
@@ -20854,8 +20882,11 @@ bool idPlayer::ClientReceiveEvent( int event, int time, const idBitMsg &msg ) {
  			return idActor::ClientReceiveEvent( event, time, msg );
  		}
 		case EVENT_EMOTE: {
-			// Set the emote locally
-			SetEmote( (playerEmote_t)msg.ReadByte() );
+			// Set the emote locally without echoing back to the server.
+			const playerEmote_t newEmote = static_cast<playerEmote_t>( msg.ReadByte() );
+			if ( !msg.IsReadOverflowed() && newEmote >= PE_NONE && newEmote <= PE_TAUNT ) {
+				emote = newEmote;
+			}
 
 			return true;
 		}

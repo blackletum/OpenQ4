@@ -264,7 +264,7 @@ static void Sys_SetProcessDpiAwarenessForEarlyWindows( void ) {
 		}
 	}
 
-	HMODULE shcore = LoadLibraryA( "shcore.dll" );
+	HMODULE shcore = LoadLibraryExW( L"shcore.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	if ( shcore != NULL ) {
 		typedef HRESULT ( WINAPI *SetProcessDpiAwarenessFn )( int );
 		SetProcessDpiAwarenessFn setProcessDpiAwareness =
@@ -2847,7 +2847,7 @@ void EmailCrashReport(LPSTR messageText) {
 
 	lastEmailTime = Sys_Milliseconds();
 
-	HINSTANCE mapi = LoadLibrary("MAPI32.DLL");
+	HINSTANCE mapi = LoadLibraryExW( L"MAPI32.DLL", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	if (mapi) {
 		MAPISendMail = (LPMAPISENDMAIL)GetProcAddress(mapi, "MAPISendMail");
 		if (MAPISendMail) {
@@ -2896,6 +2896,10 @@ DoomMain
 ==================
 */
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+	// Restrict implicit DLL loading to the application directory and System32,
+	// excluding the current working directory.
+	SetDefaultDllDirectories( LOAD_LIBRARY_SEARCH_DEFAULT_DIRS );
+
 	const HCURSOR hcurSave = ::SetCursor(LoadCursor(0, IDC_WAIT));
 	idStr translatedCmdLine;
 	const char *effectiveCmdLine = lpCmdLine;

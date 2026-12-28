@@ -96,8 +96,11 @@ make a new identity (`identityReset`), so an identity ban is a strong hint,
 not a lock; the address ban beside it still holds.
 
 **What identities tell a server, and what it keeps.** A server learns only the
-key a player's game made for that server. It cannot work out the player's key
-on any other server, nor anything about their computer. Your server keeps
+key a player's game made for that server and network endpoint. Because remote
+clients bind key derivation to both the server's ID and the connected server
+address and lock to a single server ID per session, a hostile server cannot
+replay another server's ID to harvest or correlate a player's key across
+servers. Your server keeps
 identities in four places, all in its save folder: `banlist.txt` (identity
 bans), `ranking.txt` with `g_ranking 1` (an identity, the last name seen with
 it and a rating; no addresses), the admin log (identity bans and their
@@ -492,6 +495,12 @@ A server also limits what one player can make it store or pass on:
 - Messages that follow a player's disconnect in the same packet are ignored.
 - A message too big for a packet once compressed is dropped instead of
   stopping the server.
+- Failed join-password (`g_password`) attempts consume the connection challenge,
+  compare secrets in constant time, and lock out repeated failures per source
+  address or IPv6 `/64` prefix.
+- Per-frame UDP packet processing is bounded by count and wall-clock time so
+  unauthenticated floods cannot starve simulation, snapshots, or rendering.
+- Muted players are blocked from both text chat and voice forwarding.
 
 A server can change only the player settings that are meant to be shared over
 the network, never private or unrelated ones, and a settings update that

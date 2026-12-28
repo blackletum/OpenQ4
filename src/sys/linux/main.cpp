@@ -1197,15 +1197,10 @@ void idSysLocal::OpenURL( const char *url, bool quit ) {
 	common->Printf( "Open URL: %s\n", url );
 
 	// opening an URL on *nix can mean a lot of things .. 
-	// prefer a user-provided script, then fall back to freedesktop helpers.
-
-	// look in the savepath first, then in the basepath
-	script_path = fileSystem->BuildOSPath( cvarSystem->GetCVarString( "fs_savepath" ), "", "openurl.sh" );
+	// never execute scripts from writable fs_savepath; use read-only basepath
+	// openurl.sh if installed, otherwise fall back to freedesktop helpers.
+	script_path = fileSystem->BuildOSPath( cvarSystem->GetCVarString( "fs_basepath" ), "", "openurl.sh" );
 	script_file = fileSystem->OpenExplicitFileRead( script_path );
-	if ( !script_file ) {
-		script_path = fileSystem->BuildOSPath( cvarSystem->GetCVarString( "fs_basepath" ), "", "openurl.sh" );
-		script_file = fileSystem->OpenExplicitFileRead( script_path );
-	}
 	if ( !script_file ) {
 		idStr openerPath;
 		if ( Sys_FindExecutableOnPath( "xdg-open", openerPath ) ) {

@@ -884,9 +884,9 @@ public:
 
 private:
 	byte			seq[65536];
-	int				bloc;
-	int				blocMax;
-	int				blocIn;
+	int64			bloc;
+	int64			blocMax;
+	int64			blocIn;
 	int				blocNode;
 	int				blocPtrs;
 
@@ -1021,8 +1021,8 @@ idCompressor_Huffman::Get_bit
 */
 int idCompressor_Huffman::Get_bit() {
 	int t;
-	int wh = bloc >> 3;
-	int whb = wh>> 16;
+	int64 wh = bloc >> 3;
+	int64 whb = wh >> 16;
 	if ( whb != blocIn ) {
 		const int readBytes = file->Read( seq, sizeof( seq ) );
 		if ( readBytes > 0 ) {
@@ -1413,7 +1413,7 @@ int idCompressor_Huffman::Read( void *outData, int outLength ) {
 		AddRef( (byte) ch );				/* Increment node */
 	}
 
-	compressedSize = bloc >> 3;
+	compressedSize = static_cast<int>( Min<int64>( bloc >> 3, idMath::INT_MAX ) );
 	unCompressedSize += i;
 	return i;
 }
