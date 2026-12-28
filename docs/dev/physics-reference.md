@@ -226,9 +226,19 @@ not one. A callback that stops the body rests it, as in legacy.
 
 ### Articulated figures (PHYS-03)
 
-Applies to every `idPhysics_AF`: AI and player ragdolls, scripted and placed
+The enhanced solver handles AI and player ragdolls, scripted and placed
 figures, chains and lights. Stock AF defs are read as authored. Tree joints
 are still solved exactly by `idAFTree` in linear time.
+
+**Animated hinges ([#318](https://github.com/openQ4/openQ4/issues/318)).**
+In Putrification Center, the marine switches to a ragdoll at animation
+frame 280. A hinge connects it to the moving hook until the script lets go
+at 20.5 seconds. On 0.16.0 the limbs can catch on the belt and snap free.
+While a hinge connects a figure to an animated joint, enhanced physics
+omits the extra contact margin. The search still covers the body's full
+travel for the step, with a minimum reach of two units. The normal margin
+returns on release. Internal hinges and lights fixed to the world keep
+their usual settings.
 
 1. Speculative contacts per body (reach = the body's travel plus
    `af_enhancedMargin`, at least legacy's 2 units), with exact gaps
@@ -417,7 +427,7 @@ pass as ten hits below the guard.
 | `tools/tests/physics_enhanced_solver.py` | Native test of the production kernels and telemetry (CI). |
 | `tools/tests/physics_defects.py` | PHYS-01 defect repros in stock maps, both modes. The stuck-limb repro pools three stagings (`--stagings`). |
 | `tools/tests/physics_envelope.py` | PHYS-04 behaviour envelope: `--scene ai`, `moveables`, `moveables-flat`, `crates-flat`, `barrels-flat`, `mp` or `awakening`. |
-| `tools/tests/physics_coverage.py` | PHYS-04 for bodies held by the world and for client debris. |
+| `tools/tests/physics_coverage.py` | PHYS-04 for hanging lights, Putra's moving hooks (`--suites conveyor`) and client debris. |
 | `tools/tests/physics_campaign.py` | PHYS-04 for the stock campaign: the 31-stage level chain and the scripted set pieces, both modes. |
 | `tools/tests/physics_integration.py` | PHYS-05 saves, client, MVD and dedicated checks. |
 

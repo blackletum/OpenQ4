@@ -17,6 +17,8 @@ Suites:
             Enhanced mode must swing within 0.4x to 1.6x of legacy (or both
             under 4 units), end no further from where it hung, and stretch
             its joints no more than legacy.
+  conveyor  Putra's two marines as they leave the belt on moving hooks (#318).
+            Check both lanes through the lift, travel and scripted release.
   debris    client-side debris (the chunks effects throw: no entity, no
             network state): launching barrels set off together.
             The pieces' count, spread around the blast and speed are compared
@@ -115,6 +117,63 @@ def judge_hanging(legacy: dict, enhanced: dict) -> list[str]:
     return why
 
 
+CONVEYOR_SAMPLES = 64
+
+
+def conveyor_workload() -> dict:
+    # Use the map's spawn function directly so the two random waits in each
+    # lane's loop cannot change the sampling phase. The real animation event
+    # starts the ragdoll and binds it to the moving hook at frame 280.
+    steps = ["god", "notarget", "noclip", "setviewpos 5300 1030 -230 90", "@wait 30",
+             "physicsStats start conveyor",
+             "script \"thread hookedbodies::SpawnHookedBody( '5152 1338 -279', 90, 180, 1 ); "
+             "thread hookedbodies::SpawnHookedBody( '5472 1338 -279', 90, 180, 2 );\"",
+             "@wait 712"]
+    # Sample the transition and the edge of the belt closely. The drop after
+    # 20.5 seconds is intentional and must not count against the speed limit.
+    for _ in range(CONVEYOR_SAMPLES):
+        steps += ["physicsQuality hooked_", "@wait 4"]
+    steps += ["@wait 264", "physicsQuality hooked_", "@wait 80", "physicsQuality hooked_", "physicsStats stop"]
+    return {"map": "game/putra", "steps": steps}
+
+
+def analyse_conveyor(result: dict) -> dict:
+    blocks = pd.quality_blocks(result["log_text"])
+    if len(blocks) != CONVEYOR_SAMPLES + 2:
+        return {"error": f"got {len(blocks)} conveyor samples, want {CONVEYOR_SAMPLES + 2}"}
+    lanes = {}
+    for name in ("hooked_1", "hooked_2"):
+        # The first four samples precede frame 280. Once the hinge engages,
+        # require an uninterrupted trace through the last pre-release sample.
+        ride = [block[name] for block in blocks[:-1] if name in block]
+        drop = blocks[-1].get(name)
+        if any(name not in block for block in blocks[5:-1]) or any(row["joints"] != 14 for row in ride):
+            return {"error": f"{name} missing or detached during the ride"}
+        if not drop or drop["joints"] != 13 or drop["origin"][2] >= ride[-1]["origin"][2] - 32:
+            return {"error": f"{name} did not release"}
+        lanes[name] = {
+            "travel": round(ride[-1]["origin"][1] - ride[0]["origin"][1], 1),
+            "peak_speed": max(row["speed"] for row in ride),
+            "peak_stretch": max(row["stretch"] for row in ride),
+        }
+    return lanes
+
+
+def judge_conveyor(legacy: dict, enhanced: dict) -> list[str]:
+    if "error" in legacy or "error" in enhanced:
+        return [legacy.get("error") or enhanced.get("error")]
+    why = []
+    for name, ref in legacy.items():
+        lane = enhanced[name]
+        if min(ref["travel"], lane["travel"]) < 150:
+            why.append(f"{name} did not follow the hook")
+        if lane["peak_stretch"] > ref["peak_stretch"] + 1.0:
+            why.append(f"{name} stretched more than one unit beyond legacy")
+        if lane["peak_speed"] > ref["peak_speed"] * 1.6:
+            why.append(f"{name} exceeded 1.6x legacy speed")
+    return why
+
+
 def debris_workload() -> dict:
     return {
         "map": "game/airdefense1",
@@ -191,7 +250,7 @@ def main() -> int:
     parser.add_argument("--save-root", type=Path, default=pw.ROOT / ".tmp/physics-coverage")
     parser.add_argument("--renderer", choices=("gl", "vulkan"), default="gl")
     parser.add_argument("--timeout", type=int, default=300)
-    parser.add_argument("--suites", default="hanging,debris")
+    parser.add_argument("--suites", default="hanging,conveyor,debris")
     parser.add_argument("--sites", default=",".join(HANGING_SITES))
     parser.add_argument("--hits", default=",".join(h[0] for h in HANGING_HITS))
     parser.add_argument("--output", type=Path)
@@ -219,6 +278,13 @@ def main() -> int:
                 why = judge_hanging(metrics["legacy"], metrics["enhanced"])
                 report.append({"case": name, "legacy": metrics["legacy"], "enhanced": metrics["enhanced"], "why": why,
                                "passed": not why and all(result["passed"] for result in runs.values())})
+    if "conveyor" in suites:
+        workload = conveyor_workload()
+        runs = {mode: run(args, "conveyor", workload, mode) for mode in ("legacy", "enhanced")}
+        metrics = {mode: analyse_conveyor(result) for mode, result in runs.items()}
+        why = judge_conveyor(metrics["legacy"], metrics["enhanced"])
+        report.append({"case": "conveyor", **metrics, "why": why,
+                       "passed": not why and all(result["passed"] for result in runs.values())})
     if "debris" in suites:
         workload = debris_workload()
         runs = {mode: run(args, "debris", workload, mode) for mode in ("legacy", "enhanced")}

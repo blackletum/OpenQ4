@@ -22,6 +22,11 @@ Moving the mouse down a full server list is smoother in Join Game.
 Map previews are ready when you hover, and selecting a server keeps
 its details pinned while you browse the other rows.
 
+## Unreleased — Putrification Center (#318)
+
+With Enhanced Physics on, the marines now swing clear of the conveyor
+without jerking or stretching as the hooks lift them.
+
 ## Unreleased — Lightning Gun ammo (#316)
 
 The single-player weapon wheel now shows how many coils you have left,

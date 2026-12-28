@@ -130,6 +130,15 @@ note and discarded experiment is recorded in the
   constrained bodies, moveables, debris, and Awakening `q4xbase` content.
   Scripted AF set pieces, vehicles and trigger-driven moveables must complete
   their progression in the Q4-02 campaign chain with the switch on.
+  - **Putrification Center conveyor ([#318](https://github.com/openQ4/openQ4/issues/318)).**
+    Run `python tools/tests/physics_coverage.py --suites conveyor` with the
+    retail assets. The test starts both lanes at the same time and follows
+    the marines from the lift through release. On Windows x64, the largest
+    sampled joint gap across the two lanes was 10.22 units on 0.16.0 and
+    6.48 on the unpatched development build. Removing the extra contact
+    margin while the hinge follows an animated joint brought it down to
+    1.31 units. Peak body speed fell from 445 to 192 units/s on the
+    development build. Both marines traveled 201 units and dropped on cue.
 - [x] **PHYS-05 — P1 for promotion, integration: saves, multiplayer, demos and
   presentation.** Saves load in either mode and survive switching between
   them. Enhanced-only state is either rebuilt on load or written in a

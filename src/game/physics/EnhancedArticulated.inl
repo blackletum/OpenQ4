@@ -207,6 +207,22 @@ bool idPhysics_AF::BodyAttachedToWorldNoCollision( const idAFBody *body ) {
 	return false;
 }
 
+// An animated hinge keeps pulling even when the figure clears a ledge.
+// The extra speculative margin can keep supporting the limbs on the old
+// contact plane until they snap free (Putra's conveyor, #318). Keep the
+// full step's travel and the two-unit minimum, without the extra margin.
+static float EnhancedFigureContactMargin( const idPhysics_AF &figure, const idEntity *owner ) {
+	if ( figure.GetMasterBody() && owner->GetBindJoint() != INVALID_JOINT ) {
+		for ( int i = 0; i < figure.GetNumConstraints(); i++ ) {
+			const idAFConstraint *constraint = figure.GetConstraint( i );
+			if ( constraint->GetType() == CONSTRAINT_HINGE && !constraint->GetBody2() ) {
+				return 0.0f;
+			}
+		}
+	}
+	return af_enhancedMargin.GetFloat();
+}
+
 /*
 ================
 idPhysics_AF::EvaluateContactsEnhanced
@@ -235,7 +251,7 @@ bool idPhysics_AF::EvaluateContactsEnhanced( float timeStep ) {
 		return false;
 	}
 
-	const float margin = af_enhancedMargin.GetFloat();
+	const float margin = EnhancedFigureContactMargin( *this, self );
 	idClip *clipWorld = parallelMode ? gameLocal.GetEntityClipWorld( self ) : NULL;
 	for ( int i = 0; i < bodies.Num(); i++ ) {
 		idAFBody *body = bodies[i];
@@ -1298,6 +1314,7 @@ void idPhysics_AF::CheckForCollisionsEnhanced( float timeStep, bool parallelMode
 
 	const float slop = af_enhancedSlop.GetFloat();
 	const float recoveryStep = af_enhancedRecoverySweep.GetFloat();
+	const float margin = EnhancedFigureContactMargin( *this, self );
 	const int auditFrames = af_enhancedAuditFrames.GetInteger();
 	idClip *clipWorld = parallelMode ? gameLocal.GetEntityClipWorld( self ) : NULL;
 
@@ -1333,7 +1350,7 @@ void idPhysics_AF::CheckForCollisionsEnhanced( float timeStep, bool parallelMode
 			bool stopped = false;
 
 			const bool embedded = af_enhancedEmbeddedSweep.GetInteger() >= 2 && i < enhancedEmbedded.Num() && enhancedEmbedded[i];
-			const bool fast = embedded || displacement > reach - af_enhancedMargin.GetFloat() * 0.5f || turn > af_enhancedRotationSweep.GetFloat();
+			const bool fast = embedded || displacement > reach - margin * 0.5f || turn > af_enhancedRotationSweep.GetFloat();
 
 			bool audit = false;
 			bool verified = false;
