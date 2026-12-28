@@ -36,7 +36,7 @@ void idMultiplayerGame::ResetVoiceState( int client ) {
 	voiceSilenced[client] = false;
 	if ( soundSystem ) soundSystem->StopVoiceData( client );
 	// Mutes belong to this connection, never to the next occupant of its slot.
-	for ( int i = 0; i < gameLocal.numClients; ++i ) {
+	for ( int i = 0; i < gameLocal.numClients && i < MAX_CLIENTS; ++i ) {
 		idEntity* entity = gameLocal.entities[i];
 		if ( entity && entity->IsType( idPlayer::GetClassType() ) ) static_cast<idPlayer*>( entity )->MutePlayer( client, false );
 	}
@@ -47,7 +47,7 @@ void idMultiplayerGame::ServerVoiceMute_f( const idCmdArgs& args ) {
 	if ( !args.Argv( 1 )[0] || strlen( args.Argv( 1 ) ) > 2 ) return;
 	for ( const char* digit = args.Argv( 1 ); *digit; ++digit ) if ( *digit < '0' || *digit > '9' ) return;
 	const int client = atoi( args.Argv( 1 ) );
-	if ( client < 0 || client >= gameLocal.numClients || ( idStr::Cmp( args.Argv( 2 ), "0" ) && idStr::Cmp( args.Argv( 2 ), "1" ) ) ) return;
+	if ( client < 0 || client >= gameLocal.numClients || client >= MAX_CLIENTS || ( idStr::Cmp( args.Argv( 2 ), "0" ) && idStr::Cmp( args.Argv( 2 ), "1" ) ) ) return;
 	voiceSilenced[client] = args.Argv( 2 )[0] == '1';
 	common->Printf( "VOICE_MODERATION client=%d muted=%d\n", client, voiceSilenced[client] );
 }
@@ -79,7 +79,8 @@ void idGameLocal::ClientReceiveVoice( const idBitMsg& msg ) {
 
 void idMultiplayerGame::ReceiveAndForwardVoiceData( int clientNum, const idBitMsg &inMsg, int messageType ) {
 	if ( clientNum < 0 || clientNum >= gameLocal.numClients || clientNum >= MAX_CLIENTS ||
-		!gameLocal.serverInfo.GetBool( "si_voiceChat" ) || voiceSilenced[clientNum] ) return;
+		!gameLocal.serverInfo.GetBool( "si_voiceChat" ) || voiceSilenced[clientNum] ||
+		gameLocal.IsClientTextMuted( clientNum ) ) return;
 	idEntity* entity = gameLocal.entities[clientNum];
 	if ( !entity || !entity->IsType( idPlayer::GetClassType() ) ) return;
 	idPlayer* from = static_cast<idPlayer*>( entity );
@@ -203,9 +204,11 @@ void idMultiplayerGame::XmitVoiceData() {
 			hudTransmitSelf[ s ] = transmitSelf;
 		}
 		if ( talker != hudTransmitOther[ s ] ) {
-			if ( talker >= 0 && talker < gameLocal.numClients && gameLocal.entities[talker] ) {
+			if ( talker >= 0 && talker < gameLocal.numClients && talker < MAX_CLIENTS &&
+				 gameLocal.entities[talker] && gameLocal.entities[talker]->IsType( idPlayer::GetClassType() ) ) {
 				idPlayer* from = static_cast<idPlayer*>( gameLocal.entities[talker] );
-				seatPlayer->mphud->SetStateString( "audio_name", from->GetUserInfo()->GetString( "ui_name" ) );
+				const idDict *fromInfo = from->GetUserInfo();
+				seatPlayer->mphud->SetStateString( "audio_name", fromInfo ? fromInfo->GetString( "ui_name" ) : "" );
 				seatPlayer->mphud->SetStateInt( "oq4_audio_team", gameLocal.PlayersShareSide() ? from->team : -1 );
 				seatPlayer->mphud->HandleNamedEvent( "show_transmit" );
 			} else seatPlayer->mphud->HandleNamedEvent( "hide_transmit" );
@@ -220,7 +223,8 @@ void idMultiplayerGame::ReceiveAndPlayVoiceData( const idBitMsg &inMsg ) {
 	const int generation = inMsg.ReadLong();
 	idPlayer* local = gameLocal.GetLocalPlayer();
 	if ( !local || client < 0 || client >= gameLocal.numClients || client >= MAX_CLIENTS ||
-		!gameLocal.entities[client] || gameLocal.spawnIds[client] != generation ) return;
+		!gameLocal.entities[client] || !gameLocal.entities[client]->IsType( idPlayer::GetClassType() ) ||
+		gameLocal.spawnIds[client] != generation ) return;
 	// Allow room playback unless every local seat has muted the talker.
 	bool allMuted = true;
 	const int seatCount = Max( 1, gameLocal.numLocalSeats );

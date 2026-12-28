@@ -1376,6 +1376,11 @@ bool idBrittleFracture::ClientReceiveEvent( int event, int time, const idBitMsg 
 			dir[0] = msg.ReadFloat();
 			dir[1] = msg.ReadFloat();
 			dir[2] = msg.ReadFloat();
+			if ( msg.IsReadOverflowed() ||
+				 !std::isfinite( point[0] ) || !std::isfinite( point[1] ) || !std::isfinite( point[2] ) ||
+				 !std::isfinite( dir[0] ) || !std::isfinite( dir[1] ) || !std::isfinite( dir[2] ) ) {
+				return true;
+			}
 			ProjectDecal( point, dir, time, NULL );
 			return true;
 		}
@@ -1386,6 +1391,11 @@ bool idBrittleFracture::ClientReceiveEvent( int event, int time, const idBitMsg 
 			dir[0] = msg.ReadFloat();
 			dir[1] = msg.ReadFloat();
 			dir[2] = msg.ReadFloat();
+			if ( msg.IsReadOverflowed() ||
+				 !std::isfinite( point[0] ) || !std::isfinite( point[1] ) || !std::isfinite( point[2] ) ||
+				 !std::isfinite( dir[0] ) || !std::isfinite( dir[1] ) || !std::isfinite( dir[2] ) ) {
+				return true;
+			}
 			Shatter( point, dir, time );
 			return true;
 		}

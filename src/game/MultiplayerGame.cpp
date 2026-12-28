@@ -3724,9 +3724,16 @@ bool idMultiplayerGame::InitializeRefereeAuthentication( void ) {
 			++length;
 		}
 	}
+	static const int MP_REFEREE_AUTH_MIN_PASSWORD_BYTES = 8;
 	const bool oversized = length > MP_REFEREE_AUTH_MAX_PASSWORD_BYTES;
+	const bool tooShort = length > 0 && length < MP_REFEREE_AUTH_MIN_PASSWORD_BYTES;
 	if ( oversized ) {
 		gameLocal.Warning( "ignored overlong one-shot referee credential" );
+		g_refPassword.SetString( "" );
+		length = 0;
+	} else if ( tooShort ) {
+		gameLocal.Warning( "ignored short one-shot referee credential (minimum %d bytes)",
+			MP_REFEREE_AUTH_MIN_PASSWORD_BYTES );
 		g_refPassword.SetString( "" );
 		length = 0;
 	} else if ( length > 0 ) {
@@ -11539,6 +11546,7 @@ idMultiplayerGame::Clear
 */
 void idMultiplayerGame::Clear() {
 	ResetVoiceState();
+	IdentityClientResetSession();
 	ResetReviewAdvance();
 	countdownCancelGraceTime = 0;
 
@@ -15534,7 +15542,7 @@ void idMultiplayerGame::ServerCallPackedVote( int clientNum, const idBitMsg &msg
 	if ( wireFieldFlags & VOTEFLAG_KICK ) {
 		if ( !ReadVoteKickTarget( msg, voteData.m_kick ) ) return;
 	}
-	if ( msg.GetRemainingReadBits() != 0 ) {
+	if ( msg.IsReadOverflowed() || msg.GetRemainingReadBits() != 0 ) {
 		common->Warning( "Ignoring packed vote from client %d with %d trailing bits", clientNum, msg.GetRemainingReadBits() );
 		return;
 	}
@@ -24594,14 +24602,21 @@ const char* idMultiplayerGame::HandleGuiCommands( const char *_menuCommand ) {
 			if ( args.Argc() - icmd >= 2 ) {
 				idStr key = args.Argv( icmd++ );
 				idStr bind = args.Argv( icmd++ );
-				cmdSystem->BufferCommandText( CMD_EXEC_NOW, va( "bindunbindtwo \"%s\" \"%s\"", key.c_str(), bind.c_str() ) );
+				idCmdArgs bindArgs;
+				bindArgs.AppendArg( "bindunbindtwo" );
+				bindArgs.AppendArg( key.c_str() );
+				bindArgs.AppendArg( bind.c_str() );
+				cmdSystem->BufferCommandArgs( CMD_EXEC_NOW, bindArgs );
 				mainGui->SetKeyBindingNames();
 			}
 			continue;
 		} else if ( !idStr::Icmp( cmd, "clearbind" ) ) {
 			if ( args.Argc() - icmd >= 1 ) {
 				idStr bind = args.Argv( icmd++ );
-				cmdSystem->BufferCommandText( CMD_EXEC_NOW, va( "unbind \"%s\"", bind.c_str() ) );
+				idCmdArgs unbindArgs;
+				unbindArgs.AppendArg( "unbind" );
+				unbindArgs.AppendArg( bind.c_str() );
+				cmdSystem->BufferCommandArgs( CMD_EXEC_NOW, unbindArgs );
 				mainGui->SetKeyBindingNames();
 			}
 			continue;
@@ -29327,7 +29342,7 @@ void idMultiplayerGame::ServerCallVote( int clientNum, const idBitMsg &msg ) {
 		int client = -1;
 		if ( !ParseVotePlayerSlot( value, client ) || !ReadVoteKickTarget( msg, client ) ) return;
 	}
-	if ( msg.GetRemainingReadBits() != 0 ) {
+	if ( msg.IsReadOverflowed() || msg.GetRemainingReadBits() != 0 ) {
 		common->Warning( "Ignoring legacy vote from client %d with %d trailing bits", clientNum, msg.GetRemainingReadBits() );
 		return;
 	}

@@ -1949,15 +1949,18 @@ ID_INLINE void idGameLocal::WriteDecl( idBitMsg &msg, const idDecl *decl ) {
 ID_INLINE const idDecl* idGameLocal::ReadDecl( const idBitMsg &msg, declType_t type ) {
 	// openQ4 MP-22: a retail recording's own numbering while one plays
 	int index = gameLocal.NetworkDeclIndex( type, msg.ReadLong() );
-	if ( index < 0 || index >= declManager->GetNumDecls( type ) ) {
-		gameLocal.Error( "ReadDecl: no %s decl at network index %d", declManager->GetDeclNameFromType( type ), index );
+	if ( msg.IsReadOverflowed() || index < 0 || index >= declManager->GetNumDecls( type ) ) {
+		gameLocal.Warning( "ReadDecl: no %s decl at network index %d", declManager->GetDeclNameFromType( type ), index );
+		return NULL;
 	}
 	const idDecl *decl = declManager->DeclByIndex( type, index );
 	if ( !decl ) {
-		gameLocal.Error( "ReadDecl: NULL %s decl at index %d", declManager->GetDeclNameFromType( type ), index );
+		gameLocal.Warning( "ReadDecl: NULL %s decl at index %d", declManager->GetDeclNameFromType( type ), index );
+		return NULL;
 	}
 	if ( decl->IsImplicit() ) {
-		gameLocal.Error( "ReadDecl: %s decl %s ( index %d ) is implicit", declManager->GetDeclNameFromType( type ), decl->GetName(), decl->Index() );
+		gameLocal.Warning( "ReadDecl: %s decl %s ( index %d ) is implicit", declManager->GetDeclNameFromType( type ), decl->GetName(), decl->Index() );
+		return NULL;
 	}
 	return decl;
 }
@@ -1973,15 +1976,18 @@ ID_INLINE void idGameLocal::WriteDecl( idBitMsgDelta &msg, const idDecl *decl ) 
 ID_INLINE const idDecl* idGameLocal::ReadDecl( const idBitMsgDelta &msg, declType_t type ) {
 	// openQ4 MP-22: a retail recording's own numbering while one plays
 	int index = gameLocal.NetworkDeclIndex( type, msg.ReadLong() );
-	if ( index < 0 || index >= declManager->GetNumDecls( type ) ) {
-		gameLocal.Error( "ReadDecl: no %s decl at network index %d", declManager->GetDeclNameFromType( type ), index );
+	if ( msg.IsReadOverflowed() || index < 0 || index >= declManager->GetNumDecls( type ) ) {
+		gameLocal.Warning( "ReadDecl: no %s decl at network index %d", declManager->GetDeclNameFromType( type ), index );
+		return NULL;
 	}
 	const idDecl *decl = declManager->DeclByIndex( type, index );
 	if ( !decl ) {
-		gameLocal.Error( "ReadDecl: NULL %s decl at index %d", declManager->GetDeclNameFromType( type ), index );
+		gameLocal.Warning( "ReadDecl: NULL %s decl at index %d", declManager->GetDeclNameFromType( type ), index );
+		return NULL;
 	}
 	if ( decl->IsImplicit() ) {
-		gameLocal.Error( "ReadDecl: %s decl %s ( index %d ) is implicit", declManager->GetDeclNameFromType( type ), decl->GetName(), decl->Index() );
+		gameLocal.Warning( "ReadDecl: %s decl %s ( index %d ) is implicit", declManager->GetDeclNameFromType( type ), decl->GetName(), decl->Index() );
+		return NULL;
 	}
 	return decl;
 }

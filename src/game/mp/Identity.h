@@ -44,10 +44,13 @@ static const int MP_ID_KEY_TEXT_BYTES = 24;			// "id:<16 hex>" or "ghost:<6 lett
 
 // Domain separation: the seed derivation and the signed proof can never be
 // confused with each other or with another protocol's use of the same key.
-#define MP_ID_SEED_DOMAIN		"openQ4 identity seed v1"
-#define MP_ID_PROOF_DOMAIN		"openQ4 identity proof v1"
+#define MP_ID_SEED_DOMAIN			"openQ4 identity seed v1"
+#define MP_ID_SEED_ENDPOINT_DOMAIN	"openQ4 identity seed v2"
+#define MP_ID_PROOF_DOMAIN			"openQ4 identity proof v1"
 static const int MP_ID_SEED_DOMAIN_BYTES = sizeof( MP_ID_SEED_DOMAIN );		// the nul included
+static const int MP_ID_SEED_ENDPOINT_DOMAIN_BYTES = sizeof( MP_ID_SEED_ENDPOINT_DOMAIN );
 static const int MP_ID_PROOF_DOMAIN_BYTES = sizeof( MP_ID_PROOF_DOMAIN );
+static const int MP_ID_ENDPOINT_MAX_BYTES = 128;
 static const int MP_ID_PROOF_MESSAGE_BYTES = MP_ID_PROOF_DOMAIN_BYTES + MP_ID_SERVER_ID_BYTES + MP_ID_NONCE_BYTES + 4 + 4;
 
 //----------------------------------------------------------------
@@ -110,6 +113,39 @@ inline void MPIdServerSeed( const unsigned char seed[ MP_ID_SEED_BYTES ], const 
 	idCrypto::SecureWipe( digest, sizeof( digest ) );
 }
 
+// Endpoint-bound seed derivation for remote servers: mixes the canonical
+// connected server address into the key so a malicious server presenting
+// another server's si_identityId cannot obtain the player's key for that server.
+inline void MPIdServerSeedForEndpoint( const unsigned char seed[ MP_ID_SEED_BYTES ],
+		const unsigned char serverId[ MP_ID_SERVER_ID_BYTES ], const char *serverEndpoint,
+		unsigned char out[ MP_ID_SEED_BYTES ] ) {
+	if ( serverEndpoint == 0 || serverEndpoint[ 0 ] == '\0' ) {
+		MPIdServerSeed( seed, serverId, out );
+		return;
+	}
+	int endpointLen = static_cast<int>( strlen( serverEndpoint ) );
+	if ( endpointLen > MP_ID_ENDPOINT_MAX_BYTES ) {
+		endpointLen = MP_ID_ENDPOINT_MAX_BYTES;
+	}
+	unsigned char buffer[ MP_ID_SEED_ENDPOINT_DOMAIN_BYTES + MP_ID_SEED_BYTES + MP_ID_SERVER_ID_BYTES + MP_ID_ENDPOINT_MAX_BYTES ];
+	memcpy( buffer, MP_ID_SEED_ENDPOINT_DOMAIN, MP_ID_SEED_ENDPOINT_DOMAIN_BYTES );
+	memcpy( buffer + MP_ID_SEED_ENDPOINT_DOMAIN_BYTES, seed, MP_ID_SEED_BYTES );
+	memcpy( buffer + MP_ID_SEED_ENDPOINT_DOMAIN_BYTES + MP_ID_SEED_BYTES, serverId, MP_ID_SERVER_ID_BYTES );
+	for ( int i = 0; i < endpointLen; ++i ) {
+		char c = serverEndpoint[ i ];
+		if ( c >= 'A' && c <= 'Z' ) {
+			c = static_cast<char>( c - 'A' + 'a' );
+		}
+		buffer[ MP_ID_SEED_ENDPOINT_DOMAIN_BYTES + MP_ID_SEED_BYTES + MP_ID_SERVER_ID_BYTES + i ] = static_cast<unsigned char>( c );
+	}
+	const size_t totalBytes = static_cast<size_t>( MP_ID_SEED_ENDPOINT_DOMAIN_BYTES + MP_ID_SEED_BYTES + MP_ID_SERVER_ID_BYTES + endpointLen );
+	unsigned char digest[ idCrypto::SHA512_DIGEST_BYTES ];
+	idCrypto::SHA512( buffer, totalBytes, digest );
+	memcpy( out, digest, MP_ID_SEED_BYTES );
+	idCrypto::SecureWipe( buffer, sizeof( buffer ) );
+	idCrypto::SecureWipe( digest, sizeof( digest ) );
+}
+
 inline void MPIdPutUint32( unsigned char *out, unsigned int value ) {
 	out[ 0 ] = static_cast<unsigned char>( value );
 	out[ 1 ] = static_cast<unsigned char>( value >> 8 );
@@ -136,6 +172,21 @@ inline void MPIdSignProof( const unsigned char seed[ MP_ID_SEED_BYTES ], const u
 	unsigned char serverSeed[ MP_ID_SEED_BYTES ];
 	unsigned char message[ MP_ID_PROOF_MESSAGE_BYTES ];
 	MPIdServerSeed( seed, serverId, serverSeed );
+	MPIdProofMessage( serverId, nonce, slot, connection, message );
+	idCrypto::Ed25519PublicKey( serverSeed, publicKey );
+	idCrypto::Ed25519Sign( signature, message, sizeof( message ), serverSeed );
+	idCrypto::SecureWipe( serverSeed, sizeof( serverSeed ) );
+}
+
+// The player's side for a remote connection: binds key derivation to the
+// connected server's endpoint address while keeping the wire proof unchanged.
+inline void MPIdSignProofForEndpoint( const unsigned char seed[ MP_ID_SEED_BYTES ],
+		const unsigned char serverId[ MP_ID_SERVER_ID_BYTES ], const char *serverEndpoint,
+		const unsigned char nonce[ MP_ID_NONCE_BYTES ], int slot, unsigned int connection,
+		unsigned char publicKey[ MP_ID_PUBLIC_KEY_BYTES ], unsigned char signature[ MP_ID_SIGNATURE_BYTES ] ) {
+	unsigned char serverSeed[ MP_ID_SEED_BYTES ];
+	unsigned char message[ MP_ID_PROOF_MESSAGE_BYTES ];
+	MPIdServerSeedForEndpoint( seed, serverId, serverEndpoint, serverSeed );
 	MPIdProofMessage( serverId, nonce, slot, connection, message );
 	idCrypto::Ed25519PublicKey( serverSeed, publicKey );
 	idCrypto::Ed25519Sign( signature, message, sizeof( message ), serverSeed );

@@ -9,6 +9,20 @@
 // RAVEN END
 // openQ4 MP-18: bans by address, text mutes, the chat flood window, the admin log
 #include "mp/ModerationFile.h"
+#include "../idlib/CryptoHash.h"
+
+static bool Game_ConstantTimePasswordMatch( const char *expected, const char *candidate ) {
+	const std::size_t expectedLen = expected != NULL ? std::strlen( expected ) : 0;
+	const std::size_t candidateLen = candidate != NULL ? std::strlen( candidate ) : 0;
+	std::uint8_t expectedDigest[ idCrypto::SHA256_DIGEST_BYTES ];
+	std::uint8_t candidateDigest[ idCrypto::SHA256_DIGEST_BYTES ];
+	idCrypto::SHA256( expected != NULL ? expected : "", expectedLen, expectedDigest );
+	idCrypto::SHA256( candidate != NULL ? candidate : "", candidateLen, candidateDigest );
+	const bool equal = idCrypto::ConstantTimeEquals( expectedDigest, candidateDigest, sizeof( expectedDigest ) );
+	idCrypto::SecureZero( expectedDigest, sizeof( expectedDigest ) );
+	idCrypto::SecureZero( candidateDigest, sizeof( candidateDigest ) );
+	return equal;
+}
 
 /*
 ===============================================================================
@@ -249,12 +263,12 @@ allowReply_t idGameLocal::ServerAllowClient( int clientId, int numClients, const
 		return ALLOW_NOTYET;
 	}
 
-	if ( !idStr::Cmp( pass, password ) ) {
+	if ( Game_ConstantTimePasswordMatch( pass, password ) ) {
 		return ALLOW_YES;
 	}
 
 	idStr::snPrintf( reason, MAX_STRING_CHARS, "#str_107143" );
-	Printf( "Rejecting client %s from IP %s: invalid password\n", guid, IP );
+	DPrintf( "Rejecting client %s from IP %s: invalid password\n", guid, IP );
 	return ALLOW_BADPASS;
 }
 
@@ -376,17 +390,17 @@ allowReply_t idGameLocal::RepeaterAllowClient( int clientId, int numClients, con
 		const char *nopvsPass = cvarSystem->GetCVarString( "g_repeaterPassword" );
 
 		if ( nopvsPass[ 0 ] != '\0' ) {
-			if ( idStr::Cmp( nopvsPass, privatePassword ) ) {
+			if ( !Game_ConstantTimePasswordMatch( nopvsPass, privatePassword ) ) {
 				// password is set, and they don't match.
 				idStr::snPrintf( reason, MAX_STRING_CHARS, "#str_107143" );
-				Printf( "Rejecting viewer %s from IP %s: invalid password for repeater\n", guid, IP );
+				DPrintf( "Rejecting viewer %s from IP %s: invalid password for repeater\n", guid, IP );
 				return ALLOW_BADPASS;
 			}
 
 			// once this client spawns in, they'll be marked private
 			privateViewerIds.Append( clientId );
 		} else {
-			if ( privatePass[ 0 ] != '\0' && !idStr::Cmp( privatePass, privatePassword ) ) {
+			if ( privatePass[ 0 ] != '\0' && Game_ConstantTimePasswordMatch( privatePass, privatePassword ) ) {
 				// once this client spawns in, they'll be marked private
 				privateViewerIds.Append( clientId );
 			}
@@ -394,7 +408,7 @@ allowReply_t idGameLocal::RepeaterAllowClient( int clientId, int numClients, con
 
 		// once this client spawns in, they'll be marked as a broadcaster
 		nopvsViewerIds.Append( clientId );
-	} else if ( privatePass[ 0 ] != '\0' && !idStr::Cmp( privatePass, privatePassword ) ) {
+	} else if ( privatePass[ 0 ] != '\0' && Game_ConstantTimePasswordMatch( privatePass, privatePassword ) ) {
 		// once this client spawns in, they'll be marked private
 		privateViewerIds.Append( clientId );
 	} else if( (numClients - numPrivateClients) >= ( cvarSystem->GetCVarInteger( "ri_maxViewers" ) - ri_privateViewers.GetInteger() ) ) {
@@ -416,12 +430,12 @@ allowReply_t idGameLocal::RepeaterAllowClient( int clientId, int numClients, con
 		return ALLOW_NOTYET;
 	}
 
-	if ( !idStr::Cmp( pass, password ) ) {
+	if ( Game_ConstantTimePasswordMatch( pass, password ) ) {
 		return ALLOW_YES;
 	}
 
 	idStr::snPrintf( reason, MAX_STRING_CHARS, "#str_107143" );
-	Printf( "Rejecting viewer %s from IP %s: invalid password\n", guid, IP );
+	DPrintf( "Rejecting viewer %s from IP %s: invalid password\n", guid, IP );
 	return ALLOW_BADPASS;
 }
 
@@ -3678,8 +3692,17 @@ void idGameLocal::ClientProcessReliableMessage( int clientNum, const idBitMsg &m
 				Warning( "Ignoring packed vote state with a malformed modifier, preset or arena field" );
 				break;
 			}
-			if ( msg.GetRemainingReadBits() != 0 ) {
+			if ( msg.IsReadOverflowed() || msg.GetRemainingReadBits() != 0 ) {
 				Warning( "Ignoring packed vote state with %d trailing bits", msg.GetRemainingReadBits() );
+				break;
+			}
+			if ( ( ( voteData.m_fieldFlags & VOTEFLAG_RULESET ) != 0 && voteData.m_ruleset != 0 && voteData.m_ruleset != 1 ) ||
+				( ( voteData.m_fieldFlags & VOTEFLAG_INSTAGIB ) != 0 && voteData.m_instagib != 0 && voteData.m_instagib != 1 ) ||
+				( ( voteData.m_fieldFlags & VOTEFLAG_KICK ) != 0 && ( voteData.m_kick < 0 || voteData.m_kick >= MAX_CLIENTS ) ) ||
+				( ( voteData.m_fieldFlags & VOTEFLAG_GAMETYPE ) != 0 && ( voteData.m_gameType < 0 || voteData.m_gameType >= MPVoteGameTypeCount() ) ) ||
+				( ( voteData.m_fieldFlags & VOTEFLAG_BUYING ) != 0 && ( voteData.m_buying < BUYING_MODE_OFF || voteData.m_buying >= BUYING_MODE_COUNT ) ) ||
+				( ( voteData.m_fieldFlags & VOTEFLAG_TEAMBALANCE ) != 0 && voteData.m_teamBalance != 0 && voteData.m_teamBalance != 1 ) ) {
+				Warning( "Ignoring packed vote state with invalid typed values" );
 				break;
 			}
 			mpGame.ClientStartPackedVote( clientNum, voteData );
@@ -3743,7 +3766,7 @@ void idGameLocal::ClientProcessReliableMessage( int clientNum, const idBitMsg &m
 					break;
 				}
 			}
-			if ( msg.GetRemainingReadBits() != 0 ) {
+			if ( msg.IsReadOverflowed() || msg.GetRemainingReadBits() != 0 ) {
 				Warning( "Ignoring vote update with %d trailing bits", msg.GetRemainingReadBits() );
 				break;
 			}
@@ -3920,7 +3943,7 @@ void idGameLocal::ClientProcessReliableMessage( int clientNum, const idBitMsg &m
 			break;
 		// openQ4 END
 		default: {
-			Error( "Unknown server->client reliable message: %d", id );
+			Warning( "Unknown server->client reliable message: %d", id );
 			break;
 		}
 	}
@@ -5419,6 +5442,9 @@ void idGameLocal::ServerModerationRequest( int clientNum, const idBitMsg &msg ) 
 	const int requestedSeconds = msg.ReadLong();
 	char wireReason[ MP_MOD_REASON_BYTES ];
 	msg.ReadString( wireReason, sizeof( wireReason ) );
+	if ( msg.IsReadOverflowed() ) {
+		return;
+	}
 	if ( msg.GetRemainingReadBits() != 0 ) {
 		return;
 	}
@@ -6798,6 +6824,10 @@ void idGameLocal::ProcessUnreliableMessage( const idBitMsg &msg ) {
 		}
 		// openQ4 (MP-25): unwrap seat-targeted unreliable message in multi-seat snapshots.
 		case GAME_UNRELIABLE_MESSAGE_SEAT_TARGET: {
+			if ( activeSplitClientNum >= 0 || numLocalSeats <= 1 ) {
+				common->Warning( "Ignoring nested or unexpected splitscreen unreliable route" );
+				break;
+			}
 			if ( msg.GetRemainingReadBits() < 16 ) {
 				common->Warning( "Ignoring truncated splitscreen unreliable route" );
 				break;
@@ -6818,7 +6848,7 @@ void idGameLocal::ProcessUnreliableMessage( const idBitMsg &msg ) {
 		}
 #ifdef _USE_VOICECHAT
 		case GAME_UNRELIABLE_MESSAGE_VOICEDATA_SERVER: {
-			mpGame.ReceiveAndPlayVoiceData( msg );
+			ClientReceiveVoice( msg );
 			break;
 		}
 #else
@@ -6827,7 +6857,8 @@ void idGameLocal::ProcessUnreliableMessage( const idBitMsg &msg ) {
 		}
 #endif
 		default: {
-			Error( "idGameLocal::ProcessUnreliableMessage() - Unknown unreliable message '%d'\n", type );
+			Warning( "idGameLocal::ProcessUnreliableMessage() - Unknown unreliable message '%d'\n", type );
+			break;
 		}
 	}
 }

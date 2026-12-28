@@ -1145,7 +1145,12 @@ void Cmd_Kill_f( const idCmdArgs &args ) {
 			player->Kill( false, false );
 // RAVEN BEGIN
 // rhummer: localized this string.. (killed client)
-			cmdSystem->BufferCommandText( CMD_EXEC_NOW, va( "say %s %d '%s^0'\n", common->GetLocalizedString( "#str_108022" ), player->entityNumber, gameLocal.userInfo[ player->entityNumber ].GetString( "ui_name" ) ) );
+			{
+				idCmdArgs sayArgs;
+				sayArgs.AppendArg( "say" );
+				sayArgs.AppendArg( va( "%s %d '%s^0'", common->GetLocalizedString( "#str_108022" ), player->entityNumber, gameLocal.userInfo[ player->entityNumber ].GetString( "ui_name" ) ) );
+				cmdSystem->BufferCommandArgs( CMD_EXEC_NOW, sayArgs );
+			}
 // RAVEN END
 		}
 	} else {
@@ -1552,7 +1557,12 @@ static void Cmd_Kick_f( const idCmdArgs &args ) {
 		gameLocal.Printf( "usage: kick <client nickname> or kick <client index>\n" );
 		return;
 	}
-	cmdSystem->BufferCommandText( CMD_EXEC_NOW, va( "say kicking out client %d '%s^0'\n", player->entityNumber, gameLocal.userInfo[ player->entityNumber ].GetString( "ui_name" ) ) );
+	{
+		idCmdArgs sayArgs;
+		sayArgs.AppendArg( "say" );
+		sayArgs.AppendArg( va( "kicking out client %d '%s^0'", player->entityNumber, gameLocal.userInfo[ player->entityNumber ].GetString( "ui_name" ) ) );
+		cmdSystem->BufferCommandArgs( CMD_EXEC_NOW, sayArgs );
+	}
 	// the kick deletes the player; a kick is not a lost connection (g_pauseOnDisconnect)
 	const int kickedClient = player->entityNumber;
 	gameLocal.ModerationLogClient( "kick", "console", kickedClient, "", 0 );

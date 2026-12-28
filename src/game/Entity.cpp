@@ -7008,6 +7008,9 @@ bool idEntity::ClientReceiveEvent( int event, int time, const idBitMsg &msg ) {
 			}
 			shader = static_cast< const idSoundShader* >( idGameLocal::ReadDecl( msg, DECL_SOUND ) );
 			channel = (s_channelType)msg.ReadByte();
+			if ( msg.IsReadOverflowed() || !shader ) {
+				return true;
+			}
 			StartSoundShader( shader, channel, 0, false, NULL );
 			return true;
 		}
@@ -7043,7 +7046,8 @@ bool idEntity::ClientReceiveEvent( int event, int time, const idBitMsg &msg ) {
 			loop = ( msg.ReadBits ( 1 ) != 0 );
 			predictBit = ( msg.ReadBits ( 1 ) != 0 );
 
-			if ( !effect || ( predictBit && g_predictedProjectiles.GetBool() ) ) {
+			if ( !effect || msg.IsReadOverflowed() || ( predictBit && g_predictedProjectiles.GetBool() ) ||
+				 !std::isfinite( origin.x ) || !std::isfinite( origin.y ) || !std::isfinite( origin.z ) ) {
 				return true;
 			}
 			if ( bse->Filtered( effect->GetName(), category ) ) {
@@ -7090,7 +7094,10 @@ bool idEntity::ClientReceiveEvent( int event, int time, const idBitMsg &msg ) {
 			origin2.z = msg.ReadFloat( );
 			category = ( effectCategory_t )msg.ReadByte();
 
-			if ( !effect ) {
+			if ( !effect || msg.IsReadOverflowed() ||
+				 !std::isfinite( origin.x ) || !std::isfinite( origin.y ) || !std::isfinite( origin.z ) ||
+				 !std::isfinite( origin2.x ) || !std::isfinite( origin2.y ) || !std::isfinite( origin2.z ) ||
+				 !std::isfinite( quat.x ) || !std::isfinite( quat.y ) || !std::isfinite( quat.z ) ) {
 				return true;
 			}
 			if ( bse->Filtered( effect->GetName(), category ) ) {
@@ -7707,9 +7714,14 @@ bool idAnimatedEntity::ClientReceiveEvent( int event, int time, const idBitMsg &
 			// openQ4 MP-22: Quake 4 1.4.2 sent no material type
 			const rvDeclMatType *collisionMaterialType = gameLocal.RetailSnapshotFormat() ? NULL :
 				ReadDamageEffectMaterialType( msg );
+			if ( msg.IsReadOverflowed() || !damageDef ||
+				 !std::isfinite( origin[0] ) || !std::isfinite( origin[1] ) || !std::isfinite( origin[2] ) ||
+				 !std::isfinite( dir[0] ) || !std::isfinite( dir[1] ) || !std::isfinite( dir[2] ) ) {
+				return true;
+			}
 // RAVEN BEGIN
 // ddynerman: removed redundant AddLocalDamageEffect()
-			trace_t collision;
+			trace_t collision = {};
 			collision.c.point = origin;
 			collision.c.material = collisionMaterial;
 			collision.c.materialType = collisionMaterialType;

@@ -1048,10 +1048,10 @@ bool idAI::ClientReceiveEvent( int event, int time, const idBitMsg &msg ) {
 		idBitMsg peek = msg;
 		idGameLocal::ReadDecl( peek, DECL_SOUND );
 		const s_channelType ch = (s_channelType)peek.ReadByte();
-		if ( ch == SND_CHANNEL_DAMAGE || ch == SND_CHANNEL_VOICE || ch == SND_CHANNEL_VOICE2 ) {
+		if ( !peek.IsReadOverflowed() && ( ch == SND_CHANNEL_DAMAGE || ch == SND_CHANNEL_VOICE || ch == SND_CHANNEL_VOICE2 ) ) {
 			netPainSoundTime = gameLocal.time + AI_NET_PAIN_SOUND_GAP_MSEC;
 		}
-		if ( ch == SND_CHANNEL_VOICE || ch == SND_CHANNEL_VOICE2 ) {
+		if ( !peek.IsReadOverflowed() && ( ch == SND_CHANNEL_VOICE || ch == SND_CHANNEL_VOICE2 ) ) {
 			netLastVoiceSoundTime = gameLocal.time;
 			if ( aifl.dead || ( netFlags & AI_NET_FLAG_DEAD ) != 0 ) {
 				netDeathSoundPlayed = true;
