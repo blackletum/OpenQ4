@@ -1264,9 +1264,12 @@ def _server_item(doc: Document, index: int, *, wide_cols: dict, three_col_tiles:
     doc.bind(f"{ident}-occ-track.display", f"{ident}-occ-track", "display", _sel(is_card, "block", "none"))
 
     # --- Structured Body Flexbox (morphs cleanly across Table, Media List & Graphical Tiles) ---
+    # Each of these nested flex items fills the space left by its fixed
+    # siblings. Start at the available width and let it shrink. Auto width
+    # makes RmlUi measure every row recursively when the inspector changes.
     primary = group(f"{ident}-primary", {
         "position": keyword("relative"), "display": keyword("flex"), "flex-direction": keyword("row"),
-        "align-items": keyword("center"), "flex-grow": number(1), "min-width": length(0),
+        "align-items": keyword("center"), "width": length(100, "%"), "flex-grow": number(1), "min-width": length(0),
         "pointer-events": keyword("none"),
     }, [lead_icons, name_lbl])
     doc.bind(f"{ident}-name.padding-left", f"{ident}-name", "padding-left", _sel(is_table, 6.0, 2.0))
@@ -1282,7 +1285,7 @@ def _server_item(doc: Document, index: int, *, wide_cols: dict, three_col_tiles:
 
     row_top = group(f"{ident}-rowtop", {
         "position": keyword("relative"), "display": keyword("flex"), "flex-direction": keyword("row"),
-        "align-items": keyword("center"), "flex-grow": number(1), "min-width": length(0),
+        "align-items": keyword("center"), "width": length(100, "%"), "flex-grow": number(1), "min-width": length(0),
         "pointer-events": keyword("none"),
     }, [primary, stats])
     doc.bind(f"{ident}-rowtop.flex-direction", f"{ident}-rowtop", "flex-direction", _sel(is_tile, "column", "row"))
@@ -1301,7 +1304,7 @@ def _server_item(doc: Document, index: int, *, wide_cols: dict, three_col_tiles:
     body = group(f"{ident}-body", {
         "position": keyword("relative"), "display": keyword("flex"), "flex-direction": keyword("row"),
         "align-items": keyword("center"), "justify-content": keyword("space-between"),
-        "flex-grow": number(1), "min-width": length(0), "box-sizing": keyword("border-box"),
+        "width": length(100, "%"), "flex-grow": number(1), "min-width": length(0), "box-sizing": keyword("border-box"),
         "padding-left": length(6), "padding-right": length(6), "padding-top": length(0), "padding-bottom": length(0),
         "pointer-events": keyword("none"),
     }, [row_top, meta, occ_track])
@@ -1711,7 +1714,7 @@ def _inspector_panel(doc: Document, portrait: dict, wide_cols: dict, vr_cond: di
 
     details_scroll = group("join-detail-scroll", {
         "position": keyword("relative"), "display": keyword("block"),
-        "flex-grow": number(1), "min-width": length(0), "min-height": length(0), "overflow": keyword("auto"),
+        "height": length(100, "%"), "flex-grow": number(1), "min-width": length(0), "min-height": length(0), "overflow": keyword("auto"),
         "padding-left": length(12), "padding-right": length(12), "padding-top": length(10), "padding-bottom": length(8),
         "box-sizing": keyword("border-box"),
     }, [
@@ -1725,7 +1728,7 @@ def _inspector_panel(doc: Document, portrait: dict, wide_cols: dict, vr_cond: di
 
     active_body = group("join-inspector-active", {
         "position": keyword("relative"), "display": keyword("none"), "flex-direction": keyword("column"),
-        "flex-grow": number(1), "min-height": length(0), "width": length(100, "%"), "overflow": keyword("hidden"),
+        "height": length(100, "%"), "flex-grow": number(1), "min-height": length(0), "width": length(100, "%"), "overflow": keyword("hidden"),
     }, [hero, details_scroll])
     doc.bind("join-inspector-active.display", "join-inspector-active", "display", _sel(valid, "flex", "none"))
     doc.bind("portrait.join-inspector-active.flex-direction", "join-inspector-active", "flex-direction",
@@ -2070,9 +2073,11 @@ def join_game_document() -> dict:
     doc.bind("servers-column.flex-wrap", "servers-column", "flex-wrap", _sel(is_tile, "wrap", "nowrap"))
     doc.bind("servers-column.align-items", "servers-column", "align-items", _sel(is_tile, "flex-start", "stretch"))
 
+    # Bound the growing containers as well, so sizing the scroll viewport
+    # does not require a preliminary layout of all 64 rows.
     servers_viewport = group("servers-list", {
         "position": keyword("relative"), "display": keyword("block"),
-        "flex-grow": number(1), "min-width": length(0), "height": length(100, "%"),
+        "width": length(100, "%"), "flex-grow": number(1), "min-width": length(0), "height": length(100, "%"),
         "overflow": keyword("auto"),
     }, [servers_col])
 
@@ -2086,7 +2091,7 @@ def join_game_document() -> dict:
 
     list_shell = group("join-list-shell", {
         "position": keyword("relative"), "display": keyword("flex"), "flex-direction": keyword("row"),
-        "flex-grow": number(1), "min-height": length(0), "width": length(100, "%"),
+        "height": length(100, "%"), "flex-grow": number(1), "min-height": length(0), "width": length(100, "%"),
     }, [servers_viewport, sb, _loading_overlay(doc), _empty_overlay(doc, vr_cond)])
 
     # Row reveal timeline when first servers replace loading skeleton
@@ -2101,7 +2106,7 @@ def join_game_document() -> dict:
 
     browser_col = group("join-browser", {
         "position": keyword("relative"), "display": keyword("flex"), "flex-direction": keyword("column"),
-        "flex-grow": number(1), "min-width": length(0), "min-height": length(0),
+        "width": length(100, "%"), "flex-grow": number(1), "min-width": length(0), "min-height": length(0),
         "background-color": colour([0.02, 0.028, 0.018, 0.55]),
     }, [thead, list_shell])
 
@@ -2109,7 +2114,7 @@ def join_game_document() -> dict:
 
     workspace = group("join-workspace", {
         "position": keyword("relative"), "display": keyword("flex"), "flex-direction": keyword("row"),
-        "flex-grow": number(1), "min-height": length(0), "width": length(100, "%"), "overflow": keyword("hidden"),
+        "height": length(100, "%"), "flex-grow": number(1), "min-height": length(0), "width": length(100, "%"), "overflow": keyword("hidden"),
     }, [browser_col, inspector])
     doc.bind("portrait.join-workspace.flex-direction", "join-workspace", "flex-direction", _sel(portrait, "column", "row"))
 

@@ -4511,9 +4511,10 @@ void idSessionLocal::Clear() {
 	retainedJoinFirst = 0;
 	retainedJoinAddress.Clear();
 	retainedJoinRevision = -1;
-	retainedJoinShotMap.Clear();
-	retainedJoinShot.Clear();
+	retainedJoinShots.Clear();
 	retainedJoinDetailRow = -1;
+	retainedJoinPreviewAt = 0;
+	retainedJoinView = -1;
 	guiRetainedAudio = NULL;
 	retainedAudioParent = NULL;
 	retainedAudioParentHandle = NULL;

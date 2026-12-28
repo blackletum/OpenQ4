@@ -2966,7 +2966,7 @@ struct Runtime::Impl {
 	// Writes the detail subject's detail to the detail state: the control the
 	// pointer is over while the pointer moved last, otherwise the focused
 	// control, or the definition's `none` without one that names a detail.
-	// True when the state changed (its bindings are then applied).
+	// True when the applied bindings need another layout pass.
 	bool UpdateDetailSubject() {
 		if (!canonical || !canonical->Model().detail) return false;
 		const auto& spec = *canonical->Model().detail;
@@ -2987,14 +2987,18 @@ struct Runtime::Impl {
 		const StateValues change{{spec.state, nextValue}};
 		if (!state.WouldChange(change)) return false;
 		std::string error;
-		if (!interaction.HasAuthoredModals()) {
+		if (!interaction.HasAuthoredModals() || !modalDisplayDeps.contains(spec.state)) {
 			if (!state.Set(change,error)) { host.Log(true,error); return false; }
 		} else {
 			State candidate = state;
 			if (!candidate.Set(change,error) || !ValidModals(candidate,motion,error)) { host.Log(true,error); return false; }
 			state = std::move(candidate);
 		}
-		ApplyControlBindings(); ApplyMotion(); return true;
+		// A docked inspector can just report the row to its host. In that
+		// case there is no new style or geometry to resolve until the host
+		// publishes the details. A bound card still lays out before placement.
+		ApplyControlBindings(); ApplyMotion();
+		return presentationDirty;
 	}
 	// Places the detail card beside its subject by the card's measured box
 	// (DetailSpec). A hidden card, or none, is not placed. True when it moved.

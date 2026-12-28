@@ -171,6 +171,12 @@ Completion must advance through the existing dependencies:
   beside JOIN SERVER and the favorite toggle; a press of the left stick
   spectates and of the right one toggles the favorite, their glyphs on the
   plates since the prompt bar has no room for them (`FLOW-050`, `INP-011`).
+  Join Game highlights each row immediately and waits 80 ms before showing
+  a mouse preview (#319). A selection pins the inspector. The native
+  `openq4-retained-ui-benchmark --join-hover content/baseoq4/pak0/guis/menu/joingame.rui 100 0`
+  test fills 64 rows and forces inspector updates on every crossing to
+  measure layout cost. Change the last argument to 1 for the media list
+  or 2 for tiles.
   The menu levels' sections (Single Player, Campaign, Multiplayer and
   SETTINGS) now
   [summarize themselves](../ui/retained-screens.md#section-summaries-3-november-2026)

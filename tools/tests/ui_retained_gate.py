@@ -938,9 +938,9 @@ public:
     }
     bool ReturnSystemSettings(); void SetPlayingSoundWorld() {}
     idUserInterface* guiRetainedJoin = nullptr; idList<int> retainedJoinServers; int retainedJoinFirst = 0, retainedJoinRevision = -1;
-    idStr retainedJoinAddress, retainedJoinShotMap, retainedJoinShot; idStrList retainedJoinRowAddresses;
+    idStr retainedJoinAddress; idDict retainedJoinShots; idStrList retainedJoinRowAddresses;
     idUserInterface* RetainedJoinGamePage(); void OpenRetainedJoinGame(); void PublishRetainedJoinGame(idUserInterface*);
-    void PublishRetainedJoinDetail(idUserInterface*); int retainedJoinDetailRow = -1;
+    void PublishRetainedJoinDetail(idUserInterface*); int retainedJoinDetailRow = -1, retainedJoinPreviewAt = 0, retainedJoinView = -1;
     void UpdateRetainedJoinGame(); void HandleRetainedJoinGameRequest(idUserInterface*, const char*);
     // The notices over the retained menus (section 13.13): shown oldest
     // first, then those waiting; the menu they were published to; the
@@ -2244,6 +2244,9 @@ int main() {
               join->state["join.detail.name"] == "^2Refinement ^7Arena" &&
               join->state["join.detail.player0"] == "^1Grunt" && join->state["join.detail.player1"] == "Kane" && join->state["join.detail.player2"] == "" &&
               join->state["join.detail.setting0"].rfind("Map: ", 0) == 0 && join->state["join.detail.setting1"] == "");
+        const int pinnedChanges = join->stateChanges;
+        join->state["join.detail"] = "0"; s.UpdateRetainedJoinGame();
+        CHECK(join->stateChanges == pinnedChanges && join->state["join.detail.row"] == "1");
         // Copy IP copies the selected server's address and pushes a notice.
         clipboardText.clear();
         s.HandleRetainedSessionRequest(join, "joinCopyIp");
@@ -2254,19 +2257,36 @@ int main() {
         s.retainedJoinAddress.Clear(); join->state["join.detail"] = "-1"; ++scan.revision; s.UpdateRetainedJoinGame();
         CHECK(join->state["join.detail.valid"] == "0" && join->state["join.detail.locked"] == "0" &&
               join->state["join.detail.row"] == "-1" && join->state["join.detail.address"] == "" && join->state["join.detail.player0"] == "");
+        const size_t beforeHover = precached.size();
+        const int idleChanges = join->stateChanges;
+        join->focused.clear();
+        join->state["join.detail"] = "0"; s.UpdateRetainedJoinGame();
+        commonObject.time += 40;
         join->state["join.detail"] = "1"; s.UpdateRetainedJoinGame();
+        commonObject.time += 60; s.UpdateRetainedJoinGame();
+        CHECK(join->stateChanges == idleChanges && join->state["join.detail.valid"] == "0");
+        commonObject.time += 20; s.UpdateRetainedJoinGame();
+        CHECK(join->state["join.detail.shot"] == "gfx/guis/loadscreens/q4dm5" && precached.size() == beforeHover);
         CHECK(join->state["join.detail.valid"] == "1" && join->state["join.detail.locked"] == "0" &&
               join->state["join.detail.row"] == "1" && join->state["join.detail.address"] == scan.servers[scan.visible[1]].adr.address &&
               join->state["join.detail.name"] == "^2Refinement ^7Arena" &&
               join->state["join.detail.player0"] == "^1Grunt" && join->state["join.detail.player1"] == "Kane" && join->state["join.detail.player2"] == "" &&
               join->state["join.detail.setting0"].rfind("Map: ", 0) == 0 && join->state["join.detail.setting1"] == "");
         int detailChanges = join->stateChanges; s.UpdateRetainedJoinGame(); CHECK(join->stateChanges == detailChanges);   // unchanged
+        join->state["join.detail"] = "0"; s.UpdateRetainedJoinGame();
+        join->state["join.detail"] = "1"; s.UpdateRetainedJoinGame();
+        commonObject.time += 100; s.UpdateRetainedJoinGame();
+        CHECK(join->stateChanges == detailChanges); // back on the same preview before the delay elapsed
         join->state["join.detail"] = "9"; s.UpdateRetainedJoinGame();
         CHECK(join->state["join.detail.valid"] == "0" && join->state["join.detail.row"] == "-1" &&
               join->state["join.detail.address"] == "" && join->state["join.detail.player0"] == "" && join->state["join.detail.name"] == "");
+        join->focused = "server-0";
         join->state["join.detail"] = "0"; s.UpdateRetainedJoinGame();
+        join->focused.clear();
         const std::string firstAddress = join->state["join.detail.address"];
+        CHECK(join->state["join.detail.shot"] == "gfx/guis/loadscreens/generic" && precached.size() == beforeHover);
         std::swap(scan.visible[0], scan.visible[1]); ++scan.revision; s.UpdateRetainedJoinGame();
+        CHECK(join->state["join.detail.shot"] == "gfx/guis/loadscreens/q4dm5" && precached.size() == beforeHover);
         CHECK(join->state["join.detail.row"] == "0" && join->state["join.detail.address"] != firstAddress &&
               join->state["join.detail.player0"] == "^1Grunt");
         std::swap(scan.visible[0], scan.visible[1]); join->state["join.detail"] = "-1";

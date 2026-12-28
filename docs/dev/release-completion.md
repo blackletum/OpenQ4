@@ -16,6 +16,12 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Server browser (#319)
+
+Moving the mouse down a full server list is smoother in Join Game.
+Map previews are ready when you hover, and selecting a server keeps
+its details pinned while you browse the other rows.
+
 ## Unreleased — Lightning Gun ammo (#316)
 
 The single-player weapon wheel now shows how many coils you have left,

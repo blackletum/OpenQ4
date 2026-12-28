@@ -1031,9 +1031,10 @@ public:
 	idStr				retainedJoinAddress;	// the chosen server's address (empty: none)
 	idStrList			retainedJoinRowAddresses;	// each page row's server address as last published
 	int					retainedJoinRevision;	// the scan's revision the page shows (-1: none yet)
-	idStr				retainedJoinShotMap;	// the map whose levelshot the page shows
-	idStr				retainedJoinShot;		// that levelshot
-	int					retainedJoinDetailRow;	// the page row whose server's details the page holds (-1: none)
+	idDict				retainedJoinShots;		// validated map paths on this page, plus the selection
+	int					retainedJoinDetailRow;	// last row under the pointer or focus (-1: none)
+	int					retainedJoinPreviewAt;	// presentation time of a pending hover preview, or zero
+	int					retainedJoinView;		// view used for the last row publication
 	// A notice of section 13.13 over the retained menus: its text and its
 	// action's label (language-table keys; no action: empty), its status
 	// symbol, what the action undoes (RETAINED_NOTICE_UNDO_*) and on what (a

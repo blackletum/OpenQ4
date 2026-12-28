@@ -46,7 +46,9 @@ double Percentile(std::vector<double> values, double percentile) {
 // default, as a fresh configuration does. Draws are counted, not converted.
 struct ScreenHost final : Host {
 	std::string error;
-	bool ReadCVar(const std::string&, size_t type, StateValue& value) override {
+	int browserView = 0;
+	bool ReadCVar(const std::string& name, size_t type, StateValue& value) override {
+		if (name == "ui_browserView") { value = double(browserView); return true; }
 		if (type == 1) value = false; else if (type == 2) value = std::string(); else value = 0.0;
 		return true;
 	}
@@ -63,6 +65,87 @@ struct ScreenHost final : Host {
 	FontMetrics GetFontMetrics(const std::string&, int size) override { return {size*.8f,size*.2f,size*1.2f,size*.5f}; }
 	Glyph GetGlyph(const std::string&, int size, std::uint32_t) override { return {size*.6f,0,-size*.8f,size*.6f,static_cast<float>(size),0,0,1,1,"benchmark-font"}; }
 };
+// Drive the shipped Join Game document through real row hit tests. Force a
+// new inspector every crossing, even when the session would skip a fleeting
+// hover. Material loading and server discovery are excluded.
+void JoinHover(const std::string& path, int frames, int view) {
+	std::ifstream file(path,std::ios::binary);
+	if (!file || frames < 2 || frames > 5000 || view < 0 || view > 2)
+		throw std::runtime_error("Expected a Join Game document, 2-5000 frames and view 0-2");
+	const std::string source{std::istreambuf_iterator<char>(file),{}};
+	ScreenHost host;
+	host.browserView = view;
+	Runtime runtime(host);
+	std::vector<Diagnostic> diagnostics;
+	if (!runtime.LoadDocument(source,path,diagnostics)) throw std::runtime_error("Cannot load Join Game");
+	Viewport viewport; viewport.width = 1280; viewport.height = 720; viewport.canvasHeight = 720;
+	Runtime::EventEffects effects; std::string error;
+	double now = 1;
+	if (!runtime.RunEvent("onActivate",now,effects,error)) throw std::runtime_error(error);
+	StateValues rows{{"join.count",64.0},{"join.listed",64.0},{"join.first",0.0},{"join.selected",-1.0}};
+	for (int i = 0; i < 64; ++i) {
+		const std::string row = "join.row"+std::to_string(i)+".";
+		rows[row+"name"] = "Arena "+std::to_string(i);
+		rows[row+"map"] = std::string("The Edge");
+		rows[row+"ping"] = std::to_string(20+i);
+		rows[row+"players"] = std::string("3/8");
+	}
+	if (!runtime.SetState(rows,error,now)) throw std::runtime_error(error);
+	for (int i = 0; i < 25; ++i)
+		if (!runtime.Frame(viewport,now += 1.0/60)) throw std::runtime_error("Join Game failed to render");
+	StateValue activeView;
+	if (!runtime.GetStateValue("join.view",activeView) || std::get<double>(activeView) != view)
+		throw std::runtime_error("Wrong server browser view");
+	Bounds target[2];
+	for (int i = 0; i < 2; ++i) {
+		if (!runtime.GetBounds("server-"+std::to_string(i),target[i]) || target[i].width <= 0)
+			throw std::runtime_error("Missing server row");
+	}
+	for (const std::string mode : {"within","cross","pinned"}) {
+		const bool pinned = mode == "pinned";
+		if (pinned && !runtime.SetState({{"join.selected",0.0},{"join.detail.locked",true}},error,now))
+			throw std::runtime_error(error);
+		std::vector<double> total, input, layout, paint, apply;
+		int shown = -1, previous = 0;
+		for (int i = -12; i < frames; ++i) {
+			const int row = mode == "within" ? 0 : (i+12)%2;
+			const auto& b = target[row];
+			const auto start = std::chrono::steady_clock::now();
+			now += 1.0/60;
+			runtime.PointerMove(b.x+b.width*.4f+float((i+12)%7),b.y+b.height*.5f,now);
+			const auto afterMove = std::chrono::steady_clock::now();
+			const int preview = pinned ? 0 : previous;
+			if (shown != preview) {
+				shown = preview;
+				if (!runtime.SetState({{"join.detail.row",double(shown)},{"join.detail.valid",true},
+					{"join.detail.name","Arena "+std::to_string(shown)},{"join.detail.map",std::string(shown ? "The Edge" : "Fragging Yard")},
+					{"join.detail.ping",std::to_string(20+shown)},{"join.detail.playerCount",double(shown)}},error,now))
+					throw std::runtime_error(error);
+			}
+			if (!runtime.Frame(viewport,now)) throw std::runtime_error("Hover frame failed");
+			const auto end = std::chrono::steady_clock::now();
+			StateValue value;
+			if (!runtime.GetStateValue("join.detail",value) || std::get<double>(value) != row)
+				throw std::runtime_error("Wrong hover subject: "+runtime.HoveredControl());
+			previous = row;
+			if (i < 0) continue;
+			const auto stats = runtime.Statistics();
+			total.push_back(std::chrono::duration<double,std::milli>(end-start).count());
+			input.push_back(std::chrono::duration<double,std::milli>(afterMove-start).count());
+			layout.push_back(stats.layoutMilliseconds);
+			paint.push_back(stats.renderMilliseconds);
+			apply.push_back(stats.applyMilliseconds);
+		}
+		if (!host.error.empty()) throw std::runtime_error(host.error);
+		std::printf("{\"scenario\":\"join-hover\",\"view\":%d,\"mode\":\"%s\",\"frames\":%d,"
+			"\"p50_ms\":%.4f,\"p95_ms\":%.4f,\"input_ms\":%.4f,\"layout_ms\":%.4f,\"render_ms\":%.4f,\"apply_ms\":%.4f}\n",
+			view,mode.c_str(),frames,Percentile(total,.5),Percentile(total,.95),Percentile(input,.5),
+			Percentile(layout,.5),Percentile(paint,.5),Percentile(apply,.5));
+		std::fflush(stdout);
+	}
+	runtime.CloseDocument(); runtime.Shutdown();
+}
+
 std::uint64_t PrivateBytes();
 // The session's presentation of a root screen: its runtime load (timed),
 // onInit, the open timeline, a four second settle, then timed 60 Hz frames on
@@ -370,6 +453,11 @@ void Load(const std::string& path, int repeats) {
 }
 int main(int argc, char** argv) {
 	try {
+		if (argc >= 2 && std::string(argv[1]) == "--join-hover") {
+			if (argc < 3 || argc > 5) throw std::runtime_error("usage: openq4-retained-ui-benchmark --join-hover <joingame.rui> [frames=120] [view=0]");
+			JoinHover(argv[2],argc > 3 ? std::stoi(argv[3]) : 120,argc > 4 ? std::stoi(argv[4]) : 0);
+			return 0;
+		}
 		if (argc >= 3 && std::string(argv[1]) == "--load") {
 			if (argc > 4) throw std::runtime_error("usage: openq4-retained-ui-benchmark --load <document.rui> [repeats=3]");
 			const int repeats = argc > 3 ? std::stoi(argv[3]) : 3;
