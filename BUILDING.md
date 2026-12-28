@@ -26,6 +26,7 @@ The experimental Android ARM64 APK, native builds, SigmaTouch host integration a
 - [Validation Scripts](#validation-scripts)
 - [Building on Windows](#building-on-windows)
 - [Building on Linux / macOS](#building-on-linux--macos)
+- [Building on FreeBSD](#building-on-freebsd)
 - [Output Files](#output-files)
 - [Packaging a Distributable](#packaging-a-distributable)
 
@@ -535,27 +536,6 @@ powershell -ExecutionPolicy Bypass -File tools/build/meson_setup.ps1 compile -C 
 builddir\openQ4-client_<arch>.exe
 ```
 
-### FreeBSD Notes
-
-FreeBSD shares the SDL3/POSIX desktop build and headless dedicated-server link split (`is_unix_desktop` in `meson.build`). Install dependencies with `pkg`:
-
-```sh
-pkg install bash curl meson ninja pkgconf python3 sdl3 openal-soft mesa-libs mesa-dri libglvnd vulkan-headers vulkan-loader libX11 libXext
-```
-
-Configure, compile, stage, and run the FreeBSD ELF/dedicated validation checks:
-
-```sh
-bash tools/build/meson_setup.sh setup builddir . --backend ninja --buildtype=release -Dplatform_backend=sdl3 -Dbuild_renderer_gl=true -Dbuild_renderer_vk=true -Dbuild_native_tests=true
-bash tools/build/meson_setup.sh compile -C builddir
-bash tools/build/meson_setup.sh install -C builddir --no-rebuild --skip-subprojects
-python3 tools/validation/openq4_validate.py push --skip-python-tests --skip-build --install
-python3 tools/tests/linux_dedicated_server_smoke.py
-```
-
-- `openQ4-client_<arch>` uses SDL3 (`x11` or `wayland`), OpenGL 4.x (`renderer-gl_<arch>.so`), Vulkan (`renderer-vk_<arch>.so`), OpenAL Soft over native FreeBSD OSS, and dynamically loads `libcurl.so.4` (including `/usr/local/lib/libcurl.so.4`) for HTTPS update checks.
-- `openQ4-ded_<arch>` and `baseoq4/game_<arch>.so` use the headless link split and fail-closed FreeBSD base-library `DT_NEEDED` validation (`libc.so.7`, `libc++.so.1`, `libcxxrt.so.1`, `libdl.so.1`, `libexecinfo.so.1`, `libgcc_s.so.1`, `libm.so.5`, `libthr.so.3`), with full PIE, `GNU_RELRO`, `BIND_NOW`, and non-executable `GNU_STACK` hardening.
-
 ### Optimized Build
 
 ```powershell
@@ -657,27 +637,6 @@ bash tools/validation/validate_push.sh --install
 bash tools/validation/validate_pr.sh --runtime --runtime-cases renderer-default-safety-selftest,sdl3-x11-display-diagnostics --runtime-tiers auto --runtime-basepath "" --runtime-skip-official-pak-validation
 ```
 
-### FreeBSD Notes
-
-FreeBSD shares the SDL3/POSIX desktop build and headless dedicated-server link split (`is_unix_desktop` in `meson.build`). Install dependencies with `pkg`:
-
-```sh
-pkg install bash curl meson ninja pkgconf python3 sdl3 openal-soft mesa-libs mesa-dri libglvnd vulkan-headers vulkan-loader libX11 libXext
-```
-
-Configure, compile, stage, and run the FreeBSD ELF/dedicated validation checks:
-
-```sh
-bash tools/build/meson_setup.sh setup builddir . --backend ninja --buildtype=release -Dplatform_backend=sdl3 -Dbuild_renderer_gl=true -Dbuild_renderer_vk=true -Dbuild_native_tests=true
-bash tools/build/meson_setup.sh compile -C builddir
-bash tools/build/meson_setup.sh install -C builddir --no-rebuild --skip-subprojects
-python3 tools/validation/openq4_validate.py push --skip-python-tests --skip-build --install
-python3 tools/tests/linux_dedicated_server_smoke.py
-```
-
-- `openQ4-client_<arch>` uses SDL3 (`x11` or `wayland`), OpenGL 4.x (`renderer-gl_<arch>.so`), Vulkan (`renderer-vk_<arch>.so`), OpenAL Soft over native FreeBSD OSS, and dynamically loads `libcurl.so.4` (including `/usr/local/lib/libcurl.so.4`) for HTTPS update checks.
-- `openQ4-ded_<arch>` and `baseoq4/game_<arch>.so` use the headless link split and fail-closed FreeBSD base-library `DT_NEEDED` validation (`libc.so.7`, `libc++.so.1`, `libcxxrt.so.1`, `libdl.so.1`, `libexecinfo.so.1`, `libgcc_s.so.1`, `libm.so.5`, `libthr.so.3`), with full PIE, `GNU_RELRO`, `BIND_NOW`, and non-executable `GNU_STACK` hardening.
-
 ### Optimized Build
 
 ```bash
@@ -690,6 +649,40 @@ bash tools/build/meson_setup.sh compile -C builddir
 # 3. Stage distributable package into .install/
 bash tools/build/meson_setup.sh install -C builddir --no-rebuild --skip-subprojects
 ```
+
+---
+
+## Building on FreeBSD
+
+Install the build dependencies with `pkg` as root. Run the rest of the commands as your regular user.
+
+```sh
+pkg install bash curl meson ninja pkgconf python3 sdl3 openal-soft mesa-libs mesa-dri libglvnd vulkan-headers vulkan-loader libX11 libXext
+```
+
+Build and stage the SDL3 client and headless server, then run the same checks as FreeBSD CI. These checks need no retail game data.
+
+```sh
+bash tools/build/meson_setup.sh setup builddir . --backend ninja --buildtype=release -Dplatform_backend=sdl3 -Dbuild_renderer_gl=true -Dbuild_renderer_vk=true -Dbuild_native_tests=true
+bash tools/build/meson_setup.sh compile -C builddir
+bash tools/build/meson_setup.sh install -C builddir --no-rebuild --skip-subprojects
+python3 tools/tests/freebsd_platform_contract.py
+python3 tools/tests/parallel_job_system.py
+python3 tools/tests/multithreading_parity_gate.py
+python3 tools/validation/openq4_validate.py push --skip-python-tests --skip-build --install
+python3 tools/tests/linux_dedicated_server_smoke.py
+meson test -C builddir --no-rebuild --print-errorlogs --no-suite locales
+```
+
+With a working display and a retail Quake 4 installation, you can also compare threaded, deterministic and serial gameplay on `game/hub2`. Set `OPENQ4_QUAKE4_PATH` to the directory containing `q4base` if the engine cannot find it. The check also runs the dedicated server on `mp/q4dm1` and compares the entity counts in both job modes.
+
+```sh
+python3 tools/tests/multithreading_parity_gate.py --runtime --build-dir builddir --render-api gl
+python3 tools/tests/multithreading_parity_gate.py --runtime --build-dir builddir --render-api vulkan
+```
+
+- `openQ4-client_<arch>` uses SDL3 (`x11` or `wayland`), OpenGL 4.x (`renderer-gl_<arch>.so`), Vulkan (`renderer-vk_<arch>.so`), OpenAL Soft over native FreeBSD OSS, and dynamically loads `libcurl.so.4` (including `/usr/local/lib/libcurl.so.4`) for HTTPS update checks.
+- `openQ4-ded_<arch>` and `baseoq4/game_<arch>.so` use the headless link split and fail-closed FreeBSD base-library `DT_NEEDED` validation (`libc.so.7`, `libc++.so.1`, `libcxxrt.so.1`, `libdl.so.1`, `libexecinfo.so.1`, `libgcc_s.so.1`, `libm.so.5`, `libthr.so.3`), with full PIE, `GNU_RELRO`, `BIND_NOW`, and non-executable `GNU_STACK` hardening.
 
 ---
 
