@@ -515,6 +515,7 @@ get_dht (j_decompress_ptr cinfo)
     if (count > 256 || ((INT32) count) > length)
       ERREXIT(cinfo, JERR_DHT_COUNTS);
 
+    MEMZERO(huffval, SIZEOF(huffval));
     for (i = 0; i < count; i++)
       INPUT_BYTE(cinfo, huffval[i], return FALSE);
 
@@ -561,6 +562,11 @@ get_dqt (j_decompress_ptr cinfo)
     n &= 0x0F;
 
     TRACEMS2(cinfo, 1, JTRC_DQT, n, prec);
+
+    if (prec > 1)
+      ERREXIT(cinfo, JERR_BAD_LENGTH);
+    if (length < (INT32) (1 + DCTSIZE2 * (prec ? 2 : 1)))
+      ERREXIT(cinfo, JERR_BAD_LENGTH);
 
     if (n >= NUM_QUANT_TBLS)
       ERREXIT1(cinfo, JERR_DQT_INDEX, n);

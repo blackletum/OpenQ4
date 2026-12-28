@@ -668,7 +668,11 @@ static void LoadTGA( const char *name, byte **pic, int *width, int *height, ID_T
 
 	// width * height * 4 can overflow a 32-bit int on crafted headers, wrapping the
 	// allocation below while the decode loops still write the full extent
-	if ( targa_header.width == 0 || targa_header.height == 0 || (int64)targa_header.width * targa_header.height * 4 > 0x7FFFFFFF ) {
+	static const int MAX_IMAGE_DIMENSION = 16384;
+	static const int64 MAX_IMAGE_RGBA_BYTES = 256LL * 1024LL * 1024LL;
+	if ( targa_header.width == 0 || targa_header.height == 0 ||
+		 targa_header.width > MAX_IMAGE_DIMENSION || targa_header.height > MAX_IMAGE_DIMENSION ||
+		 (int64)targa_header.width * targa_header.height * 4 > MAX_IMAGE_RGBA_BYTES ) {
 		R_FreeImageSourceFile( buffer );
 		common->Error( "LoadTGA( %s ): invalid dimensions (%i x %i)\n", name, targa_header.width, targa_header.height );
 	}
@@ -1049,7 +1053,11 @@ static void LoadJPG( const char *filename, unsigned char **pic, int *width, int 
   // loop below would then write far past a tiny buffer. Reject oversize
   // dimensions up front, mirroring the TGA loader (libjpeg permits dimensions
   // well beyond 2^31/4 pixels, so this is reachable on crafted files).
-  if ( cinfo.output_width == 0 || cinfo.output_height == 0 || (int64)cinfo.output_width * cinfo.output_height * 4 > 0x7FFFFFFF ) {
+  static const unsigned int MAX_JPG_DIMENSION = 16384u;
+  static const int64 MAX_JPG_RGBA_BYTES = 256LL * 1024LL * 1024LL;
+  if ( cinfo.output_width == 0 || cinfo.output_height == 0 ||
+	   cinfo.output_width > MAX_JPG_DIMENSION || cinfo.output_height > MAX_JPG_DIMENSION ||
+	   (int64)cinfo.output_width * cinfo.output_height * 4 > MAX_JPG_RGBA_BYTES ) {
 		common->Error( "LoadJPG( %s ): invalid dimensions (%i x %i)\n", filename, cinfo.output_width, cinfo.output_height );
   }
   row_stride = cinfo.output_width * cinfo.output_components;
@@ -1141,8 +1149,12 @@ static void LoadPNG( const char *name, byte **pic, int *width, int *height, ID_T
 
 	pngInfo_t info;
 	pngResult_t result = PNG_ReadInfo( buffer, (size_t)( fileSize > 0 ? fileSize : 0 ), info );
-	// the same 2 GiB RGBA ceiling as the TGA and JPG loaders
-	if ( result == PNG_OK && (uint64)info.width * info.height * 4 > 0x7FFFFFFF ) {
+	// the same 256 MiB / 16384-px ceiling as the TGA and JPG loaders
+	static const uint32 MAX_PNG_DIMENSION = 16384u;
+	static const uint64 MAX_PNG_RGBA_BYTES = 256ULL * 1024ULL * 1024ULL;
+	if ( result == PNG_OK && ( info.width == 0 || info.height == 0 ||
+		 info.width > MAX_PNG_DIMENSION || info.height > MAX_PNG_DIMENSION ||
+		 (uint64)info.width * info.height * 4 > MAX_PNG_RGBA_BYTES ) ) {
 		result = PNG_ERR_TOO_LARGE;
 	}
 	if ( result != PNG_OK ) {

@@ -1162,19 +1162,53 @@ void rvCameraAnimation::CallFrameCommands( idEntity *ent, int from, int to ) con
 					break;
 				}
 				case FC_RECORDDEMO: {
-					if ( command.string ) {
-						cmdSystem->BufferCommandText( CMD_EXEC_NOW, va( "recordDemo %s", command.string->c_str() ) );
-					} else {
-						cmdSystem->BufferCommandText( CMD_EXEC_NOW, "stoprecording" );
+					if ( !developer.GetBool() ) {
+						break;
 					}
+					idCmdArgs demoArgs;
+					if ( command.string && command.string->Length() > 0 ) {
+						const char *arg = command.string->c_str();
+						bool safe = arg[ 0 ] != '/' && arg[ 0 ] != '\\' && command.string->Find( ".." ) < 0;
+						for ( const char *p = arg; safe && *p != '\0'; ++p ) {
+							const unsigned char uc = static_cast<unsigned char>( *p );
+							if ( !( ( uc >= 'a' && uc <= 'z' ) || ( uc >= 'A' && uc <= 'Z' ) ||
+									( uc >= '0' && uc <= '9' ) || uc == '_' || uc == '-' || uc == '.' || uc == '/' ) ) {
+								safe = false;
+							}
+						}
+						if ( !safe ) {
+							break;
+						}
+						demoArgs.AppendArg( "recordDemo" );
+						demoArgs.AppendArg( arg );
+					} else {
+						demoArgs.AppendArg( "stoprecording" );
+					}
+					cmdSystem->BufferCommandArgs( CMD_EXEC_NOW, demoArgs );
 					break;
 				}
 				case FC_AVIGAME: {
-					if ( command.string ) {
-						cmdSystem->BufferCommandText( CMD_EXEC_NOW, va( "aviGame %s", command.string->c_str() ) );
-					} else {
-						cmdSystem->BufferCommandText( CMD_EXEC_NOW, "aviGame" );
+					if ( !developer.GetBool() ) {
+						break;
 					}
+					idCmdArgs aviArgs;
+					aviArgs.AppendArg( "aviGame" );
+					if ( command.string && command.string->Length() > 0 ) {
+						const char *arg = command.string->c_str();
+						bool safe = arg[ 0 ] != '/' && arg[ 0 ] != '\\' && command.string->Find( ".." ) < 0;
+						for ( const char *p = arg; safe && *p != '\0'; ++p ) {
+							const unsigned char uc = static_cast<unsigned char>( *p );
+							if ( !( ( uc >= 'a' && uc <= 'z' ) || ( uc >= 'A' && uc <= 'Z' ) ||
+									( uc >= '0' && uc <= '9' ) || uc == '_' || uc == '-' || uc == '.' || uc == '/' ) ) {
+								safe = false;
+							}
+						}
+						if ( !safe ) {
+							break;
+						}
+						aviArgs.AppendArg( arg );
+					}
+					cmdSystem->BufferCommandArgs( CMD_EXEC_NOW, aviArgs );
 					break;
 				}
 

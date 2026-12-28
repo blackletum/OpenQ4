@@ -976,15 +976,17 @@ static void *make_block_array(void *mem, int count, int size)
 
 static void *setup_malloc(vorb *f, int sz)
 {
+   if (sz <= 0 || sz > (INT_MAX - 7)) return NULL;
    sz = (sz+7) & ~7; // round up to nearest 8 for alignment of future allocs.
+   if (f->setup_memory_required > (INT_MAX - sz) || f->setup_memory_required + sz > 64 * 1024 * 1024) return NULL;
    f->setup_memory_required += sz;
    if (f->alloc.alloc_buffer) {
       void *p = (char *) f->alloc.alloc_buffer + f->setup_offset;
-      if (f->setup_offset + sz > f->temp_offset) return NULL;
+      if (sz > f->temp_offset - f->setup_offset) return NULL;
       f->setup_offset += sz;
       return p;
    }
-   return sz ? malloc(sz) : NULL;
+   return malloc((size_t) sz);
 }
 
 static void setup_free(vorb *f, void *p)
@@ -995,13 +997,14 @@ static void setup_free(vorb *f, void *p)
 
 static void *setup_temp_malloc(vorb *f, int sz)
 {
+   if (sz <= 0 || sz > (INT_MAX - 7) || sz > 64 * 1024 * 1024) return NULL;
    sz = (sz+7) & ~7; // round up to nearest 8 for alignment of future allocs.
    if (f->alloc.alloc_buffer) {
-      if (f->temp_offset - sz < f->setup_offset) return NULL;
+      if (sz > f->temp_offset - f->setup_offset) return NULL;
       f->temp_offset -= sz;
       return (char *) f->alloc.alloc_buffer + f->temp_offset;
    }
-   return malloc(sz);
+   return malloc((size_t) sz);
 }
 
 static void setup_temp_free(vorb *f, void *p, int sz)
@@ -3698,29 +3701,46 @@ static int start_decoder(vorb *f)
    for (i=0; i < 6; ++i) header[i] = get8_packet(f);
    if (!vorbis_validate(header))                    return error(f, VORBIS_invalid_setup);
    //file vendor
-   len = get32_packet(f);
-   f->vendor = (char*)setup_malloc(f, sizeof(char) * (len+1));
-   if (f->vendor == NULL)                           return error(f, VORBIS_outofmem);
-   for(i=0; i < len; ++i) {
-      f->vendor[i] = get8_packet(f);
+   {
+      uint32 ulen = get32_packet(f);
+      if (ulen > 1048576u)                          return error(f, VORBIS_invalid_setup);
+      len = (int) ulen;
+      f->vendor = (char*)setup_malloc(f, (int)(sizeof(char) * (size_t)(ulen + 1u)));
+      if (f->vendor == NULL)                        return error(f, VORBIS_outofmem);
+      for(i=0; i < len; ++i) {
+         int ch = get8_packet(f);
+         if (ch == EOP)                             return error(f, VORBIS_invalid_setup);
+         f->vendor[i] = (char) ch;
+      }
+      f->vendor[len] = (char)'\0';
    }
-   f->vendor[len] = (char)'\0';
    //user comments
-   f->comment_list_length = get32_packet(f);
+   {
+      uint32 commentCount = get32_packet(f);
+      if (commentCount > 16384u)                    return error(f, VORBIS_invalid_setup);
+      f->comment_list_length = (int) commentCount;
+   }
    f->comment_list = NULL;
    if (f->comment_list_length > 0)
    {
-      f->comment_list = (char**) setup_malloc(f, sizeof(char*) * (f->comment_list_length));
+      if ((size_t) f->comment_list_length > (size_t) INT_MAX / sizeof(char*))
+                                                    return error(f, VORBIS_invalid_setup);
+      f->comment_list = (char**) setup_malloc(f, (int)(sizeof(char*) * (size_t)(f->comment_list_length)));
       if (f->comment_list == NULL)                  return error(f, VORBIS_outofmem);
+      memset(f->comment_list, 0, sizeof(char*) * (size_t)(f->comment_list_length));
    }
 
    for(i=0; i < f->comment_list_length; ++i) {
-      len = get32_packet(f);
-      f->comment_list[i] = (char*)setup_malloc(f, sizeof(char) * (len+1));
+      uint32 ulen = get32_packet(f);
+      if (ulen > 1048576u)                          return error(f, VORBIS_invalid_setup);
+      len = (int) ulen;
+      f->comment_list[i] = (char*)setup_malloc(f, (int)(sizeof(char) * (size_t)(ulen + 1u)));
       if (f->comment_list[i] == NULL)               return error(f, VORBIS_outofmem);
 
       for(j=0; j < len; ++j) {
-         f->comment_list[i][j] = get8_packet(f);
+         int ch = get8_packet(f);
+         if (ch == EOP)                             return error(f, VORBIS_invalid_setup);
+         f->comment_list[i][j] = (char) ch;
       }
       f->comment_list[i][len] = (char)'\0';
    }
@@ -3906,10 +3926,15 @@ static int start_decoder(vorb *f)
             if (values < 0) return error(f, VORBIS_invalid_setup);
             c->lookup_values = (uint32) values;
          } else {
-            c->lookup_values = c->entries * c->dimensions;
+            unsigned long long prod = (unsigned long long) c->entries * (unsigned long long) c->dimensions;
+            if (prod == 0 || prod > (unsigned long long)(INT_MAX / sizeof(c->multiplicands[0])))
+               return error(f, VORBIS_invalid_setup);
+            c->lookup_values = (uint32) prod;
          }
-         if (c->lookup_values == 0) return error(f, VORBIS_invalid_setup);
-         mults = (uint16 *) setup_temp_malloc(f, sizeof(mults[0]) * c->lookup_values);
+         if (c->lookup_values == 0 ||
+             (unsigned long long) c->lookup_values > (unsigned long long)(INT_MAX / sizeof(mults[0])))
+            return error(f, VORBIS_invalid_setup);
+         mults = (uint16 *) setup_temp_malloc(f, (int)(sizeof(mults[0]) * (size_t) c->lookup_values));
          if (mults == NULL) return error(f, VORBIS_outofmem);
          for (j=0; j < (int) c->lookup_values; ++j) {
             int q = get_bits(f, c->value_bits);
@@ -3921,12 +3946,19 @@ static int start_decoder(vorb *f)
          if (c->lookup_type == 1) {
             int len, sparse = c->sparse;
             float last=0;
+            unsigned long long multCount;
             // pre-expand the lookup1-style multiplicands, to avoid a divide in the inner loop
             if (sparse) {
                if (c->sorted_entries == 0) goto skip;
-               c->multiplicands = (codetype *) setup_malloc(f, sizeof(c->multiplicands[0]) * c->sorted_entries * c->dimensions);
-            } else
-               c->multiplicands = (codetype *) setup_malloc(f, sizeof(c->multiplicands[0]) * c->entries        * c->dimensions);
+               multCount = (unsigned long long) c->sorted_entries * (unsigned long long) c->dimensions;
+            } else {
+               multCount = (unsigned long long) c->entries * (unsigned long long) c->dimensions;
+            }
+            if (multCount == 0 || multCount > (unsigned long long)(INT_MAX / sizeof(c->multiplicands[0]))) {
+               setup_temp_free(f,mults,sizeof(mults[0])*c->lookup_values);
+               return error(f, VORBIS_invalid_setup);
+            }
+            c->multiplicands = (codetype *) setup_malloc(f, (int)(sizeof(c->multiplicands[0]) * (size_t) multCount));
             if (c->multiplicands == NULL) { setup_temp_free(f,mults,sizeof(mults[0])*c->lookup_values); return error(f, VORBIS_outofmem); }
             len = sparse ? c->sorted_entries : c->entries;
             for (j=0; j < len; ++j) {
@@ -3954,7 +3986,11 @@ static int start_decoder(vorb *f)
          {
             float last=0;
             CHECK(f);
-            c->multiplicands = (codetype *) setup_malloc(f, sizeof(c->multiplicands[0]) * c->lookup_values);
+            if ((unsigned long long) c->lookup_values > (unsigned long long)(INT_MAX / sizeof(c->multiplicands[0]))) {
+               setup_temp_free(f, mults, sizeof(mults[0])*c->lookup_values);
+               return error(f, VORBIS_invalid_setup);
+            }
+            c->multiplicands = (codetype *) setup_malloc(f, (int)(sizeof(c->multiplicands[0]) * (size_t) c->lookup_values));
             if (c->multiplicands == NULL) { setup_temp_free(f, mults,sizeof(mults[0])*c->lookup_values); return error(f, VORBIS_outofmem); }
             for (j=0; j < (int) c->lookup_values; ++j) {
                float val = mults[j] * c->delta_value + c->minimum_value + last;

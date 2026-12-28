@@ -45,9 +45,13 @@ jpeg_free_small (j_common_ptr cinfo, void * object, size_t sizeofobject)
  * you probably won't be able to process useful-size images in only 64KB.
  */
 
+#define JPEG_MAX_MEMORY_TO_USE (256L * 1024L * 1024L)
+
 GLOBAL void FAR *
 jpeg_get_large (j_common_ptr cinfo, size_t sizeofobject)
 {
+  if (sizeofobject == 0 || sizeofobject > (size_t) JPEG_MAX_MEMORY_TO_USE)
+    return NULL;
   return (void FAR *) malloc(sizeofobject);
 }
 
@@ -67,6 +71,13 @@ GLOBAL long
 jpeg_mem_available (j_common_ptr cinfo, long min_bytes_needed,
 		    long max_bytes_needed, long already_allocated)
 {
+  long limit = JPEG_MAX_MEMORY_TO_USE;
+  if (cinfo != NULL && cinfo->mem != NULL && cinfo->mem->max_memory_to_use > 0)
+    limit = cinfo->mem->max_memory_to_use;
+  if (already_allocated >= limit)
+    return 0;
+  if (max_bytes_needed > limit - already_allocated)
+    return limit - already_allocated;
   return max_bytes_needed;
 }
 
@@ -93,7 +104,7 @@ jpeg_open_backing_store (j_common_ptr cinfo, backing_store_ptr info,
 GLOBAL long
 jpeg_mem_init (j_common_ptr cinfo)
 {
-  return 0;			/* just set max_memory_to_use to 0 */
+  return JPEG_MAX_MEMORY_TO_USE;
 }
 
 GLOBAL void

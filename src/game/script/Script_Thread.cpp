@@ -1191,7 +1191,10 @@ idThread::Event_Say
 ================
 */
 void idThread::Event_Say( const char *text ) {
-	cmdSystem->BufferCommandText( CMD_EXEC_NOW, va( "say \"%s\"", text ) );
+	idCmdArgs sayArgs;
+	sayArgs.AppendArg( "say" );
+	sayArgs.AppendArg( text != NULL ? text : "" );
+	cmdSystem->BufferCommandArgs( CMD_EXEC_NOW, sayArgs );
 }
 
 /*
@@ -1243,6 +1246,11 @@ void idThread::Event_SetCvar( const char *name, const char *value ) const {
 			return;
 		}
 	}
+	const idCVar *cvar = ( name != NULL && name[ 0 ] != '\0' ) ? cvarSystem->Find( name ) : NULL;
+	if ( cvar == NULL || ( cvar->GetFlags() & ( CVAR_ROM | CVAR_INIT | CVAR_SYSTEM | CVAR_PRIVATE | CVAR_NETWORKSYNC | CVAR_CHEAT ) ) != 0 ) {
+		gameLocal.Warning( "idThread::Event_SetCvar: blocked script write to protected cvar '%s'", name != NULL ? name : "" );
+		return;
+	}
 	cvarSystem->SetCVarString( name, value );
 }
 
@@ -1252,7 +1260,12 @@ idThread::Event_GetCvar
 ================
 */
 void idThread::Event_GetCvar( const char *name ) const {
-	ReturnString( cvarSystem->GetCVarString( name ) );
+	const idCVar *cvar = ( name != NULL && name[ 0 ] != '\0' ) ? cvarSystem->Find( name ) : NULL;
+	if ( cvar == NULL || ( cvar->GetFlags() & CVAR_PRIVATE ) != 0 ) {
+		ReturnString( "" );
+		return;
+	}
+	ReturnString( cvar->GetString() );
 }
 
 /*

@@ -29,6 +29,7 @@ If you have questions concerning this license or the applicable additional terms
 
 
 
+#include "../framework/CommandSource.h"
 #include "DeviceContext.h"
 #include "Window.h"
 #include "UserInterfaceLocal.h"
@@ -518,6 +519,13 @@ void idSliderWindow::InitCvar( ) {
 		cvar_init = true;
 		return;
 	}
+	const bool trustedGui = ( gui != NULL && FS_AllowGuiCommands( gui->GetSourceFile() ) );
+	if ( !trustedGui && ( cvar->GetFlags() & CVAR_PRIVATE ) != 0 ) {
+		common->Warning( "idSliderWindow::InitCvar: blocked private cvar '%s' in untrusted gui '%s'", cvarStr.c_str(), gui ? gui->GetSourceFile() : "<null>" );
+		cvar = NULL;
+		cvar_init = true;
+		return;
+	}
 }
 
 /*
@@ -530,12 +538,23 @@ void idSliderWindow::UpdateCvar( bool read, bool force ) {
 		return;
 	}
 	if ( force || liveUpdate ) {
+		const bool trustedGui = FS_AllowGuiCommands( gui->GetSourceFile() );
+		const int cvarFlags = cvar->GetFlags();
+		if ( !trustedGui && ( cvarFlags & CVAR_PRIVATE ) != 0 ) {
+			return;
+		}
 		value = cvar->GetFloat();
 		value = ClampAndSnapValue( value );
 		if ( value != gui->State().GetFloat( cvarStr ) ) {
 			if ( read ) {
 				gui->SetStateFloat( cvarStr, value );
 			} else {
+				const int blockedWriteFlags = trustedGui
+					? ( CVAR_ROM | CVAR_INIT )
+					: ( CVAR_ROM | CVAR_INIT | CVAR_SYSTEM | CVAR_PRIVATE | CVAR_NETWORKSYNC | CVAR_CHEAT );
+				if ( ( cvarFlags & blockedWriteFlags ) != 0 ) {
+					return;
+				}
 				value = gui->State().GetFloat( cvarStr );
 				value = ClampAndSnapValue( value );
 				gui->SetStateFloat( cvarStr, value );
