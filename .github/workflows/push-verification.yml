@@ -401,6 +401,7 @@ jobs:
             tools/tests/lexer_input_safety.py \
             tools/tests/lexer_peek_contract.py \
             tools/tests/key_bind_presentation.py \
+            tools/tests/classic_gui_text_autofit.py \
             tools/tests/levelshot_inventory.py \
             tools/tests/linux_arm64_cross_compile.py \
             tools/tests/linux_arm64_ci_coverage.py \
@@ -1086,6 +1087,7 @@ jobs:
           python tools/tests/lexer_input_safety.py
           python tools/tests/lexer_peek_contract.py
           python tools/tests/key_bind_presentation.py
+          python tools/tests/classic_gui_text_autofit.py
           python tools/tests/levelshot_inventory.py
           python tools/tests/linux_arm64_cross_compile.py
           python tools/tests/linux_arm64_ci_coverage.py

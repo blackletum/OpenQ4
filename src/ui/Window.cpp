@@ -1065,6 +1065,29 @@ void idWindow::MeasureText() {
 	measuredLines = static_cast<float>( lines );
 }
 
+static float openQ4_FitWrappedClassicTextScale( idDeviceContext *dc, const char *text, float textScale, int textAlign, const idVec4 &foreColor, idRectangle &labelRect, int textAdjust, int style ) {
+	float drawScale = textScale;
+	if ( dc == NULL || text == NULL || labelRect.w <= 0.0f || labelRect.h <= 0.0f ) {
+		return drawScale;
+	}
+	// Leave room for descenders on the monitor. Center the actual draw in the
+	// same visible area we measured, even when the authored box extends below it.
+	const float bottom = VIRTUAL_HEIGHT - 4.0f;
+	if ( labelRect.y >= 0.0f && labelRect.y < bottom ) {
+		labelRect.h = Min( labelRect.h, bottom - labelRect.y );
+	}
+	for ( int pass = 0; pass < 4 && drawScale > 0.08f; ++pass ) {
+		float neededHeight = 0.0f;
+		dc->DrawText( text, drawScale, textAlign, foreColor, labelRect, true, -1, true, NULL, 0, textAdjust, style, false, &neededHeight );
+		if ( neededHeight <= labelRect.h ) {
+			break;
+		}
+		const float fitRatio = ( labelRect.h / neededHeight ) * 0.96f;
+		drawScale = Max( 0.08f, drawScale * Min( 0.92f, fitRatio ) );
+	}
+	return drawScale;
+}
+
 /*
 ================
 idWindow::Draw
@@ -1085,7 +1108,13 @@ void idWindow::Draw( int time, float x, float y ) {
 	const int style = static_cast<int>( textstyle );
 	const bool isChatWindow = ( flags & WIN_CHATWINDOW ) != 0;
 	const char *drawn = ( textEllipsis || textKeyNames || textOneLine ) && measuredShortened ? measuredDrawn.c_str() : text.c_str();
-	dc->DrawText( drawn, textScale, textAlign, foreColor, textRect, !( flags & WIN_NOWRAP ), -1, false, NULL, 0, textAdjust, style, isChatWindow );
+	idRectangle labelRect = textRect;
+	float drawScale = textScale;
+	const bool wrap = !( flags & WIN_NOWRAP );
+	if ( wrap && !isChatWindow && !textEllipsis && ( gui == NULL || !gui->LegacyRemastered() ) ) {
+		drawScale = openQ4_FitWrappedClassicTextScale( dc, drawn, textScale, textAlign, foreColor, labelRect, textAdjust, style );
+	}
+	dc->DrawText( drawn, drawScale, textAlign, foreColor, labelRect, wrap, -1, false, NULL, 0, textAdjust, style, isChatWindow );
 
 	if ( gui_edit.GetBool() ) {
 		dc->EnableClipping( false );
@@ -1093,7 +1122,6 @@ void idWindow::Draw( int time, float x, float y ) {
 		dc->DrawText( va( "w: %i  h: %i", ( int )rect.w(), ( int )rect.h() ), 0.25, 0, dc->colorWhite, idRectangle( rect.x() + rect.w(), rect.y() + rect.h() + 5, 100, 20 ), false );
 		dc->EnableClipping( true );
 	}
-
 }
 
 /*
