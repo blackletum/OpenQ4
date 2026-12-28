@@ -2287,10 +2287,11 @@ restricts delivery by the team field.
 
 | Command | Effect |
 | --- | --- |
-| `addbot [name] [skill] [exact]` | Add one bot. Picks an unused name and character if none is given. The optional skill is a per-bot override that bypasses `bot_skill` and `bot_skillVariance`; `exact` requires the named character and is intended for authored matches. Builds the navmesh on first use. |
-| `removebot [name]` | Remove one bot, by name or the last one added. |
-| `kickbots` | Remove every bot. |
-| `botlist [weapons]` | List the bots with their character, style and effective skill, the match statistics behind how well each one fights (kills, deaths, hits and shots over every weapon, accuracy and damage given since the map started), and the state of the navmesh. `weapons` adds a line per weapon each bot has used with its hits, shots and kills. |
+| `addbot [name] [skill] [exact]` | Add one bot. Picks an unused name and character if none is given. The optional skill is a per-bot override that bypasses `bot_skill` and `bot_skillVariance`; `exact` requires the named character and is intended for authored matches. Follows `bot_withHumans` (removed when the last human leaves a dedicated server with `bot_withHumans 1`) and automatic over-target trimming. Builds the navmesh on first use. |
+| `addbot_persistent [name] [skill] [exact]` | Same arguments as `addbot`, but marks the bot persistent so `bot_withHumans` and automatic over-target trimming ignore it. It stays on the server across map changes and even when all human players leave until an admin removes it with `removebot` or `kickbots`. Still counts as a player toward `bot_minPlayers`. |
+| `removebot [name]` | Remove one bot, by name (including persistent bots), or without a name remove the last non-persistent bot first and then persistent bots once only persistent bots remain. |
+| `kickbots` | Remove every bot, including persistent bots. |
+| `botlist [weapons]` | List the bots with their character, style and effective skill, the match statistics behind how well each one fights (kills, deaths, hits and shots over every weapon, accuracy and damage given since the map started), a `[persistent]` tag on persistent bots, and the state of the navmesh. `weapons` adds a line per weapon each bot has used with its hits, shots and kills. |
 | `botcharacters` | List every loaded character with its style, skill band and which bot currently has it. |
 | `botreload` | Re-read style, character and chat files without a map change. Bots keep the character they are wearing where the name survives. |
 | `navmesh build` | Rebuild the navmesh, picking up a changed `bot_navCellSize`. |
@@ -2303,6 +2304,7 @@ restricts delivery by the team field.
 | --- | --- | --- |
 | `bot_enable` | `1` | Allow bots to be added at all. |
 | `bot_minPlayers` | `0` | Top the match up to this many players with bots. `0` disables. |
+| `bot_withHumans` | `0` | When set, `bot_minPlayers` fills only while a human player, human spectator or pending human connection is present; when the last human leaves a dedicated server, every non-persistent bot leaves — both `bot_minPlayers` autofill bots and normal `addbot` bots — while persistent bots added with `addbot_persistent` stay and keep the server ticking until an admin removes them. Once no bots remain, the empty server can idle-pause. Listen servers and Arena Campaign (a listen server that adds its bots with `addbot`) keep manually added bots. |
 | `bot_skill` | `3` | 1 (harmless) to 5 (unpleasant). Selects the baseline row every trait is read from - vision, reaction, aim steadiness, trigger discipline, decision quality. See "What each skill level feels like". |
 | `bot_skillVariance` | `0` | Spread skill up to this many levels either side of `bot_skill`, per bot, so a match is not all one difficulty. The roll is seeded from the client number, so it is stable for the life of that bot. A roll that would leave the 1..5 range is reflected back in rather than clamped, so a spread around skill 1 is a spread and not half a roster at exactly 1.0. |
 | `bot_characters` | `1` | Use the character files. `0` leaves every bot on the plain skill curve with a name from the pool and nothing to say. |
@@ -2319,7 +2321,7 @@ restricts delivery by the team field.
 | `bot_grapple` | `1` | Under the Classic ruleset, use the grappling hook wherever the server allows it (shortcuts, fall rescues, stalls). See "The Classic grappling hook". Archived. |
 
 Bots are server-side only. Everything a server operator is expected to set is
-archived - `bot_enable`, `bot_minPlayers`, `bot_skill`, `bot_skillVariance`,
+archived - `bot_enable`, `bot_minPlayers`, `bot_withHumans`, `bot_skill`, `bot_skillVariance`,
 `bot_characters`, `bot_chat`, `bot_chatDelay` and `bot_chatCPM` - so a dedicated
 server config can set them once. That is not cosmetic: a command-line `+set`
 never reaches a `CVAR_GAME` cvar, because the game module registers it after

@@ -653,6 +653,8 @@ rvBot::rvBot
 rvBot::rvBot( void ) {
 	clientNum			= -1;
 	active				= false;
+	autoFilled			= false;
+	persistent			= false;
 	initialTeamAssignmentPending = false;
 	teamAssignment		= TEAM_NONE;
 	teamAssignmentInstance = -1;
@@ -865,7 +867,7 @@ rvBot::rvBot( void ) {
 rvBot::Init
 ================
 */
-void rvBot::Init( int clientNum, const char *name, int skillOverride, bool requireExactCharacter ) {
+void rvBot::Init( int clientNum, const char *name, int skillOverride, bool requireExactCharacter, bool isAutoFill, bool isPersistent ) {
 	weaponProjCache.weapon = NULL;
 	weaponProjCache.currentWeapon = -1;
 	weaponProjCache.weaponMods = 0;
@@ -884,6 +886,8 @@ void rvBot::Init( int clientNum, const char *name, int skillOverride, bool requi
 	// has no team argument.  Mark exactly this first spawn for an authoritative
 	// balance pass; a map rejoin keeps the side already assigned to the bot.
 	if ( !rejoining ) {
+		autoFilled = isAutoFill;
+		persistent = isPersistent && !isAutoFill;
 		initialTeamAssignmentPending = true;
 		teamAssignment = TEAM_NONE;
 		teamAssignmentInstance = -1;
@@ -1004,6 +1008,8 @@ void rvBot::Shutdown( void ) {
 	}
 
 	active			= false;
+	autoFilled		= false;
+	persistent		= false;
 	clientNum		= -1;
 	initialTeamAssignmentPending = false;
 	teamAssignment	= TEAM_NONE;
@@ -10619,10 +10625,14 @@ rvBotManager::rvBotManager( void ) {
 	ResetAwareness();
 	pendingSkill		= -1;
 	pendingExactCharacter = false;
+	pendingAutoFill		= false;
+	pendingPersistent	= false;
+	allocatingBotSlot	= false;
 	leaderClientNum		= -1;
 	nextLeaderCheck		= 0;
 	ResetReplyCooldowns();
 	for ( int i = 0; i < MAX_CLIENTS; i++ ) {
+		clientConnectionPending[i] = false;
 		ClearOrder( i );
 		clientNode[i] = -1;
 		clientNodeTime[i] = 0;
@@ -10638,6 +10648,7 @@ rvBotManager::Init
 void rvBotManager::Init( void ) {
 	for ( int i = 0; i < MAX_CLIENTS; i++ ) {
 		bots[i].Shutdown();
+		clientConnectionPending[i] = false;
 	}
 
 	// Every bot released its own character above; this is the belt and braces
@@ -10650,6 +10661,9 @@ void rvBotManager::Init( void ) {
 	nextMinPlayerCheck	= 0;
 	pendingSkill		= -1;
 	pendingExactCharacter = false;
+	pendingAutoFill		= false;
+	pendingPersistent	= false;
+	allocatingBotSlot	= false;
 	leaderClientNum		= -1;
 	nextLeaderCheck		= 0;
 	items.Clear();
@@ -11694,55 +11708,58 @@ const char *rvBotManager::PickBotName( void ) const {
 rvBotManager::AddBot
 ================
 */
-bool rvBotManager::AddBot( const char *name, int skillLevel, bool requireExactCharacter ) {
+bool rvBotManager::AddBot( const char *name, int skillLevel, bool requireExactCharacter, bool autoFill, bool persistent ) {
+	const bool isPersistent = persistent && !autoFill;
+	const char *cmdName = isPersistent ? "addbot_persistent" : "addbot";
+
 	if ( !gameLocal.isMultiplayer ) {
-		gameLocal.Printf( "addbot: bots are multiplayer only\n" );
+		gameLocal.Printf( "%s: bots are multiplayer only\n", cmdName );
 		return false;
 	}
 	if ( gameLocal.isClient || !gameLocal.isServer ) {
-		gameLocal.Printf( "addbot: only the server can add bots\n" );
+		gameLocal.Printf( "%s: only the server can add bots\n", cmdName );
 		return false;
 	}
 	if ( !bot_enable.GetBool() ) {
-		gameLocal.Printf( "addbot: bots are disabled (bot_enable 0)\n" );
+		gameLocal.Printf( "%s: bots are disabled (bot_enable 0)\n", cmdName );
 		return false;
 	}
 	// The managed-match session registers people only and holds everyone else
 	// in spectator; a bot added there could never play its match.
 	if ( gameLocal.mpGame.IsManagedMatch() ) {
-		gameLocal.Printf( "addbot: a managed match admits registered players only\n" );
+		gameLocal.Printf( "%s: a managed match admits registered players only\n", cmdName );
 		return false;
 	}
 
 	// -1 is "follow bot_skill".  Anything else has to be a real level, or an
 	// operator's typo would quietly become one.
 	if ( skillLevel != -1 && ( skillLevel < 1 || skillLevel > BOT_SKILL_LEVELS ) ) {
-		gameLocal.Printf( "addbot: skill must be 1 to %d\n", BOT_SKILL_LEVELS );
+		gameLocal.Printf( "%s: skill must be 1 to %d\n", cmdName, BOT_SKILL_LEVELS );
 		return false;
 	}
 	if ( requireExactCharacter ) {
 		if ( !name || !name[0] ) {
-			gameLocal.Printf( "addbot: exact character mode requires a name\n" );
+			gameLocal.Printf( "%s: exact character mode requires a name\n", cmdName );
 			return false;
 		}
 		if ( !bot_characters.GetBool() ) {
-			gameLocal.Printf( "addbot: exact character '%s' requires bot_characters 1\n", name );
+			gameLocal.Printf( "%s: exact character '%s' requires bot_characters 1\n", cmdName, name );
 			return false;
 		}
 
 		const rvBotCharacter *requestedCharacter = botCharacterManager.FindCharacter( name );
 		if ( !requestedCharacter ) {
-			gameLocal.Printf( "addbot: no character called '%s' is loaded\n", name );
+			gameLocal.Printf( "%s: no character called '%s' is loaded\n", cmdName, name );
 			return false;
 		}
 		if ( requestedCharacter->IsInUse() ) {
-			gameLocal.Printf( "addbot: character '%s' is already in use\n", name );
+			gameLocal.Printf( "%s: character '%s' is already in use\n", cmdName, name );
 			return false;
 		}
 	}
 
 	if ( !EnsureNavMesh() ) {
-		gameLocal.Printf( "addbot: no navigation could be generated for this map\n" );
+		gameLocal.Printf( "%s: no navigation could be generated for this map\n", cmdName );
 		return false;
 	}
 
@@ -11778,24 +11795,32 @@ bool rvBotManager::AddBot( const char *name, int skillLevel, bool requireExactCh
 	// the length of it.
 	pendingSkill = skillLevel;
 	pendingExactCharacter = requireExactCharacter;
+	pendingAutoFill = autoFill;
+	pendingPersistent = isPersistent;
+	allocatingBotSlot = true;
 
 	const int clientNum = networkSystem->AllocateClientSlotForBot( botName, maxPlayers );
 
+	allocatingBotSlot = false;
 	pendingSkill = -1;
 	pendingExactCharacter = false;
+	pendingAutoFill = false;
+	pendingPersistent = false;
 
 	if ( clientNum < 0 || clientNum >= MAX_CLIENTS ) {
-		gameLocal.Printf( "addbot: no free client slot\n" );
+		gameLocal.Printf( "%s: no free client slot\n", cmdName );
 		return false;
 	}
 
 	if ( !bots[clientNum].IsActive() ) {
-		gameLocal.Warning( "addbot: client %d was allocated but never spawned a bot", clientNum );
+		gameLocal.Warning( "%s: client %d was allocated but never spawned a bot", cmdName, clientNum );
 		return false;
 	}
 
-	gameLocal.Printf( "addbot: '%s' joined as client %d at skill %.1f\n",
-					  bots[clientNum].GetName(), clientNum, bots[clientNum].GetEffectiveSkill() );
+	gameLocal.Printf( "%s: '%s' joined as client %d at skill %.1f%s\n",
+					  cmdName,
+					  bots[clientNum].GetName(), clientNum, bots[clientNum].GetEffectiveSkill(),
+					  isPersistent ? " (persistent)" : "" );
 
 	return true;
 }
@@ -11806,18 +11831,35 @@ rvBotManager::RemoveBot
 ================
 */
 bool rvBotManager::RemoveBot( const char *name ) {
+	const bool hasName = ( name && name[0] );
 	int target = -1;
+	int persistentFallback = -1;
 
 	for ( int i = MAX_CLIENTS - 1; i >= 0; i-- ) {
 		if ( !bots[i].IsActive() ) {
 			continue;
 		}
-		if ( name && name[0] && idStr::Icmp( bots[i].GetName(), name ) != 0 ) {
-			continue;
+		if ( hasName ) {
+			if ( idStr::Icmp( bots[i].GetName(), name ) != 0 ) {
+				continue;
+			}
+			target = i;
+			break;
 		}
 
-		target = i;
-		break;
+		// Without a name, prefer removing non-persistent bots first and fall
+		// back to persistent bots when only persistent bots remain.
+		if ( !bots[i].IsPersistent() ) {
+			target = i;
+			break;
+		}
+		if ( persistentFallback < 0 ) {
+			persistentFallback = i;
+		}
+	}
+
+	if ( target < 0 ) {
+		target = persistentFallback;
 	}
 
 	return RemoveBotAt( target );
@@ -12065,7 +12107,7 @@ void rvBotManager::ListBots( bool weaponDetail ) const {
 			}
 		}
 
-		gameLocal.Printf( "  %2d  %-16s %-16s %-12s %.1f  %5d %6d %6d/%-6d %3d%% %7d\n",
+		gameLocal.Printf( "  %2d  %-16s %-16s %-12s %.1f  %5d %6d %6d/%-6d %3d%% %7d%s\n",
 						  i,
 						  bots[i].GetName(),
 						  character ? character->GetName() : "-",
@@ -12075,7 +12117,8 @@ void rvBotManager::ListBots( bool weaponDetail ) const {
 						  stat ? stat->deaths : 0,
 						  hits, shots,
 						  shots > 0 ? ( hits * 100 ) / shots : 0,
-						  stat ? stat->damageGiven : 0 );
+						  stat ? stat->damageGiven : 0,
+						  bots[i].IsPersistent() ? "  [persistent]" : "" );
 
 		// Which guns the skill went into: a shotgun counts every pellet and a
 		// lightning gun every tick, so the totals above mix very different rates.
@@ -12104,6 +12147,48 @@ void rvBotManager::ListBots( bool weaponDetail ) const {
 
 /*
 ================
+IsRemoteHumanClientAddress
+
+True when the engine reports a live non-bot network endpoint for this slot.
+Free slots, inactive servers, bots ("bot"), uninitialized addresses ("bad")
+and the listen-server local client ("") all return false.
+================
+*/
+static bool IsRemoteHumanClientAddress( int clientNum ) {
+	if ( !networkSystem ) {
+		return false;
+	}
+
+	const char *addr = networkSystem->GetClientAddress( clientNum );
+	if ( !addr || !addr[0] ) {
+		return false;
+	}
+
+	return idStr::Icmp( addr, "bot" ) != 0 && idStr::Icmp( addr, "bad" ) != 0;
+}
+
+/*
+================
+rvBotManager::OnClientConnect
+================
+*/
+void rvBotManager::OnClientConnect( int clientNum ) {
+	if ( clientNum < 0 || clientNum >= MAX_CLIENTS ) {
+		return;
+	}
+
+	// Never mark bot slots or the listen-server local client as pending
+	// remote human connections.
+	if ( allocatingBotSlot || bots[clientNum].IsActive() || !IsRemoteHumanClientAddress( clientNum ) ) {
+		clientConnectionPending[clientNum] = false;
+		return;
+	}
+
+	clientConnectionPending[clientNum] = true;
+}
+
+/*
+================
 rvBotManager::OnSpawnPlayer
 ================
 */
@@ -12112,11 +12197,13 @@ void rvBotManager::OnSpawnPlayer( int clientNum, bool isBot, const char *botName
 		return;
 	}
 
+	clientConnectionPending[clientNum] = false;
+
 	if ( isBot ) {
 		// A bot re-begun after a map change never goes through AddBot, so this
 		// is the earliest point the new map's navmesh can be built.
 		EnsureNavMesh();
-		bots[clientNum].Init( clientNum, botName, pendingSkill, pendingExactCharacter );
+		bots[clientNum].Init( clientNum, botName, pendingSkill, pendingExactCharacter, pendingAutoFill, pendingPersistent );
 		return;
 	}
 
@@ -12148,6 +12235,8 @@ void rvBotManager::OnClientDisconnect( int clientNum ) {
 	if ( clientNum < 0 || clientNum >= MAX_CLIENTS ) {
 		return;
 	}
+
+	clientConnectionPending[clientNum] = false;
 
 	if ( leaderClientNum == clientNum ) {
 		leaderClientNum = -1;
@@ -12590,31 +12679,88 @@ void rvBotManager::CheckMinPlayers( void ) {
 	}
 	nextMinPlayerCheck = gameLocal.time + 2000;
 
+	if ( !bot_enable.GetBool() ) {
+		return;
+	}
+
 	const int wanted = bot_minPlayers.GetInteger();
-	if ( wanted <= 0 || !bot_enable.GetBool() ) {
+	const bool isDedicated = cvarSystem->GetCVarBool( "net_serverDedicated" );
+	if ( wanted <= 0 && !( bot_withHumans.GetBool() && isDedicated ) ) {
 		return;
 	}
 
 	// Only people who want to play count toward the target: a human watching
 	// from spectator is not a player, and must not push a bot out of a match it
-	// is filling.  Every connected client still occupies a slot, though.
-	int players		= 0;
-	int connected	= 0;
-	int numBots		= 0;
+	// is filling.  Persistent bots still count as players and connected slots
+	// so autofill does not add extra bots on top of them, but they are excluded
+	// from removableBots and never picked by automatic draining or trimming.
+	// Pending remote human connections only keep bot_withHumans from treating
+	// the server as empty and do not alter players/connected counts.
+	int players			= 0;
+	int connected		= 0;
+	int humans			= 0;
+	int removableBots	= 0;
+	int autoFillBots	= 0;
 
-	for ( int i = 0; i < gameLocal.numClients; i++ ) {
-		idEntity *ent = gameLocal.entities[i];
-		if ( !ent || !ent->IsType( idPlayer::GetClassType() ) ) {
-			continue;
-		}
+	for ( int i = 0; i < MAX_CLIENTS; i++ ) {
+		idEntity *ent = ( i < gameLocal.numClients ) ? gameLocal.entities[i] : NULL;
+		const bool hasPlayer = ( ent && ent->IsType( idPlayer::GetClassType() ) );
 
-		connected++;
-		if ( bots[i].IsActive() ) {
-			numBots++;
-			players++;
-		} else if ( !static_cast<idPlayer *>( ent )->wantSpectate ) {
-			players++;
+		if ( hasPlayer ) {
+			clientConnectionPending[i] = false;
+			connected++;
+			if ( bots[i].IsActive() ) {
+				if ( !bots[i].IsPersistent() ) {
+					removableBots++;
+					if ( bots[i].IsAutoFill() ) {
+						autoFillBots++;
+					}
+				}
+				players++;
+			} else {
+				humans++;
+				if ( !static_cast<idPlayer *>( ent )->wantSpectate ) {
+					players++;
+				}
+			}
+		} else {
+			if ( bots[i].IsActive() && !bots[i].IsPersistent() ) {
+				removableBots++;
+				if ( bots[i].IsAutoFill() ) {
+					autoFillBots++;
+				}
+			}
+			if ( clientConnectionPending[i] ) {
+				// Re-validate pending slots against the server so a missed
+				// disconnect or slot reuse can never pin an empty server occupied.
+				if ( !bots[i].IsActive() && IsRemoteHumanClientAddress( i ) ) {
+					humans++;
+				} else {
+					clientConnectionPending[i] = false;
+				}
+			}
 		}
+	}
+
+	// bot_withHumans keeps non-persistent bots off an empty server: with no
+	// human player, human spectator or pending remote human connection present,
+	// a dedicated server drains every non-persistent bot (autofill and normal
+	// addbot) while leaving persistent bots (addbot_persistent) untouched.  On
+	// a listen server, only autofill bots are drained and manually added bots
+	// (such as Arena Campaign opponents) stay put.
+	if ( bot_withHumans.GetBool() && humans == 0 ) {
+		if ( isDedicated ) {
+			if ( removableBots > 0 ) {
+				RemoveBotAt( PickBotToRemove( false, true ) );
+			}
+		} else if ( autoFillBots > 0 ) {
+			RemoveBotAt( PickBotToRemove( true, true ) );
+		}
+		return;
+	}
+
+	if ( wanted <= 0 ) {
+		return;
 	}
 
 	// Never fill the last public slot on multi-player servers so newcomers do
@@ -12633,10 +12779,10 @@ void rvBotManager::CheckMinPlayers( void ) {
 		// AddBot prints the reason itself.  Retrying on the ordinary two second
 		// tick would repeat that line for the rest of the match, so an autofill
 		// that is being refused backs off instead.
-		if ( !AddBot( NULL ) ) {
+		if ( !AddBot( NULL, -1, false, true ) ) {
 			nextMinPlayerCheck = gameLocal.time + BOT_MINPLAYERS_BACKOFF_MSEC;
 		}
-	} else if ( numBots > 0 && ( players > wanted || connected > maxAutoFill ) ) {
+	} else if ( removableBots > 0 && ( players > wanted || connected > maxAutoFill ) ) {
 		RemoveBotAt( PickBotToRemove() );
 	}
 }
@@ -12646,7 +12792,7 @@ void rvBotManager::CheckMinPlayers( void ) {
 rvBotManager::PickBotToRemove
 ================
 */
-int rvBotManager::PickBotToRemove( void ) const {
+int rvBotManager::PickBotToRemove( bool autoFillOnly, bool allowInterruptLive ) const {
 	int teamCount[TEAM_MAX];
 	memset( teamCount, 0, sizeof( teamCount ) );
 
@@ -12672,7 +12818,10 @@ int rvBotManager::PickBotToRemove( void ) const {
 	int best = -1;
 	int bestScore = 0;
 	for ( int i = 0; i < MAX_CLIENTS; i++ ) {
-		if ( !bots[i].IsActive() ) {
+		if ( !bots[i].IsActive() || bots[i].IsPersistent() ) {
+			continue;
+		}
+		if ( autoFillOnly && !bots[i].IsAutoFill() ) {
 			continue;
 		}
 
@@ -12684,11 +12833,12 @@ int rvBotManager::PickBotToRemove( void ) const {
 			const bool playing = !player->spectating && player->health > 0;
 
 			// Removing someone mid-duel forfeits it, and pulling a living
-			// player out of a live round changes who wins it; those wait.
-			if ( playing && matchLive && seatedMode ) {
+			// player out of a live round changes who wins it; those wait
+			// unless the server is empty and draining bots for bot_withHumans.
+			if ( !allowInterruptLive && playing && matchLive && seatedMode ) {
 				continue;
 			}
-			if ( playing && roundLive ) {
+			if ( !allowInterruptLive && playing && roundLive ) {
 				continue;
 			}
 

@@ -675,6 +675,232 @@ def validate_wiring() -> None:
         "bot character shutdown",
     )
 
+    # bot_withHumans gates bot_minPlayers autofill on connected/pending humans.
+    # When the last human leaves a dedicated server, every non-persistent bot
+    # (autofill and normal addbot bots, even when bot_minPlayers is 0) is
+    # drained so the empty server can idle-pause once no bots remain; persistent
+    # bots (addbot_persistent) are ignored by bot_withHumans and automatic
+    # over-target trimming until an admin removes them.  Listen servers
+    # (including Arena Campaign) drain only autofill bots and keep manual bots;
+    # bot_withHumans 0 is unchanged except that persistent bots still survive
+    # over-target trimming.
+    bot_h = strip_comments(read(mp / "bots" / "Bot.h"))
+    require(
+        bot_h,
+        "IsPersistent( void ) const { return active && persistent; }",
+        "rvBot::IsPersistent accessor",
+    )
+    require(
+        bot_h,
+        "PickBotToRemove( bool autoFillOnly = false, bool allowInterruptLive = false ) const;",
+        "rvBotManager::PickBotToRemove defaults preserve original selection",
+    )
+
+    bot_cpp = strip_comments(read(mp / "bots" / "Bot.cpp"))
+    bot_init_at = bot_cpp.index("void rvBot::Init(")
+    bot_init = braced_body(bot_cpp, bot_init_at, "rvBot::Init")
+    init_rejoin_at = bot_init.index("if ( !rejoining )")
+    init_rejoin_body = braced_body(bot_init, init_rejoin_at, "rvBot::Init !rejoining branch")
+    require(init_rejoin_body, "autoFilled = isAutoFill;", "rvBot::Init preserves autoFilled across map changes")
+    require(
+        init_rejoin_body,
+        "persistent = isPersistent && !isAutoFill;",
+        "rvBot::Init preserves persistent across map changes and never marks autofill persistent",
+    )
+    bot_shutdown_at = bot_cpp.index("void rvBot::Shutdown(")
+    bot_shutdown = braced_body(bot_cpp, bot_shutdown_at, "rvBot::Shutdown")
+    require_regex(bot_shutdown, r"\bpersistent\s*=\s*false;", "rvBot::Shutdown clears persistent flag")
+
+    pick_at = bot_cpp.index("int rvBotManager::PickBotToRemove(")
+    pick_body = braced_body(bot_cpp, pick_at, "rvBotManager::PickBotToRemove")
+    require(
+        pick_body,
+        "if ( !bots[i].IsActive() || bots[i].IsPersistent() )",
+        "rvBotManager::PickBotToRemove never selects persistent bots",
+    )
+
+    remove_at = bot_cpp.index("bool rvBotManager::RemoveBot(")
+    remove_body = braced_body(bot_cpp, remove_at, "rvBotManager::RemoveBot")
+    require(
+        remove_body,
+        "if ( !bots[i].IsPersistent() )",
+        "rvBotManager::RemoveBot prefers non-persistent bots when no name is given",
+    )
+    require(
+        remove_body,
+        "persistentFallback",
+        "rvBotManager::RemoveBot still removes persistent bots",
+    )
+
+    list_at = bot_cpp.index("void rvBotManager::ListBots(")
+    list_body = braced_body(bot_cpp, list_at, "rvBotManager::ListBots")
+    require(list_body, "bots[i].IsPersistent()", "rvBotManager::ListBots marks persistent bots")
+    require(list_body, "[persistent]", "rvBotManager::ListBots [persistent] tag")
+
+    check_min_at = bot_cpp.index("void rvBotManager::CheckMinPlayers(")
+    check_min = braced_body(bot_cpp, check_min_at, "rvBotManager::CheckMinPlayers")
+    for needle in (
+        "if ( !bot_enable.GetBool() )",
+        'cvarSystem->GetCVarBool( "net_serverDedicated" )',
+        "if ( wanted <= 0 && !( bot_withHumans.GetBool() && isDedicated ) )",
+        "bot_withHumans.GetBool()",
+        "humans == 0",
+        "clientConnectionPending[i]",
+        "bots[i].IsActive()",
+        "!bots[i].IsPersistent()",
+        "bots[i].IsAutoFill()",
+        "removableBots",
+        "RemoveBotAt( PickBotToRemove( false, true ) );",
+        "RemoveBotAt( PickBotToRemove( true, true ) );",
+        "AddBot( NULL, -1, false, true )",
+        "RemoveBotAt( PickBotToRemove() );",
+    ):
+        require(check_min, needle, "rvBotManager::CheckMinPlayers bot_withHumans wiring")
+    require_order(
+        check_min,
+        "if ( !bot_enable.GetBool() )",
+        "if ( bot_withHumans.GetBool() && humans == 0 )",
+        "bot_enable 0 must return before empty-server drain",
+    )
+    require_order(
+        check_min,
+        "bot_withHumans.GetBool()",
+        "AddBot( NULL, -1, false, true )",
+        "bot_withHumans must gate bot_minPlayers before adding bots",
+    )
+    require_order(
+        check_min,
+        "AddBot( NULL, -1, false, true )",
+        "RemoveBotAt( PickBotToRemove() );",
+        "normal over-target removal must preserve default PickBotToRemove() selection",
+    )
+
+    # Point 1: pending connections must only influence the bot_withHumans human
+    # presence check and never alter players/connected counts.  Removable
+    # (non-persistent) bots are counted both for spawned entities and unspawned
+    # bot slots so no non-persistent bot is left behind during dedicated empty
+    # drain, while persistent bots still count toward players/connected.
+    has_player_at = check_min.index("if ( hasPlayer )")
+    has_player_open = check_min.index("{", has_player_at)
+    has_player_body = braced_body(check_min, has_player_at, "CheckMinPlayers hasPlayer branch")
+    non_player_rest = check_min[has_player_open + len(has_player_body) + 2 :]
+    require(has_player_body, "removableBots++;", "CheckMinPlayers counts spawned non-persistent bots")
+    require(has_player_body, "players++;", "CheckMinPlayers counts all spawned bots (including persistent) as players")
+    require(non_player_rest, "removableBots++;", "CheckMinPlayers counts unspawned non-persistent bots")
+    for forbidden in ("connected++", "players++"):
+        if forbidden in non_player_rest:
+            raise AssertionError(
+                f"rvBotManager::CheckMinPlayers modifies {forbidden} outside the spawned-player branch"
+            )
+    pending_at = check_min.index("if ( clientConnectionPending[i] )")
+    pending_body = braced_body(check_min, pending_at, "CheckMinPlayers pending connection branch")
+    for needle in ("humans++", "IsRemoteHumanClientAddress( i )", "clientConnectionPending[i] = false;"):
+        require(pending_body, needle, "pending connection validation in CheckMinPlayers")
+    for forbidden in ("players", "connected", "removableBots", "autoFillBots"):
+        if forbidden in pending_body:
+            raise AssertionError(
+                f"pending connection branch in CheckMinPlayers must not touch {forbidden}"
+            )
+
+    # Point 2: empty-server drain removes all non-persistent bots (autofill and
+    # normal addbot bots) on a dedicated server, leaves persistent bots alone,
+    # drains only autofill bots on a listen server, guards wanted <= 0 before
+    # autofill/over-target logic, and preserves default PickBotToRemove() on
+    # the normal over-target path (bot_withHumans 0 and occupied servers).
+    empty_drain_at = check_min.index("if ( bot_withHumans.GetBool() && humans == 0 )")
+    empty_drain_open = check_min.index("{", empty_drain_at)
+    empty_drain_body = braced_body(check_min, empty_drain_at, "CheckMinPlayers bot_withHumans drain")
+    ded_drain_at = empty_drain_body.index("if ( isDedicated )")
+    ded_drain_body = braced_body(empty_drain_body, ded_drain_at, "dedicated empty-server drain")
+    require(ded_drain_body, "if ( removableBots > 0 )", "dedicated drain checks non-persistent bots")
+    require(ded_drain_body, "RemoveBotAt( PickBotToRemove( false, true ) );", "dedicated drain removes normal manual bots too")
+    listen_drain_at = empty_drain_body.index("else if ( autoFillBots > 0 )")
+    listen_drain_body = braced_body(empty_drain_body, listen_drain_at, "listen empty-server drain")
+    require(listen_drain_body, "RemoveBotAt( PickBotToRemove( true, true ) );", "listen drain removes only autofill bots")
+    after_drain = check_min[empty_drain_open + len(empty_drain_body) + 2 :]
+    require_order(
+        after_drain,
+        "if ( wanted <= 0 )",
+        "AddBot( NULL, -1, false, true )",
+        "wanted <= 0 must return before autofill when humans are present",
+    )
+    require(after_drain, "removableBots > 0", "over-target removal skips persistent-only rosters")
+    require(after_drain, "RemoveBotAt( PickBotToRemove() );", "default over-target removal path")
+    if "PickBotToRemove(" in after_drain.replace("PickBotToRemove()", ""):
+        raise AssertionError(
+            "normal over-target removal path in CheckMinPlayers must use default PickBotToRemove()"
+        )
+
+    # Point 3: bot slots and listen-server local clients must not be marked as
+    # pending human connections, and pre-begin drops clear pending flags.
+    on_connect_at = bot_cpp.index("void rvBotManager::OnClientConnect(")
+    on_connect = braced_body(bot_cpp, on_connect_at, "rvBotManager::OnClientConnect")
+    for needle in (
+        "allocatingBotSlot",
+        "bots[clientNum].IsActive()",
+        "IsRemoteHumanClientAddress( clientNum )",
+        "clientConnectionPending[clientNum] = false;",
+    ):
+        require(on_connect, needle, "rvBotManager::OnClientConnect pending guard")
+
+    add_bot_at = bot_cpp.index("bool rvBotManager::AddBot(")
+    add_bot = braced_body(bot_cpp, add_bot_at, "rvBotManager::AddBot")
+    require_order(
+        add_bot,
+        "pendingPersistent = isPersistent;",
+        "networkSystem->AllocateClientSlotForBot(",
+        "AddBot parks persistent flag before AllocateClientSlotForBot",
+    )
+    require_order(
+        add_bot,
+        "networkSystem->AllocateClientSlotForBot(",
+        "pendingPersistent = false;",
+        "AddBot clears persistent flag after AllocateClientSlotForBot",
+    )
+    require_order(
+        add_bot,
+        "allocatingBotSlot = true;",
+        "networkSystem->AllocateClientSlotForBot(",
+        "AddBot marks bot slot allocation before AllocateClientSlotForBot",
+    )
+    require_order(
+        add_bot,
+        "networkSystem->AllocateClientSlotForBot(",
+        "allocatingBotSlot = false;",
+        "AddBot clears bot slot allocation flag after AllocateClientSlotForBot",
+    )
+
+    on_spawn_at = bot_cpp.index("void rvBotManager::OnSpawnPlayer(")
+    on_spawn = braced_body(bot_cpp, on_spawn_at, "rvBotManager::OnSpawnPlayer")
+    require(
+        on_spawn,
+        "bots[clientNum].Init( clientNum, botName, pendingSkill, pendingExactCharacter, pendingAutoFill, pendingPersistent );",
+        "rvBotManager::OnSpawnPlayer forwards pendingPersistent to rvBot::Init",
+    )
+
+    async_server = strip_comments(read(ROOT / "src" / "framework" / "async" / "AsyncServer.cpp"))
+    drop_at = async_server.index("void idAsyncServer::DropClient(")
+    drop_body = braced_body(async_server, drop_at, "idAsyncServer::DropClient")
+    require_order(
+        drop_body,
+        "if ( client.clientState <= SCS_ZOMBIE )",
+        "game->ServerClientDisconnect( clientNum );",
+        "DropClient notifies game->ServerClientDisconnect for pre-begin drops",
+    )
+
+    game_net = strip_comments(read(mp / "Game_network.cpp"))
+    connect_at = game_net.index("void idGameLocal::ServerClientConnect(")
+    connect_body = braced_body(game_net, connect_at, "idGameLocal::ServerClientConnect")
+    require(connect_body, "botManager.OnClientConnect( clientNum );", "pending human connection tracking")
+    disconnect_at = game_net.index("void idGameLocal::ServerClientDisconnect(")
+    disconnect_body = braced_body(game_net, disconnect_at, "idGameLocal::ServerClientDisconnect")
+    require(disconnect_body, "botManager.OnClientDisconnect( clientNum );", "disconnect clears pending human tracking")
+
+    async_net = strip_comments(read(ROOT / "src" / "framework" / "async" / "AsyncNetwork.cpp"))
+    require(async_net, '"bot_withHumans"', "Net_CaptureServerReloadCVars preserves bot_withHumans")
+    arena_cpp = strip_comments(read(ROOT / "src" / "framework" / "ArenaCampaign.cpp"))
+    require(arena_cpp, '"bot_withHumans"', "ARENA_SAVED_CVARS preserves bot_withHumans")
+
     # A bot speaks through the same call the server makes for a human's say, so
     # the line is indistinguishable from a player's.  It ships private.
     mp_header = read(mp / "MultiplayerGame.h")
@@ -1413,15 +1639,15 @@ def validate_cvars_and_commands() -> None:
     cvar_table = doc[doc.index("\n## Cvars") :]
     cvar_table = cvar_table[: cvar_table.index("\n## ", 1)]
     documented = re.findall(r"^\|\s*`(bot_\w+)`\s*\|\s*`([^`]*)`\s*\|", cvar_table, re.MULTILINE)
-    if len(documented) < 14:
+    if len(documented) < 15:
         raise AssertionError(
-            f"docs/dev/mp-bots.md documents {len(documented)} bot cvars; the block has fourteen"
+            f"docs/dev/mp-bots.md documents {len(documented)} bot cvars; the block has at least fifteen"
         )
 
     command_table = doc[doc.index("\n## Commands") :]
     command_table = command_table[: command_table.index("\n## ", 1)]
     commands = {row.split()[0] for row in re.findall(r"^\|\s*`([^`]+)`", command_table, re.MULTILINE)}
-    for expected in ("addbot", "botcharacters", "botreload", "botlist"):
+    for expected in ("addbot", "addbot_persistent", "botcharacters", "botreload", "botlist"):
         if expected not in commands:
             raise AssertionError(f"docs/dev/mp-bots.md does not document the {expected!r} command")
 
@@ -1450,6 +1676,7 @@ def validate_cvars_and_commands() -> None:
     for name in (
         "bot_enable",
         "bot_minPlayers",
+        "bot_withHumans",
         "bot_skill",
         "bot_skillVariance",
         "bot_characters",
@@ -1477,8 +1704,11 @@ def validate_cvars_and_commands() -> None:
     for command in sorted(commands):
         require(source, f'"{command}",', "idGameLocal::InitConsoleCommands")
 
-    # addbot grew an optional per-bot skill override; the handler has to read it.
-    handler = source[source.index("void Cmd_AddBot_f") :][:1200]
+    # addbot and addbot_persistent both accept optional per-bot skill and exact arguments.
+    handler = source[source.index("void Cmd_AddBot_f") :][:1500]
+    require(handler, "void Cmd_AddBotPersistent_f", "addbot_persistent command handler")
+    require(handler, "Cmd_AddBotCommon( args, false );", "Cmd_AddBot_f non-persistent dispatch")
+    require(handler, "Cmd_AddBotCommon( args, true );", "Cmd_AddBotPersistent_f persistent dispatch")
     require(handler, "args.Argv( 2 )", "Cmd_AddBot_f skill argument")
     require(handler, "BOT_SKILL_LEVELS", "Cmd_AddBot_f skill argument")
 

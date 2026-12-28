@@ -5037,6 +5037,8 @@ void Cmd_BuyItem_f( const idCmdArgs& args ) {
 ===============================================================================
 */
 
+static void Cmd_AddBotCommon( const idCmdArgs &args, bool persistent );
+
 /*
 ==================
 Cmd_AddBot_f
@@ -5046,9 +5048,28 @@ bypasses bot_skill and bot_skillVariance entirely, which is how a server
 operator puts one hard opponent in an otherwise gentle match without editing a
 character file.  "exact" is used by authored matches: the named character must
 exist and be available, so a typo can never silently seat a different opponent.
+Normal addbot bots follow bot_withHumans and automatic over-target trimming.
 ==================
 */
 void Cmd_AddBot_f( const idCmdArgs &args ) {
+	Cmd_AddBotCommon( args, false );
+}
+
+/*
+==================
+Cmd_AddBotPersistent_f
+
+addbot_persistent [name] [skill] [exact].  Same arguments as addbot, but marks
+the bot persistent so bot_withHumans and automatic over-target trimming ignore
+it until an admin removes it with removebot or kickbots.
+==================
+*/
+void Cmd_AddBotPersistent_f( const idCmdArgs &args ) {
+	Cmd_AddBotCommon( args, true );
+}
+
+static void Cmd_AddBotCommon( const idCmdArgs &args, bool persistent ) {
+	const char *cmdName = persistent ? "addbot_persistent" : "addbot";
 	const char *name = ( args.Argc() > 1 ) ? args.Argv( 1 ) : NULL;
 	int skill = -1;			// -1 means no override: follow bot_skill
 	bool requireExactCharacter = false;
@@ -5056,19 +5077,19 @@ void Cmd_AddBot_f( const idCmdArgs &args ) {
 	if ( args.Argc() > 2 ) {
 		skill = atoi( args.Argv( 2 ) );
 		if ( skill < 1 || skill > BOT_SKILL_LEVELS ) {
-			gameLocal.Printf( "usage: addbot [name] [skill 1-%d]\n", BOT_SKILL_LEVELS );
+			gameLocal.Printf( "usage: %s [name] [skill 1-%d]\n", cmdName, BOT_SKILL_LEVELS );
 			return;
 		}
 	}
 	if ( args.Argc() > 3 ) {
 		if ( idStr::Icmp( args.Argv( 3 ), "exact" ) != 0 || args.Argc() > 4 ) {
-			gameLocal.Printf( "usage: addbot [name] [skill 1-%d] [exact]\n", BOT_SKILL_LEVELS );
+			gameLocal.Printf( "usage: %s [name] [skill 1-%d] [exact]\n", cmdName, BOT_SKILL_LEVELS );
 			return;
 		}
 		requireExactCharacter = true;
 	}
 
-	botManager.AddBot( name, skill, requireExactCharacter );
+	botManager.AddBot( name, skill, requireExactCharacter, false, persistent );
 }
 
 /*
@@ -6542,6 +6563,7 @@ void idGameLocal::InitConsoleCommands( void ) {
 
 	// openQ4: multiplayer bots
 	cmdSystem->AddCommand( "addbot",				Cmd_AddBot_f,				CMD_FL_GAME,				"addbot [name] [skill] [exact] - add a bot; exact requires that named character" );
+	cmdSystem->AddCommand( "addbot_persistent",		Cmd_AddBotPersistent_f,		CMD_FL_GAME,				"addbot_persistent [name] [skill] [exact] - add a persistent bot ignored by bot_withHumans and automatic trimming; exact requires that named character" );
 	cmdSystem->AddCommand( "removebot",				Cmd_RemoveBot_f,			CMD_FL_GAME,				"remove a bot from the match, optionally by name" );
 	cmdSystem->AddCommand( "kickbots",				Cmd_KickBots_f,				CMD_FL_GAME,				"remove every bot from the match" );
 	cmdSystem->AddCommand( "botlist",				Cmd_BotList_f,				CMD_FL_GAME,				"botlist [weapons] - list the bots, their match statistics and the state of the navmesh; weapons adds each bot's per-weapon shots, hits and kills" );

@@ -668,10 +668,11 @@ game) and `rankings [game type]` (on the server).
 | `status`, `ban`, `unban`, `banlist`, `mute`, `unmute` | See who is connected, ban an address and mute a player; see [Bans, mutes and chat limits](server-security.md#bans-mutes-and-chat-limits). **After 0.15.0** |
 | `admin` | Typed by a trusted player: logs them in with the server's admin password so they can kick, mute and ban from their own console. On the server: lists the admins; `admin revoke <slot\|name\|all>` ends a login and `admin off` turns admin logins off. See [Admins](server-security.md#admins). **After 0.15.0** |
 | `serverShutdown <match\|now\|time\|cancel>` | Stops the server after telling the players, at the end of the match or after a time; see [Stopping the server](server-security.md#stopping-the-server). **After 0.15.0** |
-| `addbot` | Adds one bot, optionally by name and skill |
-| `removebot` | Removes one bot, optionally by name |
-| `kickbots` | Removes every bot |
-| `botlist` | Lists the bots and their characters |
+| `addbot [name] [skill] [exact]` | Adds one bot, optionally by name, skill (`1`–`5`) and `exact`. Follows `bot_withHumans` and automatic trimming |
+| `addbot_persistent [name] [skill] [exact]` | Adds one persistent bot with the same arguments as `addbot`; ignored by `bot_withHumans` and automatic over-target trimming until an admin removes it |
+| `removebot [name]` | Removes one bot by name (including persistent bots), or without a name removes the last non-persistent bot first and then persistent bots |
+| `kickbots` | Removes every bot, including persistent bots |
+| `botlist` | Lists the bots, their characters and stats, marking persistent bots with `[persistent]` |
 | `callvote <vote> [value]`, `cv` | Calls a vote; `vote yes` or `vote no` casts yours. The votes are listed under [Vote](multiplayer.md#vote). **New in 0.15.0** |
 | `timeout [marine\|strogg]` | Calls a team timeout; players call one for their own side, the dedicated console names the side. **New in 0.15.0** |
 | `timein`, `unpause` | Ends the running timeout or pause early. **New in 0.15.0** |
@@ -688,9 +689,21 @@ game) and `rankings [game type]` (on the server).
 openQ4's bots play any multiplayer map with no per-map setup, so your server
 stays busy when it is quiet. Set **Fill With Bots** (`bot_minPlayers`) to the
 number of players you want and the server adds bots to reach it, freeing a
-slot each time a real player joins. Both bot settings are on Create Server's
-**Match** tab, beside the player counts; **Bot Skill** uses the Arena
-campaign's names: Training, Rookie, Veteran, Nightmare and Impossible.
+slot each time a real player joins. Set `bot_withHumans 1` on a dedicated
+server if bots should leave when the last person disconnects: `bot_minPlayers`
+only fills while a human is present, and when the last human leaves a dedicated
+server, every non-persistent bot leaves — both automatic `bot_minPlayers` bots
+and normal `addbot` bots — so the empty server can idle-pause instead of
+simulating a bot-only match. If you want a bot to stay on the server even when
+all humans leave (and to stay protected from automatic over-target trimming),
+add it with `addbot_persistent [name] [skill] [exact]`: it survives map changes
+and keeps the server ticking until an admin removes it with `removebot` or
+`kickbots` (and still counts toward `bot_minPlayers` so autofill does not add
+extra bots on top of it). Listen servers and Arena Campaign (a listen server
+that adds its bots with `addbot`) keep manually added bots. Both create-server
+bot settings are on Create Server's **Match** tab, beside the player counts;
+**Bot Skill** uses the Arena campaign's names: Training, Rookie, Veteran,
+Nightmare and Impossible.
 
 Bots run entirely on the server. Players need nothing extra and see them as
 ordinary players. Each bot has a name, a play style and its own chat lines. It
@@ -702,6 +715,7 @@ longer lines, and Quake 4's typing icon shows above it until it sends.
 | Setting | What it controls |
 |---|---|
 | `bot_minPlayers` | Keep the match topped up to this many players with bots (`0` turns bots off) |
+| `bot_withHumans` | When set (`1`), `bot_minPlayers` fills only while a human is connected or connecting; when the last human leaves a dedicated server, every non-persistent bot leaves (`bot_minPlayers` autofill and normal `addbot` bots) while `addbot_persistent` bots stay and keep the server ticking until an admin removes them. Once no bots remain, the empty server can idle-pause. Listen servers and Arena Campaign keep manually added bots (`0` default) |
 | `bot_skill` | Bot difficulty, 1 (harmless) to 5 (unpleasant); default 3 |
 | `bot_skillVariance` | Spread bot skill this many levels either side of `bot_skill`, so a match is not all one difficulty |
 | `bot_characters` | `1` gives bots named characters with their own play style and voice; `0` uses anonymous bots on the plain skill curve |

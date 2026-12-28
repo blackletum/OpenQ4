@@ -796,6 +796,21 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Change Log
 
+- **Dedicated servers can keep bots only while people are present, or pin persistent bots.**
+  `bot_withHumans` (archived, default `0`) leaves existing `bot_minPlayers`
+  behaviour unchanged. Set it to `1` and `bot_minPlayers` fills only while at
+  least one human player, human spectator or pending human connection is
+  present; when the last human leaves a dedicated server, every non-persistent
+  bot leaves — both automatic `bot_minPlayers` bots and normal `addbot` bots —
+  so the empty server can idle-pause once no bots remain. Use the new
+  `addbot_persistent [name] [skill] [exact]` command to add a bot that
+  `bot_withHumans` and automatic over-target trimming ignore: it counts toward
+  `bot_minPlayers`, survives map changes, shows `[persistent]` in `botlist`,
+  and stays (keeping the server ticking) until an admin removes it with
+  `removebot` or `kickbots`. Listen servers and Arena Campaign (a listen server
+  that adds its bots with `addbot`) keep manually added bots, so campaign
+  matches are unaffected.
+
 - **[Widescreen startup movies](../../user/startup-movies.md).** The id,
   Raven and Bethesda movies now play in 1080p straight from your Quake 4
   files, with their original stereo soundtracks. The metal around the

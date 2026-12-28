@@ -4990,6 +4990,11 @@ bool idAsyncServer::ShouldPauseEmptyDedicated( void ) const {
 	if ( idAsyncNetwork::serverDedicated.GetInteger() == 0 ) {
 		return false;
 	}
+	// Run at least the initial post-map-load game frame before pausing an empty
+	// server so idMultiplayerGame::Run() marks pureReady and finishes map startup.
+	if ( gameFrame <= 0 ) {
+		return false;
+	}
 	for ( int i = 0; i < MAX_ASYNC_CLIENTS; i++ ) {
 		if ( clients[ i ].clientState >= SCS_PUREWAIT ) {
 			return false;
@@ -4999,7 +5004,16 @@ bool idAsyncServer::ShouldPauseEmptyDedicated( void ) const {
 		return false;
 	}
 	if ( cvarSystem != NULL ) {
-		if ( cvarSystem->GetCVarBool( "bot_enable" ) && cvarSystem->GetCVarInteger( "bot_minPlayers" ) > 0 ) {
+		// bot_withHumans leaves bot_minPlayers idle on an empty server: once the
+		// last human leaves, any remaining bots still occupy client slots
+		// (>= SCS_PUREWAIT above), so the dedicated server keeps ticking until
+		// CheckMinPlayers removes every non-persistent bot (autofill and addbot).
+		// Persistent bots (addbot_persistent) stay in their slots and keep the
+		// server ticking until an admin removes them; once no bots remain, the
+		// server enters its idle pause.
+		if ( cvarSystem->GetCVarBool( "bot_enable" ) &&
+			 cvarSystem->GetCVarInteger( "bot_minPlayers" ) > 0 &&
+			 !cvarSystem->GetCVarBool( "bot_withHumans" ) ) {
 			return false;
 		}
 		const char *autoExec = cvarSystem->GetCVarString( "g_autoExecAfterMapLoad" );
