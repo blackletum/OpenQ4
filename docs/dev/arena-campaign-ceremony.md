@@ -6,6 +6,9 @@ is described in [the player guide](../user/arena-campaign.md); this note records
 how the match ceremony is built, the contracts between the framework and the
 game module, and the 2026-10 audit that reworked it.
 
+The [difficulty audit](arena-campaign-balance.md) covers all 20 rosters, how
+team assignments affect progression and the Tier 3 weapon pickup tests.
+
 ## Shape of a match
 
 `idMultiplayerGame::IsArenaCampaignMatch()` is true only for the framework's own
