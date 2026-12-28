@@ -111,9 +111,11 @@ A second comparison used **ordinary private Team DM** on the same map. These gam
 
 The private server clock includes setup, so compare rows within this table. In the largest loss of ground, Bidwell and Morris scored 15 of 17 frags. Removing the bonus alone left room for a large early lead. These runs do not measure the size of Voss's effect on a moving player.
 
-### Why both team headers can read zero
+### Why both team headers read zero during the audit
 
-On The Lost Fleet the server reported 4–6 and the player rows summed to 4–6. Both team headers showed 0. [The scoreboard](../../src/game/MultiplayerGame.cpp) passes team IDs to `GetTeamScore`, which [reads a player slot's teamplay awards](../../src/game/MultiplayerGame.h). [Team DM](../../src/game/mp/GameState.cpp) uses `GetScoreForTeam` for the actual team totals. Check both team orderings against those totals independently of balance changes. This display fault makes the lead harder to see and does not change the frag limit.
+On The Lost Fleet the server reported 4–6 and the player rows summed to 4–6. Both team headers showed 0. The old code passed team IDs to `GetTeamScore`, which [reads a player slot's teamplay awards](../../src/game/MultiplayerGame.h). [The scoreboard](../../src/game/MultiplayerGame.cpp) now reads `GetScoreForTeam`, the same totals [Team DM](../../src/game/mp/GameState.cpp) uses to decide the winner. The display fix leaves the win condition alone.
+
+Live checks matched the server in both layouts. The Marine-first scoreboard on The Lost Fleet showed 1–5. With the player on Strogg in a private Team DM game on Campgrounds Redux, the scoreboard showed Strogg 3 and Marine 5.
 
 ## Balance recommendation
 

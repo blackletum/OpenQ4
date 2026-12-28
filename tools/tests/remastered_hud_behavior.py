@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute the MP HUD's production context and respawn projections without a game."""
+"""Execute the MP HUD's context, respawn and scoreboard projections without a game."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -72,10 +72,25 @@ const HordeFixture* GetHordeState(){return nullptr;}
 void ProjectRespawn(GUI* _mphud,idPlayer* localPlayer,mpGameState_t state,bool tourney=false,bool teamGame=false) {
 @RESPAWN@
 }
+enum { TEAM_MARINE, TEAM_STROGG };
+const char* va(const char* format,int score) {
+    static char text[32];
+    std::snprintf(text,sizeof(text),format,score);
+    return text;
+}
+int GetScoreForTeam(int team){return team==TEAM_MARINE?4:6;}
+int GetTeamScore(int){return 0;} // Individual awards can still be zero at 4–6.
+void ProjectTeamHeaders(GUI* scoreBoard,int firstTeam) {
+@HEADERS@
+}
 int checks=0;
 #define CHECK(value) do {++checks;if(!(value)){std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#value);std::exit(1);}} while(false)
 int main() {
     GUI gui;View view;
+    ProjectTeamHeaders(&gui,TEAM_MARINE);
+    CHECK(gui.values["oq4_sb0_score"]=="4" && gui.values["oq4_sb1_score"]=="6");
+    ProjectTeamHeaders(&gui,TEAM_STROGG);
+    CHECK(gui.values["oq4_sb0_score"]=="6" && gui.values["oq4_sb1_score"]=="4");
     gui.SetStateInt("match_context_visible",1);
     gui.SetStateString("match_context_proposal","Proposal");
     gui.SetStateString("match_context_series","Series 1-0");
@@ -152,7 +167,10 @@ def main():
     respawn = function_body(source, 'void idMultiplayerGame::PublishRemasteredHud(')
     start = respawn.index('\tbool mayRespawn = false;')
     respawn = respawn[start:respawn.index('\n\t// The HUD\'s looping motion', start)]
-    cpp = SUPPORT.replace('@CONTEXT@', context).replace('@RESPAWN@', respawn)
+    board = function_body(source, 'void idMultiplayerGame::PublishRemasteredScoreboard(')
+    first = board.index('scoreBoard->SetStateString( "oq4_sb0_score"')
+    headers = board[first:board.index('} else {', first)]
+    cpp = SUPPORT.replace('@CONTEXT@', context).replace('@RESPAWN@', respawn).replace('@HEADERS@', headers)
     compiler = shutil.which('clang++') or shutil.which('g++')
     if not compiler:
         raise RuntimeError('clang++ or g++ required')

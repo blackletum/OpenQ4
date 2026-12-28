@@ -12508,8 +12508,8 @@ void idMultiplayerGame::PublishRemasteredScoreboard( idUserInterface *scoreBoard
 	if ( team ) {
 		scoreBoard->SetStateInt( "oq4_sb0_kind", panelShown[ 0 ] ? ( firstTeam == TEAM_STROGG ? 2 : 1 ) : -1 );
 		scoreBoard->SetStateInt( "oq4_sb1_kind", panelShown[ 1 ] ? ( firstTeam == TEAM_STROGG ? 1 : 2 ) : -1 );
-		scoreBoard->SetStateString( "oq4_sb0_score", va( "%d", GetTeamScore( firstTeam ) ) );
-		scoreBoard->SetStateString( "oq4_sb1_score", va( "%d", GetTeamScore( firstTeam == TEAM_STROGG ? TEAM_MARINE : TEAM_STROGG ) ) );
+		scoreBoard->SetStateString( "oq4_sb0_score", va( "%d", GetScoreForTeam( firstTeam ) ) );
+		scoreBoard->SetStateString( "oq4_sb1_score", va( "%d", GetScoreForTeam( firstTeam == TEAM_STROGG ? TEAM_MARINE : TEAM_STROGG ) ) );
 	} else {
 		scoreBoard->SetStateInt( "oq4_sb0_kind", panelShown[ 0 ] ? 0 : -1 );
 		scoreBoard->SetStateInt( "oq4_sb1_kind", -1 );
