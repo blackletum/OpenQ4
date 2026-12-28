@@ -2,12 +2,12 @@ name: FreeBSD Build
 
 # FreeBSD x64 source-build, ELF hardening, native test, and dedicated-server
 # verification using a hosted FreeBSD VM.
-# Runs on changes to platform/build/FreeBSD files, weekly, and on demand.
+# Cover the desktop platform, shared worker code and its consumers.
 on:
   push:
     branches:
       - main
-    paths:
+    paths: &freebsd-paths
       - "**/meson.build"
       - "meson_options.txt"
       - "src/sys/linux/**"
@@ -18,34 +18,30 @@ on:
       - "src/idlib/precompiled.h"
       - "src/idlib/Heap.cpp"
       - "src/idlib/Lib.cpp"
-      - "src/renderer/Vulkan/**"
+      - "src/idlib/math/Simd*"
+      - "src/framework/*Job*"
+      - "src/framework/Common.*"
+      - "src/framework/DeveloperProfilerMath.h"
+      - "src/bse/**"
+      - "src/cm/**"
+      - "src/game/Game_local.*"
+      - "src/game/ai/AI*"
+      - "src/game/anim/**"
+      - "src/game/physics/**"
+      - "src/renderer/**"
       - "subprojects/packagefiles/jsoncpp/**"
       - "tools/build/meson_sources.py"
       - "tools/build/gamelibs_stage_path.py"
       - "tools/validation/openq4_validate.py"
       - "tools/tests/freebsd_platform_contract.py"
       - "tools/tests/linux_dedicated_server_smoke.py"
+      - "tools/tests/native/**"
+      - "tools/tests/parallel_job_system.py"
+      - "tools/tests/multithreading_parity_gate.py"
+      - "tools/ui/hud_svg.py"
       - ".github/workflows/freebsd-build.yml"
   pull_request:
-    paths:
-      - "**/meson.build"
-      - "meson_options.txt"
-      - "src/sys/linux/**"
-      - "src/sys/posix/**"
-      - "src/sys/sdl3/**"
-      - "src/sys/sys_public.h"
-      - "src/sys/sys_local.cpp"
-      - "src/idlib/precompiled.h"
-      - "src/idlib/Heap.cpp"
-      - "src/idlib/Lib.cpp"
-      - "src/renderer/Vulkan/**"
-      - "subprojects/packagefiles/jsoncpp/**"
-      - "tools/build/meson_sources.py"
-      - "tools/build/gamelibs_stage_path.py"
-      - "tools/validation/openq4_validate.py"
-      - "tools/tests/freebsd_platform_contract.py"
-      - "tools/tests/linux_dedicated_server_smoke.py"
-      - ".github/workflows/freebsd-build.yml"
+    paths: *freebsd-paths
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
@@ -105,8 +101,9 @@ jobs:
             meson install -C builddir --no-rebuild --skip-subprojects
             test -x .install/openQ4-updater_x64 && test -f .install/share/applications/openq4.desktop
             python3 tools/tests/freebsd_platform_contract.py
+            python3 tools/tests/parallel_job_system.py
+            python3 tools/tests/multithreading_parity_gate.py
             python3 tools/validation/openq4_validate.py push --skip-python-tests --skip-build --install
             python3 tools/tests/linux_dedicated_server_smoke.py
-            T="meson test -C builddir --print-errorlogs"
-            $T openq4-linux_portability openq4-lp64_semantics openq4-md4_checksum openq4-md5_checksum openq4-crc_checksum openq4-ui-json-number
-            $T openq4-ui-settings-journal-exact openq4-updater-helper-apply openq4-job-system openq4-fd-backed-pk4 openq4-savegame-durability openq4-save-codec
+            # Linux already covers the repeated non-English settings tests.
+            meson test -C builddir --no-rebuild --print-errorlogs --no-suite locales

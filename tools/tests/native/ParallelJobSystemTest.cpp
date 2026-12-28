@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <latch>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -1358,38 +1359,29 @@ void ExerciseMultiAttacherTreiberSealAndShutdownContinuationOrdering() {
 		const int totalRounds = 250;
 		for ( int round = 0; round < totalRounds; ++round ) {
 			std::atomic<int> roundExecs( 0 );
-			std::atomic<bool> releasePrereq( false );
+			const int kAttachers = 4;
+			// Race sealing against all four attachers without yield loops
+			// starving a late participant on a busy FreeBSD VM.
+			std::latch start( kAttachers + 1 );
 			const idFrameJobDesc prereqJob( []( const idFrameJobContext &ctx ) {
-				std::atomic<bool> *g = static_cast<std::atomic<bool> *>( ctx.data );
-				while ( !g->load( std::memory_order_acquire ) ) {
-					std::this_thread::yield();
-				}
-			}, &releasePrereq );
+				static_cast<std::latch *>( ctx.data )->arrive_and_wait();
+			}, &start );
 			const idJobCounter prereq = system.SubmitFrameJobs( &prereqJob, 1, idJobLane::FOREGROUND );
 
-			const int kAttachers = 4;
 			std::vector<std::thread> attachers;
 			std::vector<idJobCounter> outCounters( kAttachers );
-			std::atomic<int> ready( 0 );
 			for ( int a = 0; a < kAttachers; ++a ) {
 				attachers.emplace_back( [&, a]() {
-					ready.fetch_add( 1, std::memory_order_release );
-					while ( ready.load( std::memory_order_acquire ) < kAttachers ) {
-						std::this_thread::yield();
-					}
 					idFrameJobDesc contJobs[2];
 					for ( int j = 0; j < 2; ++j ) {
 						contJobs[ j ] = idFrameJobDesc( []( const idFrameJobContext &ctx ) {
 							static_cast<std::atomic<int> *>( ctx.data )->fetch_add( 1, std::memory_order_relaxed );
 						}, &roundExecs );
 					}
+					start.arrive_and_wait();
 					outCounters[ a ] = system.SubmitFrameJobsAfter( prereq, contJobs, 2, idJobLane::FOREGROUND );
 				} );
 			}
-			while ( ready.load( std::memory_order_acquire ) < kAttachers ) {
-				std::this_thread::yield();
-			}
-			releasePrereq.store( true, std::memory_order_release );
 			for ( std::thread &t : attachers ) {
 				t.join();
 			}

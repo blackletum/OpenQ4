@@ -386,6 +386,9 @@ def run_runtime_suite(install_dir: Path, build_dir: Path, render_api: str, run_s
                 ded_dir,
                 [
                     "+set", "net_serverDedicated", "1",
+                    "+set", "net_LANServer", "1",
+                    "+set", "net_ip", "127.0.0.1",
+                    "+set", "net_enableIPv6", "0",
                     "+set", "in_tty", "0",
                     "+set", "sys_consoleWindow", "0",
                     "+set", "s_noSound", "1",

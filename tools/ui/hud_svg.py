@@ -97,7 +97,12 @@ def _arc_to_cubics(x0, y0, rx, ry, rotation, large, sweep, x1, y1):
     cx, cy = c * cxp - s * cyp + (x0 + x1) / 2, s * cxp + c * cyp + (y0 + y1) / 2
 
     def angle(ux, uy, vx, vy):
-        return math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+        cross, dot = ux * vy - uy * vx, ux * vx + uy * vy
+        radians = math.atan2(cross, dot)
+        # A one-ulp libm difference can flip the last digit of an SVG point
+        # at a rounding boundary (the multiplayer timer's infinity symbol).
+        # Keep exact quarter turns intact so zero coordinates stay unchanged.
+        return float(f"{radians:.16g}") if cross and dot else radians
     start = angle(1, 0, (xp - cxp) / rx, (yp - cyp) / ry)
     delta = angle((xp - cxp) / rx, (yp - cyp) / ry, (-xp - cxp) / rx, (-yp - cyp) / ry)
     if not sweep and delta > 0:

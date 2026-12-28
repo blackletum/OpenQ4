@@ -80,6 +80,17 @@ def main() -> None:
     ):
         require(workflow, token, ".github/workflows/freebsd-build.yml FreeBSD CI verification")
 
+    # The staged validator runs with --skip-build, which also skips Meson tests.
+    # Keep new native tests covered without maintaining a second list of names.
+    commands = {line.strip() for line in workflow.splitlines()}
+    for command in (
+        "python3 tools/tests/parallel_job_system.py",
+        "python3 tools/tests/multithreading_parity_gate.py",
+        "meson test -C builddir --no-rebuild --print-errorlogs --no-suite locales",
+    ):
+        if command not in commands:
+            raise AssertionError(f"FreeBSD CI is missing {command!r}")
+
     print("freebsd_platform_contract: ok")
 
 
