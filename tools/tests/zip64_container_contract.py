@@ -544,6 +544,16 @@ def create_fixtures(work_dir: Path) -> dict[str, Path]:
     p_bad_def.write_bytes(lh_bd + cd_bd + build_eocd(1, len(cd_bd), len(lh_bd)))
     fixtures["bad_truncated_deflate"] = p_bad_def
 
+    # 7i. Premature Z_STREAM_END (valid 4-byte deflate stream claiming 16 uncompressed bytes)
+    p_premature = work_dir / "bad_premature_stream_end.pk4"
+    short_plain = b"ABCD"
+    short_comp = encode_raw_deflate_stored(short_plain)
+    short_crc = zlib.crc32(short_plain) & 0xFFFFFFFF
+    lh_pm = build_local_header(b"pm.txt", 8, 0, short_crc, len(short_comp), 16) + short_comp
+    cd_pm = build_central_header(b"pm.txt", 8, 0, short_crc, len(short_comp), 16, 0)
+    p_premature.write_bytes(lh_pm + cd_pm + build_eocd(1, len(cd_pm), len(lh_pm)))
+    fixtures["bad_premature_stream_end"] = p_premature
+
     return fixtures
 
 
@@ -997,6 +1007,14 @@ int main(int argc, char **argv) {
 		assert(uf != nullptr && unzGoToFirstFile(uf) == UNZ_OK && unzOpenCurrentFile(uf) == UNZ_OK);
 		const int r = unzReadCurrentFile(uf, tmp, 16);
 		assert(r < 0);
+		assert(unzCloseCurrentFile(uf) == UNZ_OK);
+		assert(unzClose(uf) == UNZ_OK);
+
+		// Premature Z_STREAM_END before declared uncompressed size returns UNZ_BADZIPFILE
+		uf = unzOpen(path("bad_premature_stream_end.pk4").c_str());
+		assert(uf != nullptr && unzGoToFirstFile(uf) == UNZ_OK && unzOpenCurrentFile(uf) == UNZ_OK);
+		const int pm = unzReadCurrentFile(uf, tmp, 16);
+		assert(pm == UNZ_BADZIPFILE);
 		assert(unzCloseCurrentFile(uf) == UNZ_OK);
 		assert(unzClose(uf) == UNZ_OK);
 	}

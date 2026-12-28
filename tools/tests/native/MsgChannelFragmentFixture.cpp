@@ -77,6 +77,7 @@ public:
 	int ReliableSendSize( int ) const { return 0; }
 	byte unsentBuffer[MAX_MESSAGE_SIZE] = {};
 	int growthPercent = 0;
+	bool failDecode = false;
 	void SendNextFragment( idPort &port, const int time );
 	int SendMessage( idPort &port, const int time, const idBitMsg &msg );
 	bool Process( const netadr_t from, int time, idBitMsg &msg, int &sequence );
@@ -94,6 +95,7 @@ public:
 	void UpdateIncomingRate( int, int ) {}
 	void UpdatePacketLoss( int, int, int ) {}
 	bool ReadMessageData( idBitMsg &, const idBitMsg &msg ) {
+		if ( failDecode ) { return false; }
 		received.assign( msg.GetData(), msg.GetData() + msg.GetSize() ); deliveries++; return true;
 	}
 };
@@ -253,6 +255,24 @@ static void TestFamily( int family ) {
 	auto sent = Send( family, 1, genuine );
 	Check( !Receive( otherKey, sent.packets[0] ) && otherKey.deliveries == 0, "a packet tagged for another connection is refused" );
 	Check( Receive( keyed, sent.packets[0] ) && keyed.deliveries == 1, "the same packet reaches the connection it was tagged for" );
+
+	// A packet whose payload fails ReadMessageData must not advance incomingSequence
+	// or migrate remoteAddress.port, even if its 16-bit tag matched.
+	{
+		idMsgChannel guarded; guarded.remoteAddress = address; guarded.failDecode = true;
+		std::vector<byte> malformedPayload( 10 );
+		idBitMsg p; p.Init( malformedPayload.data(), static_cast<int>( malformedPayload.size() ) );
+		p.WriteShort( 7 ); p.WriteLong( 99 ); p.WriteShort( Net_PacketTag( guarded.key, 99 ) ); p.SetSize( 10 );
+		netadr_t spoofedPort = address; spoofedPort.port = 51515;
+		byte storage[64] = {};
+		idBitMsg msg; msg.Init( storage, sizeof( storage ) );
+		msg.WriteData( malformedPayload.data(), static_cast<int>( malformedPayload.size() ) ); msg.ReadShort();
+		int seq = -1;
+		Check( !guarded.Process( spoofedPort, 0, msg, seq ), "failed decode returns false" );
+		Check( guarded.lastPacketMalformed, "failed decode marks lastPacketMalformed" );
+		Check( guarded.incomingSequence == 0 && guarded.remoteAddress.port == address.port,
+			"failed decode leaves incomingSequence and remoteAddress.port unchanged" );
+	}
 }
 
 // SendMessage decides to fragment on the unpacked length, but packing can grow a

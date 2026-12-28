@@ -33,15 +33,20 @@ SUPPORT = r'''
 typedef time_t ID_TIME_T;
 struct idStr {
     std::string s;
-    idStr(const char* c = "") : s(c) {}
-    idStr& operator=(const char* c) { s = c; return *this; }
+    idStr(const char* c = "") : s(c ? c : "") {}
+    idStr& operator=(const char* c) { s = c ? c : ""; return *this; }
     const char* c_str() const { return s.c_str(); }
+    bool IsEmpty() const { return s.empty(); }
+    int Length() const { return static_cast<int>(s.size()); }
+    char operator[](int idx) const { return s[static_cast<size_t>(idx)]; }
+    void BackSlashesToSlashes() { for (char& ch : s) if (ch == '\\') ch = '/'; }
     int Find(char c) const { const auto at = s.find(c); return at == std::string::npos ? -1 : static_cast<int>(at); }
-    int Icmp(const char* other) const {
-        const char* a = s.c_str();
-        while (*a && *other && std::tolower(*a) == std::tolower(*other)) { ++a; ++other; }
-        return std::tolower(*a) - std::tolower(*other);
+    int Find(const char* sub) const { const auto at = s.find(sub); return at == std::string::npos ? -1 : static_cast<int>(at); }
+    static int Icmp(const char* a, const char* b) {
+        while (*a && *b && std::tolower(static_cast<unsigned char>(*a)) == std::tolower(static_cast<unsigned char>(*b))) { ++a; ++b; }
+        return std::tolower(static_cast<unsigned char>(*a)) - std::tolower(static_cast<unsigned char>(*b));
     }
+    int Icmp(const char* other) const { return Icmp(s.c_str(), other); }
 };
 struct idFile {
     int writes = 0, flushes = 0, failFrom = 0;

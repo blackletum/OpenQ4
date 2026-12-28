@@ -63,7 +63,8 @@ def check_wiring() -> None:
     require(fallback.index("#ifndef ID_DEDICATED") < fallback.index("idCVar net_serverListUrl"),
             "a dedicated server, which has no browser and no HTTPS client, builds none of it")
     require('idStr::Icmpn( url, "https://", 8 ) != 0' in fallback, "only an https:// list is read")
-    require("std::thread( RunServerListFetch, job ).detach();" in fallback, "the list is fetched on a worker thread")
+    require("worker = std::thread( RunServerListFetch, job );" in fallback and "worker.join();" in fallback,
+            "the list is fetched on a joinable worker thread")
     require("serverListParse::ParseServerList(" in fallback, "the reader the native test checks is the one the game uses")
     client = read("src/framework/async/AsyncClient.cpp")
     refresh = client[client.index("void idAsyncClient::GetNETServers( void )"):]

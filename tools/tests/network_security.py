@@ -1549,6 +1549,129 @@ def validate_server_moderation() -> None:
     require(read("tools/validation/openq4_validate.py"), '"mp_moderation.py"', "local validation registration")
 
 
+def validate_security_hardening_2026_12_28() -> None:
+    """Hardening pass covering command injection, UDP drain budgets, join-password
+    throttling, endpoint-bound player identity, splitscreen/voice/snapshot guards,
+    in-tree media parsers (jpeg-6, stb_vorbis, LWO, Unzip), script/GUI sandboxes,
+    and OS/updater hygiene."""
+    syscmds = read_game("src/game/gamesys/SysCmds.cpp")
+    for fn in ("void Cmd_Kill_f(", "static void Cmd_Kick_f("):
+        body = function_body(syscmds, fn, fn)
+        require(body, "BufferCommandArgs( CMD_EXEC_NOW, sayArgs )", f"{fn} structured say dispatch")
+        reject(body, 'va( "say ', f"{fn} interpolated say command text")
+
+    server = read("src/framework/async/AsyncServer.cpp")
+    server_frame = function_body(server, "void idAsyncServer::RunFrame(", "server frame")
+    require(server_frame, "SERVER_MAX_PACKETS_PER_FRAME", "server packet drain count budget")
+    require(server_frame, "SERVER_MAX_PACKET_DRAIN_MSEC", "server packet drain time budget")
+    connect = function_body(server, "void idAsyncServer::ProcessConnectMessage(", "connect")
+    require(connect, "IsJoinPasswordBlocked( from )", "join-password brute-force lockout check")
+    require(connect, "RecordJoinPasswordFailure( from )", "join-password failure recording")
+    require(connect, "oq4config::ValidValue( guestNameBuf )", "splitscreen guest name validation")
+    require(connect, "oq4config::ValidValue( guestModelBuf )", "splitscreen guest model validation")
+
+    client = read("src/framework/async/AsyncClient.cpp")
+    client_frame = function_body(client, "void idAsyncClient::RunFrame(", "client frame")
+    require(client_frame, "CLIENT_MAX_PACKETS_PER_FRAME", "client packet drain count budget")
+    require(client_frame, "CLIENT_MAX_PACKET_DRAIN_MSEC", "client packet drain time budget")
+    connect_resp = function_body(client, "void idAsyncClient::ProcessConnectResponseMessage(", "connect response")
+    require(connect_resp, "requestedConnectSeats > 1 && assignedSeats == requestedConnectSeats",
+            "unsolicited splitscreen seat assignment rejection")
+    reliable_client = function_body(client, "void idAsyncClient::ProcessReliableServerMessages(", "client reliable messages")
+    require(reliable_client, "MAX_CLIENT_USERINFO_KEYS", "client userinfo dict bound")
+    require(reliable_client, "MAX_SYNCED_CVAR_KEYS", "client synced cvar dict bound")
+    dl_path = function_body(client, "static bool AsyncClient_IsSafeDownloadPath(", "download path check")
+    require(dl_path, "BASE_GAMEDIR", "blocks downloading into q4base")
+    require(dl_path, '"q4xbase"', "blocks downloading into q4xbase")
+    master_list = function_body(client, "void idAsyncClient::ProcessServersListMessage(", "legacy server list")
+    require(master_list, "AsyncClient_IsValidMasterServerEntry(", "filters non-routable master targets")
+    connless_client = function_body(client, "void idAsyncClient::ConnectionlessMessage(", "client connectionless")
+    require(connless_client, "idServerScan::LAN_SCAN", "LAN scan restricts infoResponse to LAN sources")
+
+    channel = read("src/framework/async/MsgChannel.cpp")
+    process = function_body(channel, "bool idMsgChannel::Process(", "channel process")
+    require_before(process, "if ( !ReadMessageData( msg, fragMsg ) )", "incomingSequence = sequence;",
+                   "sequence advances only after payload decode succeeds")
+    require_before(process, "if ( !ReadMessageData( msg, fragMsg ) )", "remoteAddress.port = from.port;",
+                   "port migration commits only after payload decode succeeds")
+
+    game_net = read_game("src/game/Game_network.cpp")
+    require(game_net, "Game_ConstantTimePasswordMatch(", "constant-time join password comparison")
+    unreliable = function_body(game_net, "void idGameLocal::ProcessUnreliableMessage(", "unreliable dispatch")
+    require(unreliable, "activeSplitClientNum >= 0 || numLocalSeats <= 1", "blocks recursive SEAT_TARGET nesting")
+    require(unreliable, "ClientReceiveVoice( msg );", "routes unreliable voice through demo/repeater gate")
+    reject(unreliable, 'Error( "idGameLocal::ProcessUnreliableMessage()', "unknown unreliable opcode warns instead of Error")
+    client_rel = function_body(game_net, "void idGameLocal::ClientProcessReliableMessage(", "client reliable dispatch")
+    reject(client_rel, 'Error( "Unknown server->client reliable message:', "unknown reliable opcode warns instead of Error")
+
+    identity_h = read_game("src/game/mp/Identity.h")
+    require(identity_h, "MPIdSignProofForEndpoint(", "endpoint-bound identity proof signing")
+    identity_host = read_game("src/game/mp/IdentityHost.cpp")
+    id_client = function_body(identity_host, "void idMultiplayerGame::ClientReceiveIdentityChallenge(", "identity client")
+    require(id_client, "MPIdSignProofForEndpoint(", "client binds identity key to server endpoint")
+    require(id_client, "identityClientHasServerId", "client locks serverId per session")
+
+    voice = read_game("src/game/mp/VoiceComms.cpp")
+    require(function_body(voice, "void idMultiplayerGame::ReceiveAndForwardVoiceData(", "voice forward"),
+            "gameLocal.IsClientTextMuted( clientNum )", "muted players cannot bypass mute via voice")
+    require(read("src/framework/async/VoiceTransport.h"), "if ( !output || maxBytes < 1 )", "voice mailbox Take bounds")
+    voice_pkt = read("src/sound/VoicePacket.h")
+    require_before(voice_pkt, "if ( creditMsec < FrameMsec ) return false;",
+                   "if ( offset - clockOffset >= 0x80000000u ) clockOffset = offset;",
+                   "rate-limited voice packets cannot skew clockOffset")
+
+    jdhuff = read("src/external/jpeg-6/jdhuff.c")
+    require(jdhuff, "code > (1U << si)", "jpeg-6 Huffman Kraft inequality check")
+    require(jdhuff, "lookbits + ctr > (1 << HUFF_LOOKAHEAD)", "jpeg-6 lookahead bounds check")
+    jdmarker = read("src/external/jpeg-6/jdmarker.c")
+    require(jdmarker, "if (prec > 1)", "jpeg-6 DQT precision validation")
+    require(read("src/external/jpeg-6/jerror.c"), "snprintf(buffer, JMSG_LENGTH_MAX", "jpeg-6 bounded error formatting")
+
+    for vorbis_path in ("src/external/stb_vorbis/stb_vorbis.c", "subprojects/stb_vorbis/stb_vorbis.c"):
+        vorbis = read(vorbis_path)
+        require(vorbis, "if (sz <= 0 || sz > (INT_MAX - 7)) return NULL;", f"{vorbis_path} setup_malloc bounds")
+        require(vorbis, "if (commentCount > 16384u)", f"{vorbis_path} comment count ceiling")
+
+    fs_cpp = read("src/framework/FileSystem.cpp")
+    require(function_body(fs_cpp, "int idFileSystemLocal::AddZipFileVerified(", "AddZipFileVerified"),
+            "pak->trustedCommands = false;", "downloaded packs never receive command trust")
+    require(function_body(fs_cpp, "bool idFileSystemLocal::IsGameDirPack(", "IsGameDirPack"),
+            "dir.StripFilename();", "exact parent game-directory check")
+    unzip = read("src/framework/Unzip.cpp")
+    require(function_body(unzip, "static int unzlocal_getLong(", "unzlocal_getLong"),
+            "ferror( fin ) ? UNZ_ERRNO : UNZ_BADZIPFILE", "short ZIP scalar read returns error not UNZ_EOF(0)")
+
+    script_thread = read_game("src/game/script/Script_Thread.cpp")
+    require(function_body(script_thread, "void idThread::Event_Say(", "Event_Say"),
+            "BufferCommandArgs( CMD_EXEC_NOW, sayArgs )", "script Event_Say structured dispatch")
+    require(function_body(script_thread, "void idThread::Event_GetCvar(", "Event_GetCvar"),
+            "CVAR_PRIVATE", "script Event_GetCvar blocks private CVars")
+    require(function_body(script_thread, "void idThread::Event_SetCvar(", "Event_SetCvar"),
+            "CVAR_SYSTEM", "script Event_SetCvar blocks protected CVars")
+
+    mvd = read("src/framework/async/MultiViewDemo.cpp")
+    require(function_body(mvd, "bool idMultiViewDemo::StartExport(", "StartExport"),
+            "demoExport: invalid demo export name", "MVD export sanitizes basename")
+    require(mvd, 'shotArgs.AppendArg( "screenshot" );', "MVD export uses structured screenshot dispatch")
+
+    require(read("src/ui/RetainedUI.cpp"), "(cvar->GetFlags() & CVAR_PRIVATE) != 0", "RetainedUI blocks CVAR_PRIVATE reads")
+    require(function_body(read("src/framework/CVarSystem.cpp"), "void idCVarSystemLocal::Reset_f(", "Reset_f"),
+            "CVAR_NETWORKSYNC", "reset command enforces protected CVar flags")
+    require(read("src/sys/win32/win_main.cpp"), "SetDefaultDllDirectories( LOAD_LIBRARY_SEARCH_DEFAULT_DIRS );",
+            "Windows restricts implicit DLL search directories")
+    linux_openurl = function_body(read("src/sys/linux/main.cpp"), "void idSysLocal::OpenURL(", "Linux OpenURL")
+    reject(linux_openurl, 'GetCVarString( "fs_savepath" )', "Linux OpenURL never executes scripts from writable fs_savepath")
+    require(read("src/framework/Updater.cpp"), "oqu::ParseVersion( pending->version, parsedVersion )",
+            "Updater validates version string before building release URL")
+    posix_update = read("src/sys/posix/posix_update.cpp")
+    require(posix_update, '#include "../../updater/UpdatePlan.h"',
+            "POSIX updater includes UpdatePlan.h for safe path validation")
+    require(posix_update, "openq4::update::IsSafeRelativePath( path )",
+            "POSIX updater validates tar member paths")
+    require(posix_update, '"-tJf"',
+            "POSIX updater uses non-verbose tar listing for portable member path checks")
+
+
 def main() -> None:
     validate_crypto_and_native_vectors()
     validate_secure_random_and_connection_challenges()
@@ -1567,6 +1690,7 @@ def main() -> None:
     validate_protocol_2_42()
     validate_mp_audit_round_2026_11_17()
     validate_server_moderation()
+    validate_security_hardening_2026_12_28()
     validate_documentation_and_registration()
     print("network_security: ok")
 

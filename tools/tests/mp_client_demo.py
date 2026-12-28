@@ -178,7 +178,7 @@ def check_deck_and_library() -> None:
     require("const int step = ( frames == 0 ? 1 : frames ) * Max( 1, common->GetUserCmdMSec() );" in
             body(mvd, "void idMultiViewDemo::StepFrames( int frames ) {"), "a step is whole tics, back as well as on")
     export = body(mvd, "void idMultiViewDemo::RunPlaybackFrame() {")
-    require('screenshot \\"%s/frame%05d.png\\"' in export and "elapsed = DemoExportStepMsec( exportSteps++, exportFps );" in export,
+    require('shotArgs.AppendArg( "screenshot" );' in export and '"%s/frame%05d.png"' in export and "elapsed = DemoExportStepMsec( exportSteps++, exportFps );" in export,
             "an export writes a PNG frame each 1000/fps of the match")
     require('AddCommand( "demoExport", Export_f' in mvd, "demoExport is a command")
     require("ClientStamp( markerFrame, marker.gameTime );" in body(mvd, "bool idMultiViewDemo::RecordMarker( const serverMVDMarker_t &input ) {"),
@@ -211,7 +211,7 @@ def check_export_sound() -> None:
             start.index("Sound_BeginCapture(") < start.index("StartPlayback( args )"),
             "the sound track switches to the loopback mixer before the map's sounds load")
     frame = body(mvd, "void idMultiViewDemo::RunPlaybackFrame() {")
-    shot = frame.index('screenshot \\"%s/frame%05d.png\\"')
+    shot = frame.index('"%s/frame%05d.png"')
     require("Sound_CaptureAdvance( DemoExportStepMsec( exportFrames, exportFps ) );" in frame[shot - 300:shot],
             "every exported picture asks for exactly its step of sound")
     require("FinishExportSound();" in body(mvd, "void idMultiViewDemo::StopPlayback( const char *reason ) {") and

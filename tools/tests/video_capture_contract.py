@@ -119,7 +119,7 @@ def validate_capture() -> None:
     require(loopback, "hardware.RenderLoopback(", "mixes through the backend's loopback")
 
     mf = read("src/framework/VideoEncoder_MediaFoundation.cpp")
-    require(mf, 'LoadLibraryW( L"mfplat.dll" )', "Media Foundation loads at run time (Windows N editions)")
+    require(mf, 'LoadLibraryExW( L"mfplat.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 )', "Media Foundation loads at run time from System32 (Windows N editions)")
     if re.search(r'pragma comment\(\s*lib,\s*"mf(plat|readwrite)', mf):
         raise AssertionError("mfplat/mfreadwrite must not be linked: the game must start without Media Foundation")
     avi = read("src/framework/VideoEncoder_AVI.cpp")

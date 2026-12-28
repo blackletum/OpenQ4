@@ -26,7 +26,19 @@ struct Variable {
     void Set(const char *next){value=next;if(binding)*binding=value;}
     void Update(){if(binding)value=*binding;}
 };
-struct CVar {std::string value;const char *GetString(){return value.c_str();}void SetString(const char *next){value=next;}};
+struct CVar {
+    std::string value;
+    int flags=0;
+    const char *GetString(){return value.c_str();}
+    void SetString(const char *next){value=next;}
+    int GetFlags()const{return flags;}
+};
+constexpr int CVAR_ROM=1<<0, CVAR_INIT=1<<1, CVAR_SYSTEM=1<<2, CVAR_PRIVATE=1<<3, CVAR_NETWORKSYNC=1<<4, CVAR_CHEAT=1<<5;
+struct GuiStub {
+    std::string source="guis/mainmenu.gui";
+    const char *GetSourceFile()const{return source.c_str();}
+};
+inline bool FS_AllowGuiCommands(const char *path){return path && std::string(path)=="guis/mainmenu.gui";}
 struct List {
     std::vector<std::string> data;
     int Num()const{return int(data.size());}
@@ -42,6 +54,8 @@ struct Updates {
 struct idChoiceWindow {
     int currentChoice=0,choiceType=1;
     bool liveUpdate=true;
+    GuiStub guiValue;
+    GuiStub *gui=&guiValue;
     CVar *cvar=nullptr;
     Variable cvarStr,guiStr;
     Updates updateStr;

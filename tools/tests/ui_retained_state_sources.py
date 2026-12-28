@@ -16,7 +16,7 @@ SUPPORT = r'''
 #include <string>
 #include <variant>
 namespace openq4::ui { using StateValue=std::variant<double,bool,std::string>; }
-enum { CVAR_BOOL=1, CVAR_INTEGER=2, CVAR_FLOAT=4, CVAR_STRING=8 };
+enum { CVAR_BOOL=1, CVAR_INTEGER=2, CVAR_FLOAT=4, CVAR_STRING=8, CVAR_PRIVATE=16 };
 struct idCVar {
     int flags, integer; float floating; std::string text;
     int GetFlags() const { return flags; }
@@ -37,6 +37,7 @@ int main() {
                      {"float",{CVAR_FLOAT,1,1.25f,"1.25"}},
                      {"boolean",{CVAR_BOOL,1,1.f,"1"}},
                      {"text",{CVAR_STRING,0,0.f,"Player"}},
+                     {"secret",{CVAR_STRING|CVAR_PRIVATE,0,0.f,"hunter2"}},
                      {"bad",{CVAR_FLOAT,0,std::numeric_limits<float>::infinity(),"inf"}}};
     openq4::ui::StateValue value;
     assert(ReadCVar("integer",0,value) && std::get<double>(value)==2147483647.0);
@@ -46,6 +47,7 @@ int main() {
     assert(ReadCVar("text",2,value) && std::get<std::string>(value)=="Player");
     assert(!ReadCVar("text",0,value) && !ReadCVar("integer",1,value));
     assert(!ReadCVar("bad",0,value) && !ReadCVar("missing",0,value));
+    assert(!ReadCVar("secret",2,value));
     std::puts("retained state sources: production typed CVar reads, integer precision and invalid sources passed");
 }
 '''

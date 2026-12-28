@@ -10,12 +10,16 @@ from async_drop_client_contract import function_body
 ROOT = Path(__file__).resolve().parents[2]
 SUPPORT = r'''
 #include <cassert>
+#include <cstring>
 #include <string>
 #include <vector>
 using byte = unsigned char;
 constexpr int MAX_MESSAGE_SIZE=32, MAX_USERCMD_BACKUP=16, CVAR_USERINFO=1, CLIENT_FRAME_CLAMP_MSEC=100;
 enum { CS_DISCONNECTED, CS_PURERESTART, CS_CONNECTING, CS_CONNECTED, CS_INGAME };
 struct netadr_t {};
+inline int Sys_Milliseconds() { return 0; }
+inline bool Sys_StringToNetAdr( const char *, netadr_t *, bool ) { return true; }
+inline bool AsyncClient_IsValidMasterServerEntry( const netadr_t &, bool ) { return true; }
 struct idBitMsg { void Init(byte*,int){} void SetSize(int){} void BeginReading(){} };
 struct gameReturn_t { const char *sessionCommand=""; };
 std::string events;
