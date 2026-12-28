@@ -5747,6 +5747,14 @@ static void VK_Inter_FlushParallelDraws( bool restorePrimaryBaseline ) {
 			VK_Exec_InvalidateStateCache();
 			VK_Exec_CmdSetDepthTestEnable( targetCmd, VK_TRUE );
 			VK_Exec_CmdSetDepthWriteEnable( targetCmd, VK_FALSE );
+			// The inline replay starts with the same depth state as a worker.
+			// Invalidating the cache alone leaves the preceding pass's compare
+			// op in effect, and the first opaque draw assumes EQUAL (#321).
+			VK_Exec_CmdSetDepthCompareOp( targetCmd, VK_COMPARE_OP_EQUAL );
+			VK_Exec_CmdSetDepthBiasEnable( targetCmd, VK_FALSE );
+			if ( depthBoundsSupported ) {
+				VK_Exec_CmdSetDepthBoundsTestEnable( targetCmd, VK_FALSE );
+			}
 			VK_Exec_CmdSetStencilTestEnable( targetCmd, VK_FALSE );
 			VK_Exec_CmdSetFrontFace( targetCmd, canonicalFront );
 		}

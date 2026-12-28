@@ -16,6 +16,7 @@ Vulkan
 - an index list larger than the frame ring is not refused before its resident
   copy is asked for;
 - the world-depth clear stays inside the render area;
+- inline replay of captured light draws starts with the worker's depth state;
 - a depth atlas the device cannot allocate is tried at half the size, once;
 - a full sampler cache answers with the nearest sampler, not the first;
 - a window with no extent does not fail a start or a mode change;
@@ -226,6 +227,14 @@ def vulkan() -> None:
           "the ray-tracing cinematic pre-pass must record its upload in the executor's residency record")
 
     interactions = read("src/renderer/Vulkan/vk_Interactions.cpp")
+    replay = function_body(interactions, "auto recordDrawList =")
+    primary = function_body(replay, "} else {")
+    for state in (
+        "VK_Exec_CmdSetDepthCompareOp( targetCmd, VK_COMPARE_OP_EQUAL )",
+        "VK_Exec_CmdSetDepthBiasEnable( targetCmd, VK_FALSE )",
+        "VK_Exec_CmdSetDepthBoundsTestEnable( targetCmd, VK_FALSE )",
+    ):
+        check(state in primary, f"inline Vulkan light replay must initialize {state} before drawing (#321)")
     fog = function_body(interactions, "static void VK_FogPass(")
     check(fog.find("GetNumStages() < 1") != -1 and fog.find("GetNumStages() < 1") < fog.find("= lightShader->GetStage( 0 );"),
           "the Vulkan fog pass must not read the stage of a material that has none")

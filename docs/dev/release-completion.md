@@ -16,6 +16,11 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Vulkan point-light shadows (#321)
+
+Solid walls on The Fragging Yard 1v1 no longer show patches of rooms behind
+them when Vulkan point-light shadows are on.
+
 ## Unreleased — Server browser (#319)
 
 Moving the mouse down a full server list is smoother in Join Game.
