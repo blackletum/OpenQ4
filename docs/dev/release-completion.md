@@ -16,6 +16,12 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Campground Clash (#320)
+
+In Arena Tier 3 Match 2, weapons stay on their pads after a pickup.
+You can grab a weapon even if a bot just took it. Use ammo boxes to
+refill weapons you already carry. Voss keeps his usual skill bonus.
+
 ## Unreleased — Team scores
 
 Both team headers on the scoreboard now track the match score as you play.

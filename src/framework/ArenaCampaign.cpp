@@ -243,6 +243,7 @@ struct arenaMatch_t {
 	int					timeLimit;
 	int					roundLimit;
 	int					scoreLimit;
+	bool				weaponStay;
 	idList<arenaBot_t>	bots;
 
 	arenaMatch_t() :
@@ -250,7 +251,8 @@ struct arenaMatch_t {
 		fragLimit( 10 ),
 		timeLimit( 8 ),
 		roundLimit( 5 ),
-		scoreLimit( 5 ) {
+		scoreLimit( 5 ),
+		weaponStay( false ) {
 	}
 };
 
@@ -830,7 +832,8 @@ static bool ArenaParseMatch( idLexer &lexer, arenaMatch_t &match ) {
 		MATCH_FIELD_ROUND_LIMIT = 1 << 7,
 		MATCH_FIELD_SCORE_LIMIT = 1 << 8,
 		MATCH_FIELD_BOTS = 1 << 9,
-		MATCH_REQUIRED_FIELDS = ( 1 << 10 ) - 1
+		MATCH_REQUIRED_FIELDS = ( 1 << 10 ) - 1,
+		MATCH_FIELD_WEAPON_STAY = 1 << 10
 	};
 
 	if ( !lexer.ExpectTokenString( "{" ) ) {
@@ -841,7 +844,7 @@ static bool ArenaParseMatch( idLexer &lexer, arenaMatch_t &match ) {
 	idToken token;
 	while ( lexer.ReadToken( &token ) ) {
 		if ( token == "}" ) {
-			if ( fields != MATCH_REQUIRED_FIELDS ) {
+			if ( ( fields & MATCH_REQUIRED_FIELDS ) != MATCH_REQUIRED_FIELDS ) {
 				lexer.Warning( "match block is missing one or more required fields" );
 				return false;
 			}
@@ -893,6 +896,16 @@ static bool ArenaParseMatch( idLexer &lexer, arenaMatch_t &match ) {
 				return false;
 			}
 			match.scoreLimit = lexer.ParseInt();
+		} else if ( token.Icmp( "weaponStay" ) == 0 ) {
+			if ( !ArenaMarkUniqueField( lexer, fields, MATCH_FIELD_WEAPON_STAY, "weaponStay" ) ) {
+				return false;
+			}
+			const int value = lexer.ParseInt();
+			if ( value != 0 && value != 1 ) {
+				lexer.Warning( "weaponStay must be 0 or 1" );
+				return false;
+			}
+			match.weaponStay = value == 1;
 		} else if ( token.Icmp( "bots" ) == 0 ) {
 			if ( !ArenaMarkUniqueField( lexer, fields, MATCH_FIELD_BOTS, "bots" ) ||
 				 !ArenaParseBots( lexer, match ) ) {
@@ -2662,7 +2675,7 @@ bool idArenaCampaign::PrepareServer() {
 	cvarSystem->SetCVarBool( "si_dropWeaponsInBuyingModes", false );
 	cvarSystem->SetCVarBool( "si_usePass", false );
 	cvarSystem->SetCVarBool( "si_teamDamage", false );
-	cvarSystem->SetCVarBool( "si_weaponStay", false );
+	cvarSystem->SetCVarBool( "si_weaponStay", match->weaponStay );
 	ArenaSetMatchCVar( "si_mercyLimit", 0 );
 	ArenaSetMatchCVar( "si_overtime", 120 );
 	cvarSystem->SetCVarBool( "si_suddenDeathRestart", true );

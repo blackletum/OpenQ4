@@ -302,6 +302,7 @@ class Match:
     round_limit: int
     score_limit: int
     bots: tuple[Bot, ...]
+    weapon_stay: bool = False
 
 
 @dataclass(frozen=True)
@@ -361,6 +362,11 @@ def parse_match(parser: Parser) -> Match:
             values[string_fields[field.value]] = parser.take(kind="string").value
         elif field.value in int_fields:
             values[int_fields[field.value]] = int(parser.take(kind="int").value)
+        elif field.value == "weaponStay":
+            value = int(parser.take(kind="int").value)
+            if value not in (0, 1):
+                raise AssertionError("weaponStay must be 0 or 1")
+            values["weapon_stay"] = bool(value)
         elif field.value == "bots":
             values["bots"] = parse_bots(parser)
         else:
@@ -371,6 +377,8 @@ def parse_match(parser: Parser) -> Match:
     parser.take("}")
 
     expected = set(string_fields) | set(int_fields) | {"bots"}
+    if "weaponStay" in seen:
+        expected.add("weaponStay")
     if seen != expected:
         missing = sorted(expected - seen)
         extra = sorted(seen - expected)
@@ -447,6 +455,13 @@ def validate_manifest(campaign: Campaign) -> None:
 
         for match_index, match in enumerate(tier.matches):
             global_index = tier_index * 4 + match_index
+            if match.weapon_stay != ((tier_index, match_index) == (2, 1)):
+                raise AssertionError("only Campground Clash should enable Weapon Stay")
+            if match.weapon_stay and (
+                match.map != "mp/q4dm9" or match.game_type != "Team DM"
+                or match.base_skill != 3 or not match.bots or match.bots[-1] != Bot("Voss", 1)
+            ):
+                raise AssertionError("Campground Clash must retain its map, Team DM and Voss bonus")
             expected_name = f"#str_{42100 + global_index * 2}"
             expected_description = f"#str_{42101 + global_index * 2}"
             if match.name != expected_name or match.description != expected_description:
@@ -1226,7 +1241,10 @@ def validate_engine_hooks() -> None:
         'cvarSystem->SetCVarBool( "si_dropWeaponsInBuyingModes", false )',
         'cvarSystem->SetCVarBool( "si_allowVoting", false )',
         'cvarSystem->SetCVarBool( "si_teamDamage", false )',
-        'cvarSystem->SetCVarBool( "si_weaponStay", false )',
+        'weaponStay( false )',
+        'ArenaMarkUniqueField( lexer, fields, MATCH_FIELD_WEAPON_STAY, "weaponStay" )',
+        'match.weaponStay = value == 1;',
+        'cvarSystem->SetCVarBool( "si_weaponStay", match->weaponStay )',
         'ArenaSetMatchCVar( "si_overtime", 120 )',
         'ArenaSetMatchCVar( "si_fps", 60 )',
         '"ui_autoJoin"',

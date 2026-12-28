@@ -2,7 +2,9 @@
 
 [Issue #320](https://github.com/openQ4/openQ4/issues/320) · Windows x64 · December 2026
 
-**Tier 3 Match 2 combines scarce equipment with a scoring disadvantage.** A player can take a tier's first three matches in any order but must win all three to reach the duel. In this match, the player competes with five bots for equipment while the other team can score by killing either ally. Lowering the difficulty weakens the player’s two allies as well as the three opponents. Voss keeps his extra skill step on every setting below Impossible.
+**Tier 3 Match 2 had two pressure points.** Five bots could empty weapon pads before the player arrived, and the other team can score by killing either ally. Lowering the difficulty weakens the player’s two allies as well as the three opponents. Voss keeps his extra skill step on every setting below Impossible. A player can take a tier's first three matches in any order but must win all three to reach the duel.
+
+**Change after the audit.** Campground Clash now enables Weapon Stay in its match definition. The other 19 matches retain their previous rules. The tests below compare the original campaign with the alternatives. No bot skills, team assignments or score limits changed.
 
 ## How the ladder changes
 
@@ -73,7 +75,7 @@ In the first Veteran 3.2 run, Cortez died six times, Rhodes five and the player 
 
 ### Where the weapons go
 
-The live entity list includes all seven weapon pads. The map has two shotguns and one each of the rocket launcher, railgun, lightning gun, grenade launcher and hyperblaster. All six stock multiplayer weapon definitions in `pak022.pk4` set `respawn_Team DM` to 30 seconds. Arena explicitly turns off Weapon Stay. On a clean profile, `si_weaponRespawn 0` leaves that 30-second timer in force. [Item.cpp](../../src/game/Item.cpp) starts the timer on pickup. A bot that beats the player to the rocket launcher can deny it for a substantial part of a 20-frag match.
+The live entity list includes all seven weapon pads. The map has two shotguns and one each of the rocket launcher, railgun, lightning gun, grenade launcher and hyperblaster. All six stock multiplayer weapon definitions in `pak022.pk4` set `respawn_Team DM` to 30 seconds. At the time of the audit, Arena turned off Weapon Stay for every match. On a clean profile, `si_weaponRespawn 0` leaves that 30-second timer in force. [Item.cpp](../../src/game/Item.cpp) starts the timer on pickup. A bot that beats the player to the rocket launcher can deny it for a substantial part of a 20-frag match.
 
 To isolate availability, a separate Veteran test protected the player from damage and moved them directly to the rocket launcher, railgun, first shotgun, lightning gun, grenade launcher, hyperblaster and second shotgun, in that order. Visits started 24–25 seconds into the match, 520 ms apart. Each pass started with the normal loadout. Each run recorded the server setting. At every stop the log confirmed the player's coordinates, health and inventory. The second shotgun could supply the shotgun if the first was gone. The measure counts new weapon types, so two shotguns cannot count twice.
 
@@ -117,11 +119,14 @@ On The Lost Fleet the server reported 4–6 and the player rows summed to 4–6.
 
 Live checks matched the server in both layouts. The Marine-first scoreboard on The Lost Fleet showed 1–5. With the player on Strogg in a private Team DM game on Campgrounds Redux, the scoreboard showed Strogg 3 and Marine 5.
 
-## Balance recommendation
+## What changed in Campground Clash
 
-1. **Playtest Weapon Stay in 3.2 first.** Preserve normal multiplayer rules and keep the other three Arena Team DM matches as comparisons. Check how long it takes an active player to collect their first non-starting weapon from several spawns. Track failed visits and ammo shortages too. A 10-second respawn made a smaller difference at the tested time.
-2. **Treat the early lead as a separate question.** Compare the same routes with and without Voss's qualifier bonus and record deaths by ally, team score at 30, 60 and 90 seconds, and completed matches. If allies still die repeatedly, inspect their routes and whether they re-enter fights alone. Raising the frag limit can lengthen a losing game without giving the player more control.
-3. **Keep the duel distinct.** If the qualifier bonus matters in active play, remove it from the 3.2 roster first. Compare 3.3 with fixed starting gear before adjusting it. Preserve the Voss duel and his shared character profile.
-4. **Check both ends of the ladder with players.** Verify that Training offers a useful fallback in required team matches. At the top, compare Sledge and Makron with the same player and difficulty. If different settings are meant to feel different even at the skill cap, adjust encounter design or explain the plateau on the match card. Changing global bot aim would affect unrelated modes.
+After the change, the same pad test gave the player all six weapon types on both Training and Veteran. Voss joined at skill 2 on Training, 4 on Veteran and 5 on Nightmare, one step above the other bots in each game.
 
-These short samples cannot establish player win rates. Play through all three qualifiers and the boss on each setting before calling the tier balanced. Check that leaving Arena restores the player's multiplayer settings.
+Leaving Campground Clash restored Weapon Stay to off. In 1.3 and 3.3, Arena kept Weapon Stay off during play and turned it back on afterward to match the player's settings. Two private Team DM games on the same map respected the server's own choice, one with Weapon Stay on and one with it off.
+
+## What still needs player testing
+
+These short samples cannot establish win rates. In full matches, time the first weapon pickup from several spawns and record failed visits and ammo shortages. Track deaths by ally and the team score at 30, 60 and 90 seconds. If allies keep dying, check whether they re-enter fights alone. The other three Arena Team DM matches provide useful comparisons.
+
+Across the ladder, check whether Training offers a useful fallback in required team matches. At the top, compare Sledge and Makron with the same player and difficulty. The skill cap makes some of the higher settings identical for those rosters.
