@@ -294,7 +294,7 @@ public:
 	}
 	bool ReadCVar(const std::string& name, size_t type, openq4::ui::StateValue& value) override {
 		const idCVar* cvar = cvarSystem->Find(name.c_str());
-		if (!cvar) return false;
+		if (!cvar || (cvar->GetFlags() & CVAR_PRIVATE) != 0) return false;
 		if (type == 2) { value = std::string(cvar->GetString()); return true; }
 		if (type == 1) {
 			if (!(cvar->GetFlags() & CVAR_BOOL)) return false;

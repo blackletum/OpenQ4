@@ -812,7 +812,7 @@ void Sys_InstallCrashHandler(void) {
 	ULONG stackGuarantee = 128 * 1024;
 	SetThreadStackGuarantee(&stackGuarantee);
 	if (g_dbghelpModule == NULL) {
-		g_dbghelpModule = LoadLibraryA("dbghelp.dll");
+		g_dbghelpModule = LoadLibraryExW( L"dbghelp.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 		if (g_dbghelpModule != NULL) {
 			g_miniDumpWriteDump = (MiniDumpWriteDumpFn)GetProcAddress(g_dbghelpModule, "MiniDumpWriteDump");
 			if (g_miniDumpWriteDump == NULL) {

@@ -572,7 +572,12 @@ bool ReportInstalledUpdate( void ) {
 			return false;
 		}
 		if ( answer[ 0 ] != '\0' ) {
-			sys->OpenURL( oqu::ReleasePageURL( PROJECT_REPO, "v" + pending->version ).c_str(), false );
+			oqu::Version parsedVersion;
+			if ( oqu::ParseVersion( pending->version, parsedVersion ) ) {
+				sys->OpenURL( oqu::ReleasePageURL( PROJECT_REPO, "v" + pending->version ).c_str(), false );
+			} else {
+				sys->OpenURL( PROJECT_RELEASES_URL, false );
+			}
 		}
 	}
 	pending.reset();

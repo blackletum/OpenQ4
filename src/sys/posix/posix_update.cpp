@@ -16,6 +16,7 @@ version.
 
 #include "../sys_update.h"
 #include "../PlatformIdentity.h"
+#include "../../updater/UpdatePlan.h"
 
 #include <cerrno>
 #include <cstdlib>
@@ -563,6 +564,106 @@ bool Sys_UpdateExtractTar( const std::filesystem::path &archive, const std::file
 		}
 		if ( badMember ) {
 			error = "unexpected link or special file in the update archive";
+			return false;
+		}
+	}
+
+	// Pre-flight member path listing (-tJf prints one raw member path per line
+	// uniformly across GNU tar, bsdtar and BusyBox tar): reject absolute paths,
+	// parent traversal, control characters, or reserved names before extraction.
+	{
+		int pipeFds[ 2 ] = { -1, -1 };
+		if ( !OpenTarListingPipe( pipeFds ) ) {
+			error = "cannot inspect the update archive";
+			return false;
+		}
+		posix_spawn_file_actions_t actions;
+		if ( posix_spawn_file_actions_init( &actions ) != 0 ) {
+			close( pipeFds[ 0 ] );
+			close( pipeFds[ 1 ] );
+			error = "cannot inspect the update archive";
+			return false;
+		}
+		posix_spawn_file_actions_addclose( &actions, pipeFds[ 0 ] );
+		posix_spawn_file_actions_adddup2( &actions, pipeFds[ 1 ], STDOUT_FILENO );
+		posix_spawn_file_actions_addclose( &actions, pipeFds[ 1 ] );
+
+		char pathListFlag[] = "-tJf";
+		char *pathListArgv[] = { tarName, pathListFlag, archiveText.data(), nullptr };
+		pid_t pathListPid = 0;
+		const int pathListStarted = tarBinary != nullptr
+			? posix_spawn( &pathListPid, tarBinary, &actions, nullptr, pathListArgv, environ )
+			: posix_spawnp( &pathListPid, "tar", &actions, nullptr, pathListArgv, environ );
+		posix_spawn_file_actions_destroy( &actions );
+		close( pipeFds[ 1 ] );
+		if ( pathListStarted != 0 ) {
+			close( pipeFds[ 0 ] );
+			error = std::string( "cannot run tar: " ) + std::strerror( pathListStarted );
+			return false;
+		}
+
+		bool badMemberPath = false;
+		std::string memberPath;
+		char buf[ 4096 ];
+		auto validateMemberPath = [&]( std::string &path ) {
+			while ( !path.empty() && path.back() == '/' ) {
+				path.pop_back();
+			}
+			if ( path.empty() || path == "." ) {
+				return;
+			}
+			if ( path.compare( 0, 2, "./" ) == 0 ) {
+				path.erase( 0, 2 );
+			}
+			if ( path.empty() || !openq4::update::IsSafeRelativePath( path ) ) {
+				badMemberPath = true;
+			}
+		};
+		for ( ;; ) {
+			const ssize_t n = read( pipeFds[ 0 ], buf, sizeof( buf ) );
+			if ( n < 0 ) {
+				if ( errno == EINTR ) {
+					continue;
+				}
+				badMemberPath = true;
+				break;
+			}
+			if ( n == 0 ) {
+				break;
+			}
+			for ( ssize_t i = 0; i < n; ++i ) {
+				const char c = buf[ i ];
+				if ( c == '\r' ) {
+					continue;
+				}
+				if ( c == '\n' ) {
+					validateMemberPath( memberPath );
+					memberPath.clear();
+				} else if ( memberPath.size() <= 512 ) {
+					memberPath.push_back( c );
+				} else {
+					badMemberPath = true;
+				}
+			}
+		}
+		if ( !memberPath.empty() ) {
+			validateMemberPath( memberPath );
+		}
+		close( pipeFds[ 0 ] );
+
+		int pathListStatus = 0;
+		while ( waitpid( pathListPid, &pathListStatus, 0 ) < 0 ) {
+			if ( errno != EINTR ) {
+				error = "lost track of tar";
+				return false;
+			}
+		}
+		if ( !WIFEXITED( pathListStatus ) || WEXITSTATUS( pathListStatus ) != 0 ) {
+			error = "tar could not inspect the update archive";
+			return false;
+		}
+		if ( badMemberPath ) {
+			error = "unsafe member path in the update archive";
 			return false;
 		}
 	}

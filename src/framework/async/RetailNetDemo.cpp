@@ -849,18 +849,39 @@ bool Decode( const byte *data, int length, retailNetDemo_t &demo, int msec, idSt
 	// header names the first one it will write.
 	int lastSnapshotSequence = demo.serverDemo ? 0 : demo.snapshotSequence;
 	auto clientStamp = [&]( int packetTime ) {
-		const int elapsed = Max( 0, packetTime - demo.clientTime + Max( 0, demo.gameTimeResidual ) );
-		const int frame = demo.gameFrame + elapsed / msec;
+		const int64 elapsed = Max( static_cast<int64>( 0 ),
+			static_cast<int64>( packetTime ) - static_cast<int64>( demo.clientTime ) +
+			Max( static_cast<int64>( 0 ), static_cast<int64>( demo.gameTimeResidual ) ) );
+		const int64 frame64 = static_cast<int64>( demo.gameFrame ) + elapsed / msec;
+		const int frame = frame64 > idMath::INT_MAX ? idMath::INT_MAX : static_cast<int>( frame64 );
 		if ( frame > stampFrame ) {
 			stampFrame = frame;
-			stampTime = demo.gameTime + ( frame - demo.gameFrame ) * msec;
+			const int64 time64 = static_cast<int64>( demo.gameTime ) +
+				( static_cast<int64>( frame ) - static_cast<int64>( demo.gameFrame ) ) * msec;
+			stampTime = time64 > idMath::INT_MAX ? idMath::INT_MAX : static_cast<int>( time64 );
 		}
+	};
+
+	static const size_t RETAIL_MAX_EVENTS = 1000000;
+	static const size_t RETAIL_MAX_EVENT_BYTES = 128u * 1024u * 1024u;
+	static const int RETAIL_MAX_USERINFO_KEYS = 256;
+	size_t cumulativeEventBytes = 0;
+	auto tryAppendEvent = [&]( const retailEvent_t &ev, size_t extraBytes ) -> bool {
+		if ( demo.events.size() >= RETAIL_MAX_EVENTS ||
+			 extraBytes > RETAIL_MAX_EVENT_BYTES ||
+			 cumulativeEventBytes > RETAIL_MAX_EVENT_BYTES - extraBytes ) {
+			error = "demo event stream exceeds safety limits";
+			return false;
+		}
+		cumulativeEventBytes += extraBytes;
+		demo.events.push_back( ev );
+		return true;
 	};
 
 	byte message[ NETDEMO_MAX_MESSAGE ];
 	bool stopped = false;
 	size_t nextUsercmd = 0;
-	auto flushUsercmds = [&]( int throughFrame ) {
+	auto flushUsercmds = [&]( int throughFrame ) -> bool {
 		// the recorder's own commands, each when its frame comes round
 		while ( nextUsercmd < demo.usercmds.size() && demo.usercmds[ nextUsercmd ].gameFrame <= throughFrame ) {
 			const retailUsercmd_t &cmd = demo.usercmds[ nextUsercmd++ ];
@@ -870,21 +891,28 @@ bool Decode( const byte *data, int length, retailNetDemo_t &demo, int msec, idSt
 			retailEvent_t event;
 			event.type = RETAIL_EVENT_USERCMD;
 			event.frame = Max( cmd.gameFrame, demo.events.empty() ? 0 : demo.events.back().frame );
-			event.time = demo.gameTime + ( event.frame - demo.gameFrame ) * msec;
+			const int64 eventTime64 = static_cast<int64>( demo.gameTime ) +
+				( static_cast<int64>( event.frame ) - static_cast<int64>( demo.gameFrame ) ) * msec;
+			event.time = eventTime64 > idMath::INT_MAX ? idMath::INT_MAX : static_cast<int>( eventTime64 );
 			event.sequence = 0;
 			event.snapshotFrame = 0;
 			event.snapshotTime = 0;
 			event.client = demo.clientNum;
 			event.cmd = cmd;
-			demo.events.push_back( event );
+			if ( !tryAppendEvent( event, sizeof( retailEvent_t ) ) ) {
+				return false;
+			}
 		}
+		return true;
 	};
 
 	for ( size_t p = 0; p < demo.packets.size() && !stopped; p++ ) {
 		const retailPacket_t &packet = demo.packets[p];
 		if ( !demo.serverDemo ) {
 			clientStamp( packet.time );
-			flushUsercmds( stampFrame );
+			if ( !flushUsercmds( stampFrame ) ) {
+				return false;
+			}
 		}
 		idBitMsg msg;
 		msg.Init( data + packet.offset, packet.size );
@@ -1012,7 +1040,9 @@ bool Decode( const byte *data, int length, retailNetDemo_t &demo, int msec, idSt
 					event.type = RETAIL_EVENT_GAME_RELIABLE;
 					event.data.SetNum( gameBytes );
 					memcpy( event.data.Ptr(), reliable + 1, gameBytes );
-					demo.events.push_back( event );
+					if ( !tryAppendEvent( event, sizeof( retailEvent_t ) + static_cast<size_t>( event.data.Num() ) ) ) {
+						return false;
+					}
 					demo.reliableCount++;
 					break;
 				}
@@ -1024,7 +1054,9 @@ bool Decode( const byte *data, int length, retailNetDemo_t &demo, int msec, idSt
 						return false;
 					}
 					if ( !demo.serverDemo ) {
-						demo.events.push_back( event );
+						if ( !tryAppendEvent( event, sizeof( retailEvent_t ) ) ) {
+							return false;
+						}
 						demo.reliableCount++;
 					}
 					break;
@@ -1033,21 +1065,32 @@ bool Decode( const byte *data, int length, retailNetDemo_t &demo, int msec, idSt
 					const int client = r.ReadByte();
 					const bool delta = r.ReadBits( 1 ) != 0;
 					r.ReadLong();	// the info's checksum
-					if ( r.IsReadOverflowed() || client >= NETDEMO_MAX_CLIENTS ) {
+					if ( r.IsReadOverflowed() || client < 0 || client >= NETDEMO_MAX_CLIENTS ) {
 						error = va( "packet %d holds damaged player info", static_cast<int>( p ) );
 						return false;
 					}
 					idDict info;
 					r.ReadDeltaDict( info, delta ? &userInfo[ client ] : NULL );
-					if ( r.IsReadOverflowed() ) {
+					if ( r.IsReadOverflowed() || info.GetNumKeyVals() > RETAIL_MAX_USERINFO_KEYS ) {
 						error = va( "packet %d holds damaged player info", static_cast<int>( p ) );
 						return false;
+					}
+					if ( delta && info.Checksum() == userInfo[ client ].Checksum() &&
+						 info.GetNumKeyVals() == userInfo[ client ].GetNumKeyVals() ) {
+						break;
+					}
+					size_t infoBytes = sizeof( retailEvent_t );
+					for ( int k = 0; k < info.GetNumKeyVals(); ++k ) {
+						const idKeyValue *kv = info.GetKeyVal( k );
+						infoBytes += static_cast<size_t>( kv->GetKey().Length() + kv->GetValue().Length() + 16 );
 					}
 					userInfo[ client ] = info;
 					event.type = RETAIL_EVENT_USERINFO;
 					event.client = client;
 					event.info = info;
-					demo.events.push_back( event );
+					if ( !tryAppendEvent( event, infoBytes ) ) {
+						return false;
+					}
 					break;
 				}
 				case RETAIL_RELIABLE_RELOAD:

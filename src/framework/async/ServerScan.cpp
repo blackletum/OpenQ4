@@ -31,6 +31,23 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "../../ui/ListGUILocal.h"
 
+static int ServerScan_NextChallenge( int previous ) {
+	uint32_t raw = 0;
+	int next = 0;
+	if ( Sys_GetSecureRandomBytes( &raw, sizeof( raw ) ) ) {
+		next = static_cast<int>( raw & 0x7fffffffu );
+	} else {
+		next = ( previous + 1 ) & 0x7fffffff;
+	}
+	if ( next == 0 || next == previous ) {
+		next = ( previous + 1 ) & 0x7fffffff;
+		if ( next == 0 ) {
+			next = 1;
+		}
+	}
+	return next;
+}
+
 idCVar gui_filter_password( "gui_filter_password", "0", CVAR_GUI | CVAR_INTEGER | CVAR_ARCHIVE, "Password filter" );
 idCVar gui_filter_players( "gui_filter_players", "0", CVAR_GUI | CVAR_INTEGER | CVAR_ARCHIVE, "Players filter: 0 shows every server, 1 hides full ones, 2 empty ones, 3 both" );
 idCVar gui_filter_gameType( "gui_filter_gameType", "0", CVAR_GUI | CVAR_INTEGER | CVAR_ARCHIVE, "Gametype filter" );
@@ -423,7 +440,7 @@ void idServerScan::SetupLANScan( ) {
 	Clear();
 	GUIUpdateSelected();
 	scan_state = LAN_SCAN;
-	challenge++;
+	challenge = ServerScan_NextChallenge( challenge );
 	lan_pingtime = Sys_Milliseconds();
 	UpdateBrowserStatus();
 	common->DPrintf( "SetupLANScan with challenge %d\n", challenge );
@@ -607,7 +624,7 @@ void idServerScan::NetScan( ) {
 	idAsyncNetwork::client.InitPort();
 
 	scan_state = NET_SCAN;
-	challenge++;
+	challenge = ServerScan_NextChallenge( challenge );
 	++revision;
 
 	idList<networkServer_t>::Clear();

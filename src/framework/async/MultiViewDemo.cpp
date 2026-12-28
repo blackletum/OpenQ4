@@ -3799,6 +3799,27 @@ bool idMultiViewDemo::StartExport( const char *name, int fps, bool quitAfter ) {
 	idStr base = BuildPlaybackName( name );
 	base.StripPath();
 	base.StripFileExtension();
+	{
+		idStr cleanBase;
+		for ( int i = 0; i < base.Length(); ++i ) {
+			const unsigned char c = static_cast<unsigned char>( base[ i ] );
+			if ( ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) ||
+				 ( c >= '0' && c <= '9' ) || c == '_' || c == '-' || c == '.' ) {
+				cleanBase.Append( static_cast<char>( c ) );
+			}
+		}
+		while ( cleanBase.Length() > 0 && cleanBase[ 0 ] == '.' ) {
+			cleanBase.StripLeading( '.' );
+		}
+		if ( cleanBase.Find( ".." ) >= 0 ) {
+			cleanBase.Clear();
+		}
+		base = cleanBase;
+	}
+	if ( base.IsEmpty() ) {
+		common->Warning( "demoExport: invalid demo export name" );
+		return false;
+	}
 	const idStr directory = va( "exports/%s", base.c_str() );
 	const idStr soundTrack = va( "%s/%s.wav", directory.c_str(), base.c_str() );
 	// before the map loads, so its sounds load straight onto the loopback mixer
@@ -4961,8 +4982,10 @@ void idMultiViewDemo::RunPlaybackFrame() {
 			// this frame's sound mixes the picture's share of the track, so the
 			// track lasts exportFrames * 1000 / fps milliseconds
 			Sound_CaptureAdvance( DemoExportStepMsec( exportFrames, exportFps ) );
-			cmdSystem->BufferCommandText( CMD_EXEC_APPEND,
-				va( "screenshot \"%s/frame%05d.png\"\n", exportDirectory.c_str(), exportFrames++ ) );
+			idCmdArgs shotArgs;
+			shotArgs.AppendArg( "screenshot" );
+			shotArgs.AppendArg( va( "%s/frame%05d.png", exportDirectory.c_str(), exportFrames++ ) );
+			cmdSystem->BufferCommandArgs( CMD_EXEC_APPEND, shotArgs );
 		}
 	} else if ( timeDemo ) {
 		// openQ4 MP-22: a benchmark frame is one simulation tic of the match

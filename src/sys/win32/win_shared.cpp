@@ -88,7 +88,7 @@ bool Sys_TryGetDriveFreeSpaceBytes( const char *path, DWORDLONG &freeBytes ) {
 }
 
 int Sys_QueryDXGIVideoRamMB( void ) {
-	HMODULE dxgiModule = LoadLibraryA( "dxgi.dll" );
+	HMODULE dxgiModule = LoadLibraryExW( L"dxgi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	if ( dxgiModule == NULL ) {
 		return 0;
 	}

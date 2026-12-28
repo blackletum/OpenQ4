@@ -85,10 +85,10 @@ struct mfProcs_t {
 
 bool MF_Load( mfProcs_t &mf ) {
 	if ( mf.plat == NULL ) {
-		mf.plat = LoadLibraryW( L"mfplat.dll" );
+		mf.plat = LoadLibraryExW( L"mfplat.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	}
 	if ( mf.readwrite == NULL ) {
-		mf.readwrite = LoadLibraryW( L"mfreadwrite.dll" );
+		mf.readwrite = LoadLibraryExW( L"mfreadwrite.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	}
 	if ( mf.plat == NULL || mf.readwrite == NULL ) {
 		return false;

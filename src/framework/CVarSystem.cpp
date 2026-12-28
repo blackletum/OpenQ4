@@ -1611,6 +1611,24 @@ void idCVarSystemLocal::Reset_f( const idCmdArgs &args ) {
 		return;
 	}
 
+	const int flags = cvar->GetFlags();
+	if ( ( flags & CVAR_ROM ) != 0 ) {
+		common->Printf( "%s is read only.\n", cvar->GetName() );
+		return;
+	}
+	if ( ( flags & CVAR_INIT ) != 0 ) {
+		common->Printf( "%s is write protected.\n", cvar->GetName() );
+		return;
+	}
+	if ( ( flags & CVAR_CHEAT ) != 0 && !idAsyncNetwork::AreCheatsEnabled() ) {
+		common->Printf( "%s is cheat protected.\n", cvar->GetName() );
+		return;
+	}
+	if ( ( flags & CVAR_NETWORKSYNC ) != 0 && idAsyncNetwork::client.IsActive() ) {
+		common->Printf( "%s is synced with the server.\n", cvar->GetName() );
+		return;
+	}
+
 	cvar->Reset();
 }
 
