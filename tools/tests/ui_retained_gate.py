@@ -6197,7 +6197,7 @@ def main() -> int:
     assert TOUCH_SETTINGS <= {cvar for cvar, _kind, _extra in retained_controls.setting_rows()}, 'a touch setting names no retained row'
     # The dialogue subtitles stand on the stock-style AUDIO page and, in the
     # retained menus, on GAME OPTIONS' ACCESSIBILITY tab.
-    SUBTITLE_SETTINGS = {'ui_subtitles', 'ui_subtitleScale', 'ui_subtitleBackground', 'ui_subtitleSpeakers', 'ui_subtitleUntranscribed'}
+    SUBTITLE_SETTINGS = {'ui_subtitles', 'ui_subtitleScale', 'ui_subtitleBackground', 'ui_subtitleSpeakers', 'ui_subtitleUntranscribed', 'ui_subtitleClosedCaptions'}
     stock_audio = (ROOT / 'content/baseoq4/pak0/guis/menu/settings/audio.gui').read_text(encoding='utf-8', errors='replace')
     for cvar in sorted(SUBTITLE_SETTINGS):
         assert re.search(rf'cvar\s+"?{cvar}\b', stock_audio), f'{cvar} has no stock AUDIO row: drop its exemption'
