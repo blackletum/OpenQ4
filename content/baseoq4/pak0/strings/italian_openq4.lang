@@ -2900,4 +2900,8 @@
 	"#str_234445"	"Intensità"
 	"#str_234446"	"Regola tutta l’immagine, inclusi menu e HUD. Prova Protan per i rossi, Deutan per i verdi o Tritan per i blu."
 	"#str_234447"	"Regola l’intensità del filtro. A zero vedi i colori originali."
+	"#str_234448"	"TRUCCHI"
+	"#str_234449"	"Proteggi i compagni"
+	"#str_234450"	"No;Sì"
+	"#str_234451"	"I marine dalla tua parte e i veicoli che guidano non perdono salute. Le morti previste dalla storia avvengono comunque."
 }

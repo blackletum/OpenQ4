@@ -1004,8 +1004,11 @@ static renderPresentationState_t openQ4_GetPresentationState( void ) {
 	return state;
 }
 
-static bool openQ4_AdvancedScreenSpaceRequested( void ) {
-	return cvarSystem->GetCVarBool( "r_rendererModernQuality" )
+// A setting the renderer cannot draw must not cost the direct route: OpenGL ES
+// and OpenGL 2.1 would show the same scene through the offscreen chain.
+static bool openQ4_AdvancedScreenSpaceRequested( const renderPresentationState_t &presentation ) {
+	return presentation.advancedScreenSpaceSupported
+		&& cvarSystem->GetCVarBool( "r_rendererModernQuality" )
 		&& ( cvarSystem->GetCVarBool( "r_rendererFroxelVolumetrics" )
 			|| cvarSystem->GetCVarBool( "r_rendererSSR" )
 			|| cvarSystem->GetCVarBool( "r_rendererSSGI" ) );
@@ -1125,7 +1128,7 @@ static bool openQ4_ResolveTemporalPresentation(
 		presentation.sceneHeight = presentationOverride->sceneHeight;
 		presentation.effectiveScalePercent = presentationOverride->effectiveScalePercent;
 	}
-	const bool screenSpaceRequested = openQ4_AdvancedScreenSpaceRequested();
+	const bool screenSpaceRequested = openQ4_AdvancedScreenSpaceRequested( presentation );
 	const bool temporalHistoryEligible = presentation.temporalAARequested
 		&& !presentation.captureFrozen && !presentation.captureForcedNative;
 	if ( ( !temporalHistoryEligible && !screenSpaceRequested )
@@ -1580,7 +1583,7 @@ void idGameLocal::RenderScene(const renderView_t *view, idRenderWorld *renderWor
 	LogPostAASchedule( postAASchedule, gameRender.smaaAvailable );
 
 	const bool useSMAA = PostAAModeUsesSMAA( postAASchedule.effectiveMode );
-	const bool screenSpaceRequested = openQ4_AdvancedScreenSpaceRequested();
+	const bool screenSpaceRequested = openQ4_AdvancedScreenSpaceRequested( presentation );
 	const bool temporalResolveCandidate =
 		( ( presentation.temporalAARequested
 			&& !presentation.captureFrozen

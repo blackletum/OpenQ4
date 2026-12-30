@@ -296,7 +296,8 @@ public:
 	idInteraction *			firstInteraction;		// doubly linked list
 	idInteraction *			lastInteraction;
 
-	int						interactionWork;		// nanoseconds of interaction work to expect in the next view (FrontEndPrep.h)
+	int						interactionWork;		// nanoseconds of interaction work to expect in a view that builds them (FrontEndPrep.h)
+	int						interactionKeptWork;	// and in one that finds them built
 
 	bool					needsPortalSky;
 

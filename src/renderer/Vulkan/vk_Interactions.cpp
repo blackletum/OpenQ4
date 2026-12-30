@@ -2559,7 +2559,7 @@ static bool VK_PBRTransparentStage( const drawSurf_t *surf, int *stageIndexOut,
 
 static bool VK_PBRImageReady( idImage *image, textureUsage_t expectedUsage ) {
 	return image != NULL && image->GetUsage() == expectedUsage
-		&& image->IsLoaded() && !image->IsDefaulted();
+		&& VK_Exec_ResidentImage( image, NULL ) != NULL && !image->IsDefaulted();
 }
 
 /*
@@ -3832,13 +3832,19 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 			sets[ 0 ] = VK_Exec_ImageDescriptorMemoized( 0, screenAO->GetDeviceHandle(), true );
 		}
 	}
-	sets[ 1 ] = VK_Exec_ImageDescriptorMemoized( 1, ( nativePBR ? pbr.normalImage : din->bumpImage )->GetDeviceHandle(), true );
-	const unsigned int falloffHandle = din->lightFalloffImage->GetDeviceHandle();
+	// A level change can leave any of these without storage. Load it here, or
+	// draw with a neutral stand-in; a dropped draw is a black surface (#259).
+	idImage *const bumpImage = VK_Exec_ResidentImage( nativePBR ? pbr.normalImage : din->bumpImage, globalImages->flatNormalMap );
+	idImage *const diffuseImage = VK_Exec_ResidentImage( nativePBR ? pbr.albedoImage : din->diffuseImage, globalImages->whiteImage );
+	idImage *const specularImage = VK_Exec_ResidentImage( nativePBR ? pbrDataImage : din->specularImage,
+			nativePBR ? pbrDataImage : globalImages->blackImage );
+	sets[ 1 ] = VK_Exec_ImageDescriptorMemoized( 1, bumpImage->GetDeviceHandle(), true );
+	const unsigned int falloffHandle = VK_Exec_ResidentImage( din->lightFalloffImage, globalImages->noFalloffImage )->GetDeviceHandle();
 	sets[ 2 ] = VK_Exec_ImageDescriptorMemoized( 2, falloffHandle, true );
-	const unsigned int lightHandle = din->lightImage->GetDeviceHandle();
+	const unsigned int lightHandle = VK_Exec_ResidentImage( din->lightImage, globalImages->whiteImage )->GetDeviceHandle();
 	sets[ 3 ] = VK_Exec_ImageDescriptorMemoized( 3, lightHandle, true );
-	sets[ 4 ] = VK_Exec_ImageDescriptorMemoized( 4, ( nativePBR ? pbr.albedoImage : din->diffuseImage )->GetDeviceHandle(), true );
-	sets[ 5 ] = VK_Exec_ImageDescriptorMemoized( 5, ( nativePBR ? pbrDataImage : din->specularImage )->GetDeviceHandle(), true );
+	sets[ 4 ] = VK_Exec_ImageDescriptorMemoized( 4, diffuseImage->GetDeviceHandle(), true );
+	sets[ 5 ] = VK_Exec_ImageDescriptorMemoized( 5, specularImage->GetDeviceHandle(), true );
 	sets[ 6 ] = interPass.effectsSet;
 	sets[ 7 ] = interPass.shadowSet;
 	for ( int i = 0 ; i < setCount ; i++ ) {
@@ -9059,7 +9065,8 @@ static void VK_BlendLight( const drawSurf_t *drawSurfs, const drawSurf_t *drawSu
 	}
 
 	// texture 1 gets the falloff texture (T pins to 0.5 in-shader)
-	VkDescriptorSet falloffSet = VK_Exec_ImageDescriptor( vLight->falloffImage->GetDeviceHandle(), true );
+	VkDescriptorSet falloffSet = VK_Exec_ImageDescriptor(
+		VK_Exec_ResidentImage( vLight->falloffImage, globalImages->noFalloffImage )->GetDeviceHandle(), true );
 	if ( falloffSet == VK_NULL_HANDLE ) {
 		return;
 	}
@@ -9074,7 +9081,7 @@ static void VK_BlendLight( const drawSurf_t *drawSurfs, const drawSurf_t *drawSu
 		if ( !regs[ stage->conditionRegister ] ) {
 			continue;
 		}
-		if ( stage->texture.image == NULL ) {
+		if ( VK_Exec_ResidentImage( stage->texture.image, NULL ) == NULL ) {
 			continue;
 		}
 

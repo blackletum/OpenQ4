@@ -32,6 +32,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "ControllerAimAssist.h"
 #include "ControllerGyro.h"
 #include "ControllerLook.h"
+#include "CrouchToggle.h"
 #include "NativeInputDispatch.h"
 #include "PresentationLook.h"
 #include "Session_local.h"
@@ -502,7 +503,7 @@ private:
 	int				flags;
 	int				impulse;
 
-	buttonState_t	toggled_crouch;
+	openq4::CrouchToggle	toggled_crouch;
 	buttonState_t	toggled_run;
 	buttonState_t	toggled_zoom;
 
@@ -557,7 +558,7 @@ private:
 		idVec3					viewangles;
 		int						flags = 0;
 		int						impulse = 0;
-		buttonState_t			toggled_crouch;
+		openq4::CrouchToggle	toggled_crouch;
 		buttonState_t			toggled_run;
 		buttonState_t			toggled_zoom;
 		int						buttonState[UB_MAX_BUTTONS] = {};
@@ -871,7 +872,7 @@ void idUsercmdGenLocal::KeyMove( void ) {
 	side += KEY_MOVESPEED * ButtonState( UB_MOVERIGHT );
 	side -= KEY_MOVESPEED * ButtonState( UB_MOVELEFT );
 
-	up -= KEY_MOVESPEED * toggled_crouch.on;
+	up -= toggled_crouch.on ? KEY_MOVESPEED : 0;
 	up += KEY_MOVESPEED * ButtonState( UB_UP );
 
 	forward += KEY_MOVESPEED * ButtonState( UB_FORWARD );
@@ -1654,7 +1655,7 @@ void idUsercmdGenLocal::MakeCurrent( void ) {
 		if ( touch.impulse >= 0 ) TriggerImpulse( touch.impulse );
 #endif
 		// update toggled key states
-		toggled_crouch.SetKeyState( ButtonState( UB_DOWN ), in_toggleCrouch.GetBool() );
+		toggled_crouch.Update( ButtonState( UB_DOWN ) != 0, ButtonState( UB_UP ) != 0, in_toggleCrouch.GetBool() );
 		toggled_run.SetKeyState( ButtonState( UB_SPEED ), ShouldToggleRun() );
 		if ( !ButtonState( UB_QUICKCHAT ) ) {
 			toggled_zoom.SetKeyState( ButtonState( UB_ZOOM ), in_toggleZoom.GetBool() );
@@ -2916,7 +2917,7 @@ usercmd_t idUsercmdGenLocal::GetDirectUsercmdForSeat( int seat ) {
 		const float dt = common->GetUserCmdSec();
 
 		// Toggles
-		s.toggled_crouch.SetKeyState( s.buttonState[UB_DOWN] > 0, in_toggleCrouch.GetBool() );
+		s.toggled_crouch.Update( s.buttonState[UB_DOWN] > 0, s.buttonState[UB_UP] > 0, in_toggleCrouch.GetBool() );
 		s.toggled_run.SetKeyState( s.buttonState[UB_SPEED] > 0, in_toggleRun.GetBool() );
 		s.toggled_zoom.SetKeyState( s.buttonState[UB_ZOOM] > 0, in_toggleZoom.GetBool() );
 

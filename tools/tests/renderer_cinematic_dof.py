@@ -44,6 +44,7 @@ CAMERA_FPS = 24
 TIC_MSEC = 16
 # How far, in camera frames, a capture may land from the frame it asks for.
 FRAME_TOLERANCE = 3
+BASELINE_ATTEMPTS = 3
 TIMED_OUT = -1000
 # Tics drawn before a capture, so textures and pipelines the shot needs are there.
 DRAWN_TICS = 60
@@ -348,8 +349,10 @@ def survey_config(scene: Scene, step: int, first: int) -> list[str]:
     return lines + ["quit"]
 
 
-def run_scene(args: argparse.Namespace, backend: str, name: str, scene: Scene) -> tuple[int, str, Path, float]:
-    savepath = args.out / f"{name}_{backend}"
+def run_scene(args: argparse.Namespace, backend: str, name: str, scene: Scene, runtime: Path | None = None,
+              suffix: str = "") -> tuple[int, str, Path, float]:
+    runtime = runtime or args.runtime
+    savepath = args.out / f"{name}_{backend}{suffix}"
     base_dir = savepath / scene.game
     base_dir.mkdir(parents=True, exist_ok=True)
     # A capture that fails writes no file and the run still quits cleanly:
@@ -367,12 +370,12 @@ def run_scene(args: argparse.Namespace, backend: str, name: str, scene: Scene) -
 
     width, height = (640, 360) if args.survey else (1280, 720)
     cmd = [
-        str(args.runtime / f"openQ4-client_x64{EXE}"),
+        str(runtime / f"openQ4-client_x64{EXE}"),
         *(["+set", "fs_basepath", str(args.basepath)] if args.basepath else []),
         "+set", "fs_savepath", str(savepath),
         # generated images and pipelines, so later scenes start faster
-        "+set", "fs_cachepath", str(args.out / f"cache_{backend}"),
-        "+set", "win_allowMultipleInstances", "1",
+        "+set", "fs_cachepath", str(args.out / f"cache_{backend}{suffix}"),
+        "+set", "win_allowMultipleInstances" if os.name == "nt" else "sys_allowMultipleInstances", "1",
         "+set", "r_renderApi", backend,
         "+set", "r_hiddenWindow", "1",
         "+set", "r_fullscreen", "0",
@@ -416,6 +419,9 @@ def run_scene(args: argparse.Namespace, backend: str, name: str, scene: Scene) -
         "+set", "g_autoExecAfterMapLoadDelayMs", "0",
         "+set", "g_autoExecAfterMapLoad", cfg_name,
     ]
+    if args.baseline:
+        # effects follow the wall clock, so no two runs draw them alike
+        cmd += ["+set", "bse_enabled", "0"]
     if scene.needs:
         cmd += ["+set", "fs_awakeningpath", str(args.awakening), "+set", "fs_game", scene.game,
                 "+set", "si_gameType", "singleplayer", "+set", "com_loadingContinueAutoAdvance", "1"]
@@ -424,7 +430,7 @@ def run_scene(args: argparse.Namespace, backend: str, name: str, scene: Scene) -
     env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIODRIVER="dummy")
     t0 = time.time()
     try:
-        rc = subprocess.run(cmd, cwd=str(args.runtime), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        rc = subprocess.run(cmd, cwd=str(runtime), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             timeout=args.timeout, env=env).returncode
     except subprocess.TimeoutExpired:
         rc = TIMED_OUT
@@ -609,6 +615,32 @@ def compare_backends(args: argparse.Namespace, name: str, scene: Scene) -> tuple
     return parity, problems
 
 
+def compare_baseline(args: argparse.Namespace, name: str, scene: Scene, backend: str) -> tuple[dict[str, Any], list[str]]:
+    """With the setting off, a cutscene must look as it does in the unmodified build.
+
+    Gunfire and the like can differ between two runs of one build, so a shot that
+    differs is played again; each build must have drawn a picture of the other.
+    """
+    seen: dict[str, dict[str, set[str]]] = {shot.tag: {"new": set(), "old": set()} for shot in scene.shots}
+    problems: list[str] = []
+    for attempt in range(BASELINE_ATTEMPTS):
+        for kind, runtime in (("new", args.runtime), ("old", args.baseline)):
+            rc, _, shots, _ = run_scene(args, backend, name, scene, runtime, f"_{kind}")
+            if rc != 0:
+                problems.append(f"{name} {backend} {kind}: exit {rc}")
+            for shot in scene.shots:
+                path = shots / f"{shot.tag}_off.png"
+                if path.is_file():
+                    seen[shot.tag][kind].add(hashlib.sha256(path.read_bytes()).hexdigest()[:16])
+        if all(kinds["new"] & kinds["old"] for kinds in seen.values()):
+            break
+    for tag, kinds in seen.items():
+        if not kinds["new"] & kinds["old"]:
+            problems.append(f"{name} {backend} {tag}: off differs from the baseline build in {attempt + 1} runs")
+    print(f"{name} {backend}: off against the baseline build: {'FAIL' if problems else 'PASS'} ({len(seen)} shots, {attempt + 1} runs)")
+    return {"runs": attempt + 1, "shots": {tag: {k: sorted(v) for k, v in kinds.items()} for tag, kinds in seen.items()}}, problems
+
+
 def runtime_identity(runtime: Path) -> dict[str, str]:
     files = (f"openQ4-client_x64{EXE}", f"renderer-gl_x64{LIB}", f"renderer-vk_x64{LIB}", f"baseoq4/game_x64{LIB}")
     return {name: hashlib.sha256((runtime / name).read_bytes()).hexdigest()[:16]
@@ -658,6 +690,7 @@ def main() -> int:
     ap.add_argument("--survey-from", type=int, default=0, metavar="F", help="start the contact sheet at camera frame F")
     ap.add_argument("--awakening", type=Path, help="user-supplied The Awakening content, for its scenes")
     ap.add_argument("--timeout", type=int, default=600, help="seconds for one scene on one backend")
+    ap.add_argument("--baseline", type=Path, help="unmodified runtime: only compare the pictures with the setting off")
     ap.add_argument("--list", action="store_true", help="list the scenes and their shots")
     args = ap.parse_args()
 
@@ -689,6 +722,15 @@ def main() -> int:
         report = {"runtime": identity, "scenes": {}, "parity": {}}
 
     failed = 0
+    if args.baseline:
+        args.baseline = args.baseline.resolve()
+        for name in names:
+            for backend in args.backends:
+                report.setdefault("baseline", {})[f"{name}_{backend}"], problems = compare_baseline(args, name, SCENES[name], backend)
+                failed += len(problems)
+                for problem in problems:
+                    print(f"  FAIL {problem}")
+        names = []
     for name in names:
         scene = SCENES[name]
         for backend in args.backends:

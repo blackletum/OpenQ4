@@ -5,6 +5,7 @@
 namespace {
 std::mutex presentationMutex;
 renderDisplayPresentation_t presentation{};
+bool restartRequired = false;
 // Exhaustion is unreachable during a process lifetime, but must not wrap into
 // an old generation or produce a false newly-presented sequence.
 bool Advance(uint64_t& value) {
@@ -22,6 +23,15 @@ void R_DisplayPresentationBeginDevice() {
 	presentation.available = 0; presentation.outcome = RDP_PENDING; presentation.nativeError = 0;
 	presentation.parametersValid = 0; presentation.samples = 0; presentation.swapInterval = 0; presentation.presentMode = -1;
 	Advance(presentation.generation);
+	restartRequired = false;
+}
+void R_DisplayPresentationRequireRestart() {
+	const std::lock_guard<std::mutex> lock(presentationMutex);
+	restartRequired = true;
+}
+bool R_DisplayPresentationAwaitsRestart() {
+	const std::lock_guard<std::mutex> lock(presentationMutex);
+	return restartRequired;
 }
 void R_DisplayPresentationReady() {
 	const std::lock_guard<std::mutex> lock(presentationMutex);

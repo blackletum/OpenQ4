@@ -40,6 +40,12 @@ void R_DisplayPresentationShutdown();
 void R_DisplayPresentationSubmitted();
 void R_DisplayPresentationPresented();
 void R_DisplayPresentationFailed(renderDisplayOutcome_t outcome, int32_t nativeError = 0);
+// Only a device that can draw nothing more waits for a restart. A swapchain that
+// cannot be rebuilt right now (a minimized window has no area) also reports a
+// failure and no available presentation, but its device is healthy and the next
+// frames try again; nothing restarts the renderer for it.
+void R_DisplayPresentationRequireRestart();
+bool R_DisplayPresentationAwaitsRestart();
 void R_DisplayPresentationParameters(int32_t samples, int32_t swapInterval, int32_t presentMode, uint32_t valid);
 
 // Ensures every early init/reset return reports failure. More specific errors

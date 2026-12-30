@@ -353,6 +353,10 @@ def main() -> int:
         return 0
     wanted = {name for name in args.cases.split(",") if name}
     backends = [name for name in args.backends.split(",") if name]
+    # A misspelt name must not run nothing and pass.
+    unknown = (wanted - {case.name for case in CASES}) | (set(backends) - {b for case in CASES for b in case.backends})
+    if unknown or not backends:
+        parser.error(f"unknown case or backend: {', '.join(sorted(unknown)) or 'none given'}")
     runtime = args.runtime_dir.resolve()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)

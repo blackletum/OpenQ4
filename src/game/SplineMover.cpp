@@ -2788,7 +2788,9 @@ rvTramCar_Marine::Damage
 ============
 */
 void rvTramCar_Marine::Damage( idEntity *inflictor, idEntity *attacker, const idVec3 &dir, const char *damageDefName, const float damageScale, const int location ) {
-	rvTramCar::Damage( inflictor, attacker, dir, damageDefName, damageScale, location );
+	if( !gameLocal.IsProtectedCompanion( this, gameLocal.FindEntityDefDict( damageDefName, false ) ) ) {
+		rvTramCar::Damage( inflictor, attacker, dir, damageDefName, damageScale, location );
+	}
 
 	if( attacker == gameLocal.GetLocalPlayer() ) {
 		return;

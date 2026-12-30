@@ -68,6 +68,10 @@ Using a controller, keyboard or mouse hides the touch controls; touching the
 game view brings them back. Multiplayer adds scoreboard and chat buttons at the
 top.
 
+With a gamepad, the device's own gyro can aim: see
+[Gyro on an Android phone or handheld](input-settings.md#gyro-on-an-android-phone-or-handheld).
+This is experimental, not in 0.16.0, and not yet tried on a real device.
+
 ### Portrait play
 
 The game plays in landscape unless you choose **Landscape and portrait** on the

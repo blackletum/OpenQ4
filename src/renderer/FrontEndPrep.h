@@ -113,15 +113,16 @@ void R_FrontEndPrep_CountSkinning( const frontEndSkinning_t &counts );
 ===============================================================================
 */
 
-// The walk of R_AddModelSurfaces keeps, for every entity, an estimate of the
-// work its interactions were; the next view prepares the entities it is worth
-// it for. Expected returns nanoseconds, 0 = leave the entity to the walk.
+// The walk of R_AddModelSurfaces keeps, for every entity, an estimate of what
+// preparing its interactions spares it; the next view prepares the entities it is
+// worth it for. Expected returns nanoseconds, 0 = leave the entity to the walk.
 void R_BeginViewInteractions( void );
 int R_ExpectedInteractionWork( const idRenderEntityLocal *def );
 void R_EndEntityInteractions( idRenderEntityLocal *def );
 void R_FinishViewInteractions( void );
-// Runs on the worker that has the entity, in its frame memory.
-void R_PrepareEntityInteractions( const viewEntity_t *vEntity, int workerSlot );
+// Runs on the worker that has the entity, in its frame memory. posedNow says that
+// this worker has just skinned its model, whose overlays the main thread adds later.
+void R_PrepareEntityInteractions( const viewEntity_t *vEntity, bool posedNow, int workerSlot );
 void R_FreeInteractionPrepMemory( void );
 
 // What the lights of the view will want of an entity's animated model: anything

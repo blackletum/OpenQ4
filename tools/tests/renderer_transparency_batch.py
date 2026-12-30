@@ -6,12 +6,14 @@ once the scene is set up, so two captures differ only by what was changed.
 
   off      the default is byte-identical to a baseline build, also after the
            features were switched on and off again
-  parity   the batched and capped pictures equal a baseline build's, which holds
-           whenever only the speed of the feature changed
-  fade     with r_transparencyCapSkip no frame of a cap that comes in changes more
-           than the moving scene does or strays from both ends of the fade, a
-           mirror fades along with the view that decides, and a scene not worth
-           capping is left alone
+  parity   the capped pictures equal a baseline build's, which holds whenever only
+           the speed of capping changed, and merging draws does not change them
+  jumps    in a moving scene merged draws show the exact depth order in every
+           frame, so runs that merge or split leave no jump
+  fade     with r_transparencyCapSkip a cap that comes in changes no more per frame
+           than the moving scene does on average, in even steps between both ends of
+           the fade, and a mirror fades along with the view that decides
+  skip     a view that is not worth the work is byte-identical to the features off
   stress   render thread modes, resize, vid_restart, map change, stereo and the
            overlay, with Vulkan validation or OpenGL error checks on
   capture  writes the scenes' primitives for openq4-transparency-batch-benchmark
@@ -39,7 +41,7 @@ except ImportError:
     np = Image = None
 
 ROOT = Path(__file__).resolve().parents[2]
-CASES = ("off", "parity", "fade", "stress", "capture", "cost", "timing")
+CASES = ("off", "parity", "jumps", "fade", "skip", "stress", "capture", "cost", "timing")
 CFG = "transparency_batch.cfg"
 LOG = "logs/transparency_batch.log"
 
@@ -204,6 +206,11 @@ def launch_args(map_name: str) -> list[str]:
     raise SystemExit("no single-player launch configuration found")
 
 
+# Set from the command line: where the game data is, and how much longer a slow (software) driver may take.
+BASEPATH: str | None = None
+SLOWER = 1.0
+
+
 def run_client(binary: Path, api: str, out: Path, lines: list[str], *, size=(1280, 720), validation=1,
                cvars: dict[str, object] | None = None, timeout=300, map_name="game/airdefense1") -> str:
     """Runs one client to completion and returns its log."""
@@ -226,7 +233,7 @@ def run_client(binary: Path, api: str, out: Path, lines: list[str], *, size=(128
         "r_hiddenWindow": 1, "r_fullscreen": 0, "r_fullscreenDesktop": 0, "r_borderless": 0,
         "r_borderlessDefaultMigrated": 1, "r_mode": -1, "r_customWidth": size[0], "r_customHeight": size[1],
         "r_windowWidth": size[0], "r_windowHeight": size[1], "in_mouse": 0, "in_nograb": 1,
-        "win_allowMultipleInstances": 1, "com_skipLoadingContinue": 1, "com_allowConsole": 1, "com_maxfps": 0,
+        "win_allowMultipleInstances" if os.name == "nt" else "sys_allowMultipleInstances": 1, "com_skipLoadingContinue": 1, "com_allowConsole": 1, "com_maxfps": 0,
         "com_hiddenWindowCap": 0, "com_fixedTic": 1, "r_swapInterval": 0, "g_autoScreenshot": 0,
         "g_autoSkipCinematics": 1, "r_multiSamples": 0, "r_postAA": 0, "r_temporalAA": 0, "r_hdrAutoExposure": 0,
         "sv_cheats": 1, "s_noSound": 1, "ui_retained": 0, "r_transparencyCapSkip": 0,
@@ -234,6 +241,8 @@ def run_client(binary: Path, api: str, out: Path, lines: list[str], *, size=(128
     }
     if api == "gl" and validation:
         settings |= {"r_glDebugContext": 1, "r_glDebugOutput": 1}
+    if BASEPATH:
+        settings["fs_basepath"] = BASEPATH
     settings |= cvars or {}
     for key, value in settings.items():
         set_cvar(args, key, value)
@@ -242,7 +251,7 @@ def run_client(binary: Path, api: str, out: Path, lines: list[str], *, size=(128
         proc = subprocess.Popen([str(binary.resolve()), *args], cwd=binary.resolve().parent, stdout=stdout, stderr=stderr,
                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         try:
-            code: object = proc.wait(timeout=timeout)
+            code: object = proc.wait(timeout=timeout * SLOWER)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
@@ -363,41 +372,137 @@ MODES = {
     "batch": ("r_transparencyBatching 1",),
     "cap": ("r_transparencyOverdrawCap 1",),
     "both": ("r_transparencyBatching 1", "r_transparencyOverdrawCap 1"),
-    "cap2": ("r_transparencyBatching 1", "r_transparencyOverdrawCap 1", "r_transparencyMaxLayers 2"),
-    "tile24": ("r_transparencyBatching 1", "r_transparencyOverdrawCap 1", "r_transparencyTileSize 24",
+    "cap2": ("r_transparencyOverdrawCap 1", "r_transparencyMaxLayers 2"),
+    "both2": ("r_transparencyBatching 1", "r_transparencyOverdrawCap 1", "r_transparencyMaxLayers 2"),
+    "cap24": ("r_transparencyOverdrawCap 1", "r_transparencyTileSize 24", "r_transparencyMaxLayers 3"),
+    "both24": ("r_transparencyBatching 1", "r_transparencyOverdrawCap 1", "r_transparencyTileSize 24",
                "r_transparencyMaxLayers 3"),
 }
+# The same layers in the same order, in fewer draws. Merging moves the colour of a
+# stage into the vertices, whose 8 bits may round a layer differently.
+MERGED = {"both": "cap", "both2": "cap2", "both24": "cap24"}
+ROUNDING_MEAN = 0.05
 
 
 def case_parity(args, api: str, errors: list[str]) -> dict:
     report = {}
+    unmerged = ("off", *MERGED.values())
     for scene in args.scenes:
         lines = repeatable_lines(scene) + [shot("off")]
         for mode, cvars in MODES.items():
             lines += [*RESET, *cvars, "wait 6", f"echo TB_{mode}", "rendererTransparencyStatus", shot(mode)]
-        dirs, hashes, same = same_in_some_run(args, api, f"parity_{scene}", scene, lines, ("off", *MODES), errors)
+        dirs, hashes, same = same_in_some_run(args, api, f"parity_{scene}", scene, lines, unmerged, errors)
         info = statuses((dirs["new"] / "baseoq4" / LOG).read_text(errors="replace"))
         rows: dict[str, object] = {"identical": same, "hashes": hashes,
                                    "particles": particles(dirs["new"], "both", f"parity {api} {scene}", errors)}
         for mode in ("off", *MODES):
-            a, b = picture(dirs["base"], mode), picture(dirs["new"], mode)
             row = {"status": info.get(mode, {})}
-            if not same:
-                row["difference"] = difference(a, b)
+            if mode in unmerged and not same:
+                row["difference"] = difference(picture(dirs["base"], mode), picture(dirs["new"], mode))
                 errors.append(f"parity {api} {scene} {mode}: differs from the baseline {row['difference']}")
+            if mode in MERGED:
+                for label, out in dirs.items():
+                    row[f"merging_changes_{label}"] = difference(picture(out, MERGED[mode]), picture(out, mode))
+                if row["merging_changes_new"]["mean"] > ROUNDING_MEAN:
+                    errors.append(f"parity {api} {scene} {mode}: merging changes the picture {row['merging_changes_new']}")
             if mode != "off":
-                row["against_off"] = difference(picture(dirs["new"], "off"), b)
+                row["against_off"] = difference(picture(dirs["new"], "off"), picture(dirs["new"], mode))
             rows[mode] = row
         report[scene] = rows
     return report
 
 
+def case_jumps(args, api: str, errors: list[str]) -> dict:
+    return {name: measure_jumps(args, api, name, cvars, errors)
+            for name, cvars in {"plain": {}, "smoke_lit": {"r_smokeLighting": 1}}.items()}
+
+
+def measure_jumps(args, api: str, name: str, cvars: dict[str, object], errors: list[str]) -> dict:
+    """Stops a moving scene in every frame and draws it with and without merging.
+
+    The capped picture without merging is the exact depth order. What merging
+    changes in it may come and go as draws merge and split. The change of that
+    error between two frames is the jump it adds to the scene's own motion.
+    Smoke lighting lights every draw as a whole, so it must not see the merging.
+    The picture with merging alone is that order without the cap. It tells which
+    steps of the capped picture come from the order and which from the cap.
+    """
+    frames = 48
+    modes = ("off", "batch", "cap", "both")
+    lines = scene_lines("effects")
+    for i in range(frames):
+        lines += ["g_stopTime 0", f"setviewpos {ARENA[0] + 2 * i:.0f} {ARENA[1] + 3 * i:.0f} 72 0 90 0", "wait 1", "g_stopTime 1", "wait 1"]
+        for mode in modes:
+            lines += [*RESET, *MODES.get(mode, ()), "wait 1", shot(f"{mode}_{i:02d}")]
+        lines += [f"echo TB_{i}", "rendererTransparencyStatus"]
+    lines.append("rendererSmokeLightingStatus")
+    label = f"jumps {api} {name}"
+    out = args.out / f"jumps_{name}_{api}"
+    text = run_client(args.binary, api, out, lines, cvars=args.device | cvars)
+    errors += log_errors(text, out.name)
+    if cvars and not int((re.findall(r"litSurfs=(\d+)", text) or ["0"])[-1]):
+        errors.append(f"{label}: no smoke was lit, so nothing was measured")
+    info = statuses(text)
+    draws = [int(info.get(str(i), {}).get("emittedSurfs", 0)) for i in range(frames)]
+
+    def blocks(delta) -> float:
+        """The mean of the 32 x 32 block that changed most."""
+        height, width = (n // 32 * 32 for n in delta.shape[:2])
+        return float(delta[:height, :width].reshape(height // 32, 32, width // 32, 32, 3).mean(axis=(1, 3, 4)).max())
+
+    last: dict[str, object] = {}
+    steps: dict[str, list[float]] = {mode: [] for mode in modes}
+    errors_seen, jumps, local = [], [], []
+    for i in range(frames):
+        now = {mode: np.asarray(Image.open(picture(out, f"{mode}_{i:02d}")).convert("RGB"), dtype=np.int16) for mode in modes}
+        now["error"] = now["both"] - now["cap"]
+        errors_seen.append(float(np.abs(now["error"]).mean()))
+        if last:
+            for mode in modes:
+                steps[mode].append(float(np.abs(now[mode] - last[mode]).mean()))
+            jump = np.abs(now["error"] - last["error"])
+            jumps.append(float(jump.mean()))
+            local.append(blocks(jump))
+        last = now
+    report = {"frames": frames, "draws": {"fewest": min(draws), "most": max(draws)},
+              "merging_error": {"average": round(statistics.mean(errors_seen), 5), "largest": round(max(errors_seen), 5)},
+              "jump": {"average": round(statistics.mean(jumps), 5), "largest": round(max(jumps), 5), "largest_block": round(max(local), 3),
+                       "frame": jumps.index(max(jumps)) + 1},
+              "scene_step": {mode: {"average": round(statistics.mean(s), 4), "largest": round(max(s), 4)} for mode, s in steps.items()},
+              "steps": {mode: [round(v, 4) for v in s] for mode, s in steps.items()}}
+    if not min(steps["off"]) or max(draws) == min(draws):
+        errors.append(f"{label}: the scene did not move, or no draw merged or split, so nothing was measured")
+    if max(jumps) > ROUNDING_MEAN:
+        errors.append(f"{label}: merging adds a jump of {max(jumps):.3f} to frame {report['jump']['frame']}")
+    if not args.keep:
+        shown = {report["jump"]["frame"], steps["cap"].index(max(steps["cap"])) + 1}
+        for path in (out / "baseoq4" / "screenshots").glob("*.png"):
+            if not {int(path.stem.rsplit("_", 1)[1]), int(path.stem.rsplit("_", 1)[1]) + 1} & shown:
+                path.unlink()
+    return report
+
+
+FADE_FRAMES = 128    # CAP_FADE_STEPS in TransparencyBatchCore.h
 FADES = {"both": ("r_transparencyBatching 1",), "cap": ("r_transparencyBatching 0",)}
+
+
+def fade_jumps(step: float, path: float, motion: float) -> list[str]:
+    """Why one step of a fade is too large.
+
+    Smoke goes and the fire behind it comes, so the way can be ten times as long as the distance between
+    both ends. A share of that distance says nothing about a step; a share of the way does. The scene's
+    average motion is steady from run to run, its largest single frame is not."""
+    found = []
+    if step > 4.0 * path / FADE_FRAMES:
+        found.append("one step goes further than four even steps of the fade")
+    if step > 2.0 * motion:
+        found.append("a step is more than twice the moving scene's average")
+    return found
 
 
 def case_fade(args, api: str, errors: list[str]) -> dict:
     """Captures every frame while the cap comes in, next to the frames of the moving scene."""
-    frames, moving = 80, 65
+    frames, moving = FADE_FRAMES + 16, 65
     lines = scene_lines("effects") + [shot("classic")]
     for name, cvars in FADES.items():
         lines += [*RESET, *cvars, "r_transparencyOverdrawCap 1", "r_transparencyCapSkip 0", "wait 4", shot(f"{name}_capped"),
@@ -410,16 +515,20 @@ def case_fade(args, api: str, errors: list[str]) -> dict:
             for i in range(moving):
                 lines += ["wait 1", shot(f"moving_{name}_{cap}_{i}")]
     # Capping holds on for a while after the camera left the smoke, then it lets go.
-    # With batching a view that has nothing to drop needs no hold.
     for name, cvars in FADES.items():
-        lines += [*RESET, *cvars, "r_transparencyOverdrawCap 1", "r_transparencyCapSkip 1", "g_stopTime 0", ARENA_VIEW, "wait 100",
+        lines += [*RESET, *cvars, "r_transparencyOverdrawCap 1", "r_transparencyCapSkip 1", "g_stopTime 0", ARENA_VIEW, "wait 170",
                   f"echo TB_{name}_capping", "rendererTransparencyStatus", DISTANT_VIEW, "wait 2", "g_stopTime 1", "wait 4", f"echo TB_{name}_holds", "rendererTransparencyStatus",
-                  "wait 200", f"echo TB_{name}_released", "rendererTransparencyStatus", shot(f"{name}_released"),
+                  "wait 260", f"echo TB_{name}_released", "rendererTransparencyStatus", shot(f"{name}_released"),
                   "r_transparencyOverdrawCap 0", "wait 4", shot(f"{name}_without")]
     out = args.out / f"fade_{api}"
     text = run_client(args.binary, api, out, lines, size=args.fade_size, cvars=args.device)
     errors += log_errors(text, out.name)
     report: dict[str, object] = {}
+    # How much the classic picture of the running scene changes per frame. It is the same picture for
+    # every way to fade, so all stretches count: one may be much calmer than the next.
+    classic = [difference(picture(out, f"moving_{name}_0_{i}"), picture(out, f"moving_{name}_0_{i + 1}"))["mean"]
+               for name in FADES for i in range(moving - 1)]
+    report["motion_classic"] = {"average": statistics.mean(classic), "largest": max(classic)}
     for name in FADES:
         uncapped, capped = (picture(out, f"{name}_{kind}") for kind in ("uncapped", "capped"))
         shots = [uncapped] + [picture(out, f"{name}_{i:02d}") for i in range(frames)]
@@ -436,40 +545,46 @@ def case_fade(args, api: str, errors: list[str]) -> dict:
                "release": [statuses(text).get(f"{name}_{when}", {}).get("capRan") for when in ("capping", "holds", "released")],
                "end_difference": difference(shots[-1], capped),
                "strays": max(outside(frame, uncapped, capped) for frame in shots), "scene_travel": travel,
-               "average_step": statistics.mean(fading), "largest_step": max(fading),
+               "average_step": statistics.mean(fading), "largest_step": max(fading), "path": sum(fading),
                "fade_top": sorted(fading)[-6:],
                **{f"motion_{kind}": {"average": statistics.mean(motion[cap]), "largest": max(motion[cap]),
                                      "top": sorted(motion[cap])[-6:]} for cap, kind in enumerate(("uncapped", "capped"))},
                "steps": [[step["changed"], step["max"], step["mean"]] for step in steps],
                "status": statuses(text).get(name, {})}
+        # The same fade four times as fast, which the check has to notice.
+        busy = [i for i, step in enumerate(steps) if step["mean"] > 0.0] or [0]
+        sparse = shots[busy[0]:busy[-1] + 2:4]
+        fast = [difference(a, b)["mean"] for a, b in zip(sparse, sparse[1:])] or [0.0]
+        row["fast_step"], row["fast_path"] = max(fast), sum(fast)
         report[name] = row
         if row["status"].get("capRan") != "1" or not any(step["changed"] for step in steps):
             errors.append(f"fade {api} {name}: the cap did not fade in, so nothing was measured")
             continue
         if not row["ends_capped"]:
             errors.append(f"fade {api} {name}: the fade does not end on the capped picture")
-        if row["average_step"] > row["motion_uncapped"]["average"]:
+        if row["average_step"] > report["motion_classic"]["average"]:
             errors.append(f"fade {api} {name}: the fade changes more than the moving scene does")
-        # Batching sorts whole groups, so its picture jumps now and then in any moving scene.
-        if name == "cap" and row["largest_step"] > row["motion_uncapped"]["largest"]:
-            errors.append(f"fade {api} {name}: a step stands out from the moving scene")
+        motion_average = report["motion_classic"]["average"]
+        errors += [f"fade {api} {name}: {why}" for why in fade_jumps(row["largest_step"], row["path"], motion_average)]
+        if not fade_jumps(row["fast_step"], row["fast_path"], motion_average):
+            errors.append(f"fade {api} {name}: the check does not notice a fade that is four times as fast")
         if row["strays"] > max(row["one_step"]["mean"], *travel.values()):
             errors.append(f"fade {api} {name}: a frame lies far outside of both ends of the fade")
-        if row["release"] != ["1", "0" if name == "both" else "1", "0"]:
+        if row["release"] != ["1", "1", "0"]:
             errors.append(f"fade {api} {name}: the cap did not run, hold on and let go, so that was not measured")
         elif not row["released"]:
             errors.append(f"fade {api} {name}: a cap that let go does not leave the uncapped picture")
 
-    report["starts_classic"] = sha(picture(out, "classic")) == sha(picture(out, "cap_uncapped"))
+    report["starts_classic"] = all(sha(picture(out, "classic")) == sha(picture(out, f"{name}_uncapped")) for name in FADES)
     if not report["starts_classic"]:
-        errors.append(f"fade {api} cap: without batching the uncapped picture is not the classic one")
+        errors.append(f"fade {api}: the uncapped picture is not the classic one")
 
     # A mirror follows the main view. Once that has nothing left to cap, the mirror gives up the cap in steps too.
     lines = frozen(behind_scene()) + ["r_transparencyMaxLayers 3"]
-    shots_after = 36
+    shots_after = 54    # four frames each: 60 until the cap lets go, and the fade
     for name, cvars in FADES.items():
         lines += [*cvars, "r_transparencyOverdrawCap 1", ARENA_VIEW, "r_transparencyCapSkip 2", "wait 4", shot(f"{name}_uncapped"),
-                  "r_transparencyCapSkip 0", "wait 4", shot(f"{name}_capped"), "r_transparencyCapSkip 1", BEHIND_VIEW, "wait 100",
+                  "r_transparencyCapSkip 0", "wait 4", shot(f"{name}_capped"), "r_transparencyCapSkip 1", BEHIND_VIEW, "wait 170",
                   f"echo TB_{name}_capping", "rendererTransparencyStatus", ARENA_VIEW, "wait 2",
                   f"echo TB_{name}_turned", "rendererTransparencyStatus"]
         for i in range(shots_after):
@@ -492,19 +607,32 @@ def case_fade(args, api: str, errors: list[str]) -> dict:
         elif max(steps) > 0.5 * row["one_step"]["mean"]:
             errors.append(f"fade {api} {name}: the mirror gives up its cap in one step")
 
-    lines = scene_lines("ordinary")
-    for name, cvars in FADES.items():
-        lines += [*RESET, *cvars, "wait 6", shot(f"{name}_plain"), "r_transparencyCapSkip 1", "r_transparencyOverdrawCap 1",
-                  "wait 30", f"echo TB_{name}", "rendererTransparencyStatus", shot(f"{name}_skipped")]
-    out = args.out / f"skip_{api}"
-    text = run_client(args.binary, api, out, lines, cvars=args.device)
-    errors += log_errors(text, out.name)
-    for name in FADES:
-        row = {"identical": sha(picture(out, f"{name}_plain")) == sha(picture(out, f"{name}_skipped")),
-               "status": statuses(text).get(name, {})}
-        report[f"ordinary_{name}"] = row
-        if not row["identical"] or row["status"].get("capRan") != "0":
-            errors.append(f"fade {api} {name}: the ordinary scene was not left uncapped")
+    return report
+
+
+def case_skip(args, api: str, errors: list[str]) -> dict:
+    """Which scenes are left to the classic path, and that these are exactly the picture without the features."""
+    report = {}
+    for scene in args.scenes:
+        lines = scene_lines(scene) + ["wait 20", shot("off")]
+        for mode in ("batch", "cap", "both"):
+            lines += [*RESET, *MODES[mode], "r_transparencyCapSkip 1", "wait 200", f"echo TB_{mode}", "rendererTransparencyStatus", shot(mode)]
+        out = args.out / f"skip_{scene}_{api}"
+        text = run_client(args.binary, api, out, lines, cvars=args.device, map_name=SCENES[scene][0])
+        errors += log_errors(text, out.name)
+        rows = {}
+        for mode in ("batch", "cap", "both"):
+            info = statuses(text).get(mode, {})
+            skipped = info.get("capRan") == "0" and info.get("emittedSurfs") == "0"
+            rows[mode] = {"skipped": skipped, "identical": sha(picture(out, "off")) == sha(picture(out, mode)),
+                          **{k: info.get(k) for k in ("translucentSurfs", "savedEstUs", "costEstUs", "cpuUs")}}
+            if skipped and not rows[mode]["identical"]:
+                errors.append(f"skip {api} {scene} {mode}: a skipped view is not the picture without the feature")
+            if scene == "effects" and mode != "batch" and info.get("capRan") != "1":
+                errors.append(f"skip {api} {scene} {mode}: the dense scene was not capped, so the decision was not measured")
+            if not info or not skipped and (scene == "ordinary" or mode == "batch"):
+                errors.append(f"skip {api} {scene} {mode}: was not left to the classic path")
+        report[scene] = rows
     return report
 
 
@@ -610,16 +738,17 @@ def read_trace(path: Path, keep: int) -> dict[str, list[float]]:
 
 
 def case_timing(args, api: str, errors: list[str]) -> dict:
+    """Short blocks in turn. Only blocks of one round are compared, as the load of the machine drifts."""
     report = {}
     on = [f"r_transparencyBatching {int('batch' in args.timed or 'both' in args.timed)}",
           f"r_transparencyOverdrawCap {int('cap' in args.timed or 'both' in args.timed)}",
           f"r_transparencyCapSkip {args.cap_skip}"]
-    keep = 220
+    keep = args.leg - FADE_FRAMES - 2
     for scene in args.scenes:
         lines = scene_lines(scene) + ["r_rendererMetrics 1", "wait 60"]
         order = ["off", "on", "on", "off"] * args.rounds
         for i, state in enumerate(order):
-            lines += [*(on if state == "on" else RESET), "wait 330", f"echo TB_{state}.{i}", "rendererTransparencyStatus",
+            lines += [*(on if state == "on" else RESET), f"wait {args.leg}", f"echo TB_{state}.{i}", "rendererTransparencyStatus",
                       f"rendererBenchmarkCapture traces/{i:02d}_{state}.csv"]
         out = args.out / f"timing_{scene}_{api}_{args.size[1]}_{args.timed}_{args.label}"
         text = run_client(args.binary, api, out, lines, validation=0, size=args.size, map_name=SCENES[scene][0],
@@ -632,12 +761,17 @@ def case_timing(args, api: str, errors: list[str]) -> dict:
             blocks.append({"state": state, **{k: statistics.median(v) if v else None for k, v in trace.items()}})
         row: dict[str, object] = {"blocks": blocks, "status": info.get("on.1", {})}
         for kind in ("cpu", "gpu"):
-            off = [b[kind] for b in blocks if b["state"] == "off" and b[kind]]
-            new = [b[kind] for b in blocks if b["state"] == "on" and b[kind]]
-            if off and new:
-                a, b = statistics.mean(off), statistics.mean(new)
-                row[kind] = {"off_us": round(a, 1), "on_us": round(b, 1), "change_pct": round(100.0 * (b - a) / a, 2),
-                             "off_spread_pct": round(100.0 * (max(off) - min(off)) / a, 2)}
+            values = [b[kind] for b in blocks]
+            if not all(values):
+                continue
+            changes, drifts = [], []
+            for i in range(0, len(values), 4):
+                off_a, on_a, on_b, off_b = values[i:i + 4]
+                changes.append(100.0 * (on_a + on_b - off_a - off_b) / (off_a + off_b))
+                drifts.append(100.0 * abs(off_b - off_a) / (0.5 * (off_a + off_b)))
+            row[kind] = {f"{state}_us": round(statistics.median(b[kind] for b in blocks if b["state"] == state), 1) for state in ("off", "on")}
+            row[kind] |= {"change_pct": round(statistics.median(changes), 2), "changes_pct": [round(v, 2) for v in changes],
+                          "off_against_off_pct": round(statistics.median(drifts), 2), "off_against_off_worst_pct": round(max(drifts), 2)}
         report[scene] = row
     return report
 
@@ -647,7 +781,7 @@ def main() -> int:
     parser.add_argument("--binary", type=Path, required=True, help="client of the build under test")
     parser.add_argument("--baseline", type=Path, help="client of an unmodified build (off, parity and cost)")
     parser.add_argument("--out", type=Path, default=ROOT / ".tmp" / "transparency_batch")
-    parser.add_argument("--case", nargs="+", choices=CASES, default=["fade", "stress"])
+    parser.add_argument("--case", nargs="+", choices=CASES, default=["jumps", "fade", "skip", "stress"])
     parser.add_argument("--api", nargs="+", choices=("gl", "vulkan"), default=["vulkan", "gl"])
     parser.add_argument("--scenes", nargs="+", choices=tuple(SCENES), default=list(SCENES))
     parser.add_argument("--size", default="1280x720", help="for capture, cost and timing")
@@ -655,17 +789,26 @@ def main() -> int:
     parser.add_argument("--vk-device", help="r_vkDevice index of the GPU to use")
     parser.add_argument("--timed", choices=("batch", "cap", "both"), default="both")
     parser.add_argument("--cap-skip", type=int, choices=(0, 1), default=1)
-    parser.add_argument("--rounds", type=int, default=2, help="OFF-ON-ON-OFF rounds of the timing case")
+    parser.add_argument("--rounds", type=int, default=6, help="OFF-ON-ON-OFF rounds of the timing case")
+    parser.add_argument("--leg", type=int, default=270, help="frames of a timing block; all but the first 130, which hold the fade, count")
     parser.add_argument("--attempts", type=int, default=4, help="runs of each build for off and parity")
+    parser.add_argument("--keep", action="store_true", help="keep every picture of the jumps case, not only its worst frames")
     parser.add_argument("--label", default="run")
+    parser.add_argument("--basepath", help="Quake 4 installation, when the client cannot find it")
+    parser.add_argument("--slower", type=float, default=1.0, help="multiplies the time limits, for software drivers")
+    parser.add_argument("--set", action="append", default=[], metavar="CVAR=VALUE", help="another setting for every run")
     args = parser.parse_args()
+    global BASEPATH, SLOWER
+    BASEPATH, SLOWER = args.basepath, args.slower
     if np is None:
         parser.error("Pillow and NumPy are required")
     if args.baseline is None and {"off", "parity", "cost"} & set(args.case):
         parser.error("--baseline is required for off, parity and cost")
     args.size = tuple(int(v) for v in args.size.split("x"))
     args.fade_size = tuple(int(v) for v in args.fade_size.split("x"))
-    args.device = {"r_vkDevice": args.vk_device} if args.vk_device is not None else {}
+    args.device = dict(pair.split("=", 1) for pair in args.set)
+    if args.vk_device is not None:
+        args.device["r_vkDevice"] = args.vk_device
     args.out.mkdir(parents=True, exist_ok=True)
 
     errors: list[str] = []

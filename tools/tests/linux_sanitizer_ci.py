@@ -30,6 +30,21 @@ def validate_commit_workflow() -> None:
     source = workflow[start:end]
 
     require(source, "linux-sanitizer:", "commit validation sanitizer job")
+    # A pull request that only changes Markdown files skips every step after the
+    # change check; any other change, and a manual run, runs them all.
+    before, after = source.split("      - name: Look for changes outside Markdown files\n")
+    require(before, "fetch-depth: 0", "commit validation sanitizer base branch for the change check")
+    check, *steps = after.split("\n      - name: ")
+    require(check, "if: github.event_name == 'pull_request'", "commit validation sanitizer change check")
+    require(check, "git diff --name-only --no-renames HEAD^1 HEAD", "commit validation changed file list")
+    require(check, "grep -qv '\\.md$'", "commit validation Markdown-only rule")
+    for step in steps:
+        name, condition = step.splitlines()[:2]
+        if condition not in (
+            "        if: steps.changes.outputs.docs_only != 'true'",
+            "        if: always() && steps.changes.outputs.docs_only != 'true'",
+        ):
+            raise AssertionError(f"Sanitizer step {name!r} must run unless only Markdown changed")
     require(source, "Linux x64 ASan+UBSan Commit Validation", "commit validation sanitizer job")
     require(source, "runs-on: ubuntu-24.04", "commit validation sanitizer runner")
     require(source, "ASAN_OPTIONS: halt_on_error=1:detect_leaks=0", "commit validation ASan options")

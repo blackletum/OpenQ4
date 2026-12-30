@@ -243,7 +243,7 @@ you can rebind them in **Settings → Controls** like any gamepad button.
 | X | Reload | - |
 | Y | Flashlight | - |
 | Off-hand grip | Two-handed weapon grip (rifle foregrip or Blaster pistol grip); last weapon when `vr_twoHanded 0` | Previous tab |
-| Weapon-hand grip | Weapon wheel (hold) / last weapon (tap) | Next tab |
+| Weapon-hand grip | Weapon wheel (hold) / last weapon (tap); nothing on Steam Frame, whose bumpers do both | Next tab |
 | Off-hand stick click | Run / walk | - |
 | Weapon-hand stick click, held for a second | Recentre (**not in 0.14.1**) | - |
 | Menu button | Menu | Close menu |
@@ -260,7 +260,7 @@ follows:
 
 | Controller | Differences |
 | --- | --- |
-| Steam Frame | Native OpenXR profile (`XR_VALVE_frame_controller_interaction`, **after 0.15.0**): right A jumps, B crouches, X reloads, Y toggles the flashlight, Menu opens the menu, Right Grip opens the weapon wheel (tap for last weapon), Right Bumper switches to last weapon; left D-pad Up shows objectives/scores, Down opens quick chat, Right/Left cycle weapons, View shows objectives/scores, Left Bumper also opens the weapon wheel, and Left Grip holds weapons two-handed. |
+| Steam Frame | Native OpenXR profile (`XR_VALVE_frame_controller_interaction`, **after 0.15.0**): right A jumps, B crouches, X reloads, Y toggles the flashlight, Menu opens the menu, Right Bumper switches to last weapon; left D-pad Up shows objectives/scores, Down opens quick chat, Right/Left cycle weapons, View shows objectives/scores, Left Bumper opens the weapon wheel (tap for last weapon), and Left Grip holds weapons two-handed. Right Grip does nothing in play, so you can squeeze it as you brace the gun; in 0.16.0 it also opens the weapon wheel, and a quick squeeze switches to your last weapon. |
 | Valve Index | Left B opens the menu. Squeeze the left trackpad firmly for the flashlight. |
 | HTC Vive wand | The trackpad is the stick. Press it to use it as buttons. Right pad: up crouches, down jumps, left and right turn, centre is the stick click. Left pad: up toggles the flashlight, down reloads, centre runs. The right menu button also crouches. A thumb resting on the right pad does nothing until you press. |
 | Windows Mixed Reality | Press the touchpad. Upper half: crouch (right) or flashlight (left). Lower half: jump (right) or reload (left). The thumbsticks work as on Touch. |
@@ -339,11 +339,11 @@ it never triggers the weapon wheel by mistake):
   hand's grip and squeeze the off-hand grip. Both hands steady the Blaster
   together at your grip angle with no snap when you grab it.
 
-To switch weapons, hold the **weapon-hand grip** (or the **left bumper** on
-Steam Frame) to open the weapon wheel, or tap it quickly to swap to your last
+To switch weapons, hold the **weapon-hand grip** (on Steam Frame, the **left
+bumper**) to open the weapon wheel, or tap it quickly to swap to your last
 weapon (carried across level loads). While the wheel is open, turn your weapon
 hand or push either thumbstick in single player (the weapon-hand stick in
-multiplayer) toward a slot and release the grip to equip it.
+multiplayer) toward a slot and let go to equip it.
 
 Interactive screens in the world highlight with **3D world-space "INTERACT"
 brackets** directly on the terminal in each stereo eye (**after 0.15.0**),

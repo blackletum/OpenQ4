@@ -1013,6 +1013,9 @@ void rvVehicle::Damage ( idEntity *inflictor, idEntity *attacker, const idVec3 &
 		godModeDamage += damage;
 		damage = 0;
 	}
+	if ( gameLocal.IsProtectedCompanion( this, damageDef ) ) {
+		damage = 0;
+	}
 	
 	if ( !damage ) {
 		return;

@@ -175,7 +175,7 @@ public:
     bool focusLost=false,spaceChangePending=true;
     XrDuration frameDisplayPeriod=11111111;
     bool inputValid=true,bodyYawValid=true,twoHanded=true,twoHandedPistol=false,runtimeStopped=false;
-    bool weaponSqueezeHeld=true,offSqueezeHeld=true;
+    bool weaponSqueezeHeld=true,offSqueezeHeld=true; bool weaponGripFromPlay=true,offGripFromPlay=true;
     struct vrQuat_t { float x=0,y=0,z=0,w=1; } pistolGripOffset;
     static vrQuat_t VR_QuatIdentity() { return vrQuat_t{}; }
     bool bodyYawFromHead=false,bodyYawResetPending=true,recenterHeld=true;
@@ -253,7 +253,7 @@ void run(const std::string& test) {
         // a fingertip press on the hand panel ends with the session
         assert(!app.fingerOnPanel && !app.panelTouch.pressed && !app.panelTouch.armed);
         // a closed session leaves nothing held and takes its next facing from the head
-        assert(!app.inputValid && !app.twoHanded && !app.recenterHeld && app.recenterHoldMsec==0);
+        assert(!app.inputValid && !app.twoHanded && !app.weaponGripFromPlay && !app.offGripFromPlay && !app.recenterHeld && app.recenterHoldMsec==0);
         assert(!app.bodyYawValid && app.bodyYawFromHead && !app.bodyYawResetPending);
         assert(app.moveForward==0 && app.moveRight==0 && app.hands[0]==0 && !app.aimLocalValid[0]);
         assert(!app.gripLocalValid[0] && !app.headLocalValid && !app.handPanel.valid && !app.panelActive && app.panelMsec==0 && !app.lastFrameHud);

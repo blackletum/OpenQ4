@@ -24,8 +24,18 @@ checks what the player and a map author would see:
              and a damaged map ends the level with an error that names it
   rules      pbrAuto set, reset, list, show and reload, and a rules file that
              extends, replaces or is refused, live and at the start
+  views      in a mirror, on a remote camera's screen and in each eye of
+             r_stereo3D the automatic materials look as in the main view, and
+             with the switches off all of them are the unmodified build's bytes
+  live       with the game clock running and characters in view, what the
+             feature kept up to date is what it builds from nothing, by itself
+             and beside r_smokeLighting, shadow maps and r_surfaceBuffer
   pure       a client on a pure server never reads a loose map, a map from a
              pack the server does not have, or a loose rules file
+  host       the player who hosts loads the level before the server settles its
+             pack list; afterwards nothing that is not on that list is in use
+  timing     frame times with classification off and on, in turn in one session;
+             only on request, and only as good as the machine is quiet
 
 Everything it writes stays below --output. Retail PK4s supply the stock maps.
 """
@@ -33,6 +43,7 @@ Everything it writes stays below --output. Retail PK4s supply the stock maps.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -40,6 +51,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import statistics
 import struct
 import subprocess
 import sys
@@ -54,8 +66,11 @@ except ImportError:
     np = None
     Image = None
 
+MULTIPLE = "win_allowMultipleInstances" if os.name == "nt" else "sys_allowMultipleInstances"
+
 ROOT = Path(__file__).resolve().parents[2]
-CASES = ("off", "scenes", "modern", "sidecars", "reload", "rules", "pure")
+CASES = ("off", "scenes", "modern", "sidecars", "reload", "rules", "views", "live", "pure", "host")
+ON_REQUEST = ("timing",)
 CLASSIFY = "r_pbrInferFromLegacyMaterials"
 SIDECARS = "r_pbrSidecarMaps"
 RULES_FILE = "materials/autopbr.rules"
@@ -91,7 +106,8 @@ MODERN_SHADOWS = {
 
 FAILURE_TOKENS = (
     "VUID-", "Validation Error", "GL_INVALID_", "FATAL", "ERROR:", "shader compile", "program link",
-    "Unknown command", "screenshot: bad dimensions", "frame geometry ring overflow", "couldn't exec",
+    "Unknown command", "TakeScreenshot:", "screenshot: bad dimensions",
+    "screenshot: the window changed", "frame geometry ring overflow", "couldn't exec",
     "invalid tracked texture unit",
 )
 
@@ -119,6 +135,8 @@ def rgb(path: Path):
 
 
 def difference(a: Path, b: Path) -> dict:
+    if not (a.is_file() and b.is_file()):  # a run that did not finish; its exit code is reported by itself
+        return {"changed": 1.0, "mean": 255.0, "max": 255, "p99": 255.0, "missing": True}
     left, right = rgb(a), rgb(b)
     if left.shape != right.shape:
         return {"changed": 1.0, "mean": 255.0, "max": 255, "p99": 255.0}
@@ -140,7 +158,7 @@ def write(path: Path, data: bytes | str) -> None:
 
 def client_cvars(save: Path, api: str, args: argparse.Namespace) -> dict[str, object]:
     cvars: dict[str, object] = {
-        "fs_savepath": save, "fs_devpath": save, "win_allowMultipleInstances": 1, "r_renderApi": api,
+        "fs_savepath": save, "fs_devpath": save, MULTIPLE: 1, "r_renderApi": api,
         "r_hiddenWindow": 1, "r_fullscreen": 0, "r_fullscreenDesktop": 0, "r_borderless": 0,
         "r_mode": -1, "r_customWidth": args.width, "r_customHeight": args.height,
         "r_windowWidth": args.width, "r_windowHeight": args.height,
@@ -169,6 +187,10 @@ def run_client(args: argparse.Namespace, save: Path, api: str, map_name: str, li
         (game / folder).mkdir(parents=True, exist_ok=True)
     log = game / "logs/openq4.log"
     log.unlink(missing_ok=True)
+    # a capture that fails leaves no file, so a picture of an earlier run must not stand in for it
+    for stale in (game / "screenshots").iterdir():
+        if stale.suffix in (".png", ".tga"):
+            stale.unlink()
     write(game / "autopbr.cfg", "\n".join(lines) + "\n")
     values = client_cvars(save, api, args)
     values.update(cvars or {})
@@ -378,6 +400,14 @@ CAMERA_Y = -440
 HALF_WIDTH = 4 / 3		# tangent of half the 16:9 view, which widens a 90-degree 4:3 one
 CAMERAS = {"front": f"0 {CAMERA_Y} 130 0 90 0", "grazing": "-560 -120 150 5 35 0", "close": "-300 -110 130 0 90 0"}
 
+# The same room with a mirror that faces the panels and a screen that shows a camera's picture. Each camera below
+# sees, through one of them, what the front camera sees directly; that one looks through the mirror from behind.
+VIEWS_MAP = f"{FIXTURE_MAP}_views"
+# While the clock stands still the player's body stays at the first of them, where no camera sees it.
+VIEWS = {"remote": "550 -172 130 0 0 0", "front": CAMERAS["front"], "mirror": "0 -60 130 0 270 0"}
+VIEW_MATERIALS = (f"{PREFIX}/mirror\n{{\n\tnoshadows\n\tmirror\n\t{{\n\t\tmap _black\n\t\tblend add\n\t}}\n}}\n"
+                  f"{PREFIX}/remote\n{{\n\tnoshadows\n\tdiscrete\n\t{{\n\t\tremoteRenderMap 1280 720\n\t}}\n}}\n")
+
 
 def case_modern(args: argparse.Namespace, out: Path, failures: Failures, report: dict) -> None:
     if "gl" not in args.apis:
@@ -466,10 +496,18 @@ def plate_normal(x: int, y: int) -> tuple[float, float, float]:
     return tuple(127.5 + 127.5 * value / length for value in (dx, dy, 1.0))
 
 
-def brush(lo: tuple[int, int, int], hi: tuple[int, int, int], material: str) -> str:
+def brush(lo: tuple[float, float, float], hi: tuple[float, float, float], material: str) -> str:
     planes = [(1, 0, 0, -hi[0]), (-1, 0, 0, lo[0]), (0, 1, 0, -hi[1]), (0, -1, 0, lo[1]), (0, 0, 1, -hi[2]), (0, 0, -1, lo[2])]
     sides = "\n".join(f'( {a} {b} {c} {d} ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "{material}"' for a, b, c, d in planes)
     return "{\nbrushDef3\n{\n" + sides + "\n}\n}\n"
+
+
+def one_sided(lo: tuple[float, float, float], hi: tuple[float, float, float], side: int, material: str, texture: str = "") -> str:
+    """A brush that shows `material` on one side, in the order of brush(), and nothing on the others."""
+    lines = brush(lo, hi, "textures/common/caulk").splitlines(keepends=True)
+    plane, matrix, _ = re.fullmatch(r"(\([^()]*\)) (.*) (\S+\n)", lines[3 + side]).groups()
+    lines[3 + side] = f'{plane} {texture or matrix} "{material}"\n'
+    return "".join(lines)
 
 
 def fixture_material(name: str) -> str:
@@ -495,10 +533,10 @@ def write_fixture(game: Path, sidecars: dict[str, bytes]) -> None:
     for name, data in sidecars.items():
         write(game / f"{PREFIX}/{name}.tga", data)
     walls = f"{PREFIX}/wall\n{{\n\tbumpmap _flat\n\tdiffusemap {PREFIX}/wall_d\n\tspecularmap _black\n}}\n"
-    write(game / "materials/openq4_autopbr_fixture.mtr", walls + "".join(fixture_material(name) for name in PANELS))
+    write(game / "materials/openq4_autopbr_fixture.mtr", walls + VIEW_MATERIALS + "".join(fixture_material(name) for name in PANELS))
 
 
-def fixture_map() -> str:
+def fixture_map(views: bool = False) -> str:
     room = [((-660, -500, -16), (660, 60, 0)), ((-660, -500, 320), (660, 60, 336)), ((-676, -500, 0), (-660, 60, 320)),
             ((660, -500, 0), (676, 60, 320)), ((-660, -516, 0), (660, -500, 320)), ((-660, 60, 0), (660, 76, 320))]
     world = 'Version 3\n{\n"classname" "worldspawn"\n' + "".join(brush(lo, hi, f"{PREFIX}/wall") for lo, hi in room)
@@ -507,26 +545,43 @@ def fixture_map() -> str:
         world += brush((left, 40, 66), (left + 128, 60, 194), f"{PREFIX}/{name}")
     world += "}\n"
 
-    def entity(**keys: str) -> str:
-        return "{\n" + "".join(f'"{key}" "{value}"\n' for key, value in keys.items()) + "}\n"
-    world += entity(classname="info_player_start", name="start", origin=f"0 {CAMERA_Y} 8", angle="90")
+    def entity(shape: str = "", **keys: str) -> str:
+        return "{\n" + "".join(f'"{key}" "{value}"\n' for key, value in keys.items()) + shape + "}\n"
+    for start in ("info_player_start", "info_player_deathmatch"):
+        world += entity(classname=start, name=start, origin=f"0 {CAMERA_Y} 8", angle="90")
     for name, origin, colour in (("key", "-240 -190 260", "1.0 0.95 0.85"), ("fill", "330 -150 180", "0.5 0.62 0.85"),
                                  ("rake", "-590 10 130", "0.7 0.55 0.4")):
         world += entity(classname="light", name=name, origin=origin, light_radius="620 620 420", _color=colour)
+    if views:
+        x, y = (int(value) for value in VIEWS["mirror"].split()[:2])
+        plane = (y + CAMERA_Y) // 2		# so that the eye's reflection stands where the front camera does
+        world += entity(one_sided((-310, plane - 8, 1), (310, plane, 319), 2, f"{PREFIX}/mirror"),
+                        classname="func_static", name="mirror", model="mirror", solid="0", noshadows="1")
+        x, y = (int(value) for value in VIEWS["remote"].split()[:2])
+        # The screen fills that camera's view, and the picture runs once across it, bottom up.
+        wide, high = 90 * HALF_WIDTH, 90 * HALF_WIDTH * 9 / 16
+        across, up = 0.5 / wide, 0.5 / high
+        world += entity(one_sided((x + 90, y - wide, 130 - high), (x + 98, y + wide, 130 + high), 1, f"{PREFIX}/remote",
+                                  f"( ( {across} 0 {(y + wide) * across} ) ( 0 {-up} {(high - 130) * up} ) )"),
+                        classname="func_static", name="remote", model="remote", solid="0", noshadows="1", cameraTarget="camera")
+        world += entity(classname="func_cameraview", name="camera", origin=f"0 {CAMERA_Y} 130", angle="90")
     return world
 
 
 def compile_fixture(args: argparse.Namespace, out: Path, failures: Failures) -> Path | None:
-    """Compile the room once with the staged dedicated server; the runs copy it."""
+    """Compile the rooms once with the staged dedicated server; the runs copy them."""
     save = out / "fixture"
     game = save / "baseoq4"
-    if (game / f"{FIXTURE_MAP}.proc").is_file():
+    maps = {FIXTURE_MAP: fixture_map(), VIEWS_MAP: fixture_map(views=True)}
+    if all((game / f"{name}.proc").is_file() and (game / f"{name}.map").read_text(encoding="utf-8") == text for name, text in maps.items()):
         return game
+    shutil.rmtree(game, ignore_errors=True)
     write_fixture(game, {})
-    write(game / f"{FIXTURE_MAP}.map", fixture_map())
+    for name, text in maps.items():
+        write(game / f"{name}.map", text)
     (game / "logs").mkdir(parents=True, exist_ok=True)
     dedicated = dedicated_binary(args)
-    values = {"fs_savepath": save, "fs_devpath": save, "win_allowMultipleInstances": 1, "logFile": 2,
+    values = {"fs_savepath": save, "fs_devpath": save, MULTIPLE: 1, "logFile": 2,
               "logFileName": "logs/openq4.log", "s_noSound": 1, "net_serverDedicated": 1,
               "com_compilerOutput": "fs_savepath"}  # by default the .proc lands beside the executable
     if args.basepath:
@@ -534,7 +589,7 @@ def compile_fixture(args: argparse.Namespace, out: Path, failures: Failures) -> 
     command = [str(dedicated)]
     for key, value in values.items():
         command += ["+set", key, str(value)]
-    command += ["+dmap", FIXTURE_MAP, "+quit"]
+    command += [word for name in maps for word in ("+dmap", name)] + ["+quit"]
     with (save / "stdout.txt").open("wb") as stream:
         try:
             code: object = subprocess.run(command, cwd=dedicated.parent, stdout=stream, stderr=subprocess.STDOUT,
@@ -543,8 +598,8 @@ def compile_fixture(args: argparse.Namespace, out: Path, failures: Failures) -> 
             code = "timeout"
     log = game / "logs/openq4.log"
     text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
-    built = (game / f"{FIXTURE_MAP}.proc").is_file() and "leaked" not in text.lower()
-    failures.check(built, "the generated room compiles", "" if built else f"exit {code}, see {save}")
+    built = all((game / f"{name}.proc").is_file() for name in maps) and "leaked" not in text.lower()
+    failures.check(built, "the generated rooms compile", "" if built else f"exit {code}, see {save}")
     return game if built else None
 
 
@@ -887,7 +942,279 @@ def case_rules(args: argparse.Namespace, out: Path, failures: Failures, report: 
 
 
 # ---------------------------------------------------------------------------
-# pure
+# views and live
+
+
+def view_shots(prefix: str) -> list[str]:
+    lines = []
+    for name, position in VIEWS.items():
+        lines += [f"setviewpos {position}", "wait 12", *shot(f"{prefix}-{name}")]
+    # Without separation both eyes are the front view at half its width.
+    lines += [f"setviewpos {VIEWS['front']}", "r_stereoSeparation 0", "r_stereo3D 1", "wait 12", *shot(f"{prefix}-stereo"),
+              "r_stereoSeparation 8", "wait 12", *shot(f"{prefix}-apart"), "r_stereo3D 0", "wait 12"]
+    return lines
+
+
+VIEW_SHOTS = (*VIEWS, "stereo", "apart")
+
+
+def as_front(path: Path, view: str, shift: tuple[int, int] = (0, 0)):
+    """The panels of a picture as the front view has them, in blocks that hide what resampling does to single pixels."""
+    image = rgb(path).astype(np.float32)
+    height, width = image.shape[:2]
+    if view == "mirror":
+        image = image[:, ::-1]
+    elif view in ("left", "right"):
+        image = image[:, :width // 2] if view == "left" else image[:, width // 2:]
+    image = np.roll(image, shift, axis=(0, 1))
+    columns = image.shape[1] // 160
+    blocks = image[:height // 90 * 90, :columns * 160].reshape(90, height // 90, 160, columns, 3).mean(axis=(1, 3))
+    scale = 80 / ((40 - CAMERA_Y) * HALF_WIDTH)
+    reach, across = int(56 * scale), int(590 * scale)
+    return blocks[45 - reach:45 + reach, 80 - across:80 + across]
+
+
+def case_views(args: argparse.Namespace, out: Path, failures: Failures, report: dict) -> None:
+    compiled = compile_fixture(args, out, failures)
+    if compiled is None:
+        return
+    map_name = VIEWS_MAP.removeprefix("maps/")
+    for api in args.apis:
+        label = f"views/{api}"
+        save = room_save(out, compiled, f"{label}/candidate", sidecar_set("orm"))
+        switch = {on: [f"set {CLASSIFY} {on}", f"set {SIDECARS} {on}", "wait 10", "pbrAuto status"] for on in (0, 1)}
+        lines = [*ROOM_START, *view_shots("off"), *switch[1], *view_shots("on"), *switch[0], *view_shots("back"), "quit"]
+        code, text = run_client(args, save, api, map_name, lines, cvars=STILL)
+        clean(failures, label, code, text)
+        counts = statuses(text)
+        failures.check([c["effective"] for c in counts] == [1, 0] and counts[0]["packedMaps"] == 2 and "r_stereo3D:" not in text,
+                       f"{label}: the switch took effect and was undone, and no stereo frame was refused", counts)
+        report[label] = counts
+        for name in VIEW_SHOTS:
+            failures.check(digest(picture(save, name_of("off", name))) == digest(picture(save, name_of("back", name))) != "missing",
+                           f"{label}/{name}: on and off again returns to the same bytes")
+        if any(not picture(save, name_of(kind, name)).is_file() for kind in ("off", "on") for name in VIEW_SHOTS):
+            continue
+        front = {kind: as_front(picture(save, name_of(kind, "front")), "front") for kind in ("off", "on")}
+        effect = float(np.abs(front["on"] - front["off"]).mean())
+        failures.check(effect > 3, f"{label}: the switch shows in the main view", round(effect, 2))
+        # Eyes that stand apart see the panels a little to one side, and the screen's camera stands a hair below the
+        # player's eye: by as many pixels as fit the classic picture best.
+        fits = {"apart": [(0, x) for x in range(-16, 17)], "remote": [(y, x) for y in range(-4, 5) for x in range(-4, 5)]}
+        moved = {}
+        for name, shown in (("mirror", "mirror"), ("remote", "remote"), ("left", "stereo"), ("right", "stereo"), ("left", "apart"), ("right", "apart")):
+            shift = min(fits.get(shown, [(0, 0)]), key=lambda by: float(np.abs(as_front(picture(save, name_of("off", shown)), name, by) - front["off"]).mean()))
+            moved[f"{shown} {name}"] = shift
+            seen = {kind: as_front(picture(save, name_of(kind, shown)), name, shift) for kind in ("off", "on")}
+            # What the classic picture differs by is the way the view is drawn; the feature may not add to it.
+            gap = {kind: round(float(np.abs(seen[kind] - front[kind]).mean()), 3) for kind in seen}
+            gap["effect"] = round(float(np.abs(seen["on"] - seen["off"]).mean()), 3)
+            gap["main view"] = round(effect, 3)
+            report[f"{label}/{shown}-{name}"] = gap
+            # Two eyes apart see the sides of the panels differently, which the classic picture shows as well.
+            failures.check(gap["on"] <= gap["off"] * 1.5 + 0.5 and gap["on"] < effect / (3 if shown == "apart" else 4) and abs(gap["effect"] - effect) < 0.5 + effect / 10,
+                           f"{label}/{shown} {name}: automatic materials look as in the main view", gap)
+        failures.check(moved["apart left"][1] * moved["apart right"][1] < 0, f"{label}: the eyes stand apart", moved)
+        if args.baseline_binary is None:
+            failures.check(False, f"{label}: needs --baseline-binary")
+            continue
+        base = room_save(out, compiled, f"{label}/baseline", sidecar_set("orm"))
+        code, text = run_client(args, base, api, map_name, [*ROOM_START, *view_shots("off"), "quit"], binary=args.baseline_binary, cvars=STILL)
+        clean(failures, f"{label} baseline", code, text)
+        for name in VIEW_SHOTS:
+            pair = [digest(picture(folder, name_of("off", name))) for folder in (base, save)]
+            failures.check(pair[0] == pair[1] != "missing", f"{label}/{name}: off is byte-identical to the baseline", [value[:16] for value in pair])
+
+
+def name_of(kind: str, view: str) -> str:
+    return f"{kind}-{view}"
+
+
+ARENA = (9400, -6700, 24)
+FIGHTERS = [("monster_gunner", -220 + 220 * i, 520) for i in range(3)] + [("char_marine_hyperblaster", -90 + 90 * i, 170 + 40 * (i % 2)) for i in range(3)]
+# the marines'; the effect that burns a dead Strogg adds an opaque stage of its own, which keeps the living one classic
+CHARACTER_MATERIAL = "models/characters/marine/body"
+SMOKES = ("effects/smoke/slowsmoke_64.fx", "effects/fire/columnshort_64.fx", "effects/smoke/slowsmoke_256.fx")
+NEIGHBOURS = {
+    "r_smokeLighting": 1, "r_shadows": 1, "r_useShadowMap": 1, "r_shadowMapPointLights": 1, "r_shadowMapCSM": 1,
+    "r_surfaceBuffer": 1, "r_ssao": 1, "r_ssaoMethod": 2,
+    "g_screenShake": 0,  # a blast would move the view also while the clock stands still
+}
+MOMENTS = 8
+
+
+def case_live(args: argparse.Namespace, out: Path, failures: Failures, report: dict) -> None:
+    """Marines and Strogg fight in front of the camera while the clock runs. At each moment the clock stands still for
+    one picture of what the running game kept up to date and one after the feature was built again from nothing."""
+    for api in args.apis:
+        for kind, cvars in (("alone", STILL), ("neighbours", NEIGHBOURS)):
+            label = f"live/{api}/{kind}"
+            save = out / label
+            shutil.rmtree(save / "baseoq4", ignore_errors=True)
+            x, y, z = ARENA
+            lines = ["god", "notarget", "noclip", "wait 60", "killMonsters", "killMoveables", "wait 10", f"setviewpos {x} {y} 72 0 90 0"]
+            lines += [f'spawn {name} name pbr_{i} origin "{x + dx} {y + dy} {z}" angle {270 if dy > 400 else 90}' for i, (name, dx, dy) in enumerate(FIGHTERS)]
+            if kind == "neighbours":
+                lines += [f'spawn func_fx name pbr_fx{i} origin "{x - 240 + 240 * i} {y + 330} {z}" fx {name} loop 1 start_on 1' for i, name in enumerate(SMOKES)]
+            lines += ["wait 90"]
+            for moment in range(MOMENTS):
+                on = int(moment < MOMENTS - 2)		# the last two run with the feature off, after it was on
+                switch = {value: [f"set {CLASSIFY} {value}", "wait 6"] for value in (0, 1)}
+                lines += [*switch[on], "wait 17", "g_stopTime 1", "wait 3", *shot(f"{moment}-kept"), *shot(f"{moment}-again"),
+                          *switch[1 - on], *shot(f"{moment}-other"), *switch[on], *shot(f"{moment}-rebuilt")]
+                if on:
+                    lines += [f"echo AUTOPBR_MOMENT {moment}", f"pbrAuto show {CHARACTER_MATERIAL}", "pbrAuto status"]
+                if moment == 0 and kind == "neighbours":
+                    lines += ["surfaceBufferInfo", "rendererSmokeLightingStatus"]
+                    for name in ("r_smokeLighting", "r_useShadowMap", "r_surfaceBuffer"):
+                        lines += [f"set {name} 0", "wait 6", *shot(f"without-{name}"), f"set {name} 1", "wait 6"]
+                    lines += shot("with-all")
+                lines += ["g_stopTime 0"]
+            code, text = run_client(args, save, api, "game/airdefense1", lines + ["quit"], cvars={"com_performancePreset": "enhanced", **cvars})
+            clean(failures, label, code, text)
+            rows = {}
+            for moment in range(MOMENTS):
+                # A lamp that flickers can be a frame late in the first picture, so the second is the one compared.
+                rows[moment] = {pair: difference(picture(save, f"{moment}-again"), picture(save, f"{moment}-{pair}")) for pair in ("kept", "rebuilt", "other")}
+            moved = [difference(picture(save, f"{i}-kept"), picture(save, f"{i + 1}-kept"))["changed"] for i in range(MOMENTS - 1)]
+            report[label] = {"moments": rows, "moved": moved, "status": statuses(text)[:1]}
+            failures.check(min(moved) > 0.001, f"{label}: the scene moves between the moments", moved)
+            late = {moment: row["kept"] for moment, row in rows.items() if row["kept"]["changed"]}
+            failures.check(len(late) <= 1, f"{label}: the clock stood still for the pictures", late)
+            failures.check(all(rows[moment]["other"]["changed"] > 0.05 for moment in rows), f"{label}: the switch shows at every moment",
+                           [row["other"]["mean"] for row in rows.values()])
+            failures.check(all(not row["rebuilt"]["changed"] for row in rows.values()), f"{label}: what was kept up to date is what is built from nothing",
+                           {moment: row["rebuilt"] for moment, row in rows.items() if row["rebuilt"]["changed"]})
+            worn = re.findall(re.escape(CHARACTER_MATERIAL) + r"\r?\n(?:  .*\r?\n)*?  (roughness .*|stays classic.*)", text)
+            failures.check(len(worn) == MOMENTS - 2 and all(line.startswith("roughness") for line in worn), f"{label}: the marines wear an automatic material", worn[:1])
+            if kind == "neighbours":
+                proof = {name: difference(picture(save, "with-all"), picture(save, f"without-{name}"))["mean"]
+                         for name in ("r_smokeLighting", "r_useShadowMap", "r_surfaceBuffer")}
+                lit, buffer = re.search(r"litSurfs=([1-9]\d*)", text), re.search(r"native PBR ([1-9]\d*)\), consumers occlusion", text)
+                report[label]["neighbours"] = {**proof, "lit smoke": lit and lit[0], "surface buffer": buffer and buffer[0]}
+                failures.check(min(proof.values()) > 0 and lit is not None and buffer is not None,
+                               f"{label}: smoke lighting, shadow maps and the surface buffer were at work", report[label]["neighbours"])
+
+
+# ---------------------------------------------------------------------------
+# timing
+
+# map, camera, and whether a listen server runs it
+TIMED = {"hangar1": ("game/hangar1", SCENES["game/hangar1"]["deck"], False), "waste": ("game/waste", SCENES["game/waste"]["tunnel"], False),
+         "q4dm1": ("mp/q4dm1", "-4480 5440 70 0 270 0", True)}
+
+
+def case_timing(args: argparse.Namespace, out: Path, failures: Failures, report: dict) -> None:
+    """Whole frames, uncapped, with the clock running: off, on, on, off, and so on, so that a slow drift cancels out."""
+    for api in args.apis:
+        for short in args.timed or TIMED:
+            map_name, camera, server = TIMED[short]
+            label = f"timing/{api}/{short}"
+            save = out / label
+            shutil.rmtree(save / "baseoq4/diagnostics", ignore_errors=True)
+            lines = ["wait 60", "god", "notarget", "noclip", "waitMsec 1500", f"setviewpos {camera}", "waitMsec 1500"]
+            legs = []
+            for index, on in enumerate((0, 1, 1, 0) * args.rounds):
+                name = f"{index:02d}_{'on' if on else 'off'}"
+                legs.append((name, on))
+                lines += [f"set {CLASSIFY} {on}", "waitMsec 900", f"profileFrameWork 60000 diagnostics/{name}.csv", f"waitMsec {args.leg}", "profileFrameWork 0"]
+                if index < 2:
+                    lines += ["wait 5", "pbrAuto status", *shot(name), "waitMsec 300"]
+            # what looking for the maps of every material costs, which a level load does once
+            lines += [f"set {SIDECARS} 1", "waitMsec 1500", "pbrAuto status", "waitMsec 300"]
+            cvars = {"r_vkValidation": 0, "com_fixedTic": 0, "com_maxfps": 0, "com_hiddenWindowCap": 0, "com_performancePreset": "enhanced"}
+            tail = None
+            if server:
+                cvars |= {"com_gameMode": "MP", "si_gameType": "DM", "si_pure": 0, "net_allowCheats": 1, "net_ip": "127.0.0.1", "net_LANServer": 1,
+                          "net_port": args.port, "ui_autoJoin": 1, "net_serverDedicated": 0, "g_autoExecAfterMapLoadDelayMs": 500}
+                tail = ["+spawnServer", map_name]
+            code, text = run_client(args, save, api, map_name, lines + ["quit"], cvars=cvars, tail=tail)
+            clean(failures, label, code, text)
+            counts = statuses(text)
+            failures.check([(c["effective"], c["classified"] > 20) for c in counts[:2]] == [(0, False), (1, True)]
+                           and digest(picture(save, "00_off")) != digest(picture(save, "01_on")) != "missing", f"{label}: the feature is timed", counts)
+            times: dict[int, list[list[float]]] = {0: [], 1: []}
+            for name, on in legs:
+                path = save / f"baseoq4/diagnostics/{name}.csv"
+                if not path.is_file():
+                    failures.check(False, f"{label}: {name} has frame times")
+                    continue
+                with path.open(newline="") as stream:
+                    times[on].append([float(row["totalMs"]) for row in csv.DictReader(stream)][2:])
+            if min(len(times[0]), len(times[1])) < 2 * args.rounds:
+                continue
+
+            def summary(frames: list[float]) -> dict[str, float]:
+                return {"mean": statistics.fmean(frames), "median": statistics.median(frames), "p99": float(np.percentile(frames, 99))}
+            each = {on: [summary(frames) for frames in times[on]] for on in times}
+            row = {"frames": [sum(map(len, times[on])) for on in (0, 1)], "lookup": (re.findall(r"sidecar files: (.* msec)", text) or [None])[-1]}
+            for what in ("mean", "median", "p99"):
+                off, on = (statistics.fmean(leg[what] for leg in each[value]) for value in (0, 1))
+                rounds = [(sum(leg[what] for leg in each[1][i:i + 2]) / sum(leg[what] for leg in each[0][i:i + 2]) - 1) * 100 for i in range(0, 2 * args.rounds, 2)]
+                row[what] = {"off": round(off, 3), "on": round(on, 3), "added": round(on - off, 3), "percent": round((on / off - 1) * 100, 1),
+                             "percent per round": [round(value, 1) for value in rounds]}
+            report[label] = row
+            print(f"time {label} {args.width}x{args.height}: {json.dumps(row)}", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# pure and host
+
+
+def case_host(args: argparse.Namespace, out: Path, failures: Failures, report: dict) -> None:
+    """A pure listen server settles its pack list only after its own level is loaded, and reads any file until then."""
+    compiled = compile_fixture(args, out, failures)
+    if compiled is None:
+        return
+    fixture_name = FIXTURE_MAP.removeprefix("maps/")
+    chrome, matte = tga(SIZE, lambda x, y: (255, 40, 255)), tga(SIZE, lambda x, y: (255, 230, 0))
+    # The room is a pack, which its use puts on the list. Of the maps in it, a loose file hides one.
+    room = room_save(out, compiled, "host/room", {"both_orm": matte, "occluded_ao": tga(SIZE, occlusion)}) / "baseoq4"
+    for api in args.apis:
+        shots = {}
+        for name, pure, loose in (("clean", 1, False), ("mixed", 1, True), ("open", 0, True)):
+            label = f"host/{api}/{name}"
+            save = out / label
+            shutil.rmtree(save, ignore_errors=True)
+            game = save / "baseoq4"
+            write(game / "openQ4Config.cfg", "// a new player's, whose absence would be reported\n")
+            with zipfile.ZipFile(game / "zz_room.pk4", "w", zipfile.ZIP_DEFLATED) as pack:
+                for path in sorted(path for path in room.rglob("*") if path.is_file()):
+                    entry = path.relative_to(room).as_posix()
+                    for alias in (entry, entry.replace("openq4_autopbr.", "openq4_autopbr_b.")) if entry.startswith("maps/") else (entry,):
+                        pack.write(path, alias) if alias not in pack.namelist() else None
+            if loose:
+                write(game / f"{PREFIX}/packed_orm.tga", chrome)
+                write(game / f"{PREFIX}/both_orm.tga", chrome)
+                write(game / RULES_FILE, 'version 1\nrule { name "*" roughness 0.05 metalness 1 }\n')
+
+            def look(step: str) -> list[str]:
+                return ["wait 60", "g_showHud 0", "pbrAuto status", *[f"pbrAuto show {PREFIX}/{panel}" for panel in ("plain", "packed", "both")], *shot(step)]
+            write(game / "autopbr_second.cfg", "\n".join([*look("second"), "disconnect", "wait 30", "quit"]) + "\n")
+            lines = [*look("first"), "set g_autoExecAfterMapLoad autopbr_second.cfg", f"spawnServer {fixture_name}_b"]
+            code, text = run_client(args, save, api, "", lines, tail=["+spawnServer", fixture_name], cvars={
+                **STILL, CLASSIFY: 1, SIDECARS: 1, "com_gameMode": "MP", "si_gameType": "DM", "si_pure": pure, "si_warmup": 0, "net_serverDedicated": 0,
+                "developer": 1,  # names every image that is read again
+                "net_ip": "127.0.0.1", "net_enableIPv6": 0, "net_LANServer": 1, "net_port": args.port, "ui_autoJoin": 1, "ui_name": "Host",
+                "ui_retained": 0, "g_autoExecAfterMapLoadDelayMs": 500})
+            clean(failures, label, code, text)
+            counts = statuses(text)
+            shots[name] = {step: digest(picture(save, step)) for step in ("first", "second")}
+            answers = re.findall(r"^  (?:roughness|sidecar image).*", text, re.M)
+            report[label] = {"status": counts, "answers": answers, "shots": shots[name]}
+            if not failures.check(len(counts) == 2 and "missing" not in shots[name].values(), f"{label}: both levels were hosted", counts):
+                continue
+            wanted = {"locked": pure, "fileRules": int(loose and not pure), "packedMaps": 2 if loose and not pure else 1, "aoMaps": 1}
+            failures.check(all(c[key] == value for c in counts for key, value in wanted.items()), f"{label}: {wanted}", counts)
+            again = re.findall(rf"^reloading {PREFIX}/(\w+)\.$", text, re.M)
+            failures.check(again == ["both_orm"] * (2 if loose and pure else 0), f"{label}: only a map a loose file stood in for is read again, once a level", again)
+            if loose:
+                # else the level load never saw what the list then took away
+                failures.check(text.count(f"{RULES_FILE}: 1 rules") >= 2, f"{label}: each level load read the loose files")
+        if len(shots) == 3:
+            for step in ("first", "second"):
+                failures.check(shots["mixed"][step] == shots["clean"][step] != shots["open"][step],
+                               f"host/{api}/{step}: a pure host draws what it draws without the loose files", {name: value[step][:8] for name, value in shots.items()})
 
 
 def case_pure(args: argparse.Namespace, out: Path, failures: Failures, report: dict) -> None:
@@ -917,7 +1244,7 @@ def case_pure(args: argparse.Namespace, out: Path, failures: Failures, report: d
                   "net_clientDownload": 0, "g_stopTime": 0}
         command = [str(dedicated)]
         for key, value in {**common, "fs_savepath": server, "fs_devpath": server, "fs_basepath": args.basepath, "logFile": 2,
-                           "logFileName": "logs/openq4.log", "s_noSound": 1, "win_allowMultipleInstances": 1,
+                           "logFileName": "logs/openq4.log", "s_noSound": 1, MULTIPLE: 1,
                            "net_port": args.port, "net_serverDedicated": 1, "si_pure": pure, "si_name": "REN-28",
                            "g_autoExecAfterMapLoad": "pure_server.cfg", "g_autoExecAfterMapLoadDelayMs": 0}.items():
             command += ["+set", key, str(value)]
@@ -986,11 +1313,14 @@ def main() -> int:
     parser.add_argument("--basepath", help="retail Quake 4 folder; default: the engine's own discovery")
     parser.add_argument("--output", type=Path, default=ROOT / ".tmp/renderer-auto-pbr")
     parser.add_argument("--api", choices=("gl", "vk", "both"), default="both")
-    parser.add_argument("--case", action="append", choices=CASES, help="repeatable; default: all")
+    parser.add_argument("--case", action="append", choices=CASES + ON_REQUEST, help="repeatable; default: all but " + ", ".join(ON_REQUEST))
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--port", type=int, default=28710)
     parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--timed", action="append", choices=TIMED, help="map of the timing case, repeatable; default: all")
+    parser.add_argument("--rounds", type=int, default=3, help="rounds of off, on, on, off in the timing case")
+    parser.add_argument("--leg", type=int, default=2500, help="milliseconds each leg of the timing case is measured")
     args = parser.parse_args()
     if np is None:
         parser.error("NumPy and Pillow are required")

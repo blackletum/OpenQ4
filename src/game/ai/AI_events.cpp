@@ -208,6 +208,8 @@ CLASS_DECLARATION( idActor, idAI )
 	EVENT( EV_IsMoving,							idAI::Event_IsMoving )
 	EVENT( AI_FindEnemy,						idAI::Event_FindEnemy )
 	EVENT( EV_SetKey,							idAI::Event_SetKey )
+	EVENT( EV_SetOrigin,						idAI::Event_SetOrigin )
+	EVENT( EV_SetWorldOrigin,					idAI::Event_SetWorldOrigin )
 	// RAVEN BEGIN
 	// twhitaker: needed this for difficulty settings
 	EVENT( EV_PostSpawn,						idAI::Event_PostSpawn )
@@ -1142,6 +1144,31 @@ void idAI::Event_SetKey( const char *key, const char *value ) {
 	spawnArgs.Set( key, value );
 	
 	OnSetKey ( key, value );
+}
+
+/*
+================
+idAI::Event_SetOrigin
+
+A script that still places a monster on every frame when it dies would go on doing so: each move
+wakes the ragdoll, so the body never comes to rest. A dead monster whose ragdoll runs is left to it.
+================
+*/
+void idAI::Event_SetOrigin( const idVec3 &org ) {
+	if ( !aifl.dead || !af.IsActive() ) {
+		idEntity::Event_SetOrigin( org );
+	}
+}
+
+/*
+================
+idAI::Event_SetWorldOrigin
+================
+*/
+void idAI::Event_SetWorldOrigin( const idVec3 &org ) {
+	if ( !aifl.dead || !af.IsActive() ) {
+		idEntity::Event_SetWorldOrigin( org );
+	}
 }
 
 /*

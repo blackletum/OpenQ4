@@ -34,6 +34,7 @@ typedef struct rendererBenchmarkFrameSample_s {
 	int				presentMsec;
 	unsigned long long presentPhaseMicroseconds[RENDERER_PRESENT_CPU_PHASE_COUNT];
 	unsigned long long waitPhaseMicroseconds[RENDERER_WAIT_CPU_PHASE_COUNT];
+	unsigned long long backEndPhaseMicroseconds[RENDERER_BACKEND_CPU_PHASE_COUNT];
 	unsigned long long uploadRetireMicroseconds;
 	unsigned long long cpuFrameMicroseconds;
 	unsigned long long frameBuildMicroseconds;

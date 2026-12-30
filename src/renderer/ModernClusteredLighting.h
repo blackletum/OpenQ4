@@ -356,6 +356,22 @@ void R_ModernClusteredLighting_SetCorridorOwnedLightFilter( bool ( *filter )( co
 // direction. Where they do not, the light keeps the images of its own stages.
 void R_ModernClusteredLighting_SetLightProfileLookup( bool ready );
 void R_ModernClusteredLighting_PrepareFrame( const idScenePacketFrame &packetFrame, bool requested );
+// The most light records a view can give rise to; culling may leave fewer. With
+// secondMaps, a light that needs two shadow maps counts twice.
+int R_ModernClusteredLighting_CountViewLights( const viewDef_t *viewDef, bool secondMaps );
+// Which of a light's receivers a record lights. A light with two shadow maps has
+// two records for each of its stages, one for either map.
+enum modernLightRecordReceivers_t {
+	MODERN_LIGHT_RECORD_ALL_RECEIVERS = 0,
+	MODERN_LIGHT_RECORD_LOCAL_RECEIVERS,
+	MODERN_LIGHT_RECORD_GLOBAL_RECEIVERS
+};
+int R_ModernClusteredLighting_ShadowDescriptorCapacity( void );
+// This frame's light records, in the order the shaders index them, and the view
+// light each was made from. A light with several stages has one for each.
+int R_ModernClusteredLighting_NumLightRecords( void );
+modernLightRecordReceivers_t R_ModernClusteredLighting_LightRecordReceivers( int index );
+const struct viewLight_s *R_ModernClusteredLighting_LightRecordViewLight( int index );
 // CPU-only export. The acquire callback must publish complete, resident tiles.
 // Failure clears every view; partial probe sets are never consumed. No GL call
 // is made. Native storage budgets use the same grid policy as the GL SSBO path.

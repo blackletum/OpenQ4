@@ -2886,4 +2886,8 @@
 	"#str_234445"	"Intensidad"
 	"#str_234446"	"Ajusta toda la imagen, incluidos los menús y el HUD. Prueba Protan para los rojos, Deutan para los verdes o Tritan para los azules."
 	"#str_234447"	"Ajusta la intensidad del filtro. Con el valor cero verás los colores originales."
+	"#str_234448"	"TRUCOS"
+	"#str_234449"	"Proteger a los compañeros"
+	"#str_234450"	"No;Sí"
+	"#str_234451"	"Los marines de tu bando y los vehículos que conducen no pierden salud. Las muertes previstas en la historia siguen ocurriendo."
 }

@@ -1,6 +1,6 @@
 # Match commands: CPMA, Muff Mode and Q4MAX parity (MP-12)
 
-> **Development status:** This describes the current source tree, not the 0.15.0 package. See [release status](../user/release-status.md).
+> **Development status:** This describes the current source tree, not the 0.16.0 package. See [release status](../user/release-status.md).
 
 Roadmap item: [MP-12](roadmap.md#multiplayer-bots-arena-and-demos). The player's
 guide is [Match commands](../user/multiplayer.md#match-commands).

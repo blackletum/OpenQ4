@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -496,8 +499,8 @@ def test_parity_stays_unpromoted_and_follow_ons_have_separate_gates() -> None:
     # VR eyes share one history per frame, so the history-backed effects stand down
     require(
         temporal,
-        "const bool allowed = !R_TemporalPresentation_VRFrame();",
-        "advanced screen space stands down while a VR frame presents",
+        "const bool allowed = !R_TemporalPresentation_VRFrame()\n\t\t&& R_TemporalPresentation_ScreenSpaceEffectsSupported();",
+        "advanced screen space stands down while a VR frame presents, and where it cannot draw",
     )
 
     core = read("src/renderer/AdvancedScreenSpaceCore.h")
@@ -558,6 +561,221 @@ def test_volumetric_fallbacks_match_cvar_defaults() -> None:
         if constants.get(fallback) != variable:
             raise AssertionError(
                 f"{variable} must fall back to the constant of its own default, not {fallback}"
+            )
+
+
+# GLSL enough to run the reflection code of the resolve shaders as C++.
+REFLECTION_SHIM = r"""
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <utility>
+namespace glsl {
+struct vec2 { float x, y; vec2() = default; explicit vec2(float s) : x(s), y(s) {} vec2(float a, float b) : x(a), y(b) {} };
+struct vec3 {
+    union { struct { float x, y, z; }; vec2 xy; };
+    vec3() = default; explicit vec3(float s) : x(s), y(s), z(s) {} vec3(float a, float b, float c) : x(a), y(b), z(c) {}
+    vec3(vec2 a, float c) : x(a.x), y(a.y), z(c) {}
+    float &operator[](int i) { return i == 0 ? x : i == 1 ? y : z; }
+};
+struct vec4 {
+    union { struct { float x, y, z, w; }; struct { float r, g, b, a; }; struct { vec2 xy, zw; }; };
+    vec4() = default; vec4(float p, float q, float s, float t) : x(p), y(q), z(s), w(t) {}
+};
+#define EACH(OP) \
+    static inline vec2 operator OP(vec2 a, vec2 b) { return vec2(a.x OP b.x, a.y OP b.y); } \
+    static inline vec2 operator OP(vec2 a, float b) { return vec2(a.x OP b, a.y OP b); } \
+    static inline vec3 operator OP(vec3 a, vec3 b) { return vec3(a.x OP b.x, a.y OP b.y, a.z OP b.z); } \
+    static inline vec3 operator OP(vec3 a, float b) { return vec3(a.x OP b, a.y OP b, a.z OP b); }
+EACH(+) EACH(-) EACH(*) EACH(/)
+static inline vec2 operator-(vec2 a) { return vec2(-a.x, -a.y); }
+static inline vec3 operator-(vec3 a) { return vec3(-a.x, -a.y, -a.z); }
+static inline float min(float a, float b) { return a < b ? a : b; }
+static inline float max(float a, float b) { return a > b ? a : b; }
+static inline vec2 max(vec2 a, vec2 b) { return vec2(max(a.x, b.x), max(a.y, b.y)); }
+static inline float clamp(float v, float a, float b) { return min(max(v, a), b); }
+static inline vec2 clamp(vec2 v, vec2 a, vec2 b) { return vec2(clamp(v.x, a.x, b.x), clamp(v.y, a.y, b.y)); }
+static inline float mix(float a, float b, float t) { return a + (b - a) * t; }
+static inline vec3 mix(vec3 a, vec3 b, float t) { return a + (b - a) * t; }
+static inline vec2 floor(vec2 v) { return vec2(std::floor(v.x), std::floor(v.y)); }
+static inline float ceil(float v) { return std::ceil(v); }
+static inline float abs(float v) { return std::fabs(v); }
+static inline float inversesqrt(float v) { return 1.0f / std::sqrt(v); }
+static inline float dot(vec3 a, vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static inline float length(vec2 a) { return std::sqrt(a.x * a.x + a.y * a.y); }
+static inline float length(vec3 a) { return std::sqrt(dot(a, a)); }
+static inline vec3 normalize(vec3 a) { return a * inversesqrt(dot(a, a)); }
+static inline vec3 cross(vec3 a, vec3 b) { return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+static inline vec3 reflect(vec3 i, vec3 n) { return i - n * (2.0f * dot(n, i)); }
+static inline float smoothstep(float a, float b, float v) { const float t = clamp((v - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+static inline vec2 smoothstep(vec2 a, vec2 b, vec2 v) { return vec2(smoothstep(a.x, b.x, v.x), smoothstep(a.y, b.y, v.y)); }
+enum { WIDTH = 480, HEIGHT = 270 };
+static float depthImage[HEIGHT][WIDTH];
+static int Texel(float at, int size) { return std::min(std::max(static_cast<int>(std::floor(at * size)), 0), size - 1); }
+static vec4 DepthTexture(int, vec2 uv) { return vec4(depthImage[Texel(uv.y, HEIGHT)][Texel(uv.x, WIDTH)], 0, 0, 0); }
+"""
+
+REFLECTION_VULKAN_INPUTS = r"""
+static const int sceneDepth = 0;
+#define texture DepthTexture
+static struct { vec4 sceneOutputExtent, currentReconstruct, depthFeedback; } temporal;
+static vec2 CameraToTextureUV(vec2 uv) { return uv; }
+static vec2 StoredTextureUV(vec2 uv, int) { return uv; }
+static void SetInputs(vec4 reconstruct, float projectionZ, float projectionW) {
+    temporal.sceneOutputExtent = vec4(1.0f / WIDTH, 1.0f / HEIGHT, 0, 0);
+    temporal.currentReconstruct = reconstruct;
+    temporal.depthFeedback = vec4(projectionZ, projectionW, 0, 0);
+}
+"""
+
+REFLECTION_OPENGL_INPUTS = r"""
+static const int DepthBuffer = 0;
+#define texture2D DepthTexture
+static vec2 InvSceneSize, DepthProjection;
+static vec4 CurrentReconstructInfo;
+static void SetInputs(vec4 reconstruct, float projectionZ, float projectionW) {
+    InvSceneSize = vec2(1.0f / WIDTH, 1.0f / HEIGHT);
+    CurrentReconstructInfo = reconstruct;
+    DepthProjection = vec2(projectionZ, projectionW);
+}
+"""
+
+# A corridor with a wall 24 units beside the eye and, optionally, a crate.
+REFLECTION_SCENE = r"""
+struct Hit { float t; vec3 normal; int surface; };
+static Hit Cast(vec3 o, vec3 d, bool crate) {
+    Hit best = { 1e9f, vec3(0.0f), -1 };
+    const struct { int axis; float at; } planes[] = { { 0, 24 }, { 1, -60 }, { 1, 90 }, { 2, -900 }, { 0, -300 } };
+    for (int i = 0; i < 5; ++i) {
+        const int axis = planes[i].axis;
+        const float t = (planes[i].at - o[axis]) / d[axis];
+        if (t > 1e-3f && t < best.t) {
+            best = { t, vec3(0.0f), i };
+            best.normal[axis] = d[axis] > 0 ? -1.0f : 1.0f;
+        }
+    }
+    vec3 low(-60, -60, -420), high(-10, -20, -370);
+    float enter = 1e-3f, leave = 1e9f;
+    int face = -1;
+    for (int axis = 0; crate && axis < 3; ++axis) {
+        float a = (low[axis] - o[axis]) / d[axis], b = (high[axis] - o[axis]) / d[axis];
+        if (a > b) std::swap(a, b);
+        if (a > enter) { enter = a; face = axis; }
+        leave = std::min(leave, b);
+    }
+    if (face >= 0 && enter < leave && enter < best.t) {
+        best = { enter, vec3(0.0f), 5 };
+        best.normal[face] = d[face] > 0 ? -1.0f : 1.0f;
+    }
+    return best;
+}
+static void Run(bool crate, float steps) {
+    const float reach = 512.0f, halfX = 1.0f, halfY = static_cast<float>(HEIGHT) / WIDTH;
+    SetInputs(vec4(halfX, halfY, 0, 0), -1.0f, -6.0f);
+    static int surface[HEIGHT][WIDTH];
+    static vec3 where[HEIGHT][WIDTH], normals[HEIGHT][WIDTH];
+    for (int y = 0; y < HEIGHT; ++y) for (int x = 0; x < WIDTH; ++x) {
+        const vec3 d(((x + 0.5f) / WIDTH * 2 - 1) * halfX, ((y + 0.5f) / HEIGHT * 2 - 1) * halfY, -1);
+        const Hit seen = Cast(vec3(0.0f), d, crate);
+        surface[y][x] = seen.surface;
+        where[y][x] = d * seen.t;
+        normals[y][x] = seen.normal;
+        depthImage[y][x] = (6.0f / -seen.t + 2.0f) * 0.5f;
+    }
+    int expected = 0, missing = 0, drawn = 0, wrong = 0;
+    for (int y = 0; y < HEIGHT; ++y) for (int x = 0; x < WIDTH; ++x) {
+        const vec2 uv((x + 0.5f) / WIDTH, (y + 0.5f) / HEIGHT);
+        const float depth = depthImage[y][x];
+        const vec3 position = CurrentViewPosition(uv, depth), normal = DepthNormal(uv, depth, position);
+        const vec3 ray = normalize(reflect(normalize(position), normal));
+        const vec3 hit = TraceReflection(position, normal,
+            position + normal * max(1.0f, abs(position.z) * 0.002f), ray, reach, steps);
+        // What a perfect mirror shows here.
+        const vec3 mirrored = reflect(normalize(where[y][x]), normals[y][x]);
+        const Hit truth = Cast(where[y][x] + normals[y][x] * 0.01f, mirrored, crate);
+        if (hit.z >= 0.5f) {
+            ++drawn;
+            wrong += surface[Texel(hit.y, HEIGHT)][Texel(hit.x, WIDTH)] != truth.surface;
+        }
+        // It must be drawn wherever the screen holds it, away from the fades.
+        const vec3 at = where[y][x] + mirrored * truth.t;
+        const vec2 shown = ProjectCurrentView(at);
+        if (truth.t > reach * 0.65f || at.z > -1 || min(shown.x, shown.y) < 0.1f || max(shown.x, shown.y) > 0.9f
+                || dot(mirrored, normalize(-where[y][x])) > 0.3f || abs(Cast(vec3(0.0f), at, crate).t - 1) > 1e-3f) {
+            continue;
+        }
+        ++expected;
+        missing += hit.z < 0.5f;
+    }
+    std::printf("%d %d %d %d\n", expected, missing, drawn, wrong);
+}
+}
+int main() {
+    for (const float steps : { 4.0f, 10.0f, 16.0f }) {
+        glsl::Run(false, steps);
+        glsl::Run(true, steps);
+    }
+}
+"""
+
+
+def opengl_resolve_shader() -> str:
+    source = read("src/renderer/draw_common.cpp")
+    source = source[source.index("RB_EnsureTemporalResolveProgram( void ) {"):]
+    source = section(source, "static const char *fragmentSource =", "static bool")
+    return "".join(re.findall(r'^\s*"(.*)"', source, re.M)).replace("\\n", "\n").replace("\\t", "\t")
+
+
+def shader_function(shader: str, signature: str) -> str:
+    start = shader.index(signature)
+    depth = 0
+    for end in range(shader.index("{", start), len(shader)):
+        depth += {"{": 1, "}": -1}.get(shader[end], 0)
+        if depth == 0:
+            # C++ would read the shader's constants as doubles.
+            return re.sub(r"(?<![\w.])(\d+\.\d+(?:e-?\d+)?)", r"\1f", shader[start:end + 1]) + "\n"
+    raise AssertionError(f"unterminated {signature!r}")
+
+
+def test_screen_space_reflections_leave_no_lines() -> None:
+    # The reflection march used to accept a hit only when a step happened to end
+    # just behind a surface: 85% of what this corridor should mirror was missing,
+    # and the rest showed as one line per step along the walls (#323).
+    vulkan = read("src/renderer/Vulkan/shaders/temporal_resolve.frag")
+    epsilon = re.search(r"const float kDepthEpsilon = [^;]+;", vulkan)
+    results = {}
+    with tempfile.TemporaryDirectory() as folder:
+        for backend, shader, inputs in (
+            ("Vulkan", vulkan, f"static {epsilon.group(0)}\n" + REFLECTION_VULKAN_INPUTS),
+            ("OpenGL", opengl_resolve_shader(), REFLECTION_OPENGL_INPUTS),
+        ):
+            functions = "".join(
+                shader_function(shader, signature)
+                for signature in (
+                    "float ViewZFromDepth(", "float SceneDepthAt(", "vec3 ViewPositionAtZ(",
+                    "vec3 CurrentViewPosition(", "vec2 ProjectCurrentView(", "vec3 SurfaceTangent(",
+                    "vec3 DepthNormal(", "vec3 RayOnScreen(", "float SceneSurfaceZ(",
+                    "float RayBehindSurface(", "vec3 TraceReflection(",
+                )
+            )
+            source = Path(folder) / f"{backend}.cpp"
+            source.write_text(REFLECTION_SHIM + inputs + functions + REFLECTION_SCENE, encoding="utf-8")
+            program = source.with_suffix(".exe")
+            subprocess.run(
+                [shutil.which("clang++") or "c++", "-std=c++17", "-O1", str(source), "-o", str(program)], check=True
+            )
+            results[backend] = [
+                tuple(map(int, line.split()))
+                for line in subprocess.run(
+                    [str(program)], check=True, capture_output=True, text=True
+                ).stdout.splitlines()
+            ]
+    if results["Vulkan"] != results["OpenGL"]:
+        raise AssertionError(f"the backends must draw the same reflections: {results}")
+    for expected, missing, drawn, wrong in results["Vulkan"]:
+        if expected < 10000 or missing > expected * 0.02 or wrong > drawn * 0.02:
+            raise AssertionError(
+                f"reflections: {missing} of {expected} pixels missing, {wrong} of {drawn} show another surface"
             )
 
 

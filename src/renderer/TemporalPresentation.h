@@ -52,6 +52,10 @@ bool R_TemporalPresentation_TemporalAARequested( void );
 // The history slot of the view being prepared: 1 for a VR frame's right eye, else 0 (VR-05).
 int R_TemporalPresentation_HistorySlot( void );
 bool R_TemporalPresentation_ScreenSpaceEffectsRequested( void );
+// Whether this renderer has the passes behind r_rendererSSR, r_rendererSSGI and
+// r_rendererFroxelVolumetrics at all. The OpenGL ES module has none, and the
+// OpenGL ones need GLSL 1.30, which Apple's OpenGL 2.1 context lacks.
+bool R_TemporalPresentation_ScreenSpaceEffectsSupported( void );
 // openQ4 VR: the presentation extent follows the eye or virtual-screen target
 // the front end is rendering to (idRenderSystem::SetVRRenderTarget).
 void R_TemporalPresentation_SetVRExtent( int width, int height );

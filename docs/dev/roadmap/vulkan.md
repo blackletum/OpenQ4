@@ -1,6 +1,6 @@
 # Vulkan rendering
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
 
 Part of the [openQ4 development roadmap](../roadmap.md), which carries the summary and the open-task list. This document holds the full checkpoints, acceptance conditions and evidence; update both together, as [maintaining the roadmap](maintaining.md) describes.
 
@@ -51,6 +51,19 @@ and untested drivers remain open, with no tolerance or support-tier change.
   and after loading a copy of the transition autosave. The reporter's
   exact route, graphics driver and trigger for the blackout remain unknown.
 
+  **Cause of the black world ([#259](https://github.com/openQ4/openQ4/issues/259), 30 December 2026).**
+  On Windows, a window minimized while `game/building_b` loads after
+  `game/convoy1` has no area, so its swapchain rebuild fails. The texture
+  loads took that for a lost device and left the rest to a restart that never
+  came: 351 textures with the defaults, 1,300 with
+  `com_levelLoadAssetRetentionMB 0`, which gives the reported picture. Only a
+  blocked device now waits for a restart, and a draw loads a missing texture.
+  Both cases end with none missing. Exclusive fullscreen is untested. With
+  `r_vkRenderThread 2` a draw cannot read files, so a missing texture keeps
+  its plain stand-in. `VK_Exec_ResidentImage`, `vk_SceneEffects.cpp`,
+  `vk_ShadowMap.cpp` and `vk_MaterialPrograms.cpp` need one main-thread load
+  queue before that mode can become a default.
+
   **Nexus Hub 2 on M4 Max ([#305](https://github.com/openQ4/openQ4/issues/305), 27 December 2026).**
   On macOS 15.8.5 with the 0.16.0 Metal bridge, the first world view
   in `game/hub2` preceded a frame fence failure (`VK_ERROR_DEVICE_LOST`).
@@ -61,6 +74,11 @@ and untested drivers remain open, with no tolerance or support-tier change.
   from Ultra (4× MSAA) to Auto (Enhanced, MSAA off), with a renderer
   restart after each change. Both save copies matched the original after
   the runs. Match the player's save location on an Apple GPU next.
+  On 30 December, synchronization validation of `game/hub2` on Windows
+  showed that the last barrier of a frame ended after the stage the present
+  semaphore signals at (`PRESENT_AFTER_WRITE`). The barrier now uses that
+  stage, and seven reports became none. It is not known to be the cause of
+  the device loss.
 
   Progress, 10 November: Windows x64 support was rechecked on a clean
   debugoptimized build of `8735ad1b`, the first since the 4 October sign-off,

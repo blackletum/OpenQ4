@@ -96,6 +96,10 @@ private:
 	// element moving by translation alone keeps a few quarter-pixel phases,
 	// or half-pixel ones once it has kept sliding (SlidingHalfPhaseRenders).
 	std::vector<Compilation> cache;
+	// The transform that carries `compiled` onto the output of `options`, when
+	// the two differ by a small scale along its axes, it holds the whole
+	// artwork, and no stroke is at its minimum pixel width in either.
+	bool ScaledCompilation(const std::array<double,12>& compiled, const VectorOptions& options, VectorTransform& scale);
 	int slidingRenders = 0; // Consecutive renders that moved by translation alone.
 	Rml::Texture multiply, coverage;
 	Host* host = nullptr;
@@ -112,6 +116,7 @@ private:
 	Rml::Vector2i renderViewport;
 	Rml::Vector2f cachedTranslation;
 	bool renderReady=false, renderInheritOpacity=false, cachedLocalMesh=false, cachedPartition=false;
+	bool cachedTransformed=false; // The last render drew its compilation through cachedTransform.
 	std::shared_ptr<LinearMask> replayMask;
 };
 class VectorElement final : public Rml::Element {

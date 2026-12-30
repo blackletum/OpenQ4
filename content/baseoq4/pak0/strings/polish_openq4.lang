@@ -2950,4 +2950,8 @@
 	"#str_234445"	"Siła filtra"
 	"#str_234446"	"Zmienia cały obraz, w tym menu i HUD. Wypróbuj Protan dla czerwieni, Deutan dla zieleni lub Tritan dla błękitu."
 	"#str_234447"	"Ustaw siłę filtra. Wartość zero przywraca oryginalne kolory."
+	"#str_234448"	"KODY"
+	"#str_234449"	"Chroń towarzyszy"
+	"#str_234450"	"Wył.;Wł."
+	"#str_234451"	"Marines po twojej stronie i pojazdy, które prowadzą, nie tracą zdrowia. Postacie, które mają zginąć w fabule, nadal giną."
 }

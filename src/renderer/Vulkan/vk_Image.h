@@ -68,6 +68,9 @@ typedef struct vkImageEntry_s {
 } vkImageEntry_t;
 
 static const int VK_MAX_IMAGES = 4096;
+// The table had no free slot at the last allocation and none was freed since:
+// a load now would read and decode its file for nothing.
+bool VK_Image_TableExhausted( void );
 // Match the five draw buffers exposed by idRenderTexture's OpenGL backend.
 // Admission also honors the physical device's (possibly lower) limit.
 static const int VK_MAX_COLOR_ATTACHMENTS = 5;

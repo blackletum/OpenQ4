@@ -16,6 +16,68 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Black walls after a level change on Vulkan (#259)
+
+Switching away from the game while a level loads no longer leaves walls, models
+and weapons black. A texture the load missed is now loaded when it is needed.
+Exclusive fullscreen has not been tested.
+
+## Unreleased — Toggle Crouch (#324)
+
+**Toggle Crouch** now sits beside **Toggle Zoom** on **Settings → Controls →
+Mouse**, so keyboard and mouse players can find it. Press Crouch once to go
+down and again to stand. Jump also ends the crouch. It stays off by default.
+
+## Unreleased — Marines on the Nexus Core lift (#326)
+
+Enemies that jump onto a moving lift now land and fight. Before, they could
+hang in their landing pose for several seconds while the lift went down.
+
+## Unreleased — The Tower Guard stays down (#325)
+
+In Network 2, the Tower Guard's body comes to rest when you kill him during a
+crash landing. With **Corpse Time** set to **Never** it used to wiggle on the
+roof for good.
+
+## Unreleased — Reflection lines (#323)
+
+With **Screen-Space Reflections** on, walls and floors show whole reflections
+instead of rows of thin lines. More of the picture reflects than before. For a
+softer look, set `r_screenReflectionIntensity 0.2`. The option is still
+experimental and off by default.
+
+## Unreleased — Protect your companions (#270)
+
+**Settings → Game Options → General → Protect Companions** is a new
+single-player cheat. The marines on your side, the vehicles they drive and the
+marines' tram lose no health. Characters the story means to kill still die. It
+is off each time you start the game and greyed out in multiplayer. The console
+command is `g_protectCompanions 1`.
+
+## Unreleased — Weapons stay on screen (#328)
+
+A very low **Weapon FOV** under **Settings → Game Options → View Weapon** can no
+longer push the gun off the screen: 1 to 49 now count as 50. The weapon offsets
+on the same page stop where the gun could disappear. Your saved numbers do not
+change, and at the default Weapon FOV offsets from -2 to 2 work as before. To
+play without a visible weapon, turn off **Show Gun**.
+
+## Unreleased — A smoother weapon wheel (#258)
+
+Opening the weapon wheel stutters less: its longest frame is about a quarter
+shorter. A short hitch can remain.
+
+## Unreleased — Gyro aim with an Android handheld (#330)
+
+On Android, a gamepad without its own gyro can now aim with the phone's or
+handheld's. Turn it on under **Settings → Controls → Aim → Gyro**. It is
+experimental and off by default. Headset builds do not use it.
+
+## Unreleased — Steam Frame grip (#275)
+
+Squeezing the weapon-hand grip on a Steam Frame controller no longer opens the
+weapon wheel during play. Other VR controllers work as before.
+
 ## Unreleased — Real lamp shapes for map lights
 
 Map makers can give a light the measured shape of a real lamp by naming an IES
@@ -28,7 +90,9 @@ Two console settings give stock Quake 4 surfaces physically based lighting.
 `r_pbrInferFromLegacyMaterials 1` makes metal catch the light like metal while
 rock stays matte. `r_pbrSidecarMaps 1` uses `_orm`, `_rmao` and `_ao` texture
 maps placed beside the originals. Both are off by default, and some rooms look
-brighter with them on. See [automatic PBR](automatic-pbr.md).
+brighter with them on. They cost frame rate: in three test levels a frame took
+between a quarter longer and a little over twice as long. See
+[automatic PBR](automatic-pbr.md).
 
 On Vulkan, PBR materials near doorways no longer lose their baked light.
 
@@ -48,7 +112,17 @@ game.
 
 The optional modern OpenGL path no longer raises an OpenGL error every frame on
 maps whose sky or reflections use a cube map. Shadow-mapped lights no longer
-stay dark after that path has been switched off in the same session.
+stay dark after that path has been switched off in the same session, and turning
+it on with point-light shadow maps no longer risks a crash. With shadow maps, the
+highlights in rooms with many lamps no longer flicker. The path now draws the start
+of Air Defense Trenches too. It stays off by default: the standard path is still
+faster.
+
+## Unreleased — Volumetric light on OpenGL ES and OpenGL 2.1
+
+Turning on volumetric light, screen-space reflections or bounce light no longer
+changes the picture slightly on OpenGL ES and OpenGL 2.1, which cannot draw
+them.
 
 ## Unreleased — Vulkan render thread
 
@@ -128,20 +202,24 @@ covers both collision and tactical navigation generation.
 
 ## Screen-tile transparency overdraw capping & cross-emitter particle batching (REN-29), 27 December 2026
 
-- **The overdraw cap now runs only where it saves time, and it fades in and out
-  instead of switching (29 December 2026; `r_transparencyCapSkip`, default `1`).**
-  Both options stay off by default. At 1280×720 on an RTX 4060, batching with the cap
-  takes 23% CPU and 31% GPU time off dense effects, and batching still costs about
-  22% CPU time in distant and combat scenes. Batching and the cap visibly change
-  dense smoke and fire. How it works: [transparency batching](transparency-batching.md).
+- **Particle batching and the overdraw cap now run only where they save time, and
+  they fade in and out instead of switching (29 December 2026;
+  `r_transparencyCapSkip`, default `1`).** Both options stay off by default. At
+  1280×720 on an RTX 4060 they take about 20% CPU and 30% GPU time off dense effects,
+  and light scenes keep their speed to within a few percent. Merging draws no longer
+  makes smoke flicker, also with smoke lighting. Dense effects look different with
+  these options: smoke in front can hide a whole fire behind it, the cap thins dense
+  smoke, and two large sprites that pass each other in depth swap in one frame.
+  `r_transparencyBatching` needs `r_transparencyOverdrawCap` to have an effect. How it
+  works: [transparency batching](transparency-batching.md).
 - **Opt-in cross-emitter BSE particle batching & screen-tile transparency overdraw capping (`REN-29`; `r_transparencyBatching` default `0`, `r_transparencyOverdrawCap` default `0`, `r_transparencyMaxLayers` default `8`, `r_transparencyTileSize` default `64`, `r_transparencyMinTileCoverage` default `0.20`, `r_transparencyOpacityCutoff` default `0.96`, `r_showTransparencyOverdraw` default `0`, `rendererTransparencyStatus [verbose]`):**
   - Added a clean-room, backend-neutral transparency batching and screen-tile overdraw capping core (`src/renderer/TransparencyBatchCore.h`, `src/renderer/TransparencyBatch.{h,cpp}`) wired identically into OpenGL and Vulkan (after `R_SortDrawSurfs` in `R_RenderView`) with a race-free frame-allocated tile heatmap overlay (`r_showTransparencyOverdraw 1` in `tr_rendertools.cpp` / `vk_DebugTools.cpp`), while leaving stock BSE simulation and the default classic per-segment path (`0`) strictly untouched.
-  - Globally depth-sorts eligible BSE particle quads across overlapping emitters within each integer sort band (preserving pre-fog `< SS_MEDIUM` vs post-fog `>= SS_MEDIUM` ordering and leaving static translucent world geometry untouched), cooperates with `REN-24` (`RasterSmokeCore.h` optical classification and 256-unit spatial smoke lighting cells), `BSE_ParallelEmit.h` deterministic prefix sums, and `CORE-18` `idJobSystem` parallel workers coordinated with `bse_parallelEmit`, and packs surviving geometry into one shared frame-temp vertex stream with separate absorbing and emissive index streams scheduled via a depth-band-coherent screen-overlap-safe bucket flusher (eliminating overlapping-smoke sort pops while preventing deeper fireballs from bleeding through foreground dark smoke).
+  - Globally depth-sorts eligible BSE particle quads across overlapping emitters within each integer sort band (preserving pre-fog `< SS_MEDIUM` vs post-fog `>= SS_MEDIUM` ordering and leaving static translucent world geometry untouched), cooperates with `REN-24` (`RasterSmokeCore.h` optical classification and 256-unit spatial smoke lighting cells), `BSE_ParallelEmit.h` deterministic prefix sums, and `CORE-18` `idJobSystem` parallel workers coordinated with `bse_parallelEmit`, and packs surviving geometry into one shared frame-temp vertex stream with separate absorbing and emissive index streams drawn back to front, merging only where no pixel changes ([transparency batching](transparency-batching.md)).
   - Bounds worst-case combat and Horde mode particle fill-rate spikes via independent per-tile fixed top-`K` ring buffers (`1..64` layers per stream, O(1) farthest-layer eviction, resolution-proportional angular tile scaling at 1440p/4K, small-particle spark/tracer exemption, and O(1) AABB/half-space tile coverage) paired with zero-seam majority eviction and `C0`-continuous bilinear corner-weight feathered border clipping so capped smoke and fire keep smooth silhouettes without hard 64×64 grid seams.
   - **Verification (Windows x64 RTX 4060 + Intel Iris Xe + WSL2 Linux Clang 18 TSan/ASan+UBSan; `REN-29` promoted to `Partial` and kept opt-in `0` by default):**
     - Native + sanitizers + contracts: `11/11` MSVC native tests pass (`openq4-transparency-batch` `11/11`, registered in `meson.build` and `.github/workflows/commit-validation.yml` Clang TSan lane); WSL2 Linux Clang 18 TSan (`15/15`, `0` races) and ASan+UBSan (`15/15`, `0` errors; LSan `detect_leaks=1` `0` leaks on `openq4-transparency-batch`) pass; `vk_shader_header_pin.py`, `performance_cvar_defaults.py` (`1,051` cvars), `roadmap_index_contract.py`, `repository_path_portability.py`, `source_charset_integrity.py`, `renderer_vulkan_state_cache.py`, `renderer_vulkan_shadow_compatibility.py`, `renderer_display_presentation.py`, `renderer_render_thread_runtime.py`, `renderer_vulkan_frame_rings.py`, `bse_retail_parity.py`, `multithreading_parity_gate.py`, and `audit_source_provenance.py --check` pass.
-    - Live headless validation & visual parity: Khronos Core + SyncVal + ThreadSafety validation (`r_vkValidation 1`) passes with `0` errors on NVIDIA RTX 4060 and Intel Iris Xe (`r_vkDevice 2`), and OpenGL (`r_glDebugContext 1`, `r_glDebugOutput 1`, `r_ignoreGLErrors 0`) passes with `0` errors across dense 18-emitter fire/smoke (`effects_airdefense1`), stock `game/mcc_landing` burning wreck (`r_smokeLighting 1`), `game/hub2` (MSAA 4× + `r_smokeLighting 1` + `r_vkRenderThread 2` + `r_vkClusteredForwardPlus 1`), `mp/q4dm1` (Clustered Forward+ + `r_occlusionCulling 2` + MSAA 4× + live resize `1280×720 → 1600×900 → 1280×720` + `vid_restart`), `r_rayTracing 1` + `r_rtLitParticles 1`, `r_vkParallelRecord 1` + `r_vkRenderThread 2`, `1366×768` + `r_renderScale 0.5 → 1.0` + `tileSize 16/256` + `K=1/64`, 54-emitter (`11,113` quad) stress, `r_stereo3D 1` (`10×12` per-eye tile grid, `-54.3%` fill saved), and live 2-wave Horde mode (`mp_horde_smoke.py --client` PASS on Vulkan `-80.0%` draws / `-36.5%` fill and OpenGL `-63.6%` draws / `-15.9%` fill). Master-off rollback (`0 → 1 → 0`) and same-frame `r_vkRenderThread 0` vs `2` (capped explosions + tile heatmap) are bit-exact (`0` changed pixels, `SHA-256` match); uncapped batching matches classic luminance within `0.0128–0.0170` MAE on 18-emitter fire/smoke (`-54.8%` to `-57.8%` draws, `max_delta` reduced from `102` to `46` via back-to-front final flush), with reviewed captures confirming smooth blend-aware zero-seam overdraw capping and tile heatmaps.
-    - Honest paired ABBA (`OFF → ON → ON → OFF`) benchmarks: compact `208 B` `PreparedPrim_t` + 8-byte L1 sort keys + hoisted division-free 2D SAT cut front-end CPU time to `456–509 µs` on `1,750–1,884` heavy quads (`2.7×–5.6×` faster), while Vulkan `worldAmbientPost` translucent GPU time drops `-28.6%` to `-79.3%` across RTX 4060 (`effects` 720p `102.7 → 21.3 µs`, `-79.3%`; `effects` 1440p `335.2 → 90.1 µs`, `-73.1%`; `combat` 1440p `959.2 → 685.2 µs`, `-28.6%`) and Intel Iris Xe (`effects` 720p `730.4 → 241.7 µs`, `-66.9%`; `effects` 1440p `2,694.7 → 1,423.5 µs`, `-47.2%`; `combat` 720p `1,746.7 → 1,078.9 µs`, `-38.2%`), cutting BSE particle draws `-64.4%` to `-69.2%` and pixel fill `-35.8%` to `-79.8%`. Delivers clean low-drift whole-frame wins at 1440p on RTX 4060 Vulkan (`effects`: GPU `5.138 → 4.897 ms`, `-4.68%` / CPU `5.055 → 4.809 ms`, `-4.86%`, `drift 0.22–1.03%`), RTX 4060 OpenGL (`combat`: GPU `7.194 → 6.755 ms`, `-6.10%` / CPU `7.158 → 6.290 ms`, `-12.12%`, `drift 0.24–0.38%`), and Intel Iris Xe (`effects` 1440p: GPU `34.826 → 32.987 ms`, `-5.28%` / CPU `34.622 → 32.818 ms`, `-5.21%`, `drift 0.09–0.77%`; `combat` 720p: GPU `-5.06%` / CPU `-7.11%`). On ultra-fast discrete-GPU 720p frames where `worldAmbientPost` is only `~103 µs`, CPU binning still adds net wall time (`+1.56 ms` CPU on RTX 4060 720p), so both CVars remain opt-in (`0`) pending physical Linux/macOS/mobile/VR qualification.
+    - Live headless validation & visual parity: Khronos Core + SyncVal + ThreadSafety validation (`r_vkValidation 1`) passes with `0` errors on NVIDIA RTX 4060 and Intel Iris Xe (`r_vkDevice 2`), and OpenGL (`r_glDebugContext 1`, `r_glDebugOutput 1`, `r_ignoreGLErrors 0`) passes with `0` errors across dense 18-emitter fire/smoke (`effects_airdefense1`), stock `game/mcc_landing` burning wreck (`r_smokeLighting 1`), `game/hub2` (MSAA 4× + `r_smokeLighting 1` + `r_vkRenderThread 2` + `r_vkClusteredForwardPlus 1`), `mp/q4dm1` (Clustered Forward+ + `r_occlusionCulling 2` + MSAA 4× + live resize `1280×720 → 1600×900 → 1280×720` + `vid_restart`), `r_rayTracing 1` + `r_rtLitParticles 1`, `r_vkParallelRecord 1` + `r_vkRenderThread 2`, `1366×768` + `r_renderScale 0.5 → 1.0` + `tileSize 16/256` + `K=1/64`, 54-emitter (`11,113` quad) stress, `r_stereo3D 1` (`10×12` per-eye tile grid, `-54.3%` fill saved), and live 2-wave Horde mode (`mp_horde_smoke.py --client` PASS on Vulkan `-80.0%` draws / `-36.5%` fill and OpenGL `-63.6%` draws / `-15.9%` fill). Master-off rollback (`0 → 1 → 0`) and same-frame `r_vkRenderThread 0` vs `2` (capped explosions + tile heatmap) are bit-exact (`0` changed pixels, `SHA-256` match); reviewed captures confirm smooth blend-aware zero-seam overdraw capping and tile heatmaps.
+    - Paired ABBA (`OFF → ON → ON → OFF`) benchmarks of the first core, which was replaced on 29 December (see above for current figures); they were not repeated: compact `208 B` `PreparedPrim_t` + 8-byte L1 sort keys + hoisted division-free 2D SAT cut front-end CPU time to `456–509 µs` on `1,750–1,884` heavy quads (`2.7×–5.6×` faster), while Vulkan `worldAmbientPost` translucent GPU time drops `-28.6%` to `-79.3%` across RTX 4060 (`effects` 720p `102.7 → 21.3 µs`, `-79.3%`; `effects` 1440p `335.2 → 90.1 µs`, `-73.1%`; `combat` 1440p `959.2 → 685.2 µs`, `-28.6%`) and Intel Iris Xe (`effects` 720p `730.4 → 241.7 µs`, `-66.9%`; `effects` 1440p `2,694.7 → 1,423.5 µs`, `-47.2%`; `combat` 720p `1,746.7 → 1,078.9 µs`, `-38.2%`), cutting BSE particle draws `-64.4%` to `-69.2%` and pixel fill `-35.8%` to `-79.8%`. Delivers clean low-drift whole-frame wins at 1440p on RTX 4060 Vulkan (`effects`: GPU `5.138 → 4.897 ms`, `-4.68%` / CPU `5.055 → 4.809 ms`, `-4.86%`, `drift 0.22–1.03%`), RTX 4060 OpenGL (`combat`: GPU `7.194 → 6.755 ms`, `-6.10%` / CPU `7.158 → 6.290 ms`, `-12.12%`, `drift 0.24–0.38%`), and Intel Iris Xe (`effects` 1440p: GPU `34.826 → 32.987 ms`, `-5.28%` / CPU `34.622 → 32.818 ms`, `-5.21%`, `drift 0.09–0.77%`; `combat` 720p: GPU `-5.06%` / CPU `-7.11%`). On ultra-fast discrete-GPU 720p frames where `worldAmbientPost` is only `~103 µs`, CPU binning still adds net wall time (`+1.56 ms` CPU on RTX 4060 720p), so both CVars remain opt-in (`0`) pending physical Linux/macOS/mobile/VR qualification.
 
 ## Cheaper point-light shadows with moving objects (REN-20, REN-21), 29 December 2026
 
@@ -149,9 +227,9 @@ covers both collision and tactical navigation generation.
   light's cached shadow whenever something moves in it, and
   `r_shadowMapPointFaceCache 1` redraws only the part of the cached shadow that a door
   or crate changed. The picture stays the same. Both work on OpenGL and Vulkan.
-  - On an RTX 4060 the split takes 9 to 23% off the GPU frame time on OpenGL and 10 to
-    20% on Vulkan in scenes with moving objects near lamps. One of four Vulkan scenes
-    showed no difference.
+  - On an RTX 4060 the split takes 11 to 27% off the GPU frame time on OpenGL and 8 to
+    20% on Vulkan in three of four scenes with moving objects near lamps. The fourth
+    showed no clear difference.
   - `r_shadowMapPointSplitTier 1` or `2` draws the moving shadows at a lower
     resolution. How it works, and what keeps the older path:
     [split point shadows](point-shadow-split.md).
@@ -161,18 +239,19 @@ covers both collision and tactical navigation generation.
 - **Optional occlusion culling (`r_occlusionCulling`, default `0`; `1` auto, `2`
   every stage in every view, for tests).** Objects, lights and world surfaces that
   walls hide are not drawn, and the picture does not change. In a heavy view of
-  `q4dm1` at 1280×720, auto mode takes the frame from 4.48 to 2.69 ms on OpenGL and
-  from 3.08 to 2.00 ms on Vulkan. Views with little to hide stay within about 3%.
-  At 2560×1440 the same view gains 24% on OpenGL and 3% on Vulkan.
+  `q4dm1`, at 1280×720 and 2560×1440, auto mode takes about 30% off the frame time
+  on OpenGL and 25 to 28% on Vulkan, and in flat stereo 40% and 32%. Views with
+  little to hide stay within about 3%. Outdoor maps such as `airdefense1` and
+  `convoy1` gain nothing.
   - The software stage proves each verdict against the map's own walls and rests
     while it costs more than it saves. The GPU stage (Vulkan, OpenGL 4.3) runs only
     where it can pay. `rendererOcclusionStatus` reports both.
   - Byte-identical pictures with culling on and off on six maps, in ten camera
-    sweeps, stereo, shadow maps, `vid_restart` and map changes, with no Vulkan
+    sweeps, with moving characters, in camera views, both eyes of a virtual headset,
+    stereo, shadow maps, `vid_restart` and map changes, with no Vulkan
     validation or OpenGL error. How it works, what it leaves alone and the tests:
     [occlusion culling](occlusion-culling.md).
-  - Not covered: a physical headset, a Linux GPU, stereo timing, a camera subview
-    and a sweep with animated characters.
+  - Not covered: a physical headset and a Linux GPU.
 
 ## Clustered Forward+ single-pass lighting on Vulkan and OpenGL (VK-09, REN-02), 27 December 2026
 
@@ -182,7 +261,7 @@ covers both collision and tactical navigation generation.
   - Specializes fragment pipelines via `VkSpecializationInfo` (unshadowed, projected-only, point-only, mixed, PCSS-9 vs PCSS-13 vs hardware-compare, and dead-code-eliminated moments/contact-shadows/extras), enables hardware `early_fragment_tests`, uses `subgroupOr` warp-uniform early unlit-cluster exit & light loop with full-rate `texture()` and cached word-0 masks (`3.6×` faster lighting on Intel Iris Xe), removes `nonuniformEXT` `textureSize` queries from projected shadow loops, applies smooth centered contact shadows and conservative filter-padded `TR_CLAMP_TO_ZERO` cookie early-out, preserves exact `cl_gunfov_adjust` non-orthonormal viewmodel parity in both classic and PBR parallax occlusion mapping, and hardens residual surface fallbacks (parallel draw flush, receiver readiness validation, and `r_enhancedMaterials` preservation).
   - **Verification (Windows x64 RTX 4060 + Intel Iris Xe + WSL2 Linux Clang 18 ASan/UBSan/TSan):** `VulkanClusteredLightingTest` `7/7` and `VulkanParallelRecordTest` (`8` groups) pass under MSVC `/W2 /WX` and Clang 18 `-Wall -Wextra -Werror` ASan+UBSan and TSan (`0` errors/races); `vk_shader_header_pin.py`, `performance_cvar_defaults.py`, `renderer_vulkan_state_cache.py`, `roadmap_index_contract.py`, `repository_path_portability.py`, `source_charset_integrity.py`, and `multithreading_parity_gate.py` pass; live headless Khronos Core + Synchronization + ThreadSafety Validation (`r_vkValidation 1`, `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true`) passes with `0` errors across NVIDIA RTX 4060 (MSAA 4×, all secondary effects, live resize + `vid_restart`, multi-view `renderDef` + `r_gpuSkinning 1`, `mcc_1` subviews, live `r_rayTracing` toggle, procedural PBR+HDR, PBR `heightMap` parallax non-ortho weapon, and live 2-wave Horde mode) and Intel Iris Xe; same-process frozen parity achieves `0.018–0.285/255` MAE (`40.93–58.00 dB` PSNR); paired ABBA whole-frame benchmarks win `3/3` GPU/`worldLights` on Intel Iris Xe 1280×720 (`-6.3%` to `-17.1%` `worldLights`, `-3.1%` to `-4.3%` GPU), `6/7` GPU on RTX 4060 1280×720/MSAA4/RT0 (`-4.1%` to `-19.4%` GPU, up to `+27.3%` FPS), and `4/5` FPS / `5/5` CPU on RTX 4060 2560×1440 (`+3.2%` to `+41.0%` FPS, `-5.5%` to `-23.4%` CPU), while remaining opt-in (`0`) by default pending AMD/Linux/MoltenVK qualification and isolated 4K-bound `worldLights` tuning.
 - **OpenGL modern Clustered Forward+ classic lighting & stock-map ownership (`REN-02`; `r_rendererModernClassicShapes` default `127` → `1023`):**
-  - Expanded the opt-in modern OpenGL executor shape mask (`r_rendererModernClassicShapes`, active only when `r_rendererModernExecutor 1` / `r_rendererModernVisible 1`, which remain off by default) from `127` to `1023` to include deferred fog/blend overlays (bit 128), deferred baked light-grid decals with zero-copy depth sharing (bit 256), and lean GLSL 430 Clustered Forward+ single-pass classic lighting (bit 512) backed by a 32-slot persistent LRU point-cube shadow pool and 16 MiB persistent static IBO arena, bringing stock `game/airdefense1`, `game/hub2`, and `mp/q4dm1` to `0.044–0.419/255` frozen parity vs ARB2.
+  - Expanded the opt-in modern OpenGL executor shape mask (`r_rendererModernClassicShapes`, active only when `r_rendererModernExecutor 1` / `r_rendererModernVisible 1`, which remain off by default) from `127` to `1023` to include deferred fog/blend overlays (bit 128), deferred baked light-grid decals with zero-copy depth sharing (bit 256), and lean GLSL 430 Clustered Forward+ single-pass classic lighting (bit 512) backed by a 32-slot persistent LRU point-cube shadow pool and 16 MiB persistent static IBO arena, bringing stock `game/airdefense1`, `game/hub2`, `mp/q4dm1`, and the start of `game/airdefense2` to a mean difference of `0.14–0.56/255` from ARB2 (44 stock views with the weapon shown, mask `2047`, 29 December).
 
 ## Phase 4 timeline instrumentation, TSan/parity gates, power scaling & developer profiler overlay (CORE-20, TOOL-06), 26 December 2026
 
@@ -225,17 +304,27 @@ covers both collision and tactical navigation generation.
   - Pixel parity (frozen `g_stopTime 1` camera, `r_vkParallelRecord 1 + r_vkAsyncCompute 1` vs `0 + 0` rollback): `100.0%` bit-exact (`max_delta=0`, `MAE=0.0`, `PSNR=INF`) on real MSAA 4× + HDR + decals + volumetrics, real stencil (`r_useShadowMap 0`), `airdefense1` SSAO, and `hub2` (`minDraws=384`); `max_delta=1` (`109.54 dB`, `2` pixels) on `hub2` 55-point-light atrium (`minDraws=24`); `max_delta=1` (`78.93–103.38 dB`, `0` pixels `>2`) across all 7 raw `r_ssaoDebug 1` modes; and control-equivalent parity (`81.17 dB` vs `83.21 dB` control; `70.86 dB` vs `70.94 dB` control) on `airdefense1` Hybrid RT.
   - Frame-time benchmarks (`performance_suite.py`, RTX 4060 1920×1080 Ultra, paired toggle ladder at the final `r_vkParallelRecordMinDraws=384` default): consistent wins on `combat_airdefense1` (`-0.14` / `-0.15 ms`, `+2.7%` in both rounds; `188` vs `181` FPS, `base2` `1%` low `108` vs `90`, worst `16.8` vs `20.9 ms`) and `indoor_hub2` (`-0.06` / `-0.04 ms`, `+0.9–1.4%` in both rounds; `226` vs `221` FPS), with `outdoor_airdefense1` at parity within laptop thermal and scripted-wave variance (`+2.0%` R1, `p50` `3.70–3.76` vs `3.65 ms`).
 
+## Cutscenes keep the right character in focus (REN-13), 28 December 2026
+
+- **Every cutscene now focuses on whoever it is about.** The focus follows the speaker or
+  the character in frame, opens each cut sharp and stays on the part of them you can see.
+  It works across the whole campaign and the opening of The Awakening.
+- It is on by default with **Depth of Field**. `g_cinematicDof 0` turns the automatic
+  focus off. Saved games and the game's own scripts are unchanged.
+  How it works: [depth of field](../user/depth-of-field.md).
+
 ## Parallel renderer front end with measured limits (REN-31), 29 December 2026
 
 - **Large fights cost the processor less.** Worker threads now fill the vertex data of
   animated monsters and build their stencil shadows (`r_parallelFrontEndStages`, default
   `3`). With 64 monsters on `airdefense1` the renderer's front end takes about a third
-  less time on OpenGL and Vulkan, and its slowest frames are shorter too. Smaller scenes
-  run as before. Players need to do nothing.
+  less time on OpenGL and Vulkan, and its slowest frames are shorter too. Ordinary fights
+  gain a little as well: 7 to 8 % in a fight on `airdefense1` and 4 to 8 % on `hub2`.
+  Horde runs as before. Players need to do nothing.
 - **Small effects no longer wake worker threads that cost more than they save.**
   The parallel front end (`r_parallelFrontEnd`, default `1`) starts only where a
-  scene has enough work: 600 µs by estimate (`r_parallelFrontEndMinCost`), 300 µs
-  for effects (`bse_parallelMinCost`). Players need to do nothing.
+  scene has enough to gain: 150 µs by estimate (`r_parallelFrontEndMinCost`), 300 µs
+  of work for effects (`bse_parallelMinCost`). Players need to do nothing.
 - Light interactions, deforms, decals and small effects can now be prepared on
   worker threads too. The picture is the same with and without them on OpenGL and
   Vulkan.
@@ -15194,7 +15283,7 @@ withdrawn because it was broken; 0.13.2 remains the latest available download.
 
 This section records the tagged release, whose default was `ui_retained 0`.
 Later source builds restored `ui_retained 1` in commit `1aa2332d9`; see the
-[current interface guide](../user/client-settings.md#modern-and-classic-screens).
+[current interface guide](../user/client-settings.md#new-and-classic-interface).
 
 - [x] Restore the shipping `ui_retained 0` default because retained gameplay
   overhead is still not negligible. Preserve archived player preferences and

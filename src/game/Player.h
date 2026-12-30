@@ -761,6 +761,7 @@ public:
  	float					CalcFov( bool honorZoom );
 	void					SetScriptFovOffset( float offset ) { cachedScriptFovOffset = offset; }
 	void					CalculateViewWeaponPos( idVec3 &origin, idMat3 &axis, const idVec3 *viewOriginOverride = NULL, const idMat3 *viewAxisOverride = NULL );
+	idVec3					GetViewWeaponOffset( float &handOffset ) const;
 	void					GetViewPos( idVec3 &origin, idMat3 &axis ) const;
 
 	// openQ4 VR (src/framework/VRSystem.h). True when this is the local

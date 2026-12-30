@@ -7724,6 +7724,51 @@ bool idGameLocal::CheatsOk( bool requirePlayer ) {
 }
 
 /*
+==================
+idGameLocal::IsProtectedCompanion
+
+g_protectCompanions, the companions' counterpart of "god": a character on the
+player's side, a vehicle such a character drives and the marines' tram take hits
+without losing health. The player, whatever only the player drives, and enemies
+are never covered.
+
+A mission can still kill the companion it means to. Scripts either kill outright
+(idAI::Event_RealKill never deals damage), use a "noGod" damage type, as god mode
+honours, or drop the victim to a sliver of health and let the next hit finish it.
+The stock scripts leave 1 to 10, so nobody that low is covered.
+==================
+*/
+bool idGameLocal::IsProtectedCompanion( idEntity *ent, const idDict *damageDef ) const {
+	const int SCRIPTED_VICTIM_HEALTH = 10;
+
+	if ( isMultiplayer || !g_protectCompanions.GetBool() || ent->health <= SCRIPTED_VICTIM_HEALTH ) {
+		return false;
+	}
+	if ( damageDef != NULL && damageDef->GetBool( "noGod" ) ) {
+		return false;
+	}
+	if ( ent->IsType( rvTramCar_Marine::GetClassType() ) ) {
+		return true;
+	}
+
+	const idPlayer *player = GetLocalPlayer();
+	if ( player == NULL ) {
+		return false;
+	}
+	if ( ent->IsType( rvVehicle::GetClassType() ) ) {
+		rvVehicle *vehicle = static_cast<rvVehicle *>( ent );
+		for ( int i = 0; i < vehicle->GetNumPositions(); i++ ) {
+			const idActor *driver = vehicle->GetPosition( i )->GetDriver();
+			if ( driver != NULL && !driver->IsType( idPlayer::GetClassType() ) ) {
+				return driver->team == player->team;
+			}
+		}
+		return false;
+	}
+	return ent->IsType( idAI::GetClassType() ) && static_cast<idAI *>( ent )->team == player->team;
+}
+
+/*
 ===================
 idGameLocal::RegisterEntity
 ===================

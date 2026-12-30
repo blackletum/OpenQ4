@@ -3,7 +3,8 @@
 // Directions in each turning space, Player Space however the controller is
 // held, a hold-still calibration and the rest correction removing an injected
 // bias, calibration refusing a moving controller, the small-motion filters,
-// the activation modes and the ratio an existing profile starts from.
+// the activation modes and the ratio an existing profile starts from. A phone's
+// own gyro aims the same whichever way up the screen is held.
 #include "src/framework/ControllerGyro.h"
 #include <cmath>
 #include <cstdio>
@@ -332,6 +333,61 @@ static void LegacyRatio() {
 	CHECK(openq4::LegacyGyroRatio(8.0f, 100.0f, 0.022f) == 20.0f);
 }
 
+// One motion in the player's axes, as SDL hands it over from a device whose
+// screen is turned quarters to the left of its natural way up: first what the
+// sensor chip reads (Android: x to the screen's right, y to its top, z out of
+// it, in the natural way up), then SDL's own turn, which knows only whether the
+// device is naturally landscape (AttemptSensorFusion in SDL_joystick.c).
+static GyroVector FromDevice(const GyroVector &g, bool naturalLandscape, int quarters) {
+	const float c = quarters == 0 ? 1.0f : (quarters == 2 ? -1.0f : 0.0f);
+	const float s = quarters == 1 ? 1.0f : (quarters == 3 ? -1.0f : 0.0f);
+	const GyroVector chip = V(g.x * c - g.z * s, -g.x * s - g.z * c, g.y);
+	return naturalLandscape ? V(chip.x, chip.z, -chip.y) : V(-chip.y, chip.z, -chip.x);
+}
+
+static bool Same(const GyroVector &a, const GyroVector &b) { return Near(a.x, b.x) && Near(a.y, b.y) && Near(a.z, b.z); }
+
+static void DeviceMotion() {
+	using namespace openq4;
+	const int phone[4] = { GYRO_SCREEN_PORTRAIT, GYRO_SCREEN_LANDSCAPE, GYRO_SCREEN_PORTRAIT_FLIPPED, GYRO_SCREEN_LANDSCAPE_FLIPPED };
+	const int tablet[4] = { GYRO_SCREEN_LANDSCAPE, GYRO_SCREEN_PORTRAIT_FLIPPED, GYRO_SCREEN_LANDSCAPE_FLIPPED, GYRO_SCREEN_PORTRAIT };
+	const GyroVector motion = V(0.3f, -0.7f, 0.2f);
+	for (int quarters = 0; quarters < 4; ++quarters) {
+		CHECK(Same(GyroForScreen(FromDevice(motion, false, quarters), phone[quarters]), motion));
+		CHECK(Same(GyroForScreen(FromDevice(motion, true, quarters), tablet[quarters]), motion));
+	}
+	// SDL's own turn is right for one landscape only: that one is left alone
+	CHECK(Same(FromDevice(motion, false, 1), motion) && Same(FromDevice(motion, true, 0), motion));
+	CHECK(!Same(FromDevice(motion, false, 3), motion) && !Same(FromDevice(motion, true, 2), motion));
+
+	// a handheld tilted towards the player: the far edge raised looks up, a turn
+	// about the vertical turns left, and steering left turns left in Roll
+	const GyroVector rest = V(0, 6.9367f, 6.9367f);
+	const GyroVector vertical = V(0, 0.7071f, 0.7071f);
+	for (int quarters = 1; quarters < 4; quarters += 2) {
+		GyroGravity gravity;
+		UpdateGyroGravity(gravity, V(0, 0, 0), GyroForScreen(FromDevice(rest, false, quarters), phone[quarters]), 0.016f);
+		const GyroVector up = GyroForScreen(FromDevice(V(1, 0, 0), false, quarters), phone[quarters]);
+		CHECK(ComputeGyroTurn(up, gravity, GYRO_SPACE_PLAYER).pitch < -50.0f);
+		const GyroVector left = GyroForScreen(FromDevice(vertical, false, quarters), phone[quarters]);
+		CHECK(Near(ComputeGyroTurn(left, gravity, GYRO_SPACE_PLAYER).yaw, 57.3, 0.1));
+		const GyroVector steer = GyroForScreen(FromDevice(V(0, 0, 1), false, quarters), phone[quarters]);
+		CHECK(ComputeGyroTurn(steer, gravity, GYRO_SPACE_ROLL).yaw > 50.0f);
+	}
+	// without the correction the other landscape looks down instead
+	CHECK(ComputeGyroTurn(FromDevice(V(1, 0, 0), false, 3), GyroGravity(), GYRO_SPACE_YAW).pitch > 50.0f);
+
+	// the chip's bias does not turn with the screen, so an offset measured one
+	// way up still holds the other way up when it comes off before the turn
+	const GyroVector bias = V(0.02f, -0.01f, 0.03f);
+	const GyroVector read = FromDevice(motion, false, 3);
+	GyroCalibration calibration;
+	calibration.offset = bias;
+	calibration.measured = true;
+	const GyroVector biased = V(read.x + bias.x, read.y + bias.y, read.z + bias.z);
+	CHECK(Same(GyroForScreen(ApplyGyroCalibration(calibration, biased), GYRO_SCREEN_LANDSCAPE_FLIPPED), motion));
+}
+
 int main() {
 	Directions();
 	PlayerSpace();
@@ -342,6 +398,7 @@ int main() {
 	Look();
 	Activation();
 	LegacyRatio();
+	DeviceMotion();
 	std::puts("controller gyro: ok");
 	return 0;
 }

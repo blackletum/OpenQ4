@@ -1,6 +1,6 @@
 # Unified game module
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../user/release-status.md).
 
 Contract for CORE-07 in the [roadmap](roadmap.md), 24 November 2026.
 

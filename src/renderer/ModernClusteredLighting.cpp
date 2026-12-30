@@ -100,6 +100,8 @@ typedef struct modernClusterGridRecord_s {
 
 typedef struct modernClusterLightRecord_s {
 	char				debugName[64];
+	const viewLight_t *	viewLight;
+	modernLightRecordReceivers_t receivers;
 	rendererModernLightType_t type;
 	int					sceneIndex;
 	int					lightDefIndex;
@@ -518,7 +520,7 @@ static int R_ModernClusteredLighting_IndexRecordCapacity( void ) {
 	return R_ModernClusteredLighting_UseShaderStoragePath() ? MODERN_CLUSTER_MAX_INDEX_RECORDS_SSBO : MODERN_CLUSTER_MAX_INDEX_RECORDS_UBO;
 }
 
-static int R_ModernClusteredLighting_ShadowDescriptorCapacity( void ) {
+int R_ModernClusteredLighting_ShadowDescriptorCapacity( void ) {
 	return R_ModernClusteredLighting_UseShaderStoragePath() ? MODERN_CLUSTER_MAX_SHADOW_DESCRIPTORS_SSBO : MODERN_CLUSTER_MAX_SHADOW_DESCRIPTORS_UBO;
 }
 
@@ -1156,7 +1158,20 @@ static bool R_ModernClusteredLighting_StageContributionColor( const shaderStage_
 	return color.x > 0.0f || color.y > 0.0f || color.z > 0.0f;
 }
 
-static int R_ModernClusteredLighting_CountViewLights( const viewDef_t *viewDef ) {
+int R_ModernClusteredLighting_NumLightRecords( void ) {
+	return rg_clusteredLightingFrame.lightCount;
+}
+
+modernLightRecordReceivers_t R_ModernClusteredLighting_LightRecordReceivers( int index ) {
+	return index >= 0 && index < rg_clusteredLightingFrame.lightCount
+		? rg_clusteredLightingFrame.lights[index].receivers : MODERN_LIGHT_RECORD_ALL_RECEIVERS;
+}
+
+const viewLight_t *R_ModernClusteredLighting_LightRecordViewLight( int index ) {
+	return index >= 0 && index < rg_clusteredLightingFrame.lightCount ? rg_clusteredLightingFrame.lights[index].viewLight : NULL;
+}
+
+int R_ModernClusteredLighting_CountViewLights( const viewDef_t *viewDef, const bool secondMaps ) {
 	int count = 0;
 	if ( viewDef == NULL ) {
 		return count;
@@ -1166,16 +1181,17 @@ static int R_ModernClusteredLighting_CountViewLights( const viewDef_t *viewDef )
 		if ( lightShader != NULL && lightShader->HasSpecularProbe() ) {
 			continue;
 		}
+		const int recordsPerStage = secondMaps && R_ModernShadowPlanner_LightNeedsTwoMaps( vLight ) ? 2 : 1;
 		if ( R_ModernClusteredLighting_UsePerStageDescriptors( vLight, lightShader ) ) {
 			const int stageCount = lightShader->GetNumStages();
 			for ( int stageIndex = 0; stageIndex < stageCount; ++stageIndex ) {
 				idVec3 stageColor;
 				if ( R_ModernClusteredLighting_StageContributionColor( lightShader->GetStage( stageIndex ), vLight->shaderRegisters, stageColor ) ) {
-					count++;
+					count += recordsPerStage;
 				}
 			}
 		} else {
-			count++;
+			count += recordsPerStage;
 		}
 	}
 	return count;
@@ -2201,6 +2217,7 @@ static bool R_ModernClusteredLighting_AppendLightRecord( modernClusterGridRecord
 	rg_clusteredLightingFrame.lights.SetNum( rg_clusteredLightingFrame.lightCount + 1, false );
 	modernClusterLightRecord_t &record = rg_clusteredLightingFrame.lights[rg_clusteredLightingFrame.lightCount];
 	memset( &record, 0, sizeof( record ) );
+	record.viewLight = vLight;
 	record.type = type;
 	record.sceneIndex = grid.sceneIndex;
 	record.lightDefIndex = vLight->lightDef != NULL ? vLight->lightDef->index : -1;
@@ -2287,11 +2304,33 @@ static bool R_ModernClusteredLighting_AppendLightRecord( modernClusterGridRecord
 			R_ModernClusteredLighting_RecordDebugStringTruncation( stats, "cluster light shortName" );
 		}
 	}
+	const modernShadowLightDescriptor_t *shadow = ( record.flags & MODERN_CLUSTER_LIGHT_FLAG_SHADOW_MAPPED ) != 0
+		? R_ModernShadowPlanner_DescriptorByIndex( record.shadowDescriptorIndex ) : NULL;
+	const int localDescriptor = shadow != NULL ? shadow->localReceiverDescriptor : -1;
+	if ( localDescriptor >= 0 ) { record.receivers = MODERN_LIGHT_RECORD_GLOBAL_RECEIVERS; }
 	R_ModernClusteredLighting_FillDescriptor( record, grid, vLight, lightStage );
 
 	grid.lightCount++;
 	stats.lightCount++;
 	R_ModernClusteredLighting_CountLightType( record.type, stats );
+	++rg_clusteredLightingFrame.lightCount;
+	if ( localDescriptor < 0 ) { return true; }
+
+	if ( rg_clusteredLightingFrame.lightCount >= rg_clusteredLightingFrame.lightCapacity ) {
+		stats.overflow = true;
+		stats.overflowLights++;
+		return false;
+	}
+	modernClusterLightRecord_t local = record;
+	local.receivers = MODERN_LIGHT_RECORD_LOCAL_RECEIVERS;
+	local.shadowDescriptorIndex = localDescriptor;
+	local.descriptor.descriptorIndex = rg_clusteredLightingFrame.lightCount;
+	local.descriptor.shadowDescriptorIndex = localDescriptor;
+	rg_clusteredLightingFrame.lights.Append( local );
+	grid.lightCount++;
+	stats.lightCount++;
+	stats.shadowMappedLights++;
+	R_ModernClusteredLighting_CountLightType( local.type, stats );
 	++rg_clusteredLightingFrame.lightCount;
 	return true;
 }
@@ -2819,7 +2858,7 @@ static void R_ModernClusteredLighting_BuildFrame( const idScenePacketFrame &pack
 			stats.overflow = true;
 			break;
 		}
-		const int estimatedLights = R_ModernClusteredLighting_CountViewLights( scene.viewDef );
+		const int estimatedLights = R_ModernClusteredLighting_CountViewLights( scene.viewDef, false );
 		rg_clusteredLightingFrame.grids.SetNum( rg_clusteredLightingFrame.gridCount + 1, false );
 		modernClusterGridRecord_t &grid = rg_clusteredLightingFrame.grids[rg_clusteredLightingFrame.gridCount];
 		const int remainingIndexRecords = Max( 1, rg_clusteredLightingFrame.indexRecordCapacity - rg_clusteredLightingFrame.clusterCount );
@@ -4719,6 +4758,17 @@ bool RendererClusterGrid_RunSelfTest( void ) {
 			shadowLights[i].globalInteractions = &receiverSurfs[0];
 			shadowLights[i].localInteractions = &receiverSurfs[1];
 		}
+		// Only a light with local receivers and local casters has a second record.
+		const int oneMapRecords = R_ModernClusteredLighting_CountViewLights( &shadowView, false );
+		const int twoMapRecords = R_ModernClusteredLighting_CountViewLights( &shadowView, true );
+		shadowLights[1].localShadowMapCasters = NULL;
+		const int mixedRecords = R_ModernClusteredLighting_CountViewLights( &shadowView, true );
+		shadowLights[1].localShadowMapCasters = &casterSurfs[1];
+		if ( oneMapRecords < 2 || twoMapRecords != 2 * oneMapRecords || 2 * mixedRecords != 3 * oneMapRecords ) {
+			common->Printf( "RendererClusterGrid self-test failed: light record count %d one map, %d two maps, %d mixed\n",
+				oneMapRecords, twoMapRecords, mixedRecords );
+			return false;
+		}
 		packetFrame.Clear();
 		if ( !packetFrame.AddScene( &shadowView, true ) ) {
 			common->Printf( "RendererClusterGrid self-test failed: could not add shadow handoff scene\n" );
@@ -4831,6 +4881,11 @@ bool RendererClusterGrid_RunSelfTest( void ) {
 	viewLight_t stressLights[40];
 	idRenderLightLocal stressDefs[40];
 	R_ModernClusteredLighting_SetupSelfTestView( view, stressLights, stressDefs, 40 );
+	// One cluster has to hold every light, however thin the preset's depth slices are.
+	for ( int i = 1; i < 40; ++i ) {
+		stressDefs[i].parms.origin = stressDefs[0].parms.origin;
+		stressLights[i].globalLightOrigin = stressLights[0].globalLightOrigin;
+	}
 	packetFrame.Clear();
 	if ( !packetFrame.AddScene( &view, true ) ) {
 		common->Printf( "RendererClusterGrid self-test failed: could not add stress scene\n" );

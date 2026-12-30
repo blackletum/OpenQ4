@@ -2886,4 +2886,8 @@
 	"#str_234445"	"Intensidade"
 	"#str_234446"	"Ajusta toda a imagem, inclusive os menus e o HUD. Experimente Protan para vermelhos, Deutan para verdes ou Tritan para azuis."
 	"#str_234447"	"Ajusta a intensidade do filtro. O valor zero mantém as cores originais."
+	"#str_234448"	"TRAPAÇAS"
+	"#str_234449"	"Proteger companheiros"
+	"#str_234450"	"Não;Sim"
+	"#str_234451"	"Os fuzileiros do seu lado e os veículos que eles conduzem não perdem saúde. As mortes previstas na história ainda acontecem."
 }

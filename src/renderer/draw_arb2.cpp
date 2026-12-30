@@ -7663,12 +7663,23 @@ static bool RB_ShadowMapEnsureResources( const viewLight_t *vLight ) {
 
 static void RB_ShadowMapPurgeImage( idImage *image );
 
+static void RB_ModernShadowMapBatchForgetPointCube( const idRenderTexture *renderTexture );
+
 // A cube's two images and its target are made together and resized together.
 // When the cube has to change shape (with or without a colour image) all
 // three go, and the next pass makes them again at the current size. Keeping
 // the depth image across that would wrap a target around whatever size it
 // was left at.
 static void RB_PointShadowMapReleaseCube( idImage *&colorImage, idImage *&depthImage, idRenderTexture *&renderTexture ) {
+	// The selected cube and the one a modern batch puts back outlive this call.
+	if ( renderTexture != NULL ) {
+		if ( g_pointShadowMapRenderTexture == renderTexture ) {
+			g_pointShadowMapColorImage = NULL;
+			g_pointShadowMapDepthImage = NULL;
+			g_pointShadowMapRenderTexture = NULL;
+		}
+		RB_ModernShadowMapBatchForgetPointCube( renderTexture );
+	}
 	RB_ShadowMapDestroyRenderTexture( renderTexture );
 	RB_ShadowMapPurgeImage( colorImage );
 	colorImage = NULL;
@@ -10496,6 +10507,7 @@ struct modernReceiverPoolSlot_t {
 	bool						hasDynamicCasters = false;
 	const idRenderWorldLocal *	renderWorld = NULL;
 	int							lightDefIndex = -1;
+	bool						localReceivers = false;
 	int							signature = 0;
 	std::uint64_t				dynamicSignature = 0;
 	int							sourceSize = 0;
@@ -10589,7 +10601,7 @@ bool ModernReceiverAtlasAllocate( modernReceiverAtlas_t &atlas,
 		const char *name, int requestedTileSize, int tiles, bool point ) {
 	atlas.used = atlas.published = 0;
 	if ( tiles <= 0 ) { return true; }
-	const int maximum = Min( 8192, glConfig.maxTextureSize );
+	const int maximum = Min( MODERN_SHADOW_RECEIVER_ATLAS_SIZE, glConfig.maxTextureSize );
 	if ( maximum < 256 || requestedTileSize < 128 || requestedTileSize > 2048 ) { return false; }
 	const int slotStride = point ? 6 : 4;
 	const int requestedSlots = Min( ( tiles + slotStride - 1 ) / slotStride, MODERN_RECEIVER_POOL_MAX_SLOTS );
@@ -10604,9 +10616,7 @@ bool ModernReceiverAtlasAllocate( modernReceiverAtlas_t &atlas,
 			tileSize = atlas.tileSize;
 		}
 	}
-	while ( tileSize > 128 && ( maximum / tileSize ) * ( maximum / tileSize ) < neededTiles ) {
-		tileSize /= 2;
-	}
+	tileSize = R_ModernShadowPlanner_ReceiverTileSize( tileSize, neededTiles );
 	if ( ( maximum / tileSize ) * ( maximum / tileSize ) < neededTiles ) { return false; }
 
 	int size = tileSize;
@@ -10682,7 +10692,7 @@ bool ModernReceiverPoolClipPlanesMatch( const modernReceiverPoolSlot_t &slot,
 	return true;
 }
 
-bool ModernShadowComputeDynamicCasterSignature( const viewLight_t *light, std::uint64_t &outSignature ) {
+bool ModernShadowComputeDynamicCasterSignature( const viewLight_t *light, const bool localReceivers, std::uint64_t &outSignature ) {
 	outSignature = 14695981039346656037ull;
 	if ( light == NULL ) { return false; }
 	auto hashBytes = [&]( const void *data, size_t bytes ) {
@@ -10692,7 +10702,7 @@ bool ModernShadowComputeDynamicCasterSignature( const viewLight_t *light, std::u
 			outSignature *= 1099511628211ull;
 		}
 	};
-	const drawSurf_t *chains[2] = { light->globalShadowMapDynamicCasters, light->localShadowMapDynamicCasters };
+	const drawSurf_t *chains[2] = { light->globalShadowMapDynamicCasters, localReceivers ? NULL : light->localShadowMapDynamicCasters };
 	int count = 0;
 	for ( int c = 0; c < 2; ++c ) {
 		for ( const drawSurf_t *surf = chains[c]; surf != NULL; surf = surf->nextOnLight ) {
@@ -10742,13 +10752,13 @@ int ModernReceiverPoolFindHit( modernReceiverAtlas_t &atlas, const idRenderWorld
 	return -1;
 }
 
-int ModernReceiverPoolClaimSlot( modernReceiverAtlas_t &atlas, const idRenderWorldLocal *renderWorld, int lightIndex ) {
-	// Reuse this light's own stale slot first so moving/dynamic lights do not
+int ModernReceiverPoolClaimSlot( modernReceiverAtlas_t &atlas, const idRenderWorldLocal *renderWorld, int lightIndex, bool localReceivers ) {
+	// Reuse this map's own stale slot first so moving/dynamic lights do not
 	// evict static neighbours in the pool.
 	for ( int i = 0; i < atlas.slotCapacity; ++i ) {
 		const modernReceiverPoolSlot_t &slot = atlas.slots[i];
 		if ( slot.valid && slot.renderWorld == renderWorld && slot.lightDefIndex == lightIndex
-				&& slot.lastUsedFrame != tr.frameCount ) {
+				&& slot.localReceivers == localReceivers && slot.lastUsedFrame != tr.frameCount ) {
 			return i;
 		}
 	}
@@ -10852,6 +10862,17 @@ struct modernShadowMapBatchState_t {
 	GLint							matrixMode;
 };
 static modernShadowMapBatchState_t g_modernShadowMapBatchState;
+
+// A pass of the batch can rebuild the cube the classic path had selected, for
+// example when the modern path has just been turned on and needs its colour.
+static void RB_ModernShadowMapBatchForgetPointCube( const idRenderTexture *renderTexture ) {
+	modernShadowMapBatchState_t &b = g_modernShadowMapBatchState;
+	if ( b.active && b.savedPointTarget == renderTexture ) {
+		b.savedPointColor = NULL;
+		b.savedPointDepth = NULL;
+		b.savedPointTarget = NULL;
+	}
+}
 
 static void RB_ModernShadowMapBatchMaterialize( const viewDef_t *view ) {
 	if ( g_modernShadowMapBatchState.active || view == NULL ) {
@@ -10962,11 +10983,15 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 			|| descriptor.resolution < 128 || descriptor.resolution > 2048 ) { return false; }
 	const int columns = atlas.size / atlas.tileSize;
 	const int lightIndex = RB_ShadowMapLightIndex( light );
-	const int signature = RB_ShadowMapBuildPassSignatureForView( light, view, SHADOWMAP_PASS_GLOBAL, descriptor.pointLight );
+	const bool localReceivers = descriptor.localReceivers;
+	const shadowMapPassKind_t passKind = localReceivers ? SHADOWMAP_PASS_LOCAL : SHADOWMAP_PASS_GLOBAL;
+	const drawSurf_t *localCasters = localReceivers ? NULL : light->localShadowMapCasters;
+	const drawSurf_t *localDynamicCasters = localReceivers ? NULL : light->localShadowMapDynamicCasters;
+	const int signature = RB_ShadowMapBuildPassSignatureForView( light, view, passKind, descriptor.pointLight );
 	const bool highPrecision = descriptor.pointLight ? RB_PointShadowMapHighPrecisionEnabled() : false;
-	const bool hasDynamicCasters = light->shadowMapDynamicCasterCount > 0;
+	const bool hasDynamicCasters = localReceivers ? light->globalShadowMapDynamicCasters != NULL : light->shadowMapDynamicCasterCount > 0;
 	std::uint64_t dynamicSignature = 0;
-	const bool dynamicCacheable = !hasDynamicCasters || ModernShadowComputeDynamicCasterSignature( light, dynamicSignature );
+	const bool dynamicCacheable = !hasDynamicCasters || ModernShadowComputeDynamicCasterSignature( light, localReceivers, dynamicSignature );
 	const bool staticCacheAllowed = r_shadowMapStaticCache.GetBool()
 		&& !hasDynamicCasters
 		&& g_shadowMapCacheRenderWorld == view->renderWorld;
@@ -11000,7 +11025,7 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 		}
 	}
 
-	const int claimedSlot = ModernReceiverPoolClaimSlot( atlas, view->renderWorld, lightIndex );
+	const int claimedSlot = ModernReceiverPoolClaimSlot( atlas, view->renderWorld, lightIndex, localReceivers );
 	if ( claimedSlot < 0 ) { return false; }
 	const int firstTile = claimedSlot * atlas.slotStride;
 	if ( firstTile + tiles > columns * columns ) { return false; }
@@ -11040,7 +11065,7 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 			pointShadowMapCacheEntry_t &entry = g_pointShadowMapCache[slot];
 			if ( entry.valid && entry.renderWorld == view->renderWorld
 					&& entry.lightIndex == lightIndex
-					&& entry.passKind == static_cast<int>( SHADOWMAP_PASS_GLOBAL )
+					&& entry.passKind == static_cast<int>( passKind )
 					&& entry.signature == signature
 					&& entry.size == pointSize && entry.size == descriptor.resolution
 					&& entry.highPrecision == highPrecision
@@ -11056,11 +11081,11 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 	}
 	if ( !complete ) {
 		complete = descriptor.pointLight
-			? RB_RenderPointShadowMap( light->globalShadowMapCasters, light->localShadowMapCasters,
-				light->globalShadowMapDynamicCasters, light->localShadowMapDynamicCasters,
+			? RB_RenderPointShadowMap( light->globalShadowMapCasters, localCasters,
+				light->globalShadowMapDynamicCasters, localDynamicCasters,
 				SHADOWMAP_RENDER_FULL, NULL, descriptor.resolution )
-			: RB_RenderShadowMap( light->globalShadowMapCasters, light->localShadowMapCasters,
-				light->globalShadowMapDynamicCasters, light->localShadowMapDynamicCasters );
+			: RB_RenderShadowMap( light->globalShadowMapCasters, localCasters,
+				light->globalShadowMapDynamicCasters, localDynamicCasters );
 		pointCopyTarget = g_pointShadowMapRenderTexture;
 	}
 	if ( descriptor.pointLight && complete
@@ -11169,6 +11194,7 @@ bool RB_ModernShadowMapRender( const viewDef_t *view, modernShadowLightDescripto
 	slot.hasDynamicCasters = hasDynamicCasters;
 	slot.renderWorld = view->renderWorld;
 	slot.lightDefIndex = lightIndex;
+	slot.localReceivers = localReceivers;
 	slot.signature = signature;
 	slot.dynamicSignature = dynamicSignature;
 	slot.sourceSize = descriptor.resolution;

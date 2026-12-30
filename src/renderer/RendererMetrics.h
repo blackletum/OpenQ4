@@ -51,7 +51,18 @@ enum rendererWaitCpuPhase_t {
 	RENDERER_WAIT_SWAPCHAIN_IMAGE,
 	RENDERER_WAIT_CPU_PHASE_COUNT
 };
+// What the OpenGL back end does with a command stream, on either lit path. The rest
+// of the submit time is render targets, copies and the frame's own bookkeeping.
+enum rendererBackEndCpuPhase_t {
+	RENDERER_BACKEND_MODERN_PIPELINE = 0,	// scene packets to the forward pass
+	RENDERER_BACKEND_DRAW3D,
+	RENDERER_BACKEND_DRAW2D,
+	RENDERER_BACKEND_COMPOSE,
+	RENDERER_BACKEND_PRESENT,
+	RENDERER_BACKEND_CPU_PHASE_COUNT
+};
 unsigned long long R_RendererMetrics_CpuClock( void );
+void R_RendererMetrics_EndBackEndPhase( rendererBackEndCpuPhase_t phase, unsigned long long begin );
 void R_RendererMetrics_EndPresentPhase( rendererPresentCpuPhase_t phase, unsigned long long begin );
 void R_RendererMetrics_EndWaitPhase( rendererWaitCpuPhase_t phase, unsigned long long begin );
 void R_RendererMetrics_EndUploadRetirement( unsigned long long begin );

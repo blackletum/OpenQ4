@@ -593,6 +593,63 @@ static float Player_CalcZoomFraction( float currentFov, float defaultFov, float 
 	return idMath::ClampFloat( 0.0f, 1.0f, ( currentFov - zoomFov ) / zoomDelta );
 }
 
+// The narrowest cl_gunfov the renderer draws the weapon at: WEAPON_FOV_MIN in
+// renderer/tr_local.h.
+static const float VIEW_WEAPON_FOV_MIN = 50.0f;
+
+/*
+====================
+Player_ViewWeaponHalfHeight
+
+Half the height the view weapon is drawn with, one unit from the eye. A weapon
+field of view of its own (cl_gunfov) is read the way the renderer reads it.
+====================
+*/
+static float Player_ViewWeaponHalfHeight( float viewHalfHeight, float aspect, float gunFov, bool gunFovAdjust ) {
+	if ( gunFov <= 0.0f ) {
+		return viewHalfHeight;
+	}
+	const float half = idMath::Tan( DEG2RAD( idMath::ClampFloat( VIEW_WEAPON_FOV_MIN, 160.0f, gunFov ) ) * 0.5f );
+	const float narrowest = idMath::Tan( DEG2RAD( VIEW_WEAPON_FOV_MIN ) * 0.5f ) * 0.75f;
+	return gunFovAdjust ? half * 0.75f : Max( half / aspect, narrowest );
+}
+
+/*
+====================
+Player_KeepViewWeaponOnScreen
+
+The weapon offset sliders are harmless one by one, but their ends, or one end
+and a narrow weapon field of view, push the gun off the screen (#328). Takes
+back as much of an offset as it needs to keep the tip of the smallest weapon in
+the picture, and never moves a gun past its stock position to do so. A gun
+that only sits low or far out is left where the player wants it.
+
+gunpos.y is where the gun is drawn, to the left, in every hold.
+====================
+*/
+static void Player_KeepViewWeaponOnScreen( idVec3 &gunpos, float halfHeight, float aspect, int hand ) {
+	// Where the smallest stock weapons leave the picture, the multiplayer gauntlet
+	// and, centered, the grenade launcher, and how far to the side the outermost
+	// one points. Measured in the game without an offset.
+	const float forward = 8.5f, down = 1.8f;
+	const float side = ( hand == 1 ) ? 0.0f : ( hand == 2 ) ? 3.3f : -3.3f;
+	const idVec3 stock( 1.0f, 0.0f, -1.0f );	// g_gunX, g_gunY and g_gunZ by default
+	const float drop = 0.97f * halfHeight;		// of the way from the crosshair to the edge
+	const float spread = 0.95f * halfHeight * aspect;
+
+	// never behind the eye: an old config may hold any number
+	gunpos.x = Max( gunpos.x, forward * -0.5f );
+
+	// too low: raise it, and bring it forward if it sits too close for that
+	gunpos.z = Max( gunpos.z, Min( stock.z, down - drop * ( forward + gunpos.x ) ) );
+	gunpos.x = Max( gunpos.x, Min( stock.x, ( down - gunpos.z ) / drop - forward ) );
+
+	// too far out, the same way
+	const float limit = spread * ( forward + gunpos.x );
+	gunpos.y = idMath::ClampFloat( Min( stock.y, -limit - side ), Max( stock.y, limit - side ), gunpos.y );
+	gunpos.x = Max( gunpos.x, Min( stock.x, idMath::Fabs( side + gunpos.y ) / spread - forward ) );
+}
+
 CLASS_DECLARATION( idActor, idPlayer )
 //	EVENT( EV_Player_HideDatabaseEntry,		idPlayer::Event_HideDatabaseEntry )
 	EVENT( EV_Player_ZoomIn,				idPlayer::Event_ZoomIn )
@@ -15255,6 +15312,48 @@ idVec3	idPlayer::GunAcceleratingOffset( void ) {
 
 /*
 ==============
+idPlayer::GetViewWeaponOffset
+
+Where the gun offset cvars put the view weapon, kept on the screen. handOffset
+is what is left of cl_gun_y: the drawn gun moves by it to the left in every
+hold, so the hold has to use it too (rvWeapon::ApplyViewWeaponHand).
+==============
+*/
+idVec3 idPlayer::GetViewWeaponOffset( float &handOffset ) const {
+	// the constant was -0.2 in quake3, but -.1 seems closest to the same visual effect in quake4
+	// (multiplayer only; single player keeps the gun where the weapon def puts it)
+	float fovOffset = 0; 
+	float curfov = g_fov.GetFloat();
+	if ( gameLocal.isMultiplayer && g_weaponFovEffect.GetBool() && curfov > 90.0f )
+		fovOffset = -0.1f * ( curfov - 90.0f );
+
+	// these cvars are just for hand tweaking before moving a value to the weapon def
+	handOffset = cl_gun_y.GetFloat();
+	idVec3	gunpos( g_gun_x.GetFloat() + cl_gun_x.GetFloat(),
+					g_gun_y.GetFloat() + cl_gun_y.GetFloat(),
+					g_gun_z.GetFloat() + cl_gun_z.GetFloat() + fovOffset );
+	if ( vrSystem == NULL || !vrSystem->IsActive() ) {
+		// measured at the unzoomed view, so that aiming down a scope does not move the gun
+		float fovX, fovY;
+		gameLocal.CalcFov( idMath::ClampFloat( 1.0f, 179.0f, DefaultFov() ), fovX, fovY );
+		const float viewHalfHeight = idMath::Tan( DEG2RAD( fovY ) * 0.5f );
+		const float aspect = idMath::Tan( DEG2RAD( fovX ) * 0.5f ) / viewHalfHeight;
+		const float halfHeight = Player_ViewWeaponHalfHeight( viewHalfHeight, aspect,
+			cvarSystem->GetCVarFloat( "cl_gunfov" ), cvarSystem->GetCVarBool( "cl_gunfov_adjust" ) );
+
+		// the left hand mirrors g_gunY and the centered hold ignores it
+		const int hand = cl_gunHand.GetInteger();
+		const float drawn = handOffset + ( ( hand == 1 ) ? 0.0f : ( hand == 2 ) ? -g_gun_y.GetFloat() : g_gun_y.GetFloat() );
+		gunpos.y = drawn;
+		Player_KeepViewWeaponOnScreen( gunpos, halfHeight, aspect, hand );
+		handOffset += gunpos.y - drawn;
+		gunpos.y = g_gun_y.GetFloat() + handOffset;
+	}
+	return gunpos;
+}
+
+/*
+==============
 idPlayer::CalculateViewWeaponPos
 
 Calculate the bobbing position of the view weapon
@@ -15270,17 +15369,8 @@ void idPlayer::CalculateViewWeaponPos( idVec3 &origin, idMat3 &axis, const idVec
 	const idVec3 &viewOrigin = ( viewOriginOverride != NULL ) ? *viewOriginOverride : firstPersonViewOrigin;
 	const idMat3 &viewAxis = ( viewAxisOverride != NULL ) ? *viewAxisOverride : firstPersonViewAxis;
 
-	// the constant was -0.2 in quake3, but -.1 seems closest to the same visual effect in quake4
-	// (multiplayer only; single player keeps the gun where the weapon def puts it)
-	float fovOffset = 0; 
-	float curfov = g_fov.GetFloat();
-	if ( gameLocal.isMultiplayer && g_weaponFovEffect.GetBool() && curfov > 90.0f )
-		fovOffset = -0.1f * ( curfov - 90.0f );
-
-	// these cvars are just for hand tweaking before moving a value to the weapon def
-	idVec3	gunpos( g_gun_x.GetFloat() + cl_gun_x.GetFloat(),
-					g_gun_y.GetFloat() + cl_gun_y.GetFloat(),
-					g_gun_z.GetFloat() + cl_gun_z.GetFloat() + fovOffset );
+	float	handOffset;
+	idVec3	gunpos = GetViewWeaponOffset( handOffset );
 	
 	const idPlayer* player = gameLocal.GetLocalPlayer();
 	if (player && (this == player || player->spectating && player->spectator == this->entityNumber) ) {

@@ -12,8 +12,8 @@ This document is the evidence for it. The design summary is in the roadmap
 entry and in `src/renderer/VolumetricLighting.h`.
 
 Status: **Partial**. The engineering, Windows OpenGL/Vulkan qualification, and
-graphical preset / retained Display UI integration are done. Open: the per-tier
-cost on a quiet reference machine against the FPS-01 budgets, the owner's
+graphical preset / retained Display UI integration are done. Open: the
+performance suite with the leaf on against the FPS-01 budgets, the owner's
 visual review of the defaults, and the physical Linux, macOS and Android runs
 (platform qualification).
 
@@ -469,12 +469,20 @@ validation is clean across `r_ssao 1 + r_celShading 1` and `r_vkRenderThread 0/2
 
 With `r_skipPostProcess 1` both backends report the leaf requested, not
 effective, with `decline=post-process-skipped`, and the frame is
-byte-identical to the frame without the leaf. The GLSL 1.20 (Apple GL 2.1)
-and Apple corridor reasons decline through the same function
-(`RB_Volumetric_GL_BackendDecline`), and GLES never reaches the leaf; no
-driver on this machine can be made to report them (the engine refuses to
-start without fragment programs), so those reasons stay with the physical
-platform runs.
+byte-identical to the frame without the leaf.
+
+OpenGL without GLSL 1.30 (`decline=glsl130-unavailable`) and the OpenGL ES
+module (`decline=opengl-es-module`) are tested on Linux with software drivers
+by `renderer_declined_features.py` (29 December 2026): the picture is
+byte-identical with the leaf off, requested, and off again. Before that date it
+was not. The game asked for the advanced screen-space route wherever the leaf
+was requested, so its own post-processing route changed although nothing
+scattered light: 578 pixels, by up to 5 of 255, on OpenGL ES. The renderer now
+reports `advancedScreenSpaceSupported` in `renderPresentationState_t`, and the
+game keeps the direct route without it. `r_rendererSSR` and `r_rendererSSGI`
+take the same route, follow the same rule and pass the same test.
+
+The Apple corridor reason still needs a Mac.
 
 ## VR stereo, 23 November 2026
 
@@ -581,95 +589,88 @@ owner. The stencil-light candidate equals the
 default in all three views because every shadow-casting light in them has a
 map under the Quality configuration.
 
-## Cost per tier, shared machine
+## Cost per tier
 
-`renderer_volumetric_tiers.py --mode cost`. Whole-frame delayed GPU time
-(`r_rendererGpuTimers 1`), median of nine samples per tier, frozen view, cost
-over the mean of three leaf-off medians taken before, between and after the
-tiers. The window was asked for 2560x1440; its client area, and so the
-scene, came out at 2538x1312.
-
-**These are shared-machine numbers and are not budget evidence.** They were
-taken in a hidden window while other sessions were building and running
-clients on the same RTX 4060 Laptop GPU; the leaf-off frame itself drifted by
-the amount in the "leaf off" rows while nothing changed. The FPS-01 budgets
-are warm means of the performance suite at 2560x1440 fullscreen on a quiet
-machine; the gate for REN-09 stays open until the tiers are run that way.
+`renderer_volumetric_tiers.py --mode cost`, 29 December 2026. Whole-frame
+delayed GPU time (`r_rendererGpuTimers 1`), median of nine samples per tier,
+frozen view, cost over the mean of three leaf-off medians taken before,
+between and after the tiers. RTX 4060 Laptop GPU, Windows, 2560x1440 in a
+hidden window at full speed, with no other build or client running.
 
 | Backend | Scene | Tier | Frame ms | Cost ms | Sample spread ms | Scattering target | Lights in view | Passes |
 |---|---|---|---:|---:|---:|---|---:|---:|
-| OpenGL | Air Defense 1 outdoors | leaf off (2538x1312) | 6.67 | - | 1.29 (drift) | - | - | - |
-| OpenGL | Air Defense 1 outdoors | half-8 | 7.58 | +0.90 | 2.15 | 1269x656 | 25 | 25 |
-| OpenGL | Air Defense 1 outdoors | half-12 (default) | 7.63 | +0.96 | 1.33 | 1269x656 | 25 | 25 |
-| OpenGL | Air Defense 1 outdoors | half-16 | 9.15 | +2.47 | 4.18 | 1269x656 | 25 | 25 |
-| OpenGL | Air Defense 1 outdoors | full-8 | 10.84 | +4.17 | 4.00 | 2538x1312 | 25 | 25 |
-| OpenGL | Air Defense 1 outdoors | full-12 | 10.38 | +3.70 | 2.57 | 2538x1312 | 25 | 25 |
-| OpenGL | Air Defense 1 outdoors | full-16 | 10.72 | +4.05 | 2.58 | 2538x1312 | 25 | 25 |
-| OpenGL | Air Defense 1 outdoors | half-12, 4 lights | 7.62 | +0.95 | 6.86 | 1269x656 | 25 | 4 |
-| OpenGL | Air Defense 1 outdoors | half-12, 8 lights | 8.10 | +1.43 | 3.37 | 1269x656 | 25 | 8 |
-| OpenGL | Process 1 | leaf off (2538x1312) | 5.11 | - | 0.82 (drift) | - | - | - |
-| OpenGL | Process 1 | half-8 | 6.64 | +1.53 | 2.05 | 1269x656 | 13 | 13 |
-| OpenGL | Process 1 | half-12 (default) | 6.06 | +0.95 | 1.80 | 1269x656 | 13 | 13 |
-| OpenGL | Process 1 | half-16 | 6.44 | +1.33 | 2.75 | 1269x656 | 13 | 13 |
-| OpenGL | Process 1 | full-8 | 6.77 | +1.65 | 1.35 | 2538x1312 | 13 | 13 |
-| OpenGL | Process 1 | full-12 | 7.41 | +2.29 | 1.33 | 2538x1312 | 13 | 13 |
-| OpenGL | Process 1 | full-16 | 7.80 | +2.69 | 1.87 | 2538x1312 | 13 | 13 |
-| OpenGL | Process 1 | half-12, 4 lights | 5.61 | +0.50 | 1.82 | 1269x656 | 13 | 4 |
-| OpenGL | Process 1 | half-12, 8 lights | 6.08 | +0.97 | 1.12 | 1269x656 | 13 | 8 |
-| OpenGL | Air Defense 2 corridor, flashlight | leaf off (2538x1312) | 6.69 | - | 4.97 (drift) | - | - | - |
-| OpenGL | Air Defense 2 corridor, flashlight | half-8 | 6.37 | -0.32 | 0.77 | 1269x656 | 16 | 16 |
-| OpenGL | Air Defense 2 corridor, flashlight | half-12 (default) | 6.55 | -0.14 | 0.64 | 1269x656 | 16 | 16 |
-| OpenGL | Air Defense 2 corridor, flashlight | half-16 | 6.64 | -0.05 | 1.11 | 1269x656 | 16 | 16 |
-| OpenGL | Air Defense 2 corridor, flashlight | full-8 | 7.62 | +0.94 | 1.61 | 2538x1312 | 16 | 16 |
-| OpenGL | Air Defense 2 corridor, flashlight | full-12 | 8.00 | +1.32 | 0.74 | 2538x1312 | 16 | 16 |
-| OpenGL | Air Defense 2 corridor, flashlight | full-16 | 8.17 | +1.48 | 1.08 | 2538x1312 | 16 | 16 |
-| OpenGL | Air Defense 2 corridor, flashlight | half-12, 4 lights | 6.50 | -0.19 | 2.38 | 1269x656 | 16 | 4 |
-| OpenGL | Air Defense 2 corridor, flashlight | half-12, 8 lights | 6.82 | +0.13 | 5.10 | 1269x656 | 16 | 8 |
-| Vulkan | Air Defense 1 outdoors | leaf off (2538x1312) | 4.54 | - | 0.19 (drift) | - | - | - |
-| Vulkan | Air Defense 1 outdoors | half-8 | 4.76 | +0.22 | 1.90 | 1269x656 | 25 | 25 |
-| Vulkan | Air Defense 1 outdoors | half-12 (default) | 4.70 | +0.16 | 0.01 | 1269x656 | 25 | 25 |
-| Vulkan | Air Defense 1 outdoors | half-16 | 4.88 | +0.33 | 0.03 | 1269x656 | 25 | 25 |
-| Vulkan | Air Defense 1 outdoors | full-8 | 5.80 | +1.25 | 0.61 | 2538x1312 | 25 | 25 |
-| Vulkan | Air Defense 1 outdoors | full-12 | 7.20 | +2.66 | 0.81 | 2538x1312 | 25 | 25 |
-| Vulkan | Air Defense 1 outdoors | full-16 | 8.02 | +3.47 | 1.40 | 2538x1312 | 25 | 25 |
-| Vulkan | Air Defense 1 outdoors | half-12, 4 lights | 4.96 | +0.42 | 1.01 | 1269x656 | 25 | 4 |
-| Vulkan | Air Defense 1 outdoors | half-12, 8 lights | 5.31 | +0.77 | 1.50 | 1269x656 | 25 | 8 |
-| Vulkan | Process 1 | leaf off (2538x1312) | 3.55 | - | 0.18 (drift) | - | - | - |
-| Vulkan | Process 1 | half-8 | 4.29 | +0.73 | 0.13 | 1269x656 | 13 | 13 |
-| Vulkan | Process 1 | half-12 (default) | 4.29 | +0.73 | 0.01 | 1269x656 | 13 | 13 |
-| Vulkan | Process 1 | half-16 | 4.43 | +0.87 | 0.64 | 1269x656 | 13 | 13 |
-| Vulkan | Process 1 | full-8 | 4.36 | +0.80 | 0.34 | 2538x1312 | 13 | 13 |
-| Vulkan | Process 1 | full-12 | 4.58 | +1.02 | 0.81 | 2538x1312 | 13 | 13 |
-| Vulkan | Process 1 | full-16 | 5.56 | +2.01 | 2.32 | 2538x1312 | 13 | 13 |
-| Vulkan | Process 1 | half-12, 4 lights | 7.05 | +3.50 | 5.06 | 1269x656 | 13 | 4 |
-| Vulkan | Process 1 | half-12, 8 lights | 6.38 | +2.82 | 5.35 | 1269x656 | 13 | 8 |
-| Vulkan | Air Defense 2 corridor, flashlight | leaf off (2538x1312) | 6.62 | - | 3.18 (drift) | - | - | - |
-| Vulkan | Air Defense 2 corridor, flashlight | half-8 | 7.52 | +0.90 | 4.98 | 1269x656 | 16 | 16 |
-| Vulkan | Air Defense 2 corridor, flashlight | half-12 (default) | 7.57 | +0.95 | 3.12 | 1269x656 | 16 | 16 |
-| Vulkan | Air Defense 2 corridor, flashlight | half-16 | 6.58 | -0.04 | 4.83 | 1269x656 | 16 | 16 |
-| Vulkan | Air Defense 2 corridor, flashlight | full-8 | 9.38 | +2.76 | 5.27 | 2538x1312 | 16 | 16 |
-| Vulkan | Air Defense 2 corridor, flashlight | full-12 | 10.52 | +3.89 | 3.30 | 2538x1312 | 16 | 16 |
-| Vulkan | Air Defense 2 corridor, flashlight | full-16 | 9.45 | +2.83 | 3.75 | 2538x1312 | 16 | 16 |
-| Vulkan | Air Defense 2 corridor, flashlight | half-12, 4 lights | 5.45 | -1.18 | 0.42 | 1269x656 | 15 | 4 |
-| Vulkan | Air Defense 2 corridor, flashlight | half-12, 8 lights | 5.83 | -0.80 | 0.25 | 1269x656 | 16 | 8 |
+| OpenGL | Air Defense 1 outdoors | leaf off | 5.58 | - | 1.26 (drift) | 2560x1440 | - | - |
+| OpenGL | Air Defense 1 outdoors | half-8 | 6.37 | +0.79 | 0.99 | 1280x720 | 21 | 21 |
+| OpenGL | Air Defense 1 outdoors | half-12 (default) | 6.56 | +0.98 | 1.15 | 1280x720 | 21 | 21 |
+| OpenGL | Air Defense 1 outdoors | half-16 | 6.70 | +1.12 | 0.92 | 1280x720 | 21 | 21 |
+| OpenGL | Air Defense 1 outdoors | full-8 | 7.66 | +2.08 | 0.64 | 2560x1440 | 21 | 21 |
+| OpenGL | Air Defense 1 outdoors | full-12 | 9.36 | +3.78 | 4.96 | 2560x1440 | 21 | 21 |
+| OpenGL | Air Defense 1 outdoors | full-16 | 9.87 | +4.29 | 2.19 | 2560x1440 | 21 | 21 |
+| OpenGL | Air Defense 1 outdoors | half-12, 4 lights | 5.69 | +0.12 | 0.55 | 1280x720 | 21 | 4 |
+| OpenGL | Air Defense 1 outdoors | half-12, 8 lights | 6.65 | +1.08 | 0.66 | 1280x720 | 21 | 8 |
+| OpenGL | Process 1 | leaf off | 4.55 | - | 0.49 (drift) | 2560x1440 | - | - |
+| OpenGL | Process 1 | half-8 | 6.01 | +1.47 | 0.32 | 1280x720 | 12 | 12 |
+| OpenGL | Process 1 | half-12 (default) | 5.93 | +1.39 | 0.47 | 1280x720 | 12 | 12 |
+| OpenGL | Process 1 | half-16 | 5.84 | +1.29 | 0.18 | 1280x720 | 12 | 12 |
+| OpenGL | Process 1 | full-8 | 5.94 | +1.39 | 0.32 | 2560x1440 | 12 | 12 |
+| OpenGL | Process 1 | full-12 | 6.21 | +1.67 | 0.78 | 2560x1440 | 12 | 12 |
+| OpenGL | Process 1 | full-16 | 6.06 | +1.51 | 0.23 | 2560x1440 | 12 | 12 |
+| OpenGL | Process 1 | half-12, 4 lights | 4.38 | -0.17 | 0.82 | 1280x720 | 12 | 4 |
+| OpenGL | Process 1 | half-12, 8 lights | 5.24 | +0.70 | 0.38 | 1280x720 | 12 | 8 |
+| OpenGL | Air Defense 2 corridor, flashlight | leaf off | 4.63 | - | 0.60 (drift) | 2560x1440 | - | - |
+| OpenGL | Air Defense 2 corridor, flashlight | half-8 | 5.53 | +0.90 | 0.23 | 1280x720 | 15 | 15 |
+| OpenGL | Air Defense 2 corridor, flashlight | half-12 (default) | 5.55 | +0.92 | 0.12 | 1280x720 | 15 | 15 |
+| OpenGL | Air Defense 2 corridor, flashlight | half-16 | 5.50 | +0.86 | 0.39 | 1280x720 | 15 | 15 |
+| OpenGL | Air Defense 2 corridor, flashlight | full-8 | 6.33 | +1.70 | 0.27 | 2560x1440 | 15 | 15 |
+| OpenGL | Air Defense 2 corridor, flashlight | full-12 | 6.76 | +2.13 | 0.14 | 2560x1440 | 15 | 15 |
+| OpenGL | Air Defense 2 corridor, flashlight | full-16 | 7.28 | +2.65 | 0.25 | 2560x1440 | 15 | 15 |
+| OpenGL | Air Defense 2 corridor, flashlight | half-12, 4 lights | 4.75 | +0.12 | 0.23 | 1280x720 | 15 | 4 |
+| OpenGL | Air Defense 2 corridor, flashlight | half-12, 8 lights | 5.49 | +0.86 | 0.15 | 1280x720 | 15 | 8 |
+| Vulkan | Air Defense 1 outdoors | leaf off | 5.00 | - | 1.07 (drift) | 2560x1440 | - | - |
+| Vulkan | Air Defense 1 outdoors | half-8 | 6.55 | +1.55 | 0.10 | 1280x720 | 21 | 21 |
+| Vulkan | Air Defense 1 outdoors | half-12 (default) | 6.67 | +1.67 | 0.27 | 1280x720 | 21 | 21 |
+| Vulkan | Air Defense 1 outdoors | half-16 | 6.49 | +1.49 | 0.29 | 1280x720 | 21 | 21 |
+| Vulkan | Air Defense 1 outdoors | full-8 | 6.76 | +1.76 | 0.99 | 2560x1440 | 21 | 21 |
+| Vulkan | Air Defense 1 outdoors | full-12 | 7.62 | +2.62 | 1.81 | 2560x1440 | 21 | 21 |
+| Vulkan | Air Defense 1 outdoors | full-16 | 7.66 | +2.66 | 0.12 | 2560x1440 | 21 | 21 |
+| Vulkan | Air Defense 1 outdoors | half-12, 4 lights | 4.33 | -0.67 | 1.16 | 1280x720 | 21 | 4 |
+| Vulkan | Air Defense 1 outdoors | half-12, 8 lights | 6.09 | +1.09 | 0.26 | 1280x720 | 21 | 8 |
+| Vulkan | Process 1 | leaf off | 5.18 | - | 0.50 (drift) | 2560x1440 | - | - |
+| Vulkan | Process 1 | half-8 | 6.62 | +1.44 | 0.08 | 1280x720 | 12 | 12 |
+| Vulkan | Process 1 | half-12 (default) | 6.67 | +1.49 | 0.24 | 1280x720 | 12 | 12 |
+| Vulkan | Process 1 | half-16 | 6.63 | +1.45 | 0.14 | 1280x720 | 12 | 12 |
+| Vulkan | Process 1 | full-8 | 6.66 | +1.48 | 0.07 | 2560x1440 | 12 | 12 |
+| Vulkan | Process 1 | full-12 | 6.68 | +1.50 | 0.17 | 2560x1440 | 12 | 12 |
+| Vulkan | Process 1 | full-16 | 6.65 | +1.47 | 0.39 | 2560x1440 | 12 | 12 |
+| Vulkan | Process 1 | half-12, 4 lights | 5.21 | +0.03 | 0.92 | 1280x720 | 12 | 4 |
+| Vulkan | Process 1 | half-12, 8 lights | 5.96 | +0.78 | 0.29 | 1280x720 | 12 | 8 |
+| Vulkan | Air Defense 2 corridor, flashlight | leaf off | 5.76 | - | 0.98 (drift) | 2560x1440 | - | - |
+| Vulkan | Air Defense 2 corridor, flashlight | half-8 | 6.66 | +0.90 | 0.04 | 1280x720 | 15 | 15 |
+| Vulkan | Air Defense 2 corridor, flashlight | half-12 (default) | 6.69 | +0.93 | 0.09 | 1280x720 | 15 | 15 |
+| Vulkan | Air Defense 2 corridor, flashlight | half-16 | 6.64 | +0.88 | 0.04 | 1280x720 | 15 | 15 |
+| Vulkan | Air Defense 2 corridor, flashlight | full-8 | 6.69 | +0.93 | 0.05 | 2560x1440 | 15 | 15 |
+| Vulkan | Air Defense 2 corridor, flashlight | full-12 | 6.81 | +1.05 | 0.09 | 2560x1440 | 15 | 15 |
+| Vulkan | Air Defense 2 corridor, flashlight | full-16 | 7.34 | +1.58 | 0.14 | 2560x1440 | 15 | 15 |
+| Vulkan | Air Defense 2 corridor, flashlight | half-12, 4 lights | 5.14 | -0.62 | 0.95 | 1280x720 | 15 | 4 |
+| Vulkan | Air Defense 2 corridor, flashlight | half-12, 8 lights | 6.29 | +0.52 | 0.17 | 1280x720 | 15 | 8 |
 
-Read with the drift in mind. The two runs whose leaf-off frame held within
-0.2 ms (Vulkan outdoors and Process 1) put the default half-resolution tier
-at +0.2 to +0.7 ms and full resolution at +0.8 to +3.5 ms. In the Air Defense
-2 rows the leaf-off frame drifted by more than the tiers cost, and a light
-cap that removes passes reads as slower than no cap, which only the other
-load on the machine explains.
+The default half-resolution tier costs 0.9 to 1.7 ms, full resolution with 12
+steps 1.1 to 3.8 ms. More steps at half resolution cost no more than the
+measurement varies. Capped at eight lights the leaf takes 0.5 to 1.1 ms.
+With four lights the cost disappears in the drift of the leaf-off frame, which
+was 0.5 to 1.3 ms although nothing changed.
 
-For scale, the FPS-01 Ultra budgets are 6.70 ms (OpenGL) and 7.65 ms
-(Vulkan) for `outdoor_airdefense1`, and 9.36 to 10.97 ms for the indoor
-scenarios ([performance-budgets.json](performance-budgets.json)).
+For scale, the frame with the default tier takes at most 6.7 ms in every scene.
+The FPS-01 Ultra budgets are 6.70 ms (OpenGL) and 7.65 ms (Vulkan) for
+`outdoor_airdefense1`, and 9.36 to 10.97 ms for the indoor scenarios
+([performance-budgets.json](performance-budgets.json)). Those are warm means
+of the performance suite, fullscreen, so this table does not replace that run.
 
 ## Open
 
-- **Cost on a quiet machine.** Run the tier ladder, and the performance
-  suite with the leaf on, on the idle reference machine at 2560x1440
-  fullscreen and price each tier against the FPS-01 budgets before any
-  preset enables the leaf.
+- **Budget run.** Run the performance suite with the leaf on, fullscreen at
+  2560x1440, and hold it against the FPS-01 budgets. The presets from Enhanced
+  up switch the leaf on.
 - **Visual review of the defaults** by the owner, from the captures or in play:
   `r_froxelVolumetricDensity 0.00006`, `r_volumetricIntensity 24`,
   `r_volumetricSunIntensity 0.24`, `r_volumetricAnisotropy 0.52`,
@@ -680,10 +681,10 @@ scenarios ([performance-budgets.json](performance-budgets.json)).
   while retaining distinct shafts and illuminated fog volumes.
 - **Fog passes in the cost ladder.** The tier ladder prices the haze; a view
   with fog volumes adds one march per light stage and fog volume it reaches
-  (4 over 22 in the Process 1 hangar view, 12 over 15 in the fixture). Price
-  those on the quiet machine with the rest.
-- **Physical platforms** (platform qualification): Linux and macOS OpenGL and
-  Vulkan, Apple GL 2.1 and GLES declines, a headset.
+  (4 over 22 in the Process 1 hangar view, 12 over 15 in the fixture). Those
+  are not priced yet.
+- **Physical platforms** (platform qualification): OpenGL and Vulkan on a Linux
+  GPU, a Mac, an Android device, a headset.
 
 ## Follow-ups outside the leaf
 

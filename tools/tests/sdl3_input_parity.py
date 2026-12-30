@@ -272,6 +272,19 @@ def validate_controller_contract() -> None:
     require(controller_hints, "#if defined(OPENQ4_SDL3_POSIX_HOST)", "SDL3 controller hints stay POSIX-scoped")
     require(controller_hints, "#if defined(OPENQ4_SDL3_LINUX_HOST)", "SDL3 Linux controller hints")
     require(controller_hints, "#if defined(OPENQ4_SDL3_DARWIN_HOST)", "SDL3 macOS controller hints")
+    # PAD-04: a phone lends its gyro to a gamepad without one. Android only, not
+    # on a headset, whose motion is the player's head, and at default priority,
+    # so the environment can still say no.
+    require(controller_hints, """#if defined(OPENQ4_SDL3_DEVICE_MOTION)
+	(void)SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_SENSOR_FUSION, "1", SDL_HINT_DEFAULT);
+#endif""", "Android device gyro hint")
+    require(source, """#if defined(OPENQ4_SDL3_ANDROID_HOST) && !defined(OPENQ4_ANDROID_HEADSET)
+#define OPENQ4_SDL3_DEVICE_MOTION 1
+#endif""", "the device gyro is for Android phones and handhelds only")
+    if source.count("SDL_HINT_GAMECONTROLLER_SENSOR_FUSION") != 1 or source.count("#define OPENQ4_SDL3_DEVICE_MOTION") != 1:
+        raise AssertionError("one place asks SDL for the device's gyro")
+    require(read("meson.build"), """if host_system == 'android' and get_option('android_headset')
+    client_engine_cpp_args += ['-DOPENQ4_ANDROID_HEADSET=1']""", "the headset flavor says it is one")
 
     require_order(init_controllers, "SDL3_SetControllerHintDefaults();", "SDL_InitSubSystem(SDL_INIT_GAMEPAD)", "controller hints before gamepad init")
     require(init_controllers, "SDL_InitSubSystem(SDL_INIT_GAMEPAD)", "SDL3 gamepad subsystem init")
@@ -375,6 +388,10 @@ def validate_controller_contract() -> None:
         ("openq4::ComputeGyroTurn(filtered, s_gyroGravity, in_gyroSpace.GetInteger())", "s_gyroLookYaw = idMath::ClampFloat("),
     ):
         require_order(gyro, first, second, "PAD-04 gyro sample path")
+    # the device's own gyro: turned to the way the screen is held after the
+    # calibration, whose bias belongs to the sensor, and before gravity
+    require_order(gyro, "openq4::ApplyGyroCalibration(s_gyroCalibration, raw)", "SDL3_TurnDeviceMotion(calibrated, accel, s_gyroGravity);", "the device's gyro turns after calibration")
+    require_order(gyro, "SDL3_TurnDeviceMotion(calibrated, accel, s_gyroGravity);", "openq4::UpdateGyroGravity(s_gyroGravity, calibrated, accel, deltaSeconds);", "the device's gyro turns before gravity")
     for token in ("in_gyroYawRatio.GetFloat()", "in_gyroPitchRatio.GetFloat()", "in_gyroInvertYaw.GetBool()", "in_gyroInvertPitch.GetBool()",
                   "in_gyroDeadZone.GetFloat()", "in_gyroSmoothing.GetFloat()", "SDL3_StoreGyroCalibration(s_gyroIdentity, s_gyroCalibration.offset);"):
         require(gyro, token, "PAD-04 gyro settings")

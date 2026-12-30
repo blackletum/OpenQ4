@@ -364,6 +364,8 @@ static const std::set<std::string> PlayerSettings = {"ui_handicap","ui_identity"
 	"vr_playSpace","vr_body","vr_hudMode","vr_hrtf","vr_weaponPitch","vr_weaponYaw","vr_hudWidth",
 	// openQ4: GENERAL's VIDEO CAPTURE section
 	"com_videoFormat","com_videoQuality","com_videoFPS","com_videoHeight","com_videoAudio","com_videoTiming",
+	// openQ4: GENERAL's CHEATS section
+	"g_protectCompanions",
 	// openQ4: VIRTUAL REALITY's STEREOSCOPIC 3D section
 	"r_stereo3D","r_stereoSeparation","r_stereoConvergence","r_stereoSwapEyes",
 	// openQ4 (PAD): the Controller and Aim tabs
@@ -2361,7 +2363,98 @@ static void CheckContinuity(ScreenHost& host, char** paths, const char* campaign
 	}
 }
 
+// What a wheel compiles as it opens. Every slot pops to its size, and each step
+// of that compiled the slot's plates, icon and gauge again, which cost several
+// slow frames at every opening. A slot now compiles as it is first drawn and
+// once at rest; a wheel that has rested before compiles neither again.
+static void CheckWeaponWheelOpening(ScreenHost& host, char** paths) {
+	for (int variant = 0; variant < 4; ++variant) {
+		const int slots = variant % 2 ? 13 : 11;
+		const bool strogg = variant >= 2;
+		StateValues state = {{"blend",1.0},{"selected",2.0},{"weaponName",std::string("Shotgun")},{"ammo",std::string("8 / 24")}};
+		for (int i=0;i<slots;++i) {
+			const std::string slot="slot"+std::to_string(i);
+			state[slot+".owned"]=true; state[slot+".count"]=24.0;
+			state[slot+".reserve"]=std::string("24"); state[slot+".fill"]=.5; state[slot+".index"]=std::to_string(i+1);
+		}
+		Viewport viewport; viewport.canvasHeight=720; viewport.width=1920; viewport.height=1080;
+		std::vector<Diagnostic> diagnostics; std::string error; Runtime::EventEffects effects;
+		Document whole, alone;
+		Check(whole.Load(Read(paths[variant]),diagnostics) && alone.Load(Read(paths[variant]),diagnostics),"wheel document parses");
+		const auto open=[&](Runtime& wheel, const Document& document) {
+			Check(wheel.Initialize() && wheel.LoadDocument(document.Source(),"guis/hud/weapon_wheel.rui",diagnostics) && wheel.SetState(state,error,0),"wheel loads for its opening");
+			wheel.SetReducedMotion(false,0);
+		};
+		struct Opening { std::uint64_t compiled=0, resized=0, worst=0; };
+		double now=1;
+		const auto play=[&](Runtime& wheel, const char* event, int frames, int sequence) {
+			Check(wheel.RunEvent(event,now,effects,error),"wheel opens and closes"); Opening result;
+			wheel.Frame(viewport,now+=.0005); // The opening pose, before a slot shows.
+			for (int frame=1;frame<=frames;++frame) {
+				// Uneven, as in play: no opening passes through another's scales.
+				const double phase=(frame+sequence*100)*.6180339887;
+				host.draws.clear(); ++host.frame; wheel.Frame(viewport,now+=.009+.002*(phase-std::floor(phase)));
+				const auto& stats=wheel.Statistics();
+				result.compiled+=stats.vectorPathsCompiled; result.resized+=stats.vectorScaleReuses; result.worst=std::max(result.worst,stats.vectorPathsCompiled);
+			}
+			return result;
+		};
+		{
+			Runtime wheel(host); open(wheel,whole);
+			const double start=now;
+			for (int opening=0;opening<3;++opening) {
+				const auto opened=play(wheel,"open",80,opening*2);
+				std::fprintf(stderr,"Weapon wheel %d opening %d: %llu paths compiled, %llu vectors resized, at most %llu paths a frame\n",variant,opening,
+					static_cast<unsigned long long>(opened.compiled),static_cast<unsigned long long>(opened.resized),static_cast<unsigned long long>(opened.worst));
+				if (!strogg && opening) Check(opened.compiled<=3200 && opened.worst<=180 && opened.resized>400,"a wheel's later openings resize its slots");
+				// Opened, it is the wheel that never moved, vertex for vertex.
+				const auto rested=host.draws; const double at=now;
+				Runtime still(host); open(still,whole);
+				Check(still.RunEvent("open",start,effects,error),"a wheel opens at once"); still.Frame(viewport,start); still.Frame(viewport,start+2);
+				host.draws.clear(); still.InvalidatePaint(); still.Frame(viewport,start+2);
+				bool same=rested.size()==host.draws.size() && !rested.empty();
+				for (size_t i=0;same && i<rested.size();++i) {
+					const auto& a=rested[i].vertices; const auto& b=host.draws[i].vertices;
+					same=!rested[i].material==!host.draws[i].material && a.size()==b.size(); // Each view has its own glyph texture.
+					for (size_t v=0;same && v<a.size();++v) same=a[v].x==b[v].x && a[v].y==b[v].y && a[v].u==b[v].u && a[v].v==b[v].v &&
+						a[v].r==b[v].r && a[v].g==b[v].g && a[v].b==b[v].b && a[v].a==b[v].a;
+				}
+				Check(same,"an opened wheel is drawn as one that never moved"); still.CloseDocument();
+				now=at; play(wheel,"close",20,opening*2+1);
+			}
+			wheel.CloseDocument();
+		}
+		if (strogg) continue; // Its plates switch on; they do not change size.
+		// The hub opens from a slit, with hairlines that compile exactly, and a
+		// gauge's mask does too. Without them the slots are counted alone.
+		const auto& parts=alone.Model().root.children.front().children;
+		const auto hub=std::find_if(parts.begin(),parts.end(),[](const Node& node) { return node.id=="hub"; });
+		Check(hub!=parts.end() && alone.ReplaceValue("/root/children/0/children/"+std::to_string(hub-parts.begin())+"/properties/display/value","\"none\"",diagnostics),"the hub is left out");
+		for (int i=0;i<slots;++i) state["slot"+std::to_string(i)+".count"]=-1.0;
+		// Views share what they compile, so each of these has its own size.
+		std::uint64_t artwork=0; viewport.width=2560; viewport.height=1440;
+		{
+			Runtime still(host); open(still,alone);
+			Check(still.RunEvent("open",now,effects,error),"a wheel opens at once");
+			for (const double at : {.0005,2.0,2.0}) still.Frame(viewport,now+at); // Small, resized, at rest.
+			artwork=still.Statistics().vectorPathsCompiled; still.CloseDocument();
+		}
+		viewport.width=1600; viewport.height=900;
+		Runtime wheel(host); open(wheel,alone);
+		for (int opening=0;opening<3;++opening) {
+			const auto opened=play(wheel,"open",80,opening*2+7);
+			std::fprintf(stderr,"Weapon wheel %d slots, opening %d: %llu paths compiled of %llu, %llu vectors resized\n",variant,opening,
+				static_cast<unsigned long long>(opened.compiled),static_cast<unsigned long long>(artwork),static_cast<unsigned long long>(opened.resized));
+			Check(artwork>=static_cast<std::uint64_t>(2*slots) && opened.compiled==(opening ? 0 : artwork) && opened.resized>=static_cast<std::uint64_t>(9*slots),
+				"each slot compiles exactly once, at rest, and later openings none");
+			play(wheel,"close",20,opening*2+8);
+		}
+		wheel.CloseDocument();
+	}
+}
+
 static void CheckWeaponWheels(ScreenHost& host, char** paths) {
+	CheckWeaponWheelOpening(host,paths);
 	for (int variant = 0; variant < 4; ++variant) {
 		Runtime wheel(host); std::vector<Diagnostic> diagnostics; std::string error; Runtime::EventEffects effects;
 		const bool loaded = wheel.Initialize() && wheel.LoadDocument(Read(paths[variant]),"guis/hud/weapon_wheel.rui",diagnostics);
@@ -5003,6 +5096,7 @@ static void CheckControlsPage(ScreenHost& host, const char* path) {
 	for (const char* tab : {"tab-move","tab-weapons","tab-attack","tab-other","tab-mouse","tab-controller","tab-aim"})
 		Check(document.Model().FindNode(tab) != nullptr,"the stock tabs, then the devices'");
 	CheckCvarRows(document,{{"controls_freelook","in_freeLook"},{"controls_togglezoom","in_toggleZoom"},
+		{"controls_crouchkey","in_toggleCrouch"},{"controls_togglecrouch","in_toggleCrouch"},
 		{"controls_scopesensitivity","pm_zoomedSlow"},{"controls_msensitivity","sensitivity"},
 		{"controls_controller","in_joystick"},{"controls_promptstyle","in_promptStyle"},{"controls_swapconfirm","in_swapConfirmBack"}});
 	Check(document.Model().FindNode("controls-move-note") && document.Model().FindNode("controls-other-note") &&
@@ -5536,6 +5630,7 @@ static void CheckGamePage(ScreenHost& host, const char* path) {
 		{"game_vrsnap","vr_snapTurnAngle"},{"game_viewkick","g_viewKick"},{"game_vr","vr_enable"},{"game_vrseparateconfig","vr_separateConfig"},{"game_vrcrouch","vr_physicalCrouch"},
 		{"game_videoformat","com_videoFormat"},{"game_videoquality","com_videoQuality"},{"game_videofps","com_videoFPS"},
 		{"game_videoheight","com_videoHeight"},{"game_videoaudio","com_videoAudio"},{"game_videotiming","com_videoTiming"},
+		{"game_protectcompanions","g_protectCompanions"},
 		{"game_screenshotnaming","r_screenshotNaming"},{"game_screenshotclipboard","r_screenshotCopyClipboard"},
 		{"game_screenshotnotice","r_screenshotNotice"},{"game_screenshotsound","r_screenshotSound"},
 		{"game_stereo3d","r_stereo3D"},{"game_stereodepth","r_stereoSeparation"},{"game_stereoconvergence","r_stereoConvergence"},
@@ -5609,6 +5704,19 @@ static void CheckGamePage(ScreenHost& host, const char* path) {
 	host.cvars["com_videoFormat"] = std::string("mp4");
 	runtime.Frame(viewport,0.62);
 	Check(runtime.FocusControl("game_videoaudio",0.63),"an MP4 records sound again");
+	// CHEATS closes the second column; in multiplayer, where the cheat does
+	// nothing, its row rests.
+	const auto cheat = bounds("game_protectcompanions");
+	Check(std::abs(cheat.x-interface.x) < .5f && cheat.y > bounds("game_videotiming").y,"CHEATS follows VIDEO CAPTURE");
+	Check(runtime.FocusControl("game_protectcompanions",0.64),"focus Protect Companions");
+	press(MenuInput::Accept,0.65);
+	Check(std::get<bool>(taken("set.g_protectCompanions").arguments.at("value")),"Accept protects the companions");
+	Check(runtime.SetState({{"game.multiplayer",true}},error,0.66),"a multiplayer game runs");
+	runtime.Frame(viewport,0.67);
+	Check(!runtime.FocusControl("game_protectcompanions",0.68),"the cheat rests in multiplayer");
+	Check(runtime.SetState({{"game.multiplayer",false}},error,0.69),"back in the campaign");
+	runtime.Frame(viewport,0.7);
+	Check(runtime.FocusControl("game_protectcompanions",0.71),"and wakes in the campaign");
 	// HUD: the crosshair colour list reads g_crosshairColor and offers the
 	// next colour once the 220 ms tab slide settles.
 	Check(runtime.RunEvent("onTabNext",1.0,effects,error),"the next tab");

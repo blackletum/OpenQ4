@@ -2900,4 +2900,8 @@
 	"#str_234445"	"Intensité"
 	"#str_234446"	"Ajuste toute l’image, menus et ATH compris. Essayez Protan pour les rouges, Deutan pour les verts ou Tritan pour les bleus."
 	"#str_234447"	"Réglez l’intensité du filtre. À zéro, les couleurs d’origine sont conservées."
+	"#str_234448"	"TRICHES"
+	"#str_234449"	"Protéger les compagnons"
+	"#str_234450"	"Non;Oui"
+	"#str_234451"	"Les marines de votre camp et les véhicules qu'ils conduisent ne perdent pas de santé. Les morts prévues par le scénario ont toujours lieu."
 }

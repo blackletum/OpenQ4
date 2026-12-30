@@ -1068,6 +1068,8 @@ public:
 	size_t					GetEntityMemoryUsage ( void ) const;
 // RAVEN END
 	bool					CheatsOk( bool requirePlayer = true );
+	// True when g_protectCompanions spares ent this hit; damageDef may be NULL.
+	bool					IsProtectedCompanion( idEntity *ent, const idDict *damageDef ) const;
 	void					SetSkill( int value );
 	gameState_t				GameState( void ) const;
 	void					SetGameState( gameState_t newState ) { gamestate = newState; }

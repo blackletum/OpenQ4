@@ -26,6 +26,7 @@ typedef struct rendererMetricsFrame_s {
 	int		presentMsec;
 	unsigned long long presentPhaseMicroseconds[RENDERER_PRESENT_CPU_PHASE_COUNT];
 	unsigned long long waitPhaseMicroseconds[RENDERER_WAIT_CPU_PHASE_COUNT];
+	unsigned long long backEndPhaseMicroseconds[RENDERER_BACKEND_CPU_PHASE_COUNT];
 	unsigned long long uploadRetireMicroseconds;
 	unsigned long long cpuFrameMicroseconds;
 	unsigned long long frameBuildMicroseconds;
@@ -750,6 +751,14 @@ void R_RendererMetrics_EndWaitPhase( rendererWaitCpuPhase_t phase, unsigned long
 	if ( begin == 0 || phase < 0 || phase >= RENDERER_WAIT_CPU_PHASE_COUNT ) { return; }
 	const unsigned long long end = R_RendererMetrics_CpuClock();
 	if ( end >= begin ) { rg_rendererMetrics.waitPhaseMicroseconds[phase] += end - begin; }
+}
+
+void R_RendererMetrics_EndBackEndPhase( rendererBackEndCpuPhase_t phase, unsigned long long begin ) {
+	std::lock_guard<std::recursive_mutex> metricsLock( rendererMetricsMutex );
+	rendererMetricsFrame_t &rg_rendererMetrics = R_RendererMetrics_CurrentFrame();
+	if ( begin == 0 || phase < 0 || phase >= RENDERER_BACKEND_CPU_PHASE_COUNT ) { return; }
+	const unsigned long long end = R_RendererMetrics_CpuClock();
+	if ( end >= begin ) { rg_rendererMetrics.backEndPhaseMicroseconds[phase] += end - begin; }
 }
 
 void R_RendererMetrics_EndUploadRetirement( unsigned long long begin ) {
@@ -2054,6 +2063,7 @@ static void R_RendererMetrics_RecordBenchmarkCapture( void ) {
 	sample.presentMsec = rg_rendererMetrics.presentMsec;
 	memcpy( sample.presentPhaseMicroseconds, rg_rendererMetrics.presentPhaseMicroseconds, sizeof( sample.presentPhaseMicroseconds ) );
 	memcpy( sample.waitPhaseMicroseconds, rg_rendererMetrics.waitPhaseMicroseconds, sizeof( sample.waitPhaseMicroseconds ) );
+	memcpy( sample.backEndPhaseMicroseconds, rg_rendererMetrics.backEndPhaseMicroseconds, sizeof( sample.backEndPhaseMicroseconds ) );
 	sample.uploadRetireMicroseconds = rg_rendererMetrics.uploadRetireMicroseconds;
 	sample.cpuFrameMicroseconds = rg_rendererMetrics.cpuFrameMicroseconds;
 	sample.frameBuildMicroseconds = rg_rendererMetrics.frameBuildMicroseconds;

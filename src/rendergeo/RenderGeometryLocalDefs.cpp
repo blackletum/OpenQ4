@@ -63,6 +63,7 @@ idRenderEntityLocal::idRenderEntityLocal() {
 	firstInteraction		= NULL;
 	lastInteraction			= NULL;
 	interactionWork			= 0;
+	interactionKeptWork		= 0;
 	needsPortalSky			= false;
 	stencilReceiverGeneration	= -1;
 	stencilReceiverNeeded		= false;

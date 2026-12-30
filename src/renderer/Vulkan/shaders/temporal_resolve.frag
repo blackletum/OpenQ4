@@ -220,15 +220,18 @@ vec3 SceneColorAt(vec2 cameraUV) {
         vec2(0.0), vec2(1.0))), 2)).rgb;
 }
 
-vec3 CurrentViewPosition(vec2 cameraUV, float depth) {
+vec3 ViewPositionAtZ(vec2 cameraUV, float viewZ) {
     vec2 ndc = cameraUV * 2.0 - 1.0;
-    float viewZ = ViewZFromDepth(depth);
     return vec3(
         -viewZ * (ndc.x + temporal.currentReconstruct.z)
             * temporal.currentReconstruct.x,
         -viewZ * (ndc.y + temporal.currentReconstruct.w)
             * temporal.currentReconstruct.y,
         viewZ);
+}
+
+vec3 CurrentViewPosition(vec2 cameraUV, float depth) {
+    return ViewPositionAtZ(cameraUV, ViewZFromDepth(depth));
 }
 
 vec2 ProjectCurrentView(vec3 viewPosition) {
@@ -243,17 +246,31 @@ vec2 ProjectCurrentView(vec3 viewPosition) {
     return clipXY / w * 0.5 + 0.5;
 }
 
-vec3 DepthNormal(vec2 cameraUV, vec3 centerPosition) {
-    vec2 dx = vec2(temporal.sceneOutputExtent.x, 0.0);
-    vec2 dy = vec2(0.0, temporal.sceneOutputExtent.y);
-    vec2 leftUV = clamp(cameraUV - dx, vec2(0.0), vec2(1.0));
-    vec2 rightUV = clamp(cameraUV + dx, vec2(0.0), vec2(1.0));
-    vec2 downUV = clamp(cameraUV - dy, vec2(0.0), vec2(1.0));
-    vec2 upUV = clamp(cameraUV + dy, vec2(0.0), vec2(1.0));
-    vec3 tangentX = CurrentViewPosition(rightUV, SceneDepthAt(rightUV))
-        - CurrentViewPosition(leftUV, SceneDepthAt(leftUV));
-    vec3 tangentY = CurrentViewPosition(upUV, SceneDepthAt(upUV))
-        - CurrentViewPosition(downUV, SceneDepthAt(downUV));
+// The change of position along one axis of the view, over the two texels on the
+// side that lies on this surface: across a plane the depth buffer is linear, so
+// that side foretells this texel's depth, also beside a silhouette or a corner.
+vec3 SurfaceTangent(vec2 cameraUV, float depth, vec3 position, vec2 texel) {
+    vec2 backUV = cameraUV - texel * 2.0;
+    vec2 aheadUV = cameraUV + texel * 2.0;
+    float backDepth = SceneDepthAt(backUV);
+    float aheadDepth = SceneDepthAt(aheadUV);
+    float backError = abs(SceneDepthAt(cameraUV - texel) * 2.0
+        - backDepth - depth);
+    float aheadError = abs(SceneDepthAt(cameraUV + texel) * 2.0
+        - aheadDepth - depth);
+    bool insideBack = min(backUV.x, backUV.y) > 0.0;
+    bool insideAhead = max(aheadUV.x, aheadUV.y) < 1.0;
+    if (insideBack && (!insideAhead || backError < aheadError)) {
+        return position - CurrentViewPosition(backUV, backDepth);
+    }
+    return CurrentViewPosition(aheadUV, aheadDepth) - position;
+}
+
+vec3 DepthNormal(vec2 cameraUV, float depth, vec3 centerPosition) {
+    vec3 tangentX = SurfaceTangent(cameraUV, depth, centerPosition,
+        vec2(temporal.sceneOutputExtent.x, 0.0));
+    vec3 tangentY = SurfaceTangent(cameraUV, depth, centerPosition,
+        vec2(0.0, temporal.sceneOutputExtent.y));
     vec3 normalCross = cross(tangentX, tangentY);
     float normalLengthSquared = dot(normalCross, normalCross);
     vec3 normal = normalLengthSquared > 1.0e-12
@@ -306,6 +323,125 @@ vec3 ApplyScreenSpaceGI(vec3 baseColor, vec2 cameraUV, float depth,
     return baseColor + indirect * temporal.previousViewAxis2.w * receive;
 }
 
+// A view-space point as camera uv and reciprocal view depth. Both change
+// linearly along the image of a ray, so its points are mixes of its ends.
+vec3 RayOnScreen(vec3 viewPosition) {
+    return vec3(ProjectCurrentView(viewPosition), -1.0 / viewPosition.z);
+}
+
+// The view z of the surface drawn at a point, from the nearest texel: a
+// filtered depth would hold a surface between the two sides of a silhouette.
+float SceneSurfaceZ(vec2 cameraUV) {
+    vec2 texel = floor(cameraUV / temporal.sceneOutputExtent.xy) + 0.5;
+    return ViewZFromDepth(SceneDepthAt(
+        texel * temporal.sceneOutputExtent.xy));
+}
+
+// How far a ray point is behind the surface drawn there; negative in front.
+float RayBehindSurface(vec3 rayPoint) {
+    return 1.0 / rayPoint.z + SceneSurfaceZ(rayPoint.xy);
+}
+
+// Follows a mirror ray to the surface it meets. Returns the camera uv of the
+// hit and how far it can be trusted: 0 for none.
+//
+// The steps only find an interval the ray enters in front of what the screen
+// shows and leaves behind it. The hit is then narrowed down inside it, so
+// where it lands does not depend on where the steps fell. Accepting a step
+// that happened to end just behind a surface instead drew one line of the
+// reflection per step along every wall seen at a grazing angle.
+vec3 TraceReflection(vec3 position, vec3 normal, vec3 start, vec3 direction,
+        float maxDistance, float maxSteps) {
+    vec3 none = vec3(0.0);
+    float clearance = max(1.0, abs(position.z) * 0.002);
+    // The ray ends where it leaves the view, so no interval is lost there.
+    vec2 startClip = start.xy / temporal.currentReconstruct.xy
+        + temporal.currentReconstruct.zw * start.z;
+    vec2 directionClip = direction.xy / temporal.currentReconstruct.xy
+        + temporal.currentReconstruct.zw * direction.z;
+    vec2 toHigh = (vec2(-start.z) - startClip)
+        / max(directionClip + vec2(direction.z), vec2(1.0e-6));
+    vec2 toLow = (vec2(-start.z) + startClip)
+        / max(vec2(direction.z) - directionClip, vec2(1.0e-6));
+    float toNear = (-0.5 - start.z) / max(direction.z, 1.0e-6);
+    float reach = min(min(maxDistance, toNear),
+        min(min(toHigh.x, toHigh.y), min(toLow.x, toLow.y)));
+    if (reach <= 0.0) {
+        return none;
+    }
+    vec3 from = RayOnScreen(start);
+    vec3 to = RayOnScreen(start + direction * reach);
+    vec2 across = (to.xy - from.xy) / temporal.sceneOutputExtent.xy;
+    float texels = length(across);
+    if (texels < 1.0) {
+        return none;
+    }
+    vec2 oneTexel = across / texels * temporal.sceneOutputExtent.xy;
+    // Steps shorter than a few texels find nothing more.
+    float steps = clamp(ceil(texels * 0.25), 1.0, maxSteps);
+    float before = 0.0;
+    float gapBefore = -clearance;
+    for (int i = 0; i < 16; ++i) {
+        if (float(i) >= steps) {
+            break;
+        }
+        float along = (float(i) + 1.0) / steps;
+        float gap = RayBehindSurface(mix(from, to, along));
+        if (gap >= 0.0 && gapBefore < 0.0) {
+            float front = before;
+            float back = along;
+            float gapFront = gapBefore;
+            float gapBack = gap;
+            for (int j = 0; j < 5; ++j) {
+                float middle = 0.5 * (front + back);
+                float gapMiddle = RayBehindSurface(mix(from, to, middle));
+                if (gapMiddle < 0.0) {
+                    front = middle;
+                    gapFront = gapMiddle;
+                } else {
+                    back = middle;
+                    gapBack = gapMiddle;
+                }
+            }
+            float depthFront = 1.0 / mix(from.z, to.z, front);
+            float depthBack = 1.0 / mix(from.z, to.z, back);
+            vec3 hit = mix(from, to, mix(front, back,
+                gapFront / (gapFront - gapBack)));
+            float hitDepth = 1.0 / hit.z;
+            float surfaceZ = SceneSurfaceZ(hit.xy);
+            float gapHit = hitDepth + surfaceZ;
+            // The ray passed behind the edge of something nearer unless the
+            // surface is here too, give or take what is left of the interval
+            // and how much its depth changes from texel to texel on this side.
+            float slope = abs(surfaceZ - SceneSurfaceZ(
+                hit.xy + (gapHit < 0.0 ? -oneTexel : oneTexel)));
+            float thickness = max(4.0, hitDepth * 0.02)
+                + abs(depthBack - depthFront) + min(slope, hitDepth * 0.1);
+            // Depth changes so fast along a surface seen at a grazing angle
+            // that a ray can seem to pass behind the one it left.
+            float height = dot(ViewPositionAtZ(hit.xy, surfaceZ) - position,
+                normal);
+            if (abs(gapHit) < thickness
+                    && height > clearance * 0.5) {
+                float reached = length(
+                    ViewPositionAtZ(hit.xy, -hitDepth) - start);
+                vec2 edge = smoothstep(vec2(0.0), vec2(0.08), hit.xy)
+                    * smoothstep(vec2(0.0), vec2(0.08), vec2(1.0) - hit.xy);
+                // Fade out before the longest ray, and for rays that come
+                // back toward the eye: they meet what faces away from it.
+                float trust = edge.x * edge.y
+                    * (1.0 - smoothstep(0.7, 1.0, reached / maxDistance))
+                    * (1.0 - smoothstep(0.3, 0.8,
+                        dot(direction, normalize(-position))));
+                return vec3(hit.xy, trust);
+            }
+        }
+        before = along;
+        gapBefore = gap;
+    }
+    return none;
+}
+
 vec3 ApplyScreenSpaceReflection(vec3 baseColor, vec2 cameraUV, float depth,
         vec3 position, vec3 normal) {
     if (!ScreenEffectEnabled(2.0) || temporal.motionParams.z < 0.5
@@ -333,41 +469,12 @@ vec3 ApplyScreenSpaceReflection(vec3 baseColor, vec2 cameraUV, float depth,
     }
     vec3 incident = normalize(position);
     vec3 rayDirection = normalize(reflect(incident, ssrNormal));
-    float stepCount = clamp(floor(temporal.previousViewAxis1.w + 0.5),
-        4.0, 16.0);
-    float stepLength = temporal.previousViewAxis0.w / stepCount;
-    vec3 rayPosition = position + ssrNormal
-        * max(1.0, abs(position.z) * 0.002);
-    vec3 hitColor = baseColor;
-    float hitWeight = 0.0;
-    for (int i = 0; i < 16; ++i) {
-        if (float(i) >= stepCount) {
-            break;
-        }
-        rayPosition += rayDirection * stepLength;
-        if (rayPosition.z >= -0.5) {
-            break;
-        }
-        vec2 rayUV = ProjectCurrentView(rayPosition);
-        if (rayUV.x <= 0.0 || rayUV.y <= 0.0
-                || rayUV.x >= 1.0 || rayUV.y >= 1.0) {
-            break;
-        }
-        float rayDepth = SceneDepthAt(rayUV);
-        if (rayDepth >= 0.99999) {
-            continue;
-        }
-        float sceneZ = ViewZFromDepth(rayDepth);
-        float thickness = max(4.0, abs(rayPosition.z) * 0.02);
-        float crossing = sceneZ - rayPosition.z;
-        if (i > 0 && crossing >= 0.0 && crossing < thickness) {
-            vec2 edge = smoothstep(vec2(0.0), vec2(0.08), rayUV)
-                * smoothstep(vec2(0.0), vec2(0.08), vec2(1.0) - rayUV);
-            hitColor = SceneColorAt(rayUV);
-            hitWeight = edge.x * edge.y;
-            break;
-        }
-    }
+    vec3 hit = TraceReflection(position, normal,
+        position + ssrNormal * max(1.0, abs(position.z) * 0.002), rayDirection,
+        temporal.previousViewAxis0.w,
+        clamp(floor(temporal.previousViewAxis1.w + 0.5), 4.0, 16.0));
+    float hitWeight = hit.z;
+    vec3 hitColor = hitWeight > 0.0 ? SceneColorAt(hit.xy) : baseColor;
     float facing = clamp(dot(-incident, ssrNormal), 0.0, 1.0);
     float fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
     float reflMix = hitWeight * fresnel * temporal.previousViewOrigin.w;
@@ -407,7 +514,7 @@ void main() {
             ? CurrentViewPosition(sceneCameraUV, centerDepth)
             : vec3(0.0, 0.0, -temporal.currentViewAxis1.w);
         vec3 centerNormal = centerDepth < 0.99999
-            ? DepthNormal(sceneCameraUV, centerPosition)
+            ? DepthNormal(sceneCameraUV, centerDepth, centerPosition)
             : vec3(0.0, 0.0, 1.0);
         current.rgb = ApplyScreenSpaceGI(current.rgb, sceneCameraUV,
             centerDepth, centerPosition, centerNormal);

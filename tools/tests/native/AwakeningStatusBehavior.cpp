@@ -252,6 +252,9 @@ struct Game {
     std::vector<idVec3> blockedPoints;
     struct {int RandomInt(int){return 0;}} random;
     int GetTime(){return time;}idPlayer* GetLocalPlayer(){return player;}
+    // g_protectCompanions; companion_protection_contract.py runs the real decision
+    bool protect=false;
+    bool IsProtectedCompanion(idEntity*,const idDict* def)const{return protect&&(def==nullptr||!def->GetBool("noGod"));}
     const idDict* FindEntityDefDict(const char* name,bool){auto i=defs.find(name);return i==defs.end()?nullptr:&i->second;}
     const idDecl* GetEffect(const idDict&,const char*){return nullptr;}
     template<class... T> [[noreturn]] void Error(T...){throw std::runtime_error("missing def");}
@@ -335,6 +338,15 @@ int main(){
     Reset();{idAI ai;gameLocal.time=0;ai.health=1;Damage(ai,"freeze");CHECK(ai.IsFrozenSolid());}
     Reset();{idAI ai;ai.health=1;ai.aifl.undying=true;Damage(ai,"freeze");CHECK(ai.health==1&&!ai.IsFrozenSolid());}
     Reset();{idAI ai;ai.health=5;g_perfTest_aiUndying.b=true;Damage(ai,"freeze");CHECK(ai.health==1&&!ai.IsFrozenSolid());}
+    // A protected companion (g_protectCompanions) feels every hit and keeps his
+    // health; a script's "noGod" damage still kills him.
+    Reset();{idAI ai;ai.health=20;gameLocal.defs["scripted"].values={{"damage","500"},{"noGod","1"}};
+        Damage(ai,"ordinary");CHECK(ai.health==10&&ai.pains==1);
+        gameLocal.protect=true;for(int i=0;i<5;++i)Damage(ai,"ordinary",10);
+        CHECK(ai.health==10&&ai.pains==6&&ai.adjustments==1&&ai.kills==0);
+        Damage(ai,"freeze",10);CHECK(ai.health==10&&!ai.IsFrozenSolid());
+        Damage(ai,"scripted");CHECK(ai.health<=0&&ai.kills==1);
+        gameLocal.protect=false;}
     Reset();{riMonsterPainLord ai;ai.stunned=true;ai.health=1;Damage(ai,"freeze");CHECK(ai.health==1&&!ai.IsFrozenSolid());
         ai.stunned=false;ai.atProcessingStation=true;Damage(ai,"freeze");CHECK(ai.health==1&&!ai.IsFrozenSolid());}
     // A lethal body hit cannot bypass either authored shield phase. Stun

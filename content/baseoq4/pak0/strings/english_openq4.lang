@@ -2886,4 +2886,8 @@
 	"#str_234445"	"Filter Strength"
 	"#str_234446"	"Adjusts the whole picture, including menus and the HUD. Try Protan for reds, Deutan for greens or Tritan for blues."
 	"#str_234447"	"Blend the filter into the picture. At zero you see the original colors."
+	"#str_234448"	"CHEATS"
+	"#str_234449"	"Protect Companions"
+	"#str_234450"	"Off;On"
+	"#str_234451"	"Marines on your side and the vehicles they drive lose no health. Scripted deaths still happen."
 }

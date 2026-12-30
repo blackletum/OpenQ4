@@ -900,6 +900,25 @@ baselines, on Vulkan too at this size). SSR visibly changes six of the seven
 scenes; at the wreckage pose it has almost nothing to reflect. The two
 backends agree on each leaf's reach within a few percent.
 
+Cost of each leaf on OpenGL, 29 December 2026: delayed whole-frame GPU time in
+ms at 2560 x 1440, hidden window at full speed, RTX 4060 Laptop GPU, nothing
+else running. A leaf's cost is against the mean of the three frames without any
+leaf; "Spread" is how far those three lie apart.
+
+| Scene | Off | Spread | SSR | SSGI | Volumetric | All |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `game/airdefense1` opening | 5.22 | 0.34 | +0.04 | +0.63 | +0.79 | +0.63 |
+| `game/airdefense1` wreckage | 4.46 | 0.66 | -0.18 | +0.08 | +0.80 | +0.46 |
+| `game/airdefense1` tank | 4.37 | 0.61 | -0.10 | +0.35 | +0.95 | +1.05 |
+| `game/medlabs` start | 4.51 | 0.65 | -0.03 | +0.36 | +0.38 | +0.61 |
+| `game/tram1` start | 4.06 | 0.79 | +0.04 | +0.29 | +1.07 | +1.05 |
+| `game/hangar1` start | 4.60 | 0.88 | -0.59 | +0.09 | +0.97 | +0.71 |
+| `game/building_b` start | 5.37 | 0.46 | +0.35 | +0.10 | +0.55 | +0.25 |
+
+SSGI costs 0.3 ms on average and the volumetric leaf 0.8 ms. SSR costs less than
+the frames without it vary. Master-off is byte-identical in all seven scenes
+here too. Vulkan is not measured this way yet.
+
 Stated limits, unchanged: these are bounded scene-colour and depth effects.
 SSR reflects only what is on screen and is not roughness-aware; SSGI gathers
 only on-screen light; neither is world-space, and both stay default off.

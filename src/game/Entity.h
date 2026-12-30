@@ -25,6 +25,8 @@ extern const idEventDef EV_SetShaderParm;
 extern const idEventDef EV_SetOwner;
 extern const idEventDef EV_GetAngles;
 extern const idEventDef EV_SetAngles;
+extern const idEventDef EV_SetOrigin;
+extern const idEventDef EV_SetWorldOrigin;
 extern const idEventDef EV_SetLinearVelocity;
 extern const idEventDef EV_SetAngularVelocity;
 extern const idEventDef EV_SetSkin;

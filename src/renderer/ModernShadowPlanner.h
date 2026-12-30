@@ -195,6 +195,11 @@ typedef struct modernShadowLightDescriptor_s {
 	// Point faces occupy consecutive tiles in a separate 2D atlas; projected
 	// maps use arb2AtlasCascadeRect with the current-frame depth atlas binding.
 	bool				currentFrameMapReady;
+	// ARB2 shades local receivers (which do not shadow themselves) from a map without
+	// the local casters. localReceivers: this descriptor is that second map of its
+	// light. localReceiverDescriptor: the light's descriptor for it, or -1.
+	bool				localReceivers;
+	int					localReceiverDescriptor;
 	int					currentPointFirstTile;
 	int					currentPointAtlasColumns;
 	int					arb2PointCubeSignature;
@@ -358,12 +363,31 @@ typedef struct modernShadowPlannerStats_s {
 
 void R_ModernShadowPlanner_Init( const renderBackendCaps_t &caps, const renderFeatureSet_t &features );
 void R_ModernShadowPlanner_Shutdown( void );
-void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, bool requested );
+// Usually a light that misses the budget gains priority until it gets a map, and a light whose maps classic GL still
+// holds (its selected cube, or a slot of its atlas) needs no budget: a light without a map may have no shadow. An owner
+// that draws such a light correctly in another way sets steadyLights. Importance alone then decides; otherwise lights
+// would change sides from frame to frame, and a still picture with them.
+void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, bool requested, bool steadyLights = false );
 // Drops the last plan's descriptors (they point into that frame's memory) and
 // keeps the fairness history. For frames that build no plan.
 void R_ModernShadowPlanner_ForgetFrame( void );
-bool R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef );
+const int MODERN_SHADOW_RECEIVER_ATLAS_SIZE = 8192;
+// The largest tile, up to the requested one, of which this many fit in a receiver atlas.
+ID_INLINE int R_ModernShadowPlanner_ReceiverTileSize( int requestedTileSize, const int tiles ) {
+	const int maximum = Min( MODERN_SHADOW_RECEIVER_ATLAS_SIZE, glConfig.maxTextureSize );
+	while ( requestedTileSize > 128 && ( maximum / requestedTileSize ) * ( maximum / requestedTileSize ) < tiles ) {
+		requestedTileSize /= 2;
+	}
+	return requestedTileSize;
+}
+// A light that needs two maps gets the second one while there are fewer than
+// descriptorLimit descriptors; with 0 it gets none.
+bool R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef, int descriptorLimit );
+// The maps this light's receivers sample were rendered or are still current.
+bool R_ModernShadowPlanner_ReceiverMapsReady( const viewLight_t *viewLight );
 bool R_ModernShadowPlanner_Arb2SingleResourceComplete( const viewLight_t *vLight );
+// The light has receivers that must not see the shadow of its local casters.
+bool R_ModernShadowPlanner_LightNeedsTwoMaps( const viewLight_t *vLight );
 const modernShadowPlannerStats_t &R_ModernShadowPlanner_Stats( void );
 const modernShadowLightDescriptor_t *R_ModernShadowPlanner_DescriptorForLight( const viewLight_t *viewLight );
 const modernShadowLightDescriptor_t *R_ModernShadowPlanner_DescriptorByIndex( int index );

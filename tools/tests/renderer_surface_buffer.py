@@ -18,6 +18,13 @@ stock map (hidden window, frozen game time, no synthesized input):
   a camera step and baked room cubes; the two backends against each other;
 - lifecycle: resize, vid_restart, multisampling, half resolution, resolution
   scale and a map change with everything on, back to the first frame;
+- motion: everything on beside smoke lighting and shadow maps, an animated
+  crowd and the game clock running: right after the clock stops the occlusion and
+  the reflections on the still surfaces beside the crowd are closer to the settled
+  ones than a frame without history, the buffer in passes of its own draws the
+  same bytes, and so does the frame once all of it is off;
+- levels: in a view whose smaller depth levels have odd sizes, joined and
+  separate passes store the same levels and draw the same pictures;
 - automatic: with automatic PBR materials (r_pbrInferFromLegacyMaterials) the
   buffer holds the material that lights the surface, alike on both backends,
   the occlusion view still shows occlusion and bent normals reach the ambient
@@ -36,6 +43,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -49,6 +57,10 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import renderer_ao_reference as ao  # noqa: E402
 import renderer_shared_domain_qualification as shared_domains  # noqa: E402
+from renderer_parallel_frontend import crowd  # noqa: E402
+
+# a second client beside a running one
+MULTIPLE = "win_allowMultipleInstances" if os.name == "nt" else "sys_allowMultipleInstances"
 
 ROOT = Path(__file__).resolve().parents[2]
 POSES = {
@@ -180,6 +192,36 @@ LIFECYCLE = [
     ('other-map', ['set g_autoExecAfterMapLoad ""', 'g_stopTime 0', 'map game/hub2', 'wait 60', 'god', 'notarget', 'noclip', 'g_stopTime 1']),
 ]
 
+NEIGHBOURS = {'r_smokeLighting': '1', 'r_useShadowMap': '1'}
+HISTORY_OFF = {'r_gtaoTemporal': '0', 'r_screenReflectionTemporal': '0'}
+HISTORY_ON = {'r_gtaoTemporal': '1', 'r_screenReflectionTemporal': '1'}
+# What the histories hold, shown alone: in the lit frame a trail drowns in the
+# dark. Rough surfaces reflect here too, so the ground shows the crowd.
+TRAILS = {'occlusion': {'r_surfaceBufferDebug': '6'}, 'reflections': {'r_surfaceBufferDebug': '12', 'r_screenReflectionMaxRoughness': '1'}}
+# (capture, settings, frames before the capture); the game clock runs before a "running" one
+MOTION = [
+    *[step for name, settings in TRAILS.items() for step in (
+        (f'{name}-running', method(2, QUALITY, ON, LIT, SSR, NEIGHBOURS, HISTORY_ON, settings), 45),
+        (f'{name}-settled', {}, 40), (f'{name}-kind', {'r_surfaceBufferDebug': '4'}, 3), (f'{name}-single', {**settings, **HISTORY_OFF}, 5))],
+    ('running', method(2, QUALITY, ON, LIT, SSR, NEIGHBOURS, HISTORY_ON, {'r_screenReflectionMaxRoughness': '0.6'}), 45),
+    ('single', HISTORY_OFF, 5),
+    ('single-again', {}, 5),
+    ('single-own', {'r_surfaceBufferMerge': '0'}, 5),
+    ('off', method(2, QUALITY, LIT, SSR, NEIGHBOURS), 20),
+    ('off-smoke', {'r_smokeLighting': '0'}, 20),
+    ('off-shadow', {'r_smokeLighting': '1', 'r_useShadowMap': '0'}, 20),
+    ('on-again', method(2, QUALITY, ON, LIT, SSR, NEIGHBOURS, HISTORY_OFF), 20),
+    ('off-again', method(2, QUALITY, LIT, SSR, NEIGHBOURS), 20),
+]
+
+# 1366x790 halves to 683x395, 342x198 and 171x99: two of the levels have an odd size.
+ODD_SIZE = {'r_customWidth': '1366', 'r_customHeight': '790', 'r_windowWidth': '1366', 'r_windowHeight': '790'}
+LEVELS = {
+    **{f'level{view - 7}': method(2, ULTRA, ON, LIT, {'r_surfaceBufferDebug': str(view)}) for view in range(7, 12)},
+    'occlusion': method(2, ULTRA, ON, {'r_ssaoResolution': '1'}),
+    'reflections': method(0, QUALITY, NO_AO, ON, SSR, {'r_screenReflectionTemporal': '0'}),
+}
+
 COST_CASES = [
     ('noao', {**OFF, 'r_ssao': '0', 'r_ssaoDebug': '0'}),
     ('gtao', method(2, ULTRA, LIT, {'r_ssaoResolution': '1'})),
@@ -225,7 +267,7 @@ def launch(args: argparse.Namespace, runtime: Path, backend: str, pose_name: str
             target.write_bytes(content)
     cvars = {**ao.BASE, 'r_renderApi': backend, 'fs_game': 'baseoq4', 'fs_savepath': str(save), 'fs_devpath': str(save),
              'r_vkValidation': '1' if backend == 'vulkan' and not args.no_validation else '0', 'r_ignoreGLErrors': '0',
-             'r_vkRenderThread': args.render_thread, 'win_allowMultipleInstances': '1', 'com_hiddenWindowCap': '0',
+             'r_vkRenderThread': args.render_thread, MULTIPLE: '1', 'com_hiddenWindowCap': '0',
              'g_autoExecAfterMapLoad': 'surface_buffer.cfg', 'g_autoExecAfterMapLoadDelayMs': '500', **(extra or {})}
     for item in args.set:
         name, _, value = item.partition('=')
@@ -237,7 +279,7 @@ def launch(args: argparse.Namespace, runtime: Path, backend: str, pose_name: str
         'wait 30', 'god', 'notarget', 'noclip', 'g_stopTime 1',
         *(['setviewpos ' + ' '.join(map(str, pose))] if pose else []), 'wait 30', *body, 'wait 5', 'quit']) + '\n')
     early = [name for name in ('fs_game', 'fs_basepath', 'fs_savepath', 'fs_devpath', 'r_renderApi', 'r_fullscreen', 'r_hiddenWindow',
-                               'r_vkValidation', 'win_allowMultipleInstances', 'in_mouse', 's_noSound', 'logFile', 'logFileName')
+                               'r_vkValidation', MULTIPLE, 'in_mouse', 's_noSound', 'logFile', 'logFileName')
              if name in cvars]
     exe = next(path for path in runtime.glob('openQ4-client_*') if path.suffix in ('', '.exe'))
     command = [str(exe), *[part for name in early for part in ('+set', name, cvars[name])], '+exec', 'autoexec.cfg', '+map', map_name]
@@ -376,6 +418,8 @@ def run_quality(args, backend: str, pose_name: str) -> dict:
     metrics['merged against own pass'] = {
         'pixels': int((images['surface-ultra'] != images['surface-ultra-own']).sum()),
         'maxLevels': int(np.abs(images['surface-ultra'] - images['surface-ultra-own']).max())}
+    if metrics['merged against own pass']['pixels']:
+        failures.append(f'joined passes draw other pixels than separate ones: {metrics["merged against own pass"]}')
     change = {'gtao-quality': 'reference', 'surface-quality': 'surface-reference', 'surface-quality-temporal': 'surface-reference'}
     for name, reference in change.items():
         expected = images[f'{reference}-moved'] - images[reference]
@@ -556,18 +600,107 @@ def run_lifecycle(args, backend: str, pose_name: str) -> dict:
     return {'seconds': result['seconds'], 'frames': report, 'failures': failures}
 
 
+def run_motion(args, backend: str, pose_name: str) -> dict:
+    """A crowd in Air Defense 1 whatever the pose: the clock runs, stops for the captures and runs again."""
+    views = ('9400 -6700 72 0 90 0', '9400 -6700 72 0 270 0')
+    body = [*crowd(), 'g_stopTime 0', 'wait 30']
+    for index, view in enumerate(views):
+        for name, settings, frames in MOTION:
+            body += [*assign(settings),
+                     # The clock stops one frame before the capture: its history comes from moving frames.
+                     *([f'setviewpos {view}', 'g_stopTime 0', f'wait {frames}', 'g_stopTime 1', 'wait 1'] if name.endswith('running') else [f'wait {frames}']),
+                     f'echo {marker(f"{name}-{index}")}', 'surfaceBufferInfo', f'screenshot "screenshots/{name}-{index}.tga"']
+    result = launch(args, args.runtime_root, backend, 'airdefense1', f'motion-{backend}-rt{args.render_thread}', body,
+                    {'com_fixedTic': '4'})  # four game frames a picture, so the crowd moves far enough to leave a trail
+    failures, metrics = list(result['failures']), {}
+    for index in range(len(views)):
+        images = {name: load(result, f'{name}-{index}', 'RGB') for name, _, _ in MOTION}
+        missing = [name for name, image in images.items() if image is None]
+        if missing:
+            failures.append(f'view {index}: missing captures: {", ".join(missing)}')
+            continue
+        failures += undrawn(result, f'running-{index}', history=True)
+        # On Vulkan the levels always come from one dispatch.
+        for name, built in (('single', 'in one dispatch'), ('single-own', 'one by one' if backend == 'gl' else 'in one dispatch')):
+            if f'depth levels 4 {built}' not in state(result, f'{name}-{index}'):
+                failures.append(f'view {index}: {name}: the depth levels were not built {built}: {state(result, f"{name}-{index}")[:400]!r}')
+        moving = int((re.search(r'moving (\d+)', state(result, f'running-{index}')) or [0, 0])[1])
+        # The kind view: still surfaces green, moving ones blue. A trail stands on the still ones
+        # beside those; the moving ones have no history and change with the pattern of the frame.
+        beside, moved = {}, {}
+        for name in TRAILS:
+            kind = images[f'{name}-kind']
+            moved[name] = (kind[..., 2] > 127) & (kind[..., 1] < 127)
+            wide = {reach: moved[name] for reach in (2, 12)}
+            for reach in wide:
+                for axis in (0, 1):
+                    wide[reach] = np.logical_or.reduce([np.roll(wide[reach], shift, axis) for shift in range(-reach, reach + 1)])
+            beside[name] = wide[12] & ~wide[2]
+        everywhere = np.ones(images['single'].shape[:2], bool)
+
+        def change(name: str, against: str, where: np.ndarray) -> float:
+            return round(float(np.abs(images[name] - images[against]).max(axis=2)[where].mean()), 3) if where.any() else 0.0
+
+        metrics[f'view {index}'] = row = {
+            'moving surfaces': moving, 'pixels beside moving ones': {name: int(where.sum()) for name, where in beside.items()},
+            **{f'{name}, {what} against settled': change(f'{name}-{what}', f'{name}-settled', beside[name]) for name in TRAILS for what in ('running', 'single')},
+            **{f'{name}, {what} against settled, moving': change(f'{name}-{what}', f'{name}-settled', moved[name]) for name in TRAILS for what in ('running', 'single')},
+            'buffer against none': change('single', 'off', everywhere),
+            'lit smoke': change('off', 'off-smoke', everywhere), 'shadow maps': change('off', 'off-shadow', everywhere)}
+        if moving < 10 or min(where.mean() for where in beside.values()) < 0.01:
+            failures.append(f'view {index}: no crowd in view: {row}')
+        # What history is for: closer to the settled frame than one frame alone. Without the clamp
+        # to the frame around it the reflections in the first view end up twice as far.
+        failures += [f'view {index}: the history of {name} trails what moves: {row}' for name in TRAILS
+                     if row[f'{name}, running against settled'] > row[f'{name}, single against settled'] + 0.05]
+        # The pattern alone moves the occlusion on the monsters by 1.1 to 1.5 levels, history of another place by 2.7.
+        if row['occlusion, running against settled, moving'] > 2.0:
+            failures.append(f'view {index}: moving surfaces took history: {row}')
+        # Smoke stands in the second view alone.
+        failures += [f'view {index}: {name}: nothing changed' for name in ('buffer against none', 'shadow maps', *(['lit smoke'] if index else []))
+                     if not row[name]]
+        for name, other in (('single', 'single-again'), ('single', 'single-own'), ('single', 'on-again'), ('off', 'off-again')):
+            if digest(result, f'{name}-{index}') != digest(result, f'{other}-{index}'):
+                failures.append(f'view {index}: {other} differs from {name}: mean {change(name, other, everywhere)} levels')
+    return {'seconds': result['seconds'], 'metrics': metrics, 'failures': failures}
+
+
+def run_levels(args, backend: str, pose_name: str) -> dict:
+    cases = [(f'{name}{suffix}', {**settings, 'r_surfaceBufferMerge': merge}, False)
+             for name, settings in LEVELS.items() for suffix, merge in (('', '1'), ('-own', '0'))]
+    result = launch(args, args.runtime_root, backend, pose_name, f'levels-{backend}-{pose_name}', captures(cases, POSES[pose_name][1], 8), ODD_SIZE)
+    failures, pictures = list(result['failures']), set()
+    for name, settings, _ in cases:
+        image = load(result, name, 'RGB')
+        if image is None or image.shape[1::-1] != (1366, 790):
+            failures.append(f'{name}: {"no capture" if image is None else image.shape[1::-1]}')
+            continue
+        built = 'one by one' if backend == 'gl' and settings['r_surfaceBufferMerge'] == '0' else 'in one dispatch'
+        if f'depth levels 4 {built}' not in state(result, name):
+            failures.append(f'{name}: the depth levels were not built {built}: {state(result, name)[:400]!r}')
+    for name in LEVELS:
+        joined, own = load(result, name, 'RGB'), load(result, f'{name}-own', 'RGB')
+        pictures.add(digest(result, name))
+        if joined is not None and own is not None and not np.array_equal(joined, own):
+            failures.append(f'{name}: joined and separate passes differ in {int((joined != own).any(axis=2).sum())} pixels')
+    if len(pictures) != len(LEVELS):
+        failures.append(f'only {len(pictures)} of {len(LEVELS)} views show something of their own')
+    return {'seconds': result['seconds'], 'views': len(pictures), 'failures': failures}
+
+
 def run_cost(args, backend: str, pose_name: str) -> dict:
     body = ['r_rendererMetrics 0', 'wait 60']
     for name, settings in COST_CASES * args.rounds:
         body += [*assign(settings), 'wait 30', 'r_rendererGpuTimers 1', 'r_rendererMetrics 1',
                  f'echo {marker(name)}', *(['r_vkGpuPhaseProfile 150'] if backend == 'vulkan' else []), 'wait 170',
-                 'rendererBenchmarkCapture', 'r_rendererMetrics 0', 'wait 4']
+                 'rendererBenchmarkCapture', 'r_rendererMetrics 0', 'surfaceBufferInfo', 'wait 4']
     args.no_validation = True
     width, _, height = args.size.partition('x')
     result = launch(args, args.runtime_root, backend, pose_name, f'cost-{backend}-{pose_name}', body,
                     {'r_customWidth': width, 'r_customHeight': height, 'r_windowWidth': width, 'r_windowHeight': height,
                      'r_ignoreGLErrors': '1', 'com_fixedTic': '0'})
     frames: dict[str, list[float]] = {}
+    levels: dict[str, set[str]] = {}
     phases: dict[str, dict[str, list[float]]] = {}
     current = None
     for line in result['log'].splitlines():
@@ -581,11 +714,18 @@ def run_cost(args, backend: str, pose_name: str) -> dict:
             timing = re.search(r'OPENQ4_FRAME_TIMING_V1.*?\bgpuP50Us=(\d+)', line)
             if timing:
                 frames.setdefault(current, []).append(float(timing.group(1)))
+            built = re.search(r'depth levels 4 (one by one|in one dispatch)', line)
+            if built:
+                levels.setdefault(current, set()).add(built.group(1))
+    # A driver that draws the levels one by one gives timings of something else.
+    failures = [f'{name}: depth levels built {levels.get(name)}, not {built}'
+                for name, built in (('surface', 'in one dispatch'), ('surface-own', 'one by one' if backend == 'gl' else 'in one dispatch'))
+                if levels.get(name) != {built}]
     return {'seconds': result['seconds'], 'size': args.size,
             'gpuP50Us': frames,
             'phaseMeanUs': {name: {phase: round(statistics.median(values), 1) for phase, values in table.items()}
                             for name, table in phases.items()},
-            'failures': result['failures']}
+            'failures': result['failures'] + failures}
 
 
 def main() -> int:
@@ -595,7 +735,7 @@ def main() -> int:
     parser.add_argument('--baseline-launches', type=int, default=5, help='most launches of the unmodified runtime per pose')
     parser.add_argument('--basepath', type=Path, help='Quake 4 install; the engine finds its own when omitted')
     parser.add_argument('--output-dir', type=Path, required=True)
-    parser.add_argument('--case', choices=('identity', 'quality', 'reflections', 'automatic', 'lifecycle', 'cost'), required=True)
+    parser.add_argument('--case', choices=('identity', 'quality', 'reflections', 'automatic', 'lifecycle', 'motion', 'levels', 'cost'), required=True)
     parser.add_argument('--api', choices=('gl', 'vk'), nargs='+', default=['gl', 'vk'])
     parser.add_argument('--pose', choices=tuple(POSES), nargs='+', default=['storage2'])
     parser.add_argument('--render-thread', default='0', help='r_vkRenderThread')
@@ -611,7 +751,7 @@ def main() -> int:
         args.baseline_root = args.baseline_root.resolve()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     run = {'identity': run_identity, 'quality': run_quality, 'reflections': run_reflections,
-           'automatic': run_automatic, 'lifecycle': run_lifecycle, 'cost': run_cost}[args.case]
+           'automatic': run_automatic, 'lifecycle': run_lifecycle, 'motion': run_motion, 'levels': run_levels, 'cost': run_cost}[args.case]
     report, failures = {}, []
     for pose in args.pose:
         verdicts = {}

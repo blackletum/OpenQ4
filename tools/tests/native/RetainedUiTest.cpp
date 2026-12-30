@@ -2012,6 +2012,136 @@ int main(int argc, char** argv) {
 		Check(runtime.Statistics().vectorPathsCompiled > 0,"density changes recompile local artwork at the new curve precision");
 		viewport.displayScale = 2;
 	}
+	{
+		// A plate that pops to its size compiled its coverage for every step of
+		// the scale (a weapon wheel's opening). While the scale moves it draws
+		// its last compilation resized; at rest it is an exact one, whether or
+		// not anything else changes after the movement's last frame.
+		const std::string popDocument = R"json({"format":"retained-ui","version":1,"id":"pop",
+		 "root":{"id":"pop-root","type":"group","properties":{"width":{"type":"length","value":100,"unit":"%"},"height":{"type":"length","value":100,"unit":"%"}},
+		  "children":[{"id":"pop","type":"group","properties":{"position":{"type":"keyword","value":"absolute"},
+		   "left":{"type":"length","value":300.3,"unit":"dp"},"top":{"type":"length","value":200.6,"unit":"dp"},
+		   "width":{"type":"length","value":120,"unit":"dp"},"height":{"type":"length","value":90,"unit":"dp"},
+		   "transform":{"type":"transform","unit":"dp","value":[0,0,1,1,0]}},"children":[
+		   {"id":"plate","type":"vector","properties":{"width":{"type":"length","value":120,"unit":"dp"},"height":{"type":"length","value":90,"unit":"dp"}},
+		    "paths":[{"id":"disc","fill":{"type":"solid","color":{"type":"color","value":[0.8,0.4,0.2,0.8]}},"commands":[
+		      {"id":"a","op":"move","points":[[10,45]]},{"id":"b","op":"quadratic","points":[[10,5],[60,5]]},{"id":"c","op":"quadratic","points":[[110,5],[110,45]]},
+		      {"id":"d","op":"quadratic","points":[[110,85],[60,85]]},{"id":"e","op":"quadratic","points":[[10,85],[10,45]]},{"id":"f","op":"close"}]},
+		     {"id":"edge","stroke":{"paint":{"type":"solid","color":{"type":"color","value":[1,1,1,1]}},"widthDp":3,"minimumPixels":1,"join":"round"},"commands":[
+		      {"id":"a","op":"move","points":[[20,20]]},{"id":"b","op":"line","points":[[90,30]]},{"id":"c","op":"line","points":[[60,70]]},{"id":"d","op":"close"}]}]}]}]},
+		 "timelines":[
+		  {"id":"grow","durationMs":100,"tracks":[{"node":"pop","property":"transform","keys":[
+		   {"atMs":0,"value":{"type":"transform","unit":"dp","value":[0,0,1,1,0]}},{"atMs":100,"value":{"type":"transform","unit":"dp","value":[7,3,1.1,1.1,0]}}]}]},
+		  {"id":"zoom","durationMs":1000,"tracks":[{"node":"pop","property":"transform","keys":[
+		   {"atMs":0,"value":{"type":"transform","unit":"dp","value":[0,0,1.1,1.1,0]}},{"atMs":1000,"value":{"type":"transform","unit":"dp","value":[0,0,3.3,3.3,0]}}]}]},
+		  {"id":"turn","durationMs":1000,"tracks":[{"node":"pop","property":"transform","keys":[
+		   {"atMs":0,"value":{"type":"transform","unit":"dp","value":[0,0,1,1,0]}},{"atMs":1000,"value":{"type":"transform","unit":"dp","value":[0,0,1,1,40]}}]}]},
+		  {"id":"spin","durationMs":1000,"tracks":[{"node":"pop","property":"transform","keys":[
+		   {"atMs":0,"value":{"type":"transform","unit":"dp","value":[0,0,1,1,0]}},{"atMs":1000,"value":{"type":"transform","unit":"dp","value":[0,0,1.2,1.2,40]}}]}]},
+		  {"id":"stretch","durationMs":1000,"tracks":[{"node":"pop","property":"transform","keys":[
+		   {"atMs":0,"value":{"type":"transform","unit":"dp","value":[0,0,1,1,0]}},{"atMs":1000,"value":{"type":"transform","unit":"dp","value":[0,0,1.2,1,0]}}]}]}]})json";
+		const auto kept = viewport;
+		Runtime popping(host); // Its own clock.
+		viewport = {}; viewport.width = 1280; viewport.height = 720;
+		const auto box = [&] {
+			std::array<float,4> result{1e9f,1e9f,-1e9f,-1e9f};
+			for (const auto& v : host.drawn) { result[0]=std::min(result[0],v.x); result[1]=std::min(result[1],v.y); result[2]=std::max(result[2],v.x); result[3]=std::max(result[3],v.y); }
+			return result;
+		};
+		// The same document posed at `pose`, compiled fresh.
+		const auto fresh = [&](const std::string& source, const std::string& pose, double at) {
+			Document posed; Check(posed.Load(source,diagnostics) && posed.ReplaceValue("/root/children/0/properties/transform/value",pose,diagnostics),"pose a fresh reference");
+			Runtime reference(host); Check(reference.LoadDocument(posed.Source(),"pop-reference.rui",diagnostics),"load a fresh reference");
+			host.drawn.clear(); reference.Frame(viewport,at); auto draws = host.drawn; reference.CloseDocument(); return draws;
+		};
+		const auto same = [](const std::vector<Vertex>& a, const std::vector<Vertex>& b) {
+			bool equal = a.size() == b.size() && !a.empty();
+			for (size_t i = 0; equal && i < a.size(); ++i) equal = a[i].x == b[i].x && a[i].y == b[i].y && a[i].r == b[i].r && a[i].g == b[i].g && a[i].b == b[i].b && a[i].a == b[i].a;
+			return equal;
+		};
+		for (const bool nothingElseChanges : {true,false}) {
+			const double start = nothingElseChanges ? 20 : 20.5;
+			Check(popping.LoadDocument(popDocument,"pop.rui",diagnostics),"load a plate that pops");
+			popping.Frame(viewport,start-.01); popping.Frame(viewport,start);
+			Check(popping.PlayTimeline("grow",start),"the plate grows");
+			for (int frame = 1; frame <= 10; ++frame) {
+				host.drawn.clear(); popping.Frame(viewport,start+frame*.01);
+				const auto& stats = popping.Statistics();
+				Check(stats.vectorPathsCompiled == 0 && stats.vectorUploads == 0 && stats.vectorScaleReuses == 1 && stats.frameReplays == 0,"a growing plate resizes its last compilation");
+				const auto moving = box();
+				const double at = frame/10.0; char pose[96]; std::snprintf(pose,sizeof(pose),"[%.9g,%.9g,%.9g,%.9g,0]",7*at,3*at,1+.1*at,1+.1*at);
+				fresh(popDocument,pose,20); const auto exact = box();
+				for (int edge = 0; edge < 4; ++edge) Check(std::abs(moving[edge]-exact[edge]) <= 1.25f,"the resized plate stays where a fresh one would be");
+			}
+			// The movement's last frame came between scales. The next one is
+			// exact even when no property, input or viewport changed since.
+			if (!nothingElseChanges) popping.InvalidatePaint();
+			host.drawn.clear(); popping.Frame(viewport,start+.12); const auto rested = host.drawn;
+			Check(popping.Statistics().vectorPathsCompiled == 2 && popping.Statistics().vectorScaleReuses == 0 && popping.Statistics().frameReplays == 0,"the first frame at rest compiles exactly once");
+			Check(same(rested,fresh(popDocument,"[7,3,1.1,1.1,0]",20)),"a rested plate matches a fresh one vertex for vertex");
+			for (int frame = 1; frame <= 3; ++frame) {
+				host.drawn.clear(); popping.Frame(viewport,start+.12+frame*.01);
+				Check(popping.Statistics().vectorPathsCompiled == 0 && popping.Statistics().vectorScaleReuses == 0 && same(host.drawn,rested),"a rested plate stays as it is");
+			}
+			Check(popping.Statistics().frameReplays == 1,"a rested plate's frames replay again");
+		}
+		// A long zoom keeps within the ratio: a compilation each time the scale
+		// has moved that far, not one a frame, and an exact one at rest.
+		Check(popping.PlayTimeline("zoom",21),"the plate zooms to three times its size");
+		std::uint64_t compiled = 0, resized = 0;
+		for (int frame = 1; frame <= 100; ++frame) {
+			popping.Frame(viewport,21+frame*.01);
+			compiled += popping.Statistics().vectorPathsCompiled; resized += popping.Statistics().vectorScaleReuses;
+		}
+		Check(compiled >= 2*4 && compiled <= 2*6 && resized+compiled/2 == 100,"a zoom compiles each time it outgrows its compilation");
+		host.drawn.clear(); popping.Frame(viewport,22.01);
+		Check(popping.Statistics().vectorPathsCompiled == 2 && same(host.drawn,fresh(popDocument,"[0,0,3.3,3.3,0]",22)),"a zoom rests on an exact compilation");
+		// A scale that moves along one axis only is a scale as well.
+		Check(popping.PlayTimeline("stretch",22.02),"the plate stretches");
+		popping.Frame(viewport,22.03); // From its zoomed pose: too far to resize.
+		for (int frame = 2; frame <= 10; ++frame) {
+			popping.Frame(viewport,22.02+frame*.01);
+			Check(popping.Statistics().vectorPathsCompiled == 0 && popping.Statistics().vectorScaleReuses == 1,"a stretching plate resizes its last compilation");
+		}
+		// Everything else compiles as it did: a turn, a stroke at its minimum
+		// pixel width, artwork its clip cuts, and a mask.
+		double clock = 23;
+		const auto compiles = [&](const std::string& source, const char* timeline, const char* what) {
+			Check(popping.LoadDocument(source,"pop-exact.rui",diagnostics),what);
+			clock += .1; popping.Frame(viewport,clock); Check(popping.PlayTimeline(timeline,clock),what);
+			for (int frame = 1; frame <= 5; ++frame) {
+				popping.Frame(viewport,clock+frame*.01);
+				Check(popping.Statistics().vectorPathsCompiled > 0 && popping.Statistics().vectorScaleReuses == 0,what);
+			}
+		};
+		compiles(popDocument,"turn","a turning plate compiles exactly");
+		compiles(popDocument,"spin","a plate that turns as it grows compiles exactly");
+		const auto replaced = [&](const std::string& from, const std::string& to) { std::string source = popDocument; source.replace(source.find(from),from.size(),to); return source; };
+		compiles(replaced("\"widthDp\":3","\"widthDp\":0.5"),"grow","a hairline at its minimum pixel width compiles exactly");
+		// At this density the clip leaves out whole blocks of the cached region.
+		viewport.width = 5120; viewport.height = 2880; viewport.displayScale = 4;
+		compiles(replaced("\"height\":{\"type\":\"length\",\"value\":100,\"unit\":\"%\"}","\"height\":{\"type\":\"length\",\"value\":240,\"unit\":\"dp\"},\"overflow\":{\"type\":\"keyword\",\"value\":\"hidden\"},\"position\":{\"type\":\"keyword\",\"value\":\"absolute\"},\"left\":{\"type\":\"length\",\"value\":0,\"unit\":\"dp\"},\"top\":{\"type\":\"length\",\"value\":0,\"unit\":\"dp\"}"),
+			"grow","artwork cut by a clip compiles exactly");
+		viewport.width = 1280; viewport.height = 720; viewport.displayScale = 1;
+		std::string masked = popDocument;
+		masked.insert(masked.find("\"id\":\"plate\""),R"json("mask":{"paths":[{"id":"cut","fill":{"type":"solid","color":{"type":"color","value":[1,1,1,1]}},"commands":[
+		  {"id":"a","op":"move","points":[[20,45]]},{"id":"b","op":"quadratic","points":[[60,-10],[100,45]]},{"id":"c","op":"line","points":[[60,85]]},{"id":"d","op":"close"}]}]},)json");
+		Check(popping.LoadDocument(masked,"pop-masked.rui",diagnostics),"load a masked plate that pops");
+		popping.Frame(viewport,24); Check(popping.PlayTimeline("grow",24),"the masked plate grows");
+		for (int frame = 1; frame <= 5; ++frame) {
+			popping.Frame(viewport,24+frame*.01);
+			Check(popping.Statistics().vectorPathsCompiled == 1 && popping.Statistics().vectorScaleReuses == 1,"a mask compiles exactly while the plate beneath it is resized");
+		}
+		host.antialias = false;
+		Check(popping.LoadDocument(popDocument,"pop-hard.rui",diagnostics),"load the plate without antialiasing");
+		popping.Frame(viewport,25); Check(popping.PlayTimeline("grow",25),"the hard-edged plate grows");
+		for (int frame = 1; frame <= 10; ++frame) popping.Frame(viewport,25+frame*.01);
+		host.drawn.clear(); popping.Frame(viewport,25.12);
+		Check(popping.Statistics().vectorPathsCompiled == 2 && same(host.drawn,fresh(popDocument,"[7,3,1.1,1.1,0]",25)),"a hard-edged plate rests on an exact compilation too");
+		host.antialias = true;
+		popping.CloseDocument();
+		viewport = kept;
+	}
 	const char* compositionDocument = R"json({"format":"retained-ui","version":1,"id":"composition",
 	 "root":{"id":"root","type":"group","properties":{
 	  "width":{"type":"length","value":100,"unit":"%"},"height":{"type":"length","value":100,"unit":"%"},

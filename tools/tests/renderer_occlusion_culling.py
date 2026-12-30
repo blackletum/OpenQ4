@@ -22,6 +22,11 @@ runs one case per launch:
   phases    Vulkan only: the GPU time of the depth passes of frozen views, by
             timestamp, without culling and with each stage.
 
+Two scenes add something to a stock map. q4dm1_camera stands before a screen
+that shows a camera in another room, where most of what is culled is out of the
+camera's sight; q4dm1_characters has a monster in every room. They hold one
+pose in parity and sweep, and move between the pictures of live.
+
   python tools/tests/renderer_occlusion_culling.py --case parity --api vulkan --map mcc_1
 
 Exit status 0 means that everything asked for ran and passed.
@@ -33,6 +38,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -53,8 +59,21 @@ SCENES = {
     "q4dm1": ("mp/q4dm1", ["-4480 5440 70 0 270 0", "-3216 3760 260 0 90 0", "-4128 3480 480 0 90 0",
                              # hidden lights around lamps in plain view
                              "-4600 5524 94 -9 317 0", "-3136 3704 284 0 164 0", "-3100 3673 260 0 78 0"]),
+    "q4dm1_camera": ("mp/q4dm1", ["-3216 3760 260 0 90 0", "-3216 3760 260 0 180 0"]),
     "m01_stranarus_trench1": ("game/m01_stranarus_trench1", ["-3584 -2700 -100 0 90 0", "-1288 -2368 -110 0 180 0", "-2196 -2300 -150 0 200 0"]),
 }
+
+SCENES["q4dm1_characters"] = SCENES["q4dm1"]
+
+# Where the cameras of q4dm1_camera look from: many rooms lie behind the walls.
+CAMERAS = ((-4600, 5524, 94, -9, 317), (-3100, 3673, 260, 0, 78))
+CAMERA_MATERIAL = "textures/openq4/occlusion/camera"
+CAMERA_MODEL = "models/openq4/occlusion/screen.ase"
+
+# Places for monsters all over q4dm1: where its players start.
+CHARACTERS = ("-4480 5392 0", "-4216 5184 456", "-3624 6000 72", "-3776 4096 0", "-4576 4000 0", "-4096 4480 256", "-4768 4240 192", "-3560 4016 192",
+              "-3760 6288 256", "-4472 6032 320", "-3200 6224 456", "-3184 5808 456", "-3904 5656 0", "-4128 4352 0", "-3336 3760 192", "-4768 6624 256")
+CHARACTER_CLASSES = ("monster_strogg_marine", "monster_grunt", "monster_gunner", "monster_strogg_marine_mgun")
 
 STAGES = {
     "both": {"r_occlusionSoftware": 1, "r_occlusionGpuDriven": 1, "r_occlusionTwoPhase": 1},
@@ -73,6 +92,41 @@ FAILURE_TOKENS = (
 )
 
 
+def camera_screens() -> list[str]:
+    """A screen of 144 units in front of each view of q4dm1_camera, and the camera that it shows."""
+    lines = []
+    for i, view in enumerate(SCENES["q4dm1_camera"][1]):
+        x, y, z, _, yaw, _ = map(float, view.split())
+        ahead = math.radians(yaw)
+        cx, cy, cz, pitch, turn = CAMERAS[i]
+        p, t = math.radians(pitch), math.radians(turn)
+        axis = (math.cos(p) * math.cos(t), math.cos(p) * math.sin(t), -math.sin(p), -math.sin(t), math.cos(t), 0.0,
+                math.sin(p) * math.cos(t), math.sin(p) * math.sin(t), math.cos(p))
+        lines += [f'spawn func_cameraview name occ_camera{i} origin "{cx} {cy} {cz}" rotation "{" ".join(f"{v:.6f}" for v in axis)}"',
+                  # the screen faces -y at an angle of 0
+                  f'spawn func_static name occ_screen{i} model "{CAMERA_MODEL}" shader "{CAMERA_MATERIAL}{i}" '
+                  f'origin "{x + 100 * math.cos(ahead):.1f} {y + 100 * math.sin(ahead):.1f} {z}" angle {(yaw - 90) % 360 or 360:.0f} solid 0 cameraTarget occ_camera{i}']
+    return lines
+
+
+def write_camera_files(game_dir: Path) -> None:
+    sys.path.insert(0, str(ROOT / "tools/validation"))
+    from generate_pbr_validation_map import backface_plane_ase
+    # an image of its own for each screen, one texel for about one pixel
+    materials = "".join(f"{CAMERA_MATERIAL}{i}\n{{\n\tnoshadows\n\tdiscrete\n\t{{\n\t\tremoteRenderMap 512 512\n\t\tscale 1, -1\n\t}}\n}}\n"
+                        for i in range(len(CAMERAS)))
+    model = backface_plane_ase().replace("textures/openq4/pbr_lab/neutral", f"{CAMERA_MATERIAL}0")
+    for name, content in (("materials/openq4_occlusion.mtr", materials), (CAMERA_MODEL, model)):
+        path = game_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def characters() -> list[str]:
+    return [f'spawn {CHARACTER_CLASSES[i % len(CHARACTER_CLASSES)]} name occ_character{i} origin "{place}" angle {i * 67 % 360 or 360}'
+            for i, place in enumerate(CHARACTERS)]
+
+
 def launch(opts, name: str, scene: str, lines: list[str], cvars: dict[str, object], binary: Path | None = None,
            configs: dict[str, list[str]] | None = None, saves: list[Path] | None = None) -> tuple[Path, str, list[str]]:
     save = (opts.output / name).resolve()
@@ -81,6 +135,8 @@ def launch(opts, name: str, scene: str, lines: list[str], cvars: dict[str, objec
     if save.exists():
         shutil.rmtree(save)
     (game_dir / "logs").mkdir(parents=True)
+    if scene == "q4dm1_camera":
+        write_camera_files(game_dir)
     for path in saves or []:
         (game_dir / "savegames").mkdir(exist_ok=True)
         shutil.copy2(path, game_dir / "savegames")
@@ -95,7 +151,7 @@ def launch(opts, name: str, scene: str, lines: list[str], cvars: dict[str, objec
         "r_borderlessDefaultMigrated": 1, "r_mode": -1, "r_customWidth": width, "r_customHeight": height,
         "r_windowWidth": width, "r_windowHeight": height, "r_multiSamples": opts.msaa, "r_temporalAA": 0,
         "r_swapInterval": 0, "r_screenFraction": 100, "com_maxfps": 0, "com_hiddenWindowCap": 0,
-        "in_mouse": 0, "in_joystick": 0, "in_nograb": 1, "s_noSound": 1, "win_allowMultipleInstances": 1,
+        "in_mouse": 0, "in_joystick": 0, "in_nograb": 1, "s_noSound": 1, "win_allowMultipleInstances" if os.name == "nt" else "sys_allowMultipleInstances": 1,
         "com_skipLoadingContinue": 1, "com_allowConsole": 1, "g_autoSkipCinematics": 1, "g_autoScreenshot": 0,
         "sv_cheats": 1, "ui_retained": 1, "si_pure": 0, "r_useShadowMap": int(opts.shadow_maps), "r_shadowMapCSM": int(opts.shadow_maps),
         "r_shadowMapPointLights": int(opts.shadow_maps), "r_occlusionCulling": 0,
@@ -157,8 +213,16 @@ def launch(opts, name: str, scene: str, lines: list[str], cvars: dict[str, objec
     return game_dir, log, failures[:20]
 
 
-def prepare(opts) -> list[str]:
-    lines = ["wait 60", "god", "notarget", "noclip", "g_showHud 0", "ui_showGun 0", "wait 30"]
+def furnish(scene: str) -> list[str]:
+    """What a scene adds to its map."""
+    if scene == "q4dm1_camera":
+        return camera_screens() + ["wait 30"]
+    # they land and start to breathe
+    return characters() + ["wait 120"] if scene == "q4dm1_characters" else []
+
+
+def prepare(opts, scene: str = "") -> list[str]:
+    lines = ["wait 60", "god", "notarget", "noclip", "g_showHud 0", "ui_showGun 0", "wait 30"] + furnish(scene)
     return lines + ([] if opts.multiplayer else ["g_stopTime 1", "wait 5"])
 
 
@@ -212,7 +276,14 @@ def outlined(game_dir: Path, name: str) -> int:
 
 STATUS_RE = re.compile(r"views=(\d+) small=(\d+) resting=(\d+) special=(\d+) avgCpu=([\d.]+) us maxCpu=([\d.]+) us.*?\n"
                        r"\s*entities=(\d+)/(\d+) culled, lights=(\d+)/(\d+) culled, worldSurfs=(\d+)/(\d+) culled", re.S)
+MORE_RE = re.compile(r"animated=(\d+) culled, subviews=(\d+) with (\d+) objects culled")
 GPU_RE = re.compile(r"depth\(cmds=(\d+) cands=(\d+) frustum=(\d+) p1Pass=(\d+) p1Occ=(\d+) p2Rescue=(\d+) p2Conf=(\d+)\)")
+
+
+def counted(log: str, label: str) -> tuple[int, int, int]:
+    """Animated entities culled, subviews, and objects culled in them, at an OCC marker."""
+    found = MORE_RE.search(re.split(rf"OCC_STATUS {label}\b", log)[-1].partition("OCC_STATUS ")[0])
+    return (int(found[1]), int(found[2]), int(found[3])) if found else (0, 0, 0)
 
 
 def statuses(log: str) -> list[str]:
@@ -221,13 +292,17 @@ def statuses(log: str) -> list[str]:
     for part in log.split("OCC_STATUS ")[1:]:
         label = part.split(None, 1)[0]
         text = [label]
-        sw, gpu = STATUS_RE.search(part), GPU_RE.search(part)
+        sw, gpu, more = STATUS_RE.search(part), GPU_RE.search(part), MORE_RE.search(part)
         governor = re.search(r"governor (\w+) \(cost ([\d.]+) us, saving ([\d.]+) us\)", part)
         if sw:
             views = max(int(sw[1]), 1)
             text.append(f"views {sw[1]} small {sw[2]} rest {sw[3]} special {sw[4]}, cpu {sw[5]} us (max {sw[6]}), "
                         f"per view: entities {int(sw[7]) / views:.1f}, lights {int(sw[9]) / views:.1f}, surfaces {int(sw[11]) / views:.1f}, "
                         f"asked {(int(sw[8]) + int(sw[10]) + int(sw[12])) / views:.1f}")
+        if more and int(more[1]):
+            text.append(f"animated {int(more[1]) / max(int(sw[1]), 1):.1f}")
+        if more and int(more[2]):
+            text.append(f"subviews {more[2]}, {int(more[3]) / int(more[2]):.1f} culled in each")
         if governor:
             text.append(f"{governor[1]} {governor[2]}/{governor[3]} us")
         if gpu and int(gpu[2]):
@@ -241,7 +316,7 @@ def status(label: str) -> list[str]:
 
 
 def case_parity(opts, scene: str) -> list[str]:
-    lines = prepare(opts)
+    lines = prepare(opts, scene)
     pairs = []
     for v, view in enumerate(views_of(opts, scene)):
         lines += [f"setviewpos {view}", "r_occlusionCulling 0"] + EXPIRE + ["wait 20", shot(f"v{v}_off")]
@@ -260,6 +335,11 @@ def case_parity(opts, scene: str) -> list[str]:
             failures.append(f"{stage}: the software stage never ran")
         if STAGES[stage]["r_occlusionGpuDriven"] and not re.search(r"cands=[1-9]", text):
             failures.append(f"{stage}: the GPU stage never ran")
+    if scene == "q4dm1_camera":
+        for v in range(len(views_of(opts, scene))):
+            for stage in opts.stages:
+                if STAGES[stage]["r_occlusionSoftware"] and not counted(log, f"v{v}_{stage}_m2")[2]:
+                    failures.append(f"v{v} {stage}: nothing was culled in the camera's view")
     return failures + [d for d in (compare(game_dir, a, b) for a, b in pairs) if d]
 
 
@@ -302,7 +382,7 @@ def recorded_frames(path: Path) -> list[bytes]:
 
 def case_sweep(opts, scene: str) -> list[str]:
     path = sweep_path(views_of(opts, scene), opts.steps)
-    lines = prepare(opts)
+    lines = prepare(opts, scene)
     runs = [("off", ["r_occlusionCulling 0"]), ("off2", ["r_occlusionCulling 0"]), ("m2", select("both", 2)), ("m1", select("both", 1)),
             ("gpu", select("gpu", 2)), ("software", select("software", 2))]
     # The first recording of a session starts its codec and its clock, and the
@@ -326,6 +406,8 @@ def case_sweep(opts, scene: str) -> list[str]:
     game_dir, log, failures = launch(opts, f"sweep-{opts.api}-{scene}", scene, lines, cvars, configs=configs)
     for line in statuses(log):
         print("    " + line)
+    if scene == "q4dm1_characters" and not counted(log, "m2")[0]:
+        failures.append(f"sweep-{opts.api}-{scene}: no character was ever culled")
     films = {name: recorded_frames(game_dir / "videos" / f"{name}.avi") for name, _ in runs}
     off = films["off"]
     moves = sum(a != b for a, b in zip(off, off[1:]))
@@ -352,7 +434,7 @@ def case_live(opts, scene: str) -> list[str]:
         lines += ["cl_player_outline_team 1", "cl_player_outline_width 6", 'cl_player_visibility_team_color "1 0 1"',
                   "cl_player_outline_distance_fade 0", "r_playerOutlineOccludedAlpha 1", "g_showPlayerVisibilityEffects 1"]
         lines += ["addbot"] * opts.bots + ["waitMsec 5000"]
-    lines += ["god", "notarget", "noclip", "g_showHud 0", "ui_showGun 0"]
+    lines += ["god", "notarget", "noclip", "g_showHud 0", "ui_showGun 0"] + furnish(scene)
     # Every picture is a frame of its own, drawn at its own time. Stopping the
     # clock for the length of the commands that take them holds the camera and
     # everything that moves on the tic; multiplayer has no such stop, so there
@@ -369,7 +451,9 @@ def case_live(opts, scene: str) -> list[str]:
             on, off = [shot(name + "_on"), "r_occlusionCulling 0"], [shot(name + "_off")]
             # Without a stop of the clock the picture with culling has to lie
             # between the two that show whether time went on.
-            order = ["r_occlusionCulling 0"] + off + ["r_occlusionCulling 2"] + on if opts.multiplayer else on + off
+            # With it, a lamp that flickers can still be one frame late in the
+            # first picture, with or without culling: the second takes its place.
+            order = ["r_occlusionCulling 0"] + off + ["r_occlusionCulling 2"] + on if opts.multiplayer else on[:1] + on + off
             if opts.bots:
                 # last, so that it stands for the background of all of them
                 order += ["r_skipPlayerVisibilityEffects 1", shot(name + "_plain"), "r_skipPlayerVisibilityEffects 0"]
@@ -388,6 +472,8 @@ def case_live(opts, scene: str) -> list[str]:
         if len(shown) < 4:
             failures.append(f"live-{opts.api}-{scene}: too few outlines were in view")
         return failures + [f"{name}: an outline of {ring[0]} pixels is {ring[1]} with culling" for name, ring in shown if ring[1] * 2 < min(ring[0], ring[2])]
+    if scene == "q4dm1_characters" and not any(counted(log, f"v{v}")[0] for v in range(len(views_of(opts, scene)))):
+        failures.append(f"live-{opts.api}-{scene}: no character was ever culled")
     # Two pictures without culling that differ show that time went on between
     # them: such a triple says nothing about culling, so it is counted apart.
     held = [name for name in names if not compare(game_dir, name + "_off", name + "_off2")]
@@ -530,6 +616,16 @@ def case_timing(opts, scene: str) -> list[str]:
         drift_gpu = (max(x[3] for x in off) - min(x[3] for x in off)) / statistics.fmean(x[3] for x in off) * 100
         print(f"    {opts.api} {scene} {w}x{h} {group}: " + ", ".join(row) + f", drift {drift:.2f}% (gpu {drift_gpu:.2f}%), frames {[x[5] for x in off + on]}")
         print("      medians off " + " ".join(f"{x[0]:.3f}" for x in off) + " on " + " ".join(f"{x[0]:.3f}" for x in on))
+        if opts.rounds > 1:
+            # A burst of other work on the machine spoils a round or two, not the median of all.
+            for k, what in ((1, "mean"), (2, "p99")):
+                gains, idle = [], []
+                for i in range(0, min(len(off), len(on)) - 1, 2):
+                    base = (off[i][k] + off[i + 1][k]) / 2
+                    gains.append(((on[i][k] + on[i + 1][k]) / 2 / base - 1) * 100)
+                    idle.append((off[i + 1][k] - off[i][k]) / base * 100)
+                print(f"      {what} per round: median {statistics.median(gains):+.1f}% (" + " ".join(f"{x:+.1f}" for x in gains)
+                      + "), second off leg against the first: " + " ".join(f"{x:+.1f}" for x in idle))
     for line in statuses(log):
         print("    " + line)
     return failures
@@ -594,6 +690,9 @@ def main() -> int:
     opts = parser.parse_args()
     opts.output = opts.output.resolve()
     opts.timed = [(s.split(":")[0], int(s.split(":")[1])) for s in opts.timed]
+    furnished = {"q4dm1_camera", "q4dm1_characters"} & set(opts.map)
+    if furnished and opts.case not in ("parity", "sweep", "live"):
+        parser.error(f"--case {opts.case} would run {', '.join(sorted(furnished))} without what it adds to q4dm1; use parity, sweep or live")
 
     failures = []
     for scene in opts.map:

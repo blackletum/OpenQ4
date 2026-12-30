@@ -1,6 +1,6 @@
 # iOS port integration inventory
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../user/release-status.md).
 
 This is the IOS-01 inventory for adopting [rebelancap/openQ4-ios](https://github.com/rebelancap/openQ4-ios)
 (GPL-3.0) into openQ4. It classifies every patch the port carries, maps each one

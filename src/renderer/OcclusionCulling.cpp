@@ -44,9 +44,9 @@ static constexpr int OCC_AUTO_SEARCHES = 32;		// searches for a new occluder in 
 static constexpr int OCC_FORCE_SEARCHES = 256;
 static constexpr uint64_t OCC_RECT_UNKNOWN = ~0ull;
 
-// What an unseen object costs the frame, in microseconds. The governor weighs
-// it against the stage's own measured time. Fitted to frame times of stock maps
-// at 1280x720; a driver call of OpenGL costs several times one of Vulkan.
+// What an unseen object costs the frame, in microseconds. Fitted to frame times
+// of stock maps at 1280x720; a driver call of OpenGL costs several times one of
+// Vulkan.
 static constexpr float OCC_SAVED_STATIC_ENTITY_US = 1.5f;
 static constexpr float OCC_SAVED_DYNAMIC_ENTITY_US = 10.0f;
 #ifdef OPENQ4_RENDERER_VK_MODULE
@@ -58,6 +58,15 @@ static constexpr float OCC_SAVED_LIGHT_US = 20.0f;
 static constexpr float OCC_SAVED_SHADOWED_LIGHT_US = 55.0f;
 static constexpr float OCC_SAVED_SURFACE_US = 3.8f;
 #endif
+
+// What the stage itself costs, fitted on the same machine to the work that it
+// does. The governor compares these two and not a time from the clock: a slow or
+// busy processor takes longer over what the stage saves, too, and would seem to
+// lose where it gains most. These are the costs on one thread; jobs that share
+// the questions of a large view do it in less.
+static constexpr float OCC_COST_VIEW_US = 20.0f;
+static constexpr float OCC_COST_QUESTION_US = 0.35f;
+static constexpr float OCC_COST_TRI_US = 0.045f;
 
 enum occluderSide_t {
 	OCCLUDER_NONE,
@@ -100,6 +109,7 @@ struct occEntityInfo_t {
 	const idDeclSkin *		skin = NULL;
 	const idMaterial *		shader = NULL;
 	const idMaterial *		overlay = NULL;
+	int						suppressed = 0;		// surfaces that the model is built without
 	occMaterials_t			materials;
 };
 
@@ -234,27 +244,22 @@ void occMaterials_t::Add( const idMaterial *shader ) {
 
 /*
 ====================
-R_Occ_EntityCullable
+R_Occ_EntityMaterials
 
 A dynamic model shows its materials only once it has been built, and it is
-thrown away whenever the entity moves, so the answer is kept with what it
-depends on. Marks and overlays come and go on the same model.
+thrown away whenever the entity moves or takes another pose, so the answer is
+kept with what it depends on. NULL when it is not known.
 ====================
 */
-static bool R_Occ_EntityCullable( const idRenderEntityLocal *def, float &offset ) {
+static const occMaterials_t *R_Occ_EntityMaterials( const idRenderEntityLocal *def ) {
 	const renderEntity_t &parms = def->parms;
-	for ( int i = 0; i < MAX_RENDERENTITY_GUI; i++ ) {
-		if ( parms.gui[ i ] != NULL ) {
-			return false;
-		}
-	}
 	occEntityInfo_t &info = g_occWorld.entities[ def->index ];
 	if ( info.model != parms.hModel || info.skin != parms.customSkin || info.shader != parms.customShader
-			|| info.overlay != parms.overlayShader ) {
+			|| info.overlay != parms.overlayShader || info.suppressed != parms.suppressSurfaceMask ) {
 		const idRenderModel *model = def->dynamicModel;
 		if ( model == NULL ) {
 			if ( parms.hModel->IsDynamicModel() != DM_STATIC || parms.callback != NULL ) {
-				return false;
+				return NULL;
 			}
 			model = parms.hModel;
 		}
@@ -262,6 +267,7 @@ static bool R_Occ_EntityCullable( const idRenderEntityLocal *def, float &offset 
 		info.skin = parms.customSkin;
 		info.shader = parms.customShader;
 		info.overlay = parms.overlayShader;
+		info.suppressed = parms.suppressSurfaceMask;
 		info.materials = occMaterials_t();
 		info.materials.Add( parms.overlayShader );
 		for ( int i = 0; i < model->NumSurfaces(); i++ ) {
@@ -271,8 +277,22 @@ static bool R_Occ_EntityCullable( const idRenderEntityLocal *def, float &offset 
 			}
 		}
 	}
-	offset = def->decals != NULL || def->overlay != NULL ? idMaterial::LargestPolygonOffset() : info.materials.offset;
-	return info.materials.cullable;
+	return &info.materials;
+}
+
+// Marks and overlays come and go on the same model.
+static bool R_Occ_EntityCullable( const idRenderEntityLocal *def, float &offset ) {
+	for ( int i = 0; i < MAX_RENDERENTITY_GUI; i++ ) {
+		if ( def->parms.gui[ i ] != NULL ) {
+			return false;
+		}
+	}
+	const occMaterials_t *materials = R_Occ_EntityMaterials( def );
+	if ( materials == NULL ) {
+		return false;
+	}
+	offset = def->decals != NULL || def->overlay != NULL ? idMaterial::LargestPolygonOffset() : materials->offset;
+	return materials->cullable;
 }
 
 static bool R_Occ_EntityIsDynamic( const idRenderEntityLocal *def ) {
@@ -667,7 +687,11 @@ static bool R_Occ_FeaturesShareTheView( void ) {
 		return true;
 	}
 #endif
-	return r_smokeLighting.GetBool() || r_decalSurfaceResponse.GetBool() || r_transparencyOverdrawCap.GetBool()
+	return r_smokeLighting.GetBool() || r_decalSurfaceResponse.GetBool()
+		|| r_transparencyOverdrawCap.GetBool()
+		// without the cap, batching runs only where no governor decides (R_TransparencyBatch_ProcessView)
+		|| ( r_transparencyBatching.GetBool()
+			&& ( r_transparencyCapSkip.GetInteger() == 0 || r_showTransparencyOverdraw.GetInteger() == 1 ) )
 		|| r_rendererClusteredDecals.GetBool() || r_pbrLinearScene.GetBool()
 		|| ( r_pbrMaterials.GetBool() && idMaterial::AnyTranslucentPBR() );
 }
@@ -939,7 +963,7 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 	occHaze_t haze;
 	haze.Begin( viewDef );
 
-	uint32_t entitiesTested = 0, entitiesCulled = 0;
+	uint32_t entitiesTested = 0, entitiesCulled = 0, animatedCulled = 0;
 	uint32_t lightsTested = 0, lightsCulled = 0;
 	uint32_t surfacesTested = 0, surfacesCulled = 0;
 	uint64_t trisCulled = 0;
@@ -1060,6 +1084,7 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 			if ( R_ShadowMapReceiverIsPlain( vEnt->entityDef ) ) {
 				vEnt->occluded = true;
 				entitiesCulled++;
+				animatedCulled += vEnt->entityDef->parms.joints != NULL ? 1 : 0;
 				saving += R_Occ_EntityIsDynamic( vEnt->entityDef ) ? OCC_SAVED_DYNAMIC_ENTITY_US : OCC_SAVED_STATIC_ENTITY_US;
 			}
 			continue;
@@ -1076,28 +1101,57 @@ void R_Occlusion_CullViewFrontEnd( viewDef_t *viewDef ) {
 	}
 
 	const float micros = R_Occ_MicrosSince( start );
+	uint32_t trisVisited = 0;
+	for ( const OcclusionScratch_t &scratch : w.scratch ) {
+		trisVisited += static_cast<uint32_t>( scratch.trisVisited );
+	}
 	if ( mainView ) {
-		w.governor.Frame( micros, saving );
+		w.governor.Frame( OCC_COST_VIEW_US + OCC_COST_QUESTION_US * ( lightsTested + entitiesTested + surfacesTested )
+			+ OCC_COST_TRI_US * trisVisited, saving );
 	}
 
 	std::lock_guard<std::mutex> lock( g_occStatsMutex );
 	g_occStats.viewsEvaluated++;
-	for ( const OcclusionScratch_t &scratch : w.scratch ) {
-		g_occStats.trisVisited += static_cast<uint64_t>( scratch.trisVisited );
-	}
+	g_occStats.trisVisited += trisVisited;
 	g_occStats.entitiesTested += entitiesTested;
 	g_occStats.entitiesCulled += entitiesCulled;
+	g_occStats.animatedCulled += animatedCulled;
 	g_occStats.lightsTested += lightsTested;
 	g_occStats.lightsCulled += lightsCulled;
 	g_occStats.worldSurfsTested += surfacesTested;
 	g_occStats.worldSurfsCulled += surfacesCulled;
 	g_occStats.worldTrisCulled += trisCulled;
+	if ( !mainView ) {
+		g_occStats.subviewsEvaluated++;
+		g_occStats.subviewObjectsCulled += entitiesCulled + lightsCulled + surfacesCulled;
+	}
 	g_occStats.totalCpuUs += micros;
 	g_occStats.maxCpuUs = Max( g_occStats.maxCpuUs, micros );
 	g_occStats.lastEntitiesCulled = entitiesCulled;
 	g_occStats.lastLightsCulled = lightsCulled;
 	g_occStats.lastWorldSurfsCulled = surfacesCulled;
 	g_occStats.lastCpuUs = micros;
+}
+
+/*
+====================
+R_Occlusion_ModelsBuilt
+
+A character that never holds still has no model yet when the stage asks about
+it, so what its model is made of is noted here, where the view has built it.
+====================
+*/
+void R_Occlusion_ModelsBuilt( const viewDef_t *viewDef ) {
+	if ( !r_occlusionSoftware.GetBool() || g_occWorld.world == NULL || viewDef->renderWorld != g_occWorld.world ) {
+		return;
+	}
+	const int count = static_cast<int>( g_occWorld.entities.size() );
+	for ( const viewEntity_t *vEnt = viewDef->viewEntitys; vEnt != NULL; vEnt = vEnt->next ) {
+		const idRenderEntityLocal *def = vEnt->entityDef;
+		if ( def != NULL && def->dynamicModel != NULL && def->parms.hModel != NULL && def->index >= 0 && def->index < count ) {
+			R_Occ_EntityMaterials( def );
+		}
+	}
 }
 
 void R_Occlusion_ResetStats( void ) {
@@ -1181,7 +1235,8 @@ void R_Occlusion_PrintStatus( bool reset ) {
 	common->Printf(
 			"  Software: %d occluder tris (%d open edges, %.1f KB, built in %.1f ms), governor %s (cost %.1f us, saving %.1f us)\n"
 			"    views=%llu small=%llu resting=%llu special=%llu avgCpu=%.1f us maxCpu=%.1f us trisVisited=%llu\n"
-			"    entities=%llu/%llu culled, lights=%llu/%llu culled, worldSurfs=%llu/%llu culled (worldTrisCulled=%llu)\n",
+			"    entities=%llu/%llu culled, lights=%llu/%llu culled, worldSurfs=%llu/%llu culled (worldTrisCulled=%llu)\n"
+			"    animated=%llu culled, subviews=%llu with %llu objects culled\n",
 			g_occWorld.mesh.NumTris(), g_occWorld.mesh.NumOpenEdges(), g_occWorld.mesh.MemoryUsed() / 1024.0f, g_occWorld.buildMsec,
 			governorNames[ g_occWorld.governor.State() ], g_occWorld.governor.LastCost(), g_occWorld.governor.LastSaving(),
 			(unsigned long long)st.viewsEvaluated,
@@ -1196,7 +1251,10 @@ void R_Occlusion_PrintStatus( bool reset ) {
 			(unsigned long long)st.lightsTested,
 			(unsigned long long)st.worldSurfsCulled,
 			(unsigned long long)st.worldSurfsTested,
-			(unsigned long long)st.worldTrisCulled );
+			(unsigned long long)st.worldTrisCulled,
+			(unsigned long long)st.animatedCulled,
+			(unsigned long long)st.subviewsEvaluated,
+			(unsigned long long)st.subviewObjectsCulled );
 	common->Printf(
 			"  GPU-Driven MDI (%s): views=%llu hizBuilds=%llu indirectCount=%d twoPhase=%d\n"
 			"    depth(cmds=%llu cands=%llu frustum=%llu p1Pass=%llu p1Occ=%llu p2Rescue=%llu p2Conf=%llu)\n"

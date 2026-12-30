@@ -246,6 +246,10 @@ vkImageEntry_t *VK_Image_GetEntry( unsigned int texnum ) {
 	return &vkImages[ texnum ];
 }
 
+bool VK_Image_TableExhausted( void ) {
+	return vkImageTableWarned;
+}
+
 static int VK_Image_AllocSlot( void ) {
 	for ( int i = 0; i < VK_MAX_IMAGES; i++ ) {
 		if ( !vkImages[ i ].inUse ) {
@@ -1043,6 +1047,7 @@ void idImage::PurgeImage( void ) {
 		VK_Device_DeferDestroy( entry->image, entry->view, VK_NULL_HANDLE, entry->allocation,
 				entry->attachmentView != entry->view ? entry->attachmentView : VK_NULL_HANDLE );
 		memset( entry, 0, sizeof( *entry ) );
+		vkImageTableWarned = false;
 	}
 	texnum = TEXTURE_NOT_LOADED;
 }

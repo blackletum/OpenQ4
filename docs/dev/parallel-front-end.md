@@ -30,40 +30,66 @@ small effects) and how the result is checked.
 
 ## What a wave is worth
 
-On the measured machine (a Core i7-13700H) a wave costs its caller about 45
-microseconds before it does anything, and the work itself takes the workers two
-to four times as long as the main thread: they are often efficiency cores, and
-the vertices they read were last touched by the main thread. What they write has
-to come back the same way if the walk reads it again. So a wave pays when a
-worker does everything there is to do with a piece of data and leaves the main
-thread little to read. Skinning 64 monsters in a wave and nothing else made the
-front end 40 to 50 microseconds slower. With the face planes, the vertex streams
-and the stencil volumes done on the workers as well, the same crowd on
-`airdefense1` takes 2.6 instead of 3.8 milliseconds on OpenGL and 3.0 instead of
-4.3 on Vulkan (means of 1,500 and 1,000 pairs of neighbouring frames), and its
-99th percentile falls by 21 and 43 percent. The back end gets the streams from
-other cores too; with it the whole frame is 0.9 and 1.2 milliseconds shorter.
+A wave costs its caller the time until workers have woken up, 50 to 100
+microseconds on the measured machine (a Core i7-13700H), and what the workers
+read was last touched by the main thread, so the work takes them about twice as
+long. What they write has to come back the same way if the walk reads it again.
+So a wave pays when a worker does everything there is to do with a piece of data,
+leaves the main thread little to read, and when there is one wave and not two.
+
+A view with animated models has work of two kinds: skinning them, and preparing
+the light interactions of all entities, which needs the skinned vertices. As two
+waves they made the front end of `combat_airdefense1` 0.1 milliseconds shorter
+and that of `hub2` not at all. One wave, in which the worker that has an entity
+skins it and then prepares its interactions, gains twice as much there and makes
+`hub2` faster too.
 
 `R_FrontEndWave_Run` and `R_FrontEndPrep_Run` hold every wave of the front end
 to `r_parallelFrontEndMinCost`, by estimates in nanoseconds that were measured on
-the stock maps. The waves of a whole view (portal culling, the scissors of its
-entities, the preparation of its lights) are far below the limit there: culling
-all of a large view to its portals takes 10 to 35 microseconds. With the default
-limit scenes with a dozen monsters (`combat_airdefense1`, `hub2`, Horde) run the
-serial front end; deciding that takes 3 to 9 microseconds. A limit of 300 let the
-interactions of `combat_airdefense1` be shared, 0.4 milliseconds of work, and
-gained nothing.
+the stock maps. The limit goes by the skinning and the interactions of a view
+together. What counts is the time the wave takes off the main thread's walk, not
+the work in it: all of the skinning and of the shadow volumes, but a third of the
+view tests and of selecting light triangles, whose results the walk reads back.
+A client in a Horde match has mostly the latter: a wave of 170 to 200
+microseconds of work took 100 to 170 off its walk, and cost 175 to 265. The other
+waves of a view (portal culling, the scissors of its entities, the preparation of
+its lights) are far below the limit: culling all of a large view to its portals
+takes 10 to 35 microseconds.
+
+Front end of one frame at 960x540 with the default settings, against
+`r_parallelFrontEnd` 0 on neighbouring frames of the same run (`--mode pair`,
+500 pairs in each order, medians). The machine's scatter is about 15 microseconds.
+The fight was timed with a limit of 200 instead of 150; its waves run in every view
+at both.
+
+| Scene | OpenGL | Vulkan |
+| --- | --- | --- |
+| `airdefense1`, start | 15 us shorter (2 %) | 11 us shorter (2 %) |
+| `hub2`, start | 26 us shorter (4 %) | 58 us shorter (8 %) |
+| `combat_airdefense1` | 134 us shorter (7 %) | 151 us shorter (8 %) |
+| 64 monsters in `airdefense1` | 1350 us shorter (33 %) | 1580 us shorter (36 %) |
+| Horde wave 14, 14 to 17 monsters alive | no difference | no difference |
+
+With `r_vkRenderThread` 2 the crowd's whole frame is about 820 microseconds (10 %)
+shorter, although the waves write no streams while frames overlap.
 
 Portal culling decides before it collects its pairs, by what the views before
 needed, because collecting them costs more than culling a small view.
 
 ## Animated models
 
-`R_PrewarmDynamicMD5ModelsParallel` skins the animated models of a view in one
-wave, before the walk asks for them: those the view draws, and those it does not
-draw but whose shadows reach into it (`R_EntityWantsUndrawnModel`). In a crowd
-two of three skinned surfaces belong to the second kind, which only needs
-positions.
+The animated models of a view are skinned before the walk asks for them: those the
+view draws, and those it does not draw but whose shadows reach into it
+(`R_EntityWantsUndrawnModel`). In a crowd two of three skinned surfaces belong to
+the second kind, which only needs positions.
+
+The main thread plans the poses (`R_PlanMD5Poses`): it runs the entity callbacks,
+multiplies the joints and allocates everything. The worker that has the entity
+skins its surfaces (`R_SkinPosedEntity`) and goes on with its light interactions.
+Then the main thread publishes the results in serial order and adds the overlays,
+the wounds on a monster, which are cut from the new vertices (`R_FinishMD5Poses`).
+Overlay surfaces are therefore still those of the last pose while the worker
+prepares interactions; it leaves them to the walk.
 
 The worker that skins a surface still has its vertices in its cache, so it also
 does everything else the walk would do with them (`R_PlanSkinnedSurface`):
@@ -99,22 +125,30 @@ the last frame in which something that moves had a volume built for it
 ## Light interactions
 
 A wave over the view's entities runs before the walk. The worker that has an
-entity goes over the interactions the walk will visit and computes what each of
-them will need (`R_PrepareEntityInteractions`): the view test and scissor of its
-shadow frustum, the light triangles of its surfaces, and the stencil volumes of
-its shadow casters. The same wave evaluates the registers of the entity's
-ambient materials, which otherwise have a wave of their own.
+entity skins its model if it is an animated one (above), then goes over the
+interactions the walk will visit and computes what each of them will need
+(`R_PrepareEntityInteractions`): the view test and scissor of its shadow frustum,
+the light triangles of its surfaces, and the stencil volumes of its shadow
+casters. The same wave evaluates the registers of the entity's ambient
+materials, which otherwise have a wave of their own.
 
-It pays because of the volumes. Selecting triangles for light alone is a small
-part of the walk, and reading the prepared lists from another core costs most of
-it again, so a scene without volumes stays below the limit and serial. In the
-crowd scene the walk builds some 400 volumes a frame, a third of its time.
+Most of the gain comes from the volumes. Selecting triangles for light alone is a
+small part of the walk, and reading the prepared lists from another core costs
+most of it again. In the crowd scene the walk builds some 400 volumes a frame, a
+third of its time.
 
-The main thread does not look at an interaction to decide whether the wave is
-worth it. The walk adds up, for each entity, an estimate of the work its
-interactions were (`idRenderEntityLocal::interactionWork`), whoever did it, and
-the next view goes by that. Linking a new interaction raises the estimate, and
-an entity that needed almost nothing is left to the walk.
+The main thread looks at one interaction of each entity to decide whether the
+wave is worth it. The walk adds up, for each entity, an estimate of what
+preparing its interactions spares it, whoever did it. It keeps one sum for views
+that had to build some of them (`idRenderEntityLocal::interactionWork`) and one
+for views that found them built (`interactionKeptWork`), which leaves little more
+than view tests. The next view takes the first when the entity's newest
+interaction is not built yet or its animated model has no pose
+(`R_InteractionsAreDue`), and the second otherwise. The difference matters
+wherever more frames are drawn than the game has tics, and most of all to a
+network client: only one frame in about ten builds everything there. Skinning is
+expected only of models without a pose for the same reason. An entity that needs
+almost nothing is left to the walk.
 
 The walk then asks for a result where it would have computed one. A result
 carries the inputs it was computed from (triangles, material, tangent state,
@@ -127,8 +161,10 @@ Not prepared, and computed by the walk as before:
 
 - models whose geometry is not settled when the wave starts (an entity callback
   or an animated model that has not been instantiated yet);
-- static, exactly clipped shadow volumes (models over 3000 units), overlays and
-  volumes of moving things for a light that built none in the last two frames;
+- static, exactly clipped shadow volumes (models over 3000 units), and volumes of
+  moving things for a light that built none in the last two frames;
+- the wounds on a model that is skinned in the same wave, which are not cut from
+  the new pose yet;
 - packed MD5R geometry.
 
 Shared inputs that are created on first use, such as the face planes of a static
@@ -175,9 +211,9 @@ on the costs, never on timing.
 | --- | --- | --- |
 | `r_parallelFrontEnd` | 1 | every parallel stage of the front end |
 | `r_parallelFrontEndStages` | 3 | 1 = light interactions, 2 = deforms and decals (the numbers add up) |
-| `r_parallelFrontEndMinCost` | 600 | estimated microseconds of a wave below which the main thread runs it alone; 0 = always share |
+| `r_parallelFrontEndMinCost` | 150 | microseconds a wave must be expected to take off the main thread, below which that runs the work alone; 0 = always share |
 | `r_parallelFrontEndVerify` | 0 | the main thread computes every used light-interaction result again and compares; under Vulkan also every vertex stream a worker wrote (mapped GL memory cannot be read back) |
-| `bse_parallelMinCost` | 300 | the same limit for effect geometry; at 160 a wave neither gained nor lost |
+| `bse_parallelMinCost` | 300 | estimated microseconds of effect geometry in a view, all effects together, below which the main thread builds it alone; 0 = always share |
 | `r_showFrontEndDigest` | 0 | prints hashes of each view's draw lists and counters; 2 = also one line for every surface |
 | `r_stableViewOrder` | 0 | groups a view's entities by model name instead of model address, so two processes draw in the same order |
 
@@ -186,10 +222,10 @@ and items run, the results used, the waves kept serial, the results checked and
 found different, the estimated, worker and wall time, and how many batches the
 Vulkan render thread took (`onRenderThread`). With
 `r_parallelFrontEndVerify` it also prints what the main thread needed for the
-same results (`serialUs`), which is what the estimates should be near. The line
-`skinning` counts the skinning waves, the surfaces they skinned, those of them of
-models that only cast shadows, the vertex streams used, their bytes, and the
-waves whose streams found no room (`refused`).
+same results (`serialUs`). `estimatedUs` is what the waves should have spared the
+main thread. The line `skinning` counts the skinning waves, the surfaces they
+skinned, those of them of models that only cast shadows, the vertex streams used,
+their bytes, and the waves whose streams found no room (`refused`).
 
 ## Checking it
 
@@ -212,7 +248,13 @@ machine at hand.
   the decals off the world, so `--case decals` leaves that out.
 - `--mode jobs` plays the same fixed-step game with `jobs_enable` 0 and 1 and
   compares the draw lists at stopped moments, and captures of the frame that poses
-  the monsters.
+  the monsters. With `--running` the clock is never stopped, so the monsters are
+  in mid step; materials then follow the wall clock and are left out of the
+  comparison of the lists.
+- `--mode verify` runs one process with the clock going and every result checked.
+  With `--case wounds` it shoots monsters whose wounds take light. Stock wounds do
+  not, and making the interactions anew takes them off, so no other mode sees one
+  in a light.
 - `--mode horde` runs a client in a Horde game with every result checked.
 - `--mode soak` goes through several maps, `vid_restart`s and window sizes.
 - `--mode perf` times the front end against another build.

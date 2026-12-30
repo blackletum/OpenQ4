@@ -1,6 +1,6 @@
 # Retail Quake 4 compatibility and campaigns
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
 
 Part of the [openQ4 development roadmap](../roadmap.md), which carries the summary and the open-task list. This document holds the full checkpoints, acceptance conditions and evidence; update both together, as [maintaining the roadmap](maintaining.md) describes.
 
@@ -97,6 +97,22 @@ Completion substeps must keep three forms of evidence distinct:
   drain and scripted damage can bypass protection. Companions on foot
   remain vulnerable. The request for optional escort protection stays open.
 
+  **Companion protection ([#270](https://github.com/openQ4/openQ4/issues/270), 30 December 2026).**
+  With `g_protectCompanions 1`, one hit left a marine at 105, a Walker with a
+  friendly driver at 930 and the marines' tram at 549. Enemies and an empty
+  Walker still took damage. Low health plus a hit, `kill()` and a gib hit
+  still killed. The full Convoy escort was not played. The **Protect
+  Companions** row in Game Options switched it in play: the same hit took
+  Cortez from 125 to 117 with the row off and left 117 with it on.
+
+  **Network 2 and Nexus Core ([#325](https://github.com/openQ4/openQ4/issues/325), [#326](https://github.com/openQ4/openQ4/issues/326), 30 December 2026).**
+  Killed during his crash landing, the Tower Guard now rests 7.1 s after
+  death with Corpse Time on Never and on 5 s, and the end of the level loads
+  `game/core1`. There, 8 of 8 marines that jump onto the lift stand on the
+  next tick, with Enhanced Physics on and off. Before, five of eight hung for
+  over four seconds. Pieces bound to movers on splines report no speed and
+  still sink away from under a monster.
+
   **Automatic fire ([#315](https://github.com/openQ4/openQ4/issues/315), 27 December 2026).**
   On Windows, held fire in `game/airdefense2` and `game/convoy2b` gave
   the same intervals on OpenGL and Vulkan. The unzoomed machinegun and
@@ -126,6 +142,16 @@ Completion substeps must keep three forms of evidence distinct:
   averaging 116.8 ms. The recordings show a steadier rhythm in openQ4.
   They do not establish that the sound mixer dropped shots or let them
   overlap.
+
+  A campaign clock at 62.5 ticks per second was tried on 30 December and not
+  landed. All three weapons matched retail's intervals, a 45-second cinematic
+  stayed within 12 ms of its sound instead of drifting 1.8 s, multiplayer kept
+  60 ticks, and 0.16.0 saves and demos still played. Drawn motion got steadier
+  at 60 fps and under a 144 fps cap. At 120 fps its spread rose from 23.9% to
+  30.3% (median of five runs), and the cause is not known. With presentation
+  interpolation off, a 60 fps player would see a double step about three times
+  a second. Landing it also needs the gameplay-timing decision that
+  [HF-01](high-refresh.md) reserves.
 
   **Nexus Hub ambush ([#310](https://github.com/openQ4/openQ4/issues/310), 27 December 2026).**
   The convoy truck’s joint-bound collision box (`truck_clip_1`) already

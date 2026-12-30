@@ -20,7 +20,16 @@ writable files under .tmp/, and checks in each mode:
           (see SAME_GAME). A weapon's screen still starts its pulse a tic sooner or
           later, by the wall clock, so two processes of one kind can already
           differ: the pair is repeated, up to --tries times, until each moment
-          has been seen the same with and without jobs.
+          has been seen the same with and without jobs. With --running the
+          clock is never stopped. The time a view is drawn at then follows the
+          wall clock to the millisecond, and material registers with it, so the
+          draw lists are compared without either, and a capture that serial
+          processes do not repeat among themselves is listed as undecided.
+  verify  One process with the clock running and every result worked out again,
+          for what no two processes repeat. --case wounds shoots monsters whose
+          wounds take light, which stock ones do not: a wound is cut from the new
+          pose after the worker that skinned it is done, so it may use none of
+          what was prepared from the last pose.
   horde   A dedicated Horde server (mp_horde_smoke.py) and one client. Network
           play cannot be stopped, so the client works out every shared result
           again on the main thread and compares it.
@@ -114,6 +123,14 @@ def decals() -> list[str]:
             "wait 5", *[f"trigger fe_d{i}" for i in range(len(places))]]
 
 
+WOUND = "textures/openq4_frontend/wound"
+
+
+def wounds() -> list[str]:
+    return [*(f"{line} mtr_wound {WOUND} mtr_wound_flesh {WOUND}" if line.startswith("spawn ") else line for line in crowd()),
+            "give weapon_machinegun", "wait 60", *[line for i in (3, 7, 11, 15) for line in (f"openq4_testInput 500 attack aim fe_c{i}", "wait 40")]]
+
+
 # map, console lines that set the scene, frames to let it play, views to look at
 CASES = {
     "airdefense1": ("game/airdefense1", lambda: ["noclip"], 60,
@@ -126,11 +143,13 @@ CASES = {
              ["setviewpos 3568 -5780 -296 0 0 0", "setviewpos 3568 -5780 -296 0 180 0"]),
     "q4dm1": ("mp/q4dm1", lambda: ["noclip"], 60, []),
     "subviews": ("game/airdefense1", subview_screens, 60, []),
+    "wounds": ("game/airdefense1", wounds, 30, ["setviewpos 9400 -6700 72 0 90 0", "setviewpos 9400 -6700 72 0 270 0"]),
     "decals": ("game/airdefense1", decals, 30, ["setviewpos 9400 -6700 72 20 90 0", "setviewpos 9400 -6640 72 35 40 0"]),
 }
 SUBVIEW_CASE = "subviews"
-SKINNED_CASES = ("combat_airdefense1", "crowd_airdefense1")
+SKINNED_CASES = ("combat_airdefense1", "crowd_airdefense1", "wounds")
 DECAL_CASE = "decals"
+WOUND_CASE = "wounds"
 CROWD_CASE = "crowd_airdefense1"
 
 
@@ -138,6 +157,7 @@ def write_subview_fixtures(game: Path) -> None:
     from generate_pbr_validation_map import backface_plane_ase
     from openxr_vr_stereo_share_smoke import GUI, MATERIALS, MODEL, PREFIX
     fixtures = {"materials/openq4_vr_share.mtr": MATERIALS, "guis/openq4_vr_share.gui": GUI,
+                "materials/openq4_frontend.mtr": f"{WOUND}\n{{\n\tDECAL_MACRO\n\t{{\n\t\tblend diffusemap\n\t\tmap textures/decals/hurt02.tga\n\t\tclamp\n\t}}\n}}\n",
                 MODEL: backface_plane_ase().replace("textures/openq4/pbr_lab/neutral", f"{PREFIX}/remote")}
     for name, content in fixtures.items():
         path = game / name
@@ -224,6 +244,12 @@ def drawn(row: dict[str, str]) -> str:
     return " ".join(f"{key}={value}" for key, value in row.items() if key not in ("alloc", "free"))
 
 
+def drawn_running(row: dict[str, str]) -> str:
+    # surfaces, geometry and placement of each list; its last hash is of the materials
+    kept = {key: value.rpartition(":")[0] if key in ("ambient", "lit", "shadows") else value for key, value in row.items() if key != "time"}
+    return drawn(kept)
+
+
 def last_status(text: str) -> dict[str, dict[str, int]]:
     return {stage: {k: int(v) for k, v in fields(line).items()} for stage, line in STATUS.findall(text)}
 
@@ -302,16 +328,21 @@ def mode_toggle(options: argparse.Namespace) -> tuple[dict, list[str]]:
     passes = (("serial", SERIAL), ("parallel", SERIAL if options.control else SHIPPED if options.shipped else FORCED), ("serial2", SERIAL))
     for index, view in enumerate(views):
         script += [view] if view else []
-        script += ["wait 5"]
+        # The shadow LOD keeps the shadow of a far monster for up to SHADOW_LOD_MAX_FRAME_DELAY
+        # (Interaction.cpp) frames, which must not end between two passes.
+        script += ["wait 1005" if options.case in SKINNED_CASES else "wait 5"]
         for label, settings in passes:
             script += [*settings, *regenerate(options), "wait 4", *regenerate(options),
                        f"echo FRONTEND_PASS {index} {label}", f"r_showFrontEndDigest {options.digest}", "wait 1", "r_showFrontEndDigest 0",
                        f"screenshot screenshots/fe_{index}_{label}.tga", "wait 2", *capture(options, f"fe_{index}_{label}_posed"), "wait 2"]
+        script += [line for ask in options.ask for line in ("echo FRONTEND_PASS ask", ask, "echo FRONTEND_PASS end")]
     script += ["rendererFrontEndPrepStatus"]
     game, text, failures = run_client(options, options.binary, f"toggle-{tag(options)}", map_name, script)
     status, more = (last_status(text), []) if options.control else check_status("toggle", text, needed_stages(options))
     failures += more
     report: dict = {"control": options.control, "status": status, "views": []}
+    if options.ask:
+        report["asked"] = [line.strip() for part in re.findall(r"FRONTEND_PASS ask\s*\n(.*?)FRONTEND_PASS end", text, re.S) for line in part.splitlines() if line.strip()]
     for index in range(len(views)):
         view: dict = {"captures": {}}
         report["views"].append(view)
@@ -349,8 +380,9 @@ def jobs_script(options: argparse.Namespace, settings: tuple[str, ...]) -> tuple
     for view in views:
         script += [view] if view else []
         for _ in range(options.shots):
-            script += [f"wait {options.frames}", "g_stopTime 1", "wait 4", *regenerate(options), f"r_showFrontEndDigest {options.digest}", "wait 2",
-                       "r_showFrontEndDigest 0", *capture(options, f"fe_{shots}"), "g_stopTime 0"]
+            still = ["g_stopTime 1", "wait 4", *regenerate(options)] if not options.running else []
+            script += [f"wait {options.frames}", *still, f"r_showFrontEndDigest {options.digest}", f"wait {8 if options.running else 2}",
+                       "r_showFrontEndDigest 0", *capture(options, f"fe_{shots}"), *(["g_stopTime 0"] if still else [])]
             shots += 1
     return map_name, script + ["wait 1", "rendererFrontEndPrepStatus"], shots
 
@@ -373,7 +405,7 @@ def mode_jobs(options: argparse.Namespace) -> tuple[dict, list[str]]:
             failures += more
         captures = [game / f"screenshots/fe_{index}.tga" for index in range(shots)]
         missing = [path.name for path in captures if not path.is_file()]
-        rows = [drawn(row) for row in digests(text)]
+        rows = [drawn_running(row) if options.running else drawn(row) for row in digests(text)]
         failures += check_decals(options, name, digests(text))
         if missing or not rows:
             failures.append(f"{name}: {len(rows)} views and no {missing}")
@@ -393,6 +425,12 @@ def mode_jobs(options: argparse.Namespace) -> tuple[dict, list[str]]:
     report: dict = {"status": status, "processes": {"serial": len(seen[0]), "jobs": len(seen[1])}, "views": views,
                     "views_the_same": views - len(open_views), "captures": shots, "captures_the_same": shots - len(open_shots),
                     "sha256": {("jobs" if kind else "serial"): [run[2] for run in seen[kind]] for kind in seen}}
+    if options.running:
+        undecided = [index for index in open_shots if len({run[2][index] for run in seen[0]}) > 1]
+        report["captures_undecided"] = undecided
+        open_shots = [index for index in open_shots if index not in undecided]
+        if len(undecided) * 2 > shots:
+            failures.append(f"captures {undecided} of {shots} do not repeat with jobs_enable 0: nothing is proven")
     if open_views:
         first = open_views[0]
         failures.append(f"{len(open_views)} of {views} views are never the same with jobs_enable 0 and 1, first {first}: "
@@ -401,6 +439,19 @@ def mode_jobs(options: argparse.Namespace) -> tuple[dict, list[str]]:
         paths = [seen[kind][0][0] / f"screenshots/fe_{index}.tga" for kind in (0, 1)]
         failures.append(f"capture {index} is never the same with jobs_enable 0 and 1 ({compare_images(*paths)})")
     return report, failures
+
+
+def mode_verify(options: argparse.Namespace) -> tuple[dict, list[str]]:
+    map_name, script, views = scene_script(options)
+    script = [*FORCED, *script, "rendererFrontEndPrepStatus reset", "r_showFrontEndDigest 2"]
+    for index, view in enumerate(views):
+        script += [*([view] if view else []), f"wait {options.frames}", f"screenshot screenshots/fe_{index}.tga", "wait 2"]
+    game, text, failures = run_client(options, options.binary, f"verify-{tag(options)}", map_name, [*script, "rendererFrontEndPrepStatus"])
+    status, more = check_status("verify", text, needed_stages(options))
+    lit = len(re.findall(rf"FRONTEND_SURF \w+Interactions \d+ entity=\d+ material={WOUND} ", text))
+    if options.case == WOUND_CASE and not lit:
+        more.append("verify: no light reaches a wound")
+    return {"status": status, "lit_wounds": lit, "views": len(digests(text))}, failures + more
 
 
 def window_size(width: int, height: int) -> list[str]:
@@ -600,7 +651,7 @@ def mode_pair(options: argparse.Namespace) -> tuple[dict, list[str]]:
     return {**report, **(pair_report(rounds) if rounds else {})}, failures
 
 
-MODES = {"perf": mode_perf, "pair": mode_pair, "toggle": mode_toggle, "jobs": mode_jobs, "soak": mode_soak, "horde": mode_horde}
+MODES = {"perf": mode_perf, "pair": mode_pair, "verify": mode_verify, "toggle": mode_toggle, "jobs": mode_jobs, "soak": mode_soak, "horde": mode_horde}
 
 
 def tag(options: argparse.Namespace) -> str:
@@ -636,6 +687,9 @@ def main() -> int:
     parser.add_argument("--control", action="store_true", help="toggle: draw the parallel pass serially as well, to see what the scene does by itself")
     parser.add_argument("--shipped", action="store_true",
                         help="toggle: the parallel pass runs with the default settings, where only a crowd has to use the waves")
+    parser.add_argument("--running", action="store_true", help="jobs: leave the game clock running, so that the captures show monsters in mid step")
+    parser.add_argument("--ask", action="append", default=[], metavar="LINE",
+                        help="toggle: a console line to run after each view, whose output goes into the report (repeatable)")
     parser.add_argument("--laps", type=int, default=2, help="soak: times through the maps")
     parser.add_argument("--start-wave", type=int, default=12, help="horde: first wave")
     parser.add_argument("--wave-seconds", type=int, default=30)
@@ -647,6 +701,8 @@ def main() -> int:
     options.binary = options.binary.resolve()
     if not options.binary.is_file():
         parser.error(f"no client at {options.binary}")
+    if options.case == WOUND_CASE and options.mode in ("toggle", "jobs"):
+        parser.error("regenerateWorld takes the wounds off the monsters: use --mode verify")
 
     report, failures = MODES[options.mode](options)
     report = {"mode": options.mode, "run": tag(options), "set": options.set, **report, "failures": failures}

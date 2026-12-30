@@ -1031,6 +1031,9 @@ static bool GL_GpuDriven_BuildCurrentHiZ( int eye, int pyrIdx ) {
 	}
 	glUniform2i( glGpuDriven.hizLocViewSize, static_cast<GLint>( ph.vpW ), static_cast<GLint>( ph.vpH ) );
 	glUniform2i( glGpuDriven.hizLocViewOrigin, attached != 0 ? ph.vpX : 0, attached != 0 ? ph.vpY : 0 );
+	// Image stores wait for nothing on their own: the culling of the last view may
+	// still read the levels.
+	glMemoryBarrier( GL_SHADER_IMAGE_ACCESS_BARRIER_BIT );
 	glDispatchCompute( pyr.size.groupsX, pyr.size.groupsY, 1u );
 	glMemoryBarrier( GL_TEXTURE_FETCH_BARRIER_BIT );
 	for ( uint32_t k = 0u; k < VK_GPU_DRIVEN_HIZ_LEVELS; ++k ) {

@@ -2352,6 +2352,25 @@
       "accessibility": "Standard focusable choiceDef row."
     },
     {
+      "id": "game.toggle_crouch",
+      "pane": "Game Options",
+      "section": "Gameplay And View",
+      "path": "Settings > Game Options > Gameplay And View > Toggle Crouch",
+      "source": "game",
+      "container": "set_game_togglecrouch",
+      "widgets": [
+        "set_game_togglecrouch_value"
+      ],
+      "widget_type": "choice",
+      "label_key": "#str_232745",
+      "choices_key": "#str_200059",
+      "target_type": "cvar",
+      "target": "in_toggleCrouch",
+      "default": "0",
+      "restart_required": false,
+      "accessibility": "Standard focusable choiceDef row."
+    },
+    {
       "id": "game.scope_sensitivity",
       "pane": "Game Options",
       "section": "Gameplay And View",
@@ -3974,6 +3993,25 @@
         "high": "1"
       },
       "accessibility": "Focusable choiceDef row. The physics mode is committed when a map loads, so a change applies from the next map or saved game; in multiplayer every peer follows the server's value."
+    },
+    {
+      "id": "game.protect_companions",
+      "pane": "Game Options",
+      "section": "Gameplay And View",
+      "path": "Settings > Game Options > Gameplay And View > Protect Companions",
+      "source": "game",
+      "container": "set_game_protectcompanions",
+      "widgets": [
+        "set_game_protectcompanions_value"
+      ],
+      "widget_type": "choice",
+      "label_key": "#str_234449",
+      "choices_key": "#str_234450",
+      "target_type": "cvar",
+      "target": "g_protectCompanions",
+      "default": "0",
+      "restart_required": false,
+      "accessibility": "Focusable choiceDef row under the Cheats heading. Greyed out and skipped while a multiplayer game runs; not archived, so it reads Off after each launch."
     },
     {
       "id": "game.gun_position",

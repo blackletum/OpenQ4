@@ -141,6 +141,17 @@ typedef struct rbSurfaceState_s {
 
 static rbSurfaceState_t	rbSurface;
 
+// The compute program that builds every depth level at once.
+typedef struct rbDepthLevelsProgram_s {
+	GLuint				program;
+	int					generation;
+	bool				tried;
+	GLint				view;
+	GLint				depthInfo;
+} rbDepthLevelsProgram_t;
+
+static rbDepthLevelsProgram_t rbDepthLevelsProgram;
+
 /*
 ===============================================================================
 
@@ -190,6 +201,10 @@ void RB_SurfaceBuffer_Shutdown( void ) {
 		}
 		memset( &program, 0, sizeof( program ) );
 	}
+	if ( rbDepthLevelsProgram.program != 0 && contextLive && rbDepthLevelsProgram.generation == tr.glContextGeneration ) {
+		glDeleteProgram( rbDepthLevelsProgram.program );
+	}
+	memset( &rbDepthLevelsProgram, 0, sizeof( rbDepthLevelsProgram ) );
 }
 
 static const rbSurfaceProgram_t *RB_SurfaceBuffer_Program( int index ) {
@@ -249,6 +264,143 @@ static void RB_SurfaceBuffer_DepthLevels( int base, int last ) {
 // loop. Without it every sample reads the full-size depth.
 static int RB_SurfaceBuffer_AllocatedLevels( void ) {
 	return glConfig.backendCaps.hasTextureStorage && glTexStorage2D != NULL ? SURFACE_DEPTH_MIPS : 0;
+}
+
+// The levels of SURFACE_AO_LINEAR and SURFACE_AO_MIP in one dispatch, the
+// counterpart of Vulkan/shaders/surface_depth.comp: each 8x8 group reduces a
+// 16x16 block of view pixels to one texel of the coarsest level.
+static_assert( RB_UNIT_WORLD_DEPTH == 6 && SURFACE_DEPTH_MIPS == 4, "the program below reads the world depth from unit 6 and writes five levels" );
+static const char *const rbDepthLevelsSource = R"(#version 430
+layout( local_size_x = 8, local_size_y = 8 ) in;
+
+layout( binding = 6 ) uniform sampler2D WorldDepth;
+layout( binding = 0, r32f ) uniform writeonly image2D Levels[5];
+
+uniform ivec4 view;		// view size, levels above 0
+uniform vec4 depthInfo;	// as occlusionBlock_t::depthInfo; z: occlusion radius
+
+const float kMaxDepth = 60000.0;
+
+shared float groupDepth[64];
+
+float LinearizeDepth( float depth ) {
+	if ( depth >= 0.99999 ) {
+		return -1.0;
+	}
+	float denom = depth + depthInfo.x;
+	if ( abs( denom ) < 0.000005 ) {
+		denom = denom < 0.0 ? -0.000005 : 0.000005;
+	}
+	float viewDepth = -depthInfo.y / denom;
+	return viewDepth > 0.0 ? min( viewDepth, kMaxDepth ) : -1.0;
+}
+
+float FilterDepthBlock( vec4 depths, float radius ) {
+	bvec4 drawn = greaterThanEqual( depths, vec4( 0.0 ) );
+	vec4 present = vec4( drawn );
+	// Selected, not computed: arithmetic beside 1.0e30, which a compiler may
+	// reorder, loses the depth.
+	vec4 candidates = mix( vec4( 1.0e30 ), depths, drawn );
+	float nearest = min( min( candidates.x, candidates.y ), min( candidates.z, candidates.w ) );
+	if ( nearest > 1.0e29 ) {
+		return -1.0;
+	}
+	vec4 weights = present * clamp( vec4( 1.0 ) - ( depths - nearest ) / max( radius, 1.0e-3 ), 0.0, 1.0 );
+	return dot( weights, vec4( 1.0 ) ) / dot( weights, vec4( 1.0 ) / max( depths, vec4( 1.0e-6 ) ) );
+}
+
+float ViewDepth( ivec2 pixel ) {
+	return LinearizeDepth( texelFetch( WorldDepth, min( pixel, view.xy - 1 ), 0 ).x );
+}
+
+// The 2x2 block of a finer level that starts at this thread, `stride` threads
+// apart. A level of an odd size repeats its last texel.
+float Reduce( uint index, uint stride, ivec2 texel, int finer ) {
+	ivec2 last = ( ( view.xy + ( 1 << finer ) - 1 ) >> finer ) - 1;
+	uint right = texel.x < last.x ? stride : 0u;
+	uint up = texel.y < last.y ? 8u * stride : 0u;
+	return FilterDepthBlock( vec4( groupDepth[index], groupDepth[index + right],
+		groupDepth[index + up], groupDepth[index + right + up] ), depthInfo.z );
+}
+
+void main() {
+	ivec2 cell = ivec2( gl_GlobalInvocationID.xy );
+	ivec2 base = cell * 2;
+	vec4 depths = vec4( ViewDepth( base ), ViewDepth( base + ivec2( 1, 0 ) ),
+		ViewDepth( base + ivec2( 0, 1 ) ), ViewDepth( base + ivec2( 1, 1 ) ) );
+	imageStore( Levels[0], base, vec4( depths.x ) );
+	imageStore( Levels[0], base + ivec2( 1, 0 ), vec4( depths.y ) );
+	imageStore( Levels[0], base + ivec2( 0, 1 ), vec4( depths.z ) );
+	imageStore( Levels[0], base + ivec2( 1, 1 ), vec4( depths.w ) );
+	if ( view.z == 0 ) {
+		return;
+	}
+	uvec2 local = gl_LocalInvocationID.xy;
+	uint index = gl_LocalInvocationIndex;
+	float reduced = FilterDepthBlock( depths, depthInfo.z );
+	imageStore( Levels[1], cell, vec4( reduced ) );
+	groupDepth[index] = reduced;
+	memoryBarrierShared();
+	barrier();
+	if ( ( ( local.x | local.y ) & 1u ) == 0u ) {
+		reduced = Reduce( index, 1u, cell, 1 );
+		imageStore( Levels[2], cell >> 1, vec4( reduced ) );
+		groupDepth[index] = reduced;
+	}
+	memoryBarrierShared();
+	barrier();
+	if ( ( ( local.x | local.y ) & 3u ) == 0u ) {
+		reduced = Reduce( index, 2u, cell >> 1, 2 );
+		imageStore( Levels[3], cell >> 2, vec4( reduced ) );
+		groupDepth[index] = reduced;
+	}
+	memoryBarrierShared();
+	barrier();
+	if ( index == 0u ) {
+		imageStore( Levels[4], cell >> 3, vec4( Reduce( 0u, 4u, cell >> 2, 3 ) ) );
+	}
+}
+)";
+
+// NULL where the levels have to be drawn one by one.
+static const rbDepthLevelsProgram_t *RB_SurfaceBuffer_DepthLevelsProgram( void ) {
+	rbDepthLevelsProgram_t &levels = rbDepthLevelsProgram;
+	if ( levels.tried && levels.generation == tr.glContextGeneration ) {
+		return levels.program != 0 ? &levels : NULL;
+	}
+	memset( &levels, 0, sizeof( levels ) );
+	levels.tried = true;
+	levels.generation = tr.glContextGeneration;
+	if ( glConfig.backendCaps.glVersion < 4.3f || RB_SurfaceBuffer_AllocatedLevels() != SURFACE_DEPTH_MIPS
+			|| glDispatchCompute == NULL || glBindImageTexture == NULL || glMemoryBarrier == NULL ) {
+		return NULL;
+	}
+	const GLuint shader = glCreateShader( GL_COMPUTE_SHADER );
+	glShaderSource( shader, 1, &rbDepthLevelsSource, NULL );
+	glCompileShader( shader );
+	const GLuint program = glCreateProgram();
+	glAttachShader( program, shader );
+	glLinkProgram( program );
+	GLint compiled = GL_FALSE;
+	GLint linked = GL_FALSE;
+	glGetShaderiv( shader, GL_COMPILE_STATUS, &compiled );
+	glGetProgramiv( program, GL_LINK_STATUS, &linked );
+	char log[1024] = {};
+	if ( compiled != GL_TRUE ) {
+		glGetShaderInfoLog( shader, sizeof( log ) - 1, NULL, log );
+	} else if ( linked != GL_TRUE ) {
+		glGetProgramInfoLog( program, sizeof( log ) - 1, NULL, log );
+	}
+	glDeleteShader( shader );
+	if ( linked != GL_TRUE ) {
+		common->Warning( "surface buffer: no compute depth levels, drawing them instead: %s", log );
+		glDeleteProgram( program );
+		return NULL;
+	}
+	levels.program = program;
+	levels.view = glGetUniformLocation( program, "view" );
+	levels.depthInfo = glGetUniformLocation( program, "depthInfo" );
+	return &levels;
 }
 
 // Draw into a level of the bound pyramid while only the finer one is sampled.
@@ -482,9 +634,35 @@ static bool RB_SurfaceBuffer_DrawPass( int index, idRenderTexture *target, int x
 	return true;
 }
 
+static void RB_SurfaceBuffer_DispatchPyramid( const rbDepthLevelsProgram_t &levels, int viewWidth, int viewHeight ) {
+	glUseProgram( levels.program );
+	glUniform4i( levels.view, viewWidth, viewHeight, rbSurface.depthLevels, 0 );
+	glUniform4f( levels.depthInfo, rbSurface.block.depthInfo[0], rbSurface.block.depthInfo[1], rbSurface.block.params[0], 0.0f );
+	for ( int level = 0; level <= SURFACE_DEPTH_MIPS; level++ ) {
+		glBindImageTexture( level, rbSurface.depthTexture, level, GL_FALSE, 0, GL_WRITE_ONLY, GL_R32F );
+	}
+	// Image stores wait for nothing on their own: the passes of the last eye or
+	// frame may still read the levels.
+	glMemoryBarrier( GL_SHADER_IMAGE_ACCESS_BARRIER_BIT );
+	// One group per 16x16 block of view pixels.
+	glDispatchCompute( ( viewWidth + 15 ) / 16, ( viewHeight + 15 ) / 16, 1 );
+	// Read by the passes below, or drawn over once r_surfaceBufferMerge is 0.
+	glMemoryBarrier( GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT );
+	for ( int level = 0; level <= SURFACE_DEPTH_MIPS; level++ ) {
+		glBindImageTexture( level, 0, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R32F );
+	}
+	glUseProgram( 0 );
+}
+
 static bool RB_SurfaceBuffer_BuildPyramid( idImage *worldDepth, int viewWidth, int viewHeight ) {
 	RB_SurfaceBuffer_BindDepthTexture( worldDepth, RB_UNIT_WORLD_DEPTH );
 	RB_SurfaceBuffer_BindPyramid();
+	const rbDepthLevelsProgram_t *levels = r_surfaceBufferMerge.GetBool() ? RB_SurfaceBuffer_DepthLevelsProgram() : NULL;
+	rbSurface.status.levelsDispatched = levels != NULL;
+	if ( levels != NULL ) {
+		RB_SurfaceBuffer_DispatchPyramid( *levels, viewWidth, viewHeight );
+		return true;
+	}
 	RB_SurfaceBuffer_BeginDepthLevel( 0 );
 	bool drawn = RB_SurfaceBuffer_DrawPass( RB_SURFACE_PROGRAM_LINEAR, NULL, 0, 0, viewWidth, viewHeight );
 	for ( int level = 1; level <= rbSurface.depthLevels && drawn; level++ ) {

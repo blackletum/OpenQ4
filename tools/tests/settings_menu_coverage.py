@@ -1306,6 +1306,7 @@ def main() -> None:
         "r_screenshotFormat",
         "g_autoSkipCinematics",
         "com_skipLogoVideos",
+        "g_protectCompanions",
         "cl_gunfov",
         "cl_gunfov_adjust",
         "cl_gun_x",
@@ -1355,6 +1356,8 @@ def main() -> None:
         "set_game_skiplogos",
         "set_game_screenfilter",
         "set_game_filterstrength",
+        "set_game_cheats",
+        "set_game_protectcompanions",
         "set_game_viewweapon",
         "set_game_cl_gunfov",
         "set_game_cl_gunfov_adjust",
@@ -1402,9 +1405,14 @@ def main() -> None:
     ]
     for row in game_rows:
         require(game_gui, f"windowDef {row}", "Game Options definitions")
-        if row not in ("set_game_viewweapon", "set_game_vr", "set_game_video", "set_game_stereo"):
+        if row not in ("set_game_cheats", "set_game_viewweapon", "set_game_vr", "set_game_video", "set_game_stereo"):
             require(mainmenu, f'{row}::visible', "Game Options show/hide events")
             require(game_hovers, f"windowDef {row}_hover", "Game Options hovers")
+    # the companion cheat acts only in the campaign: greyed out in multiplayer
+    resting = re.search(r'if \( "gui::ingame" == 2 \) \{([^}]*set_game_protectcompanions::noevents" "1"[^}]*)\} else \{([^}]*)\}', mainmenu)
+    if resting is None or "set_game_protectcompanions_hover::visible\" \"0\"" not in resting.group(1) or \
+            "set_game_protectcompanions::noevents\" \"0\"" not in resting.group(2):
+        raise AssertionError("Protect Companions must rest in multiplayer and wake in the campaign")
 
     system_surface = system_gui + "\n" + popups_gui + "\n" + mainmenu
     # The slider's range is the C++ scroll range below (0..29): its last step
@@ -1448,11 +1456,11 @@ def main() -> None:
     for token in (
         "rect\t204,104,377,16",
         "rect\t0,128,640,256",
-        "rect\t-24,-41,640,2858",
+        "rect\t-24,-41,640,2930",
         "rect\t613,128,16,256",
-        "high\t106",
+        "high\t109",
         "cvar\tgui_set_game_scroll",
-        "640,2858",
+        "640,2930",
     ):
         require(game_gui + mainmenu, token, "Game Options scroll coverage")
     for token in (
@@ -1462,15 +1470,15 @@ def main() -> None:
         "#str_229960",
         "game_section_choice",
         'set "gui::gui_set_game_scroll" "0"',
-        'set "gui::gui_set_game_scroll" "12"',
-        'set "gui::gui_set_game_scroll" "22"',
-        'set "gui::gui_set_game_scroll" "42"',
-        'set "gui::gui_set_game_scroll" "49"',
-        'set "gui::gui_set_game_scroll" "61"',
-        'set "gui::gui_set_game_scroll" "69"',
-        'set "gui::gui_set_game_scroll" "76"',
-        'set "gui::gui_set_game_scroll" "94"',
-        'set "gui::gui_set_game_scroll" "99"',
+        'set "gui::gui_set_game_scroll" "13"',
+        'set "gui::gui_set_game_scroll" "23"',
+        'set "gui::gui_set_game_scroll" "43"',
+        'set "gui::gui_set_game_scroll" "50"',
+        'set "gui::gui_set_game_scroll" "62"',
+        'set "gui::gui_set_game_scroll" "72"',
+        'set "gui::gui_set_game_scroll" "79"',
+        'set "gui::gui_set_game_scroll" "97"',
+        'set "gui::gui_set_game_scroll" "102"',
         'set "cmd" "applySettingsScroll game"',
         "set_game_section_choice::noevents",
     ):
@@ -1483,7 +1491,7 @@ def main() -> None:
     reject(audio_gui + mainmenu, "set gui_set_audio_scroll", "Audio scroll cvar command")
     for token in (
         'gui_set_sys_scroll( "gui_set_sys_scroll", "0", CVAR_GUI | CVAR_INTEGER, "display menu scroll step", 0, 29 )',
-        'gui_set_game_scroll( "gui_set_game_scroll", "0", CVAR_GUI | CVAR_INTEGER, "game menu scroll step", 0, 106 )',
+        'gui_set_game_scroll( "gui_set_game_scroll", "0", CVAR_GUI | CVAR_INTEGER, "game menu scroll step", 0, 109 )',
         "HandleMainMenuSettingsScrollInput( guiActive, event->evValue )",
         'MainMenuWindowStateEqualsInt( gui, "desktop::curr", page.expectedPage )',
         "MainMenuSettingsPopupIsVisible( gui )",

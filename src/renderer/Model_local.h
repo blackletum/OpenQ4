@@ -392,7 +392,9 @@ public:
 	int							NumMeshVerts( void ) const;
 	bool						HasSkinSpaceToLocalMats( void ) const { return skinSpaceToLocalMats.Num() == joints.Num() && joints.Num() > 0; }
 	bool						PrepareParallelSurfaces( const struct renderEntity_s *ent, const struct viewEntity_s *vEnt, const idJointMat *entJoints, bool gpuJointPaletteReady, bool shadowOnly, idRenderModelStatic *staticModel, idList<md5MeshSkinWork_t> &outMeshWork );
-	void						FinalizeParallelSurfaces( idRenderModelStatic *staticModel, const md5MeshSkinWork_t *meshWork, int numMeshWork ) const;
+	// Any thread, once the surfaces are skinned; Finalize is for the main thread.
+	void						BoundParallelSurfaces( idRenderModelStatic *staticModel ) const;
+	void						FinalizeParallelSurfaces( const md5MeshSkinWork_t *meshWork, int numMeshWork ) const;
 
 private:
 	idRenderModel *				InstantiateDynamicModelInternal( const struct renderEntity_s *ent, const struct viewDef_s *view, idRenderModel *cachedModel, dword surfMask, bool shadowOnly );

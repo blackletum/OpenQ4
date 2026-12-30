@@ -2,7 +2,7 @@
 sections 7, 9 and 13.7; UI-01): the stock page's rows
 (guis/menu/settings/game.gui) in the settings sub-page
 (retained_settings_rows), on five tabs of at most two
-columns: GENERAL (gameplay | interface, items and players, video capture),
+columns: GENERAL (gameplay, storage | interface, video capture, cheats),
 HUD (HUD | crosshair), VIEW WEAPON (its place | its view), ACCESSIBILITY
 (motion, color vision | visibility, subtitles) and VIRTUAL REALITY (its rows | the rest of them,
 stereoscopic 3D). In VR (retained_vr) the page opens on VIRTUAL REALITY,
@@ -183,6 +183,11 @@ SECTIONS = (
         toggle("game_videoaudio", "#str_232910", "com_videoAudio"),
         choice("game_videotiming", "#str_232911", "com_videoTiming", "#str_232912", VIDEO_TIMINGS),
     )),
+    # Cheats (issue #270), last on GENERAL's second column: the first is full.
+    # Not archived, so each reads Off after a launch, and off in multiplayer.
+    ("cheats", "#str_234448", (
+        toggle("game_protectcompanions", "#str_234449", "g_protectCompanions"),
+    )),
     # Files & Storage (Phase 2 user storage): capture UX toggles plus the
     # Folders & Storage modal opener under GAMEPLAY on GENERAL's first column.
     ("storage", "#str_234200", (
@@ -207,7 +212,7 @@ def setting_rows() -> list:
 # whole sections under their headings, or a run of one section's rows
 # (section, first, end) where the tab is that section alone.
 TABS = (
-    ("general", "#str_231542", (("gameplay", "storage"), ("interface", "video"))),
+    ("general", "#str_231542", (("gameplay", "storage"), ("interface", "video", "cheats"))),
     ("hud", "#str_231235", (("hud",), ("crosshair",))),
     ("viewweapon", "#str_229952", (("viewweapon", 0, VIEW_PLACE), ("viewweapon", VIEW_PLACE, None))),
     ("accessibility", "#str_232542", (("motion", "colors"), ("visibility", "subtitles"))),
@@ -239,6 +244,8 @@ def dependencies() -> dict:
       session), Snap Turn Angle with smooth turning, and the Aim Laser and
       Two-Handed Grip with head aim;
     - Record Sound while the video format is GIF, which has no sound;
+    - Protect Companions in multiplayer, where the game ignores it
+      (idGameLocal::IsProtectedCompanion);
     - the stereo depth, convergence and eye swap with Stereoscopic 3D off;
     - the subtitle options with Dialogue Subtitles off (the game draws no
       subtitle, Subtitles.inl).
@@ -263,6 +270,7 @@ def dependencies() -> dict:
         "game_vrtwohanded": hand_aim,
         "game_vrweaponpitch": hand_aim,
         "game_vrweaponyaw": hand_aim,
+        "game_protectcompanions": {"op": "!", "args": [{"state": "game.multiplayer"}]},
         "game_videoaudio": {"op": "!=", "args": [_cvar("com_videoFormat"), "gif"]},
         **{ident: {"op": "!=", "args": [_cvar("r_stereo3D"), 0]}
            for ident in ("game_stereodepth", "game_stereoconvergence", "game_stereoswap")},
@@ -329,6 +337,7 @@ def game_document(touch: bool = False) -> dict:
         "game.crosshair": {"type": "number", "initial": 1}, "game.crosshairImage": {"type": "string", "initial": ""},
         "game.corpseTime": {"type": "number", "initial": 0}, "game.language": {"type": "number", "initial": 0},
         "game.languageReloaded": {"type": "boolean", "initial": False},
+        "game.multiplayer": {"type": "boolean", "initial": False},
     })
     for verb in VERBS:
         doc.actions[verb] = {"operation": "session.menuValue", "input": "number",

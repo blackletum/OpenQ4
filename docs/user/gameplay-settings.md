@@ -43,6 +43,21 @@ Turbo makes you move faster and removes weapon reloads, including the shotgun pu
 
 The console setting is `g_turboMode` (`0` off, `1` on). Turning it on during a reload cancels that reload; turning it off restores normal magazines and reloads.
 
+## Single-player cheats
+
+**Settings → Game Options → General → Protect Companions** keeps your companions alive: marines and everyone else on your side, the vehicles they drive and the marines' tram lose no health. Companions still flinch when they are hit, and enemies take damage as usual. **(Unreleased.)**
+
+It starts at **Off** every time you launch the game, isn't stored in saved games and is greyed out in a multiplayer game, where it does nothing.
+
+`god` has no menu row. To use either from the console, open it with `` ` ``, `~` or `Shift+Esc` and type:
+
+| Type | What it does |
+|---|---|
+| `god` | You lose no health, and neither does a vehicle while you drive it. Type it again to turn it off. |
+| `g_protectCompanions 1` | The same as **Protect Companions**; `g_protectCompanions 0` turns it off. |
+
+Characters the story means to kill still die, so no mission gets stuck. For the same reason a companion who already has 10 health or less isn't covered: turn the setting on before a fight, or let a medic heal them first.
+
 ## HUD and crosshair
 
 ### Gameplay status bar
@@ -385,6 +400,7 @@ All of these are saved automatically. Type them in the console, or put them in a
 |---|---:|---|
 | `g_skill` | `1` | Difficulty, `0` Private to `4` Warlord. A saved game brings back its own. |
 | `g_turboMode` | `0` | Turbo Mode (single-player). |
+| `g_protectCompanions` | `0` | `1` keeps your companions and their vehicles from losing health (single-player cheat, not saved; **Protect Companions** in the menu). **(Unreleased.)** |
 | `ui_autoSwitch` | `2` | Weapon pickups: `0` never switch, `1` always switch (Quake 4), `2` smart. **New in 0.15.0:** Quake 4's switch was `0` or `1`, default `1`. |
 | `g_fov` | `90` | Field of view, measured on a 4:3 screen. |
 | `com_skipLogoVideos` | `0` | `1` skips the logo movies at launch. |

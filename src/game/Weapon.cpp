@@ -1521,7 +1521,9 @@ void rvWeapon::ApplyViewWeaponHand( const idVec3 &eye, const idMat3 &view, idVec
 	if ( cl_gunHand.GetInteger() == 2 ) {
 		// Reflect in the eye's forward/up plane. Keep the user's fine
 		// adjustment in screen space so positive Y always moves left.
-		origin = VRBody_MirrorPoint( origin, eye + left * cl_gun_y.GetFloat(), left );
+		float handOffset;
+		owner->GetViewWeaponOffset( handOffset );
+		origin = VRBody_MirrorPoint( origin, eye + left * handOffset, left );
 		for ( int i = 0; i < 3; ++i ) {
 			axis[i] = VRBody_MirrorPoint( axis[i], vec3_origin, left );
 		}
