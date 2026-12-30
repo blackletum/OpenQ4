@@ -688,7 +688,7 @@ static const char* SoundTranscriptText( const idSoundShader* shader, const idSou
 			const rvDeclLipSync* caption = name != NULL ? SoundDeclaredLipSync( name ) : NULL;
 			text = caption != NULL && caption->GetRawTranscribeText()[0] ? caption->GetSubtitleText() : NULL;
 			if( SoundSubtitleTextUsable( text ) ) {
-				if( status != NULL ) *status = SoundTranscript::Authored;
+				if( status != NULL ) *status = SoundTranscript::Caption;
 				return text;
 			}
 		}
@@ -713,11 +713,31 @@ static const char* SoundTranscriptText( const idSoundShader* shader, const idSou
 	return text;
 }
 
+// What a sound is, for closed captions ("[Strogg growl]"): openQ4's own lipSync named
+// "effect/<sample path>" or "effect/<shader>" (openq4_effect_captions.lipsync). Unlike
+// words, a shader's description fits every sample it may choose.
+static const char* SoundEffectText( const idSoundShader* shader, const idSoundSample* sample ) {
+	const std::string_view baseSample = SoundRadioFilter_StripSampleName( sample->GetName() );
+	idStr key( "effect/" );
+	key.Append( baseSample.data(), static_cast<int>( baseSample.size() ) );
+	key.StripFileExtension();
+	idStr shaderKey( "effect/" ); shaderKey += shader->GetName();
+	const char* names[2] = { key.c_str(), shaderKey.c_str() };
+	for( const char* name : names ) {
+		const rvDeclLipSync* effect = SoundDeclaredLipSync( name );
+		const char* text = effect != NULL && effect->GetRawTranscribeText()[0] ? effect->GetSubtitleText() : NULL;
+		if( SoundSubtitleTextUsable( text ) ) return text;
+	}
+	return NULL;
+}
+
 // The caption a channel shows now, if any. Captions follow authored playback,
 // not the user's volume or hardware-voice allocation, so they remain useful with
 // dialogue muted or a lost audio device. A line that has reached its end shows
 // its last words until the mixer frees the channel. Speech without a transcript
-// gives a cue with no text; the caller decides whether to show it.
+// gives a cue with no text; the caller decides whether to show it. Closed captions
+// also describe sounds without words, a creature's growl included, and those cues
+// are marked as effects.
 static bool SoundChannelSubtitle( idSoundWorldLocal* world, idSoundEmitterLocal* emitter, idSoundChannel* channel, const int now, soundSubtitle_t& cue ) {
 	if( channel == NULL || channel->soundShader == NULL || channel->leadinSample == NULL || now < channel->startTime ) return false;
 	const int flags = channel->parms.soundShaderFlags;
@@ -751,14 +771,24 @@ static bool SoundChannelSubtitle( idSoundWorldLocal* world, idSoundEmitterLocal*
 	if( !std::isfinite( audible ) || audible <= SOUND_WORLD_VOLUME_EPSILON ) return false;
 	SoundTranscript transcript = SoundTranscript::Undeclared;
 	const char* text = SoundTranscriptText( channel->soundShader, sample, sample == channel->leadinSample, &transcript );
-	if( !dialogue ) {
-		if( transcript != SoundTranscript::Authored || text == NULL ) return false;
-	} else if( !SoundCaptionAllowed( ( flags & SSF_CREATURE_SPEECH ) != 0, transcript ) ) {
-		return false;
+	const bool allowed = SoundCaptionAllowed( ( flags & SSF_CREATURE_SPEECH ) != 0, transcript );
+	// openQ4's own caption/ entries are words even where the sound plays as an effect
+	// (the Strogg computers); a pack's entry for such a sound describes it.
+	const bool words = text != NULL && ( dialogue ? allowed : transcript == SoundTranscript::Caption );
+	bool effect = false;
+	if( !words && ui_subtitleClosedCaptions.GetBool() && audible > SOUND_EFFECT_CAPTION_VOLUME ) {
+		const char* description = !dialogue && transcript == SoundTranscript::Authored ? text : SoundEffectText( channel->soundShader, sample );
+		if( description != NULL ) {
+			text = description;
+			effect = true;
+		}
 	}
+	if( !words && !effect && ( !dialogue || !allowed ) ) return false;
 	cue = { text, channel->soundShader->GetName(), emitter->Index(), emitter->emitterId,
 			channel->startTime, cursor, sample->LengthInMsec(), IsRadioChatterChannel( channel ),
-			text != NULL, transcript == SoundTranscript::Authored, transcript == SoundTranscript::Script };
+			text != NULL, transcript == SoundTranscript::Authored || transcript == SoundTranscript::Caption,
+			transcript == SoundTranscript::Script, effect };
+	if( effect ) cue.authored = cue.script = false;
 	return true;
 }
 
@@ -779,6 +809,8 @@ static void SoundKeepNewestSubtitle( soundSubtitle_t* cues, int& count, const in
 void idSoundWorldLocal::RememberSubtitleTail( idSoundEmitterLocal* emitter, idSoundChannel* channel, const int now ) {
 	soundSubtitle_t cue;
 	if( emitter == NULL || !SoundChannelSubtitle( this, emitter, channel, now, cue ) ) return;
+	// An effect's caption keeps its own time and never costs a speaker their last words.
+	if( cue.effect ) return;
 	const int shown = Max( 0, now - cue.startTime );
 	const int until = now + Min( SOUND_SUBTITLE_MIN_DISPLAY_MSEC, Max( SOUND_SUBTITLE_TAIL_MSEC, SOUND_SUBTITLE_MIN_DISPLAY_MSEC - shown ) );
 	// Replace this emitter's older tail, else the one that ends first.
@@ -803,7 +835,23 @@ void idSoundWorldLocal::RememberSubtitleTail( idSoundEmitterLocal* emitter, idSo
 	if( slot == numSubtitleTails ) ++numSubtitleTails;
 }
 
+// A described sound is playing now. Sounds with the same text are one caption from the
+// first of them until they have all been quiet for SOUND_EFFECT_CAPTION_GAP_MSEC.
+void idSoundWorldLocal::HearEffectCaption( const soundSubtitle_t& cue, const idSoundShader* shader, const int now ) {
+	int slot = numEffectCaptions < SOUND_EFFECT_CAPTIONS ? numEffectCaptions : 0;
+	for( int i = 0; i < numEffectCaptions; ++i ) {
+		if( !effectCaptions[i].text.Cmp( cue.text ) ) {
+			effectCaptions[i].heardTime = now;
+			return;
+		}
+		if( numEffectCaptions == SOUND_EFFECT_CAPTIONS && effectCaptions[i].startTime < effectCaptions[slot].startTime ) slot = i;
+	}
+	effectCaptions[slot] = { cue.text, shader, cue.emitterIndex, cue.speakerId, now, now };
+	if( slot == numEffectCaptions ) ++numEffectCaptions;
+}
+
 void idSoundWorldLocal::ForgetSubtitleTails( const int emitterIndex, const int logicalChannel ) {
+	if( emitterIndex < 0 ) numEffectCaptions = 0;
 	for( int i = numSubtitleTails - 1; i >= 0; --i ) {
 		if( emitterIndex >= 0 && subtitleTails[i].emitterIndex != emitterIndex ) continue;
 		if( logicalChannel != SCHANNEL_ANY && subtitleTails[i].logicalChannel != logicalChannel ) continue;
@@ -813,15 +861,23 @@ void idSoundWorldLocal::ForgetSubtitleTails( const int emitterIndex, const int l
 }
 
 // The two newest transcribed lines, with untranscribed speech marked in any slot
-// they leave while ui_subtitleUntranscribed is set. No stale event queue survives
+// they leave while ui_subtitleUntranscribed is set, and sound effects described in
+// what is left after that. An effect comes before the speech beside it, so the line
+// being read keeps its place at the bottom of the panel. No stale event queue survives
 // stops or restore; held tails yield to a new line from the same emitter.
 int idSoundWorldLocal::GetSubtitles( soundSubtitle_t* cues, int capacity ) {
 	if( cues == NULL || capacity <= 0 ) return 0;
 	capacity = Min( capacity, 2 );
 	const int now = GetSoundTime();
 	const bool untranscribed = ui_subtitleUntranscribed.GetBool();
-	soundSubtitle_t spoken[2], marked[2];
-	int numSpoken = 0, numMarked = 0;
+	soundSubtitle_t spoken[2], marked[2], described[2];
+	int numSpoken = 0, numMarked = 0, numDescribed = 0;
+	for( int i = numEffectCaptions - 1; i >= 0; --i ) {
+		if( ui_subtitleClosedCaptions.GetBool() && now >= effectCaptions[i].heardTime &&
+			now - effectCaptions[i].heardTime < SOUND_EFFECT_CAPTION_GAP_MSEC ) continue;
+		effectCaptions[i] = effectCaptions[numEffectCaptions - 1];
+		--numEffectCaptions;
+	}
 	int liveEmitters[64], liveStarts[64], numLive = 0;
 	for( int e = 0; e < emitters.Num(); ++e ) {
 		idSoundEmitterLocal* emitter = emitters[e];
@@ -829,6 +885,10 @@ int idSoundWorldLocal::GetSubtitles( soundSubtitle_t* cues, int capacity ) {
 		for( int c = 0; c < emitter->channels.Num(); ++c ) {
 			soundSubtitle_t cue;
 			if( !SoundChannelSubtitle( this, emitter, emitter->channels[c], now, cue ) ) continue;
+			if( cue.effect ) {
+				HearEffectCaption( cue, emitter->channels[c]->soundShader, now );
+				continue;
+			}
 			if( numLive < 64 ) { liveEmitters[numLive] = cue.emitterIndex; liveStarts[numLive] = cue.startTime; ++numLive; }
 			if( cue.transcribed ) SoundKeepNewestSubtitle( spoken, numSpoken, capacity, cue );
 			else if( untranscribed ) SoundKeepNewestSubtitle( marked, numMarked, capacity, cue );
@@ -845,13 +905,24 @@ int idSoundWorldLocal::GetSubtitles( soundSubtitle_t* cues, int capacity ) {
 			continue;
 		}
 		const soundSubtitle_t cue = { tail.transcribed ? tail.text.c_str() : NULL, tail.shader->GetName(), tail.emitterIndex, tail.speakerId,
-			tail.startTime, tail.durationMsec - 1, tail.durationMsec, tail.radio, tail.transcribed, tail.authored, tail.script };
+			tail.startTime, tail.durationMsec - 1, tail.durationMsec, tail.radio, tail.transcribed, tail.authored, tail.script, false };
 		if( cue.transcribed ) SoundKeepNewestSubtitle( spoken, numSpoken, capacity, cue );
 		else if( untranscribed ) SoundKeepNewestSubtitle( marked, numMarked, capacity, cue );
 	}
+	for( int i = 0; i < numEffectCaptions; ++i ) {
+		const soundEffectCaption_t& effect = effectCaptions[i];
+		const int shown = now - effect.startTime, quiet = now - effect.heardTime;
+		if( shown >= SOUND_EFFECT_CAPTION_MAX_MSEC || ( quiet >= SOUND_SUBTITLE_TAIL_MSEC && shown >= SOUND_SUBTITLE_MIN_DISPLAY_MSEC ) ) continue;
+		SoundKeepNewestSubtitle( described, numDescribed, capacity, { effect.text.c_str(), effect.shader->GetName(), effect.emitterIndex,
+			effect.speakerId, effect.startTime, shown, SOUND_EFFECT_CAPTION_MAX_MSEC, false, true, false, false, true } );
+	}
+	soundSubtitle_t speech[2];
+	int numSpeech = 0;
+	for( int i = 0; i < numSpoken; ++i ) SoundKeepNewestSubtitle( speech, numSpeech, capacity, spoken[i] );
+	for( int i = 0; i < numMarked && numSpeech < capacity; ++i ) SoundKeepNewestSubtitle( speech, numSpeech, capacity, marked[i] );
 	int count = 0;
-	for( int i = 0; i < numSpoken; ++i ) SoundKeepNewestSubtitle( cues, count, capacity, spoken[i] );
-	for( int i = 0; i < numMarked && count < capacity; ++i ) SoundKeepNewestSubtitle( cues, count, capacity, marked[i] );
+	for( int i = 0; i < numDescribed && count + numSpeech < capacity; ++i ) cues[count++] = described[i];
+	for( int i = 0; i < numSpeech; ++i ) cues[count++] = speech[i];
 	return count;
 }
 

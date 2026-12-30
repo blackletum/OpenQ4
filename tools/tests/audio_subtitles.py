@@ -17,9 +17,9 @@ def main():
     (target / 'SoundSubtitlesUnderTest.inc').write_text('\n'.join(body(source, signature) for signature in (
         'static const rvDeclLipSync* SoundDeclaredLipSync(', 'static bool SoundSubtitleTextUsable(',
         'static const rvDeclLipSync* SoundHelmetLipSync(',
-        'static const char* SoundTranscriptText(', 'static bool SoundChannelSubtitle(', 'static void SoundKeepNewestSubtitle(',
+        'static const char* SoundTranscriptText(', 'static const char* SoundEffectText(', 'static bool SoundChannelSubtitle(', 'static void SoundKeepNewestSubtitle(',
         'void idSoundWorldLocal::RememberSubtitleTail(', 'void idSoundWorldLocal::ForgetSubtitleTails(',
-        'int idSoundWorldLocal::GetSubtitles(', 'void SoundDialogueVoices_f(')))
+        'void idSoundWorldLocal::HearEffectCaption(', 'int idSoundWorldLocal::GetSubtitles(', 'void SoundDialogueVoices_f(')))
     compiler = os.environ.get('CXX', 'clang++')
     for name in ('SoundSubtitlesTest', 'SubtitlePagingTest'):
         exe = target / (name + ('.exe' if os.name == 'nt' else ''))

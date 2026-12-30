@@ -310,6 +310,19 @@ struct soundSubtitleTail_t {
 	bool				radio, transcribed, authored, script;
 };
 
+// Sound effects that closed captions describe. Sounds with the same text share one
+// caption, however many of them play or repeat, and it goes away again while they
+// go on: a klaxon or a long firefight is named, not left standing on the screen.
+const int SOUND_EFFECT_CAPTIONS = 8;
+const int SOUND_EFFECT_CAPTION_MAX_MSEC = 4000;		// longest one caption stays up
+const int SOUND_EFFECT_CAPTION_GAP_MSEC = 1500;		// quiet for this long, it is news again
+const float SOUND_EFFECT_CAPTION_VOLUME = 0.05f;	// a sound fainter than this at the listener is not described
+struct soundEffectCaption_t {
+	idStr				text;
+	const idSoundShader* shader;
+	int					emitterIndex, speakerId, startTime, heardTime;
+};
+
 extern idCVar ui_subtitleUntranscribed;
 extern idCVar ui_subtitleClosedCaptions;
 
@@ -463,6 +476,9 @@ public:
 	int					numSubtitleTails;
 	void				RememberSubtitleTail( idSoundEmitterLocal* emitter, idSoundChannel* channel, int now );
 	void				ForgetSubtitleTails( int emitterIndex, int logicalChannel = SCHANNEL_ANY );	// emitter -1: every one
+	soundEffectCaption_t effectCaptions[SOUND_EFFECT_CAPTIONS];
+	int					numEffectCaptions;
+	void				HearEffectCaption( const soundSubtitle_t& cue, const idSoundShader* shader, int now );
 
 	idSoundEmitter* 	localSound;			// for PlayShaderDirectly()
 

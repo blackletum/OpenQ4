@@ -300,7 +300,9 @@ option existing simultaniously with a live game.
 // and frequency/time shifts. text is NULL for speech without a transcript, which
 // is reported only while ui_subtitleUntranscribed asks for it; authored marks text
 // from a subtitle/ declaration rather than the installed lip-sync data, and script
-// text from the installed sound shader's script line (its description).
+// text from the installed sound shader's script line (its description). effect marks
+// what a sound is ("[Strogg growl]") rather than what someone says: it only takes a
+// slot speech leaves free, and comes before the speech it shares the panel with.
 struct soundSubtitle_t {
 	const char* text;
 	const char* shader;
@@ -309,6 +311,7 @@ struct soundSubtitle_t {
 	bool transcribed;
 	bool authored;
 	bool script;
+	bool effect;
 };
 
 class idSoundWorld

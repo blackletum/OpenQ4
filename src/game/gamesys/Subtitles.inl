@@ -41,7 +41,7 @@ void idPlayerView::DrawSubtitles() {
 	idSoundWorld* world = soundSystem->GetSoundWorldFromId(SOUNDWORLD_GAME);
 	if (!world) return;
 	soundSubtitle_t cues[2];
-	const int count = world->GetSubtitles(cues, 2);
+	int count = world->GetSubtitles(cues, 2);
 	if (!count) return;
 	if (!subtitleGui) {
 		subtitleGui = uiManager->FindGui("guis/hud/subtitles.rui", true, true);
@@ -67,6 +67,11 @@ void idPlayerView::DrawSubtitles() {
 	// speakers the newer one takes the matching line above the artwork.
 	const bool oneLineBelow = cinematic && OpenQ4Subtitles::LinesBelowArtwork(aspect, pitch) == 1;
 	const int singleRows = oneLineBelow ? 1 : 2;
+	// Speech has the panel first (#299): a described sound beside it goes when there is
+	// only one line for both, and below when the line being read needs both rows.
+	const auto keepSpeechAlone = [&]() { cues[0] = cues[1]; count = 1; };
+	const auto effectBesideSpeech = [&]() { return count == 2 && cues[0].effect && !cues[1].effect; };
+	if (oneLineBelow && effectBesideSpeech()) keepSpeechAlone();
 	const bool split = oneLineBelow && count == 2;
 	const char* lang = cvSysLang ? cvSysLang->GetString() : cvarSystem->GetCVarString("sys_lang");
 	if (subtitleFontName.IsEmpty() || subtitleFontLang.Cmp(lang) != 0) {
@@ -88,8 +93,9 @@ void idPlayerView::DrawSubtitles() {
 	float outAboveIndent = 0.0f;
 	int outAboveLines = 0;
 	int visibleLines = 1;
-	for (int i = 0; i < count; ++i) {
-		const soundSubtitle_t& cue = cues[i];
+	// Last first, so speech decides about the sound beside it before that is laid out.
+	for (int i = count - 1; i >= 0; --i) {
+		const soundSubtitle_t cue = cues[i];
 		// Speech the installed game (and any caption pack) has no transcript for is
 		// marked rather than left blank, so missing coverage stays visible.
 		const bool marker = cue.text == NULL;
@@ -108,7 +114,7 @@ void idPlayerView::DrawSubtitles() {
 			text = subtitleFormattedCue[i].c_str();
 		}
 		idStr speaker;
-		if (showSpeakers) {
+		if (showSpeakers && !cue.effect) {
 			const int entity = cue.speakerId - 1;
 			idEntity* source = entity >= 0 && entity < MAX_GENTITIES ? gameLocal.entities[entity] : NULL;
 			if (source && source->GetSoundEmitter() == cue.emitterIndex) {
@@ -160,6 +166,11 @@ void idPlayerView::DrawSubtitles() {
 			subtitleCacheText[i] = cacheKey;
 			subtitlePages[i] = OpenQ4Subtitles::Paginate(text, available, rows, measure);
 			subtitleCacheWidth[i] = available; subtitleCacheSize[i] = size * textScale; subtitleCacheRows[i] = rows;
+		}
+		if (i == 1 && subtitlePages[1].size() > 1 && effectBesideSpeech()) {
+			// Laid out again as the only caption, in slot 0, so both layouts stay cached.
+			keepSpeechAlone();
+			continue;
 		}
 		const int page = marker ? (subtitlePages[i].empty() ? -1 : 0) : OpenQ4Subtitles::PageAt(subtitlePages[i], cue.timeMsec, cue.durationMsec);
 		if (page < 0) continue;

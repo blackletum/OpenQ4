@@ -21,6 +21,7 @@ struct idStr:std::string {
 	static int Icmp(const char*a,const char*b){return strcmp(a,b);}
 	static int Length(const char*s){return int(strlen(s));}
 	void CapLength(int n){if(n<int(size()))resize(n);}
+	int Cmp(const char*s)const{return compare(s);}
 };
 template<class T> struct List:std::vector<T>{int Num()const{return int(this->size());}};
 struct Vec {float x=0;Vec operator-(Vec v)const{return {x-v.x};}float Length()const{return std::abs(x);}};
@@ -38,11 +39,14 @@ struct idSoundEmitterLocal {List<idSoundChannel*>channels;int emitterId=5,index=
 struct rvDeclLipSync {const char*raw="text",*text="caption";bool implicit=false;const char*GetRawTranscribeText()const{return raw;}const char*GetSubtitleText()const{return text;}bool IsImplicit()const{return implicit;}};
 struct DeclManager{std::map<std::string,rvDeclLipSync>decls;const rvDeclLipSync*FindType(int,const char*n,bool){auto i=decls.find(n);return i==decls.end()?nullptr:&i->second;}}manager;
 auto*declManager=&manager;
-struct soundSubtitle_t {const char*text,*shader;int emitterIndex,speakerId,startTime,timeMsec,durationMsec;bool radio,transcribed,authored,script;};
+struct soundSubtitle_t {const char*text,*shader;int emitterIndex,speakerId,startTime,timeMsec,durationMsec;bool radio,transcribed,authored,script,effect;};
+constexpr int SOUND_EFFECT_CAPTIONS=8,SOUND_EFFECT_CAPTION_MAX_MSEC=4000,SOUND_EFFECT_CAPTION_GAP_MSEC=1500;constexpr float SOUND_EFFECT_CAPTION_VOLUME=.05f;
+struct soundEffectCaption_t{idStr text;const idSoundShader*shader;int emitterIndex,speakerId,startTime,heardTime;};
 constexpr int SCHANNEL_ANY=0,SOUND_SUBTITLE_TAILS=4,SOUND_SUBTITLE_TAIL_MSEC=500,SOUND_SUBTITLE_MIN_DISPLAY_MSEC=1500;
 struct soundSubtitleTail_t{idStr text;const idSoundShader*shader;int emitterIndex,logicalChannel,speakerId,startTime,durationMsec,until;bool radio,transcribed,authored,script;};
 struct idSoundWorldLocal {List<idSoundEmitterLocal*>emitters;struct {int id=5;Vec pos;}listener;Fade soundClassFade[4];int now=100;int GetSoundTime(){return now;}int GetSubtitles(soundSubtitle_t*,int);
-	soundSubtitleTail_t subtitleTails[SOUND_SUBTITLE_TAILS];int numSubtitleTails=0;void RememberSubtitleTail(idSoundEmitterLocal*,idSoundChannel*,int);void ForgetSubtitleTails(int,int=SCHANNEL_ANY);};
+	soundSubtitleTail_t subtitleTails[SOUND_SUBTITLE_TAILS];int numSubtitleTails=0;void RememberSubtitleTail(idSoundEmitterLocal*,idSoundChannel*,int);void ForgetSubtitleTails(int,int=SCHANNEL_ANY);
+	soundEffectCaption_t effectCaptions[SOUND_EFFECT_CAPTIONS];int numEffectCaptions=0;void HearEffectCaption(const soundSubtitle_t&,const idSoundShader*,int);};
 static bool SoundChannelHasCompleted(idSoundChannel*c,int){return c->stopped;}
 static float SoundChannelPlaybackTimeMsec(idSoundChannel*c,int){return float(c->cursor);}
 static bool SoundUsesMusicVolume(const Parms&p){return(p.soundShaderFlags&SSF_MUSIC)!=0||p.soundClass==3;}
@@ -137,7 +141,7 @@ int main(){
 		// name either uses, so they never hide a translated line; they beat the script line.
 		spoken.script="Script line.";
 		manager.decls["caption/sound/vo/line"]={"raw","own caption"};
-		assert(std::string(SoundTranscriptText(&spoken,&line,true,&status))=="own caption"&&status==SoundTranscript::Authored);
+		assert(std::string(SoundTranscriptText(&spoken,&line,true,&status))=="own caption"&&status==SoundTranscript::Caption);
 		manager.decls["vo_line"]={"raw","installed line"};
 		assert(std::string(SoundTranscriptText(&spoken,&line,true,&status))=="installed line"&&status==SoundTranscript::Text);
 		manager.decls.erase("vo_line");manager.decls["subtitle/vo_line"]={"raw","shader pack"};
@@ -186,6 +190,79 @@ int main(){
 		for(int i=0;i<6;++i){crowd[i].index=20+i;scene.RememberSubtitleTail(&crowd[i],&voice,scene.now+i);}
 		assert(scene.numSubtitleTails==4);
 		ui_subtitleUntranscribed.value=false;
+	}
+	// Closed captions describe sounds, and speech always comes first (#299).
+	{
+		manager.decls.clear();ui_subtitleUntranscribed.value=true;ui_subtitleClosedCaptions.value=true;
+		Shader growl,gun,words;growl.name="grunt_growl";growl.entries=4;gun.name="grunt_blaster";gun.entries=3;words.name="vo_line";
+		idSoundSample growlWave,gunWave,line;growlWave.name="sound/strogg/grunt/growl2.wav";growlWave.length=800;
+		gunWave.name="sound/weapons/blaster2.wav";gunWave.length=300;line.name="sound/vo/line.wav";line.length=6000;
+		manager.decls["effect/grunt_growl"]={"raw","[Strogg growl]"};manager.decls["effect/grunt_blaster"]={"raw","[Strogg gunfire]"};
+		manager.decls["vo_line"]={"raw","Spoken line."};
+		idSoundChannel cry,shot,voice;cry.soundShader=&growl;cry.leadinSample=&growlWave;shot.soundShader=&gun;shot.leadinSample=&gunWave;
+		voice.soundShader=&words;voice.leadinSample=&line;voice.logicalChannel=2;
+		idSoundEmitterLocal grunt,second,marine;grunt.index=1;second.index=2;marine.index=3;
+		idSoundWorldLocal scene;for(auto*e:{&grunt,&second,&marine})scene.emitters.push_back(e);
+		soundSubtitle_t out[2];const auto text=[&](int i){return std::string(out[i].text);};
+		// A shader's description fits all of its samples, and only shows while asked for,
+		// also for a creature's voice, which is speech to the volume controls.
+		grunt.channels.push_back(&cry);scene.now=1000;
+		for(int flags:{0,SSF_IS_VO|SSF_CREATURE_SPEECH}){
+			cry.parms.soundShaderFlags=flags;scene.ForgetSubtitleTails(-1);
+			assert(scene.GetSubtitles(out,2)==1&&text(0)=="[Strogg growl]"&&out[0].effect&&out[0].transcribed&&!out[0].authored&&!out[0].script);
+			ui_subtitleClosedCaptions.value=false;assert(scene.GetSubtitles(out,2)==0&&scene.numEffectCaptions==0);ui_subtitleClosedCaptions.value=true;
+		}
+		// Words a creature really speaks win over a description of its voice.
+		manager.decls["grunt_growl"]={"raw","I see you."};growl.entries=1;
+		assert(scene.GetSubtitles(out,2)==1&&text(0)=="I see you."&&!out[0].effect);growl.entries=4;manager.decls.erase("grunt_growl");
+		// One too faint to notice is not described; louder, it is.
+		scene.ForgetSubtitleTails(-1);cry.parms.volume=.04f;assert(scene.GetSubtitles(out,2)==0);cry.parms.volume=1;
+		// It stays for its minimum time even if the sound is cut off, then goes.
+		assert(scene.GetSubtitles(out,2)==1);grunt.channels.clear();scene.now=2499;assert(scene.GetSubtitles(out,2)==1);
+		scene.now=2500;assert(scene.GetSubtitles(out,2)==0);
+		// Repeated and overlapping sounds with one description are one caption, named
+		// for four seconds at most and again after a pause.
+		scene.ForgetSubtitleTails(-1);
+		grunt.channels.push_back(&shot);idSoundChannel other=shot;second.channels.push_back(&other);
+		for(int t=10000;t<30000;t+=16){
+			scene.now=t;shot.startTime=other.startTime=t-t%100;
+			assert(scene.GetSubtitles(out,2)==(t-10000<4000?1:0));
+		}
+		grunt.channels.clear();second.channels.clear();scene.now=31600;assert(scene.GetSubtitles(out,2)==0&&scene.numEffectCaptions==0);
+		grunt.channels.push_back(&shot);assert(scene.GetSubtitles(out,2)==1&&text(0)=="[Strogg gunfire]");
+		// A newer kind of sound comes first; the older one still has its row.
+		scene.now=31700;second.channels.push_back(&cry);
+		assert(scene.GetSubtitles(out,2)==2&&text(0)=="[Strogg growl]"&&text(1)=="[Strogg gunfire]");
+		// Speech takes a slot from sounds, however much newer they are, and is last.
+		voice.startTime=100;marine.channels.push_back(&voice);
+		assert(scene.GetSubtitles(out,2)==2&&text(0)=="[Strogg growl]"&&text(1)=="Spoken line."&&out[0].effect&&!out[1].effect);
+		// Two speakers leave no room for a sound, whether or not both have words.
+		Shader mumble;mumble.name="vo_unknown";idSoundSample mumbled;mumbled.name="sound/vo/unknown.wav";
+		idSoundChannel reply=voice;reply.soundShader=&mumble;reply.leadinSample=&mumbled;reply.startTime=200;reply.logicalChannel=9;marine.channels.push_back(&reply);
+		assert(scene.GetSubtitles(out,2)==2&&!out[0].effect&&!out[1].effect);marine.channels.pop_back();
+		// With room for one caption only, it is the speech.
+		assert(scene.GetSubtitles(out,1)==1&&text(0)=="Spoken line.");
+		// The speaker's own noises and other sounds neither end nor replace the last words.
+		scene.now=40000;voice.startTime=34000;voice.cursor=6000;scene.RememberSubtitleTail(&marine,&voice,scene.now);marine.channels.clear();
+		idSoundChannel reload=shot;reload.startTime=40010;reload.cursor=300;marine.channels.push_back(&reload);scene.now=40100;
+		for(int i=0;i<6;++i)scene.RememberSubtitleTail(&marine,&reload,scene.now);
+		assert(scene.numSubtitleTails==1&&scene.GetSubtitles(out,2)==2&&text(1)=="Spoken line.");
+		// More kinds of sound than there is memory for replace the oldest.
+		for(auto*e:{&grunt,&second,&marine})e->channels.clear();scene.ForgetSubtitleTails(-1);
+		Shader many[10];std::string names[10],keys[10];idSoundChannel noise[10];
+		for(int i=0;i<10;++i){names[i]="noise"+std::to_string(i);keys[i]="[Noise "+std::to_string(i)+"]";many[i].name=names[i].c_str();
+			manager.decls["effect/"+names[i]]={"raw",keys[i].c_str()};noise[i]=shot;noise[i].soundShader=&many[i];noise[i].startTime=0;
+			scene.now=50000+i;grunt.channels={};grunt.channels.push_back(&noise[i]);scene.GetSubtitles(out,2);}
+		assert(scene.numEffectCaptions==SOUND_EFFECT_CAPTIONS&&scene.GetSubtitles(out,2)==2&&text(0)=="[Noise 9]"&&text(1)=="[Noise 8]");
+		// Loading an earlier save takes the clock back; nothing stays behind.
+		grunt.channels.clear();scene.now=100;assert(scene.GetSubtitles(out,2)==0&&scene.numEffectCaptions==0);
+		// A pack's own text for a sound beats openQ4's description. openQ4's caption/
+		// entries for it are words, with speech's priority.
+		gun.entries=1;grunt.channels.push_back(&shot);shot.startTime=0;manager.decls["subtitle/grunt_blaster"]={"raw","[Zap]"};
+		assert(scene.GetSubtitles(out,2)==1&&text(0)=="[Zap]"&&out[0].effect);
+		manager.decls.erase("subtitle/grunt_blaster");manager.decls["caption/grunt_blaster"]={"raw","Flesh detected."};scene.ForgetSubtitleTails(-1);
+		assert(scene.GetSubtitles(out,2)==1&&text(0)=="Flesh detected."&&!out[0].effect&&out[0].authored);
+		ui_subtitleUntranscribed.value=false;ui_subtitleClosedCaptions.value=false;
 	}
 	// The status the s_logSpeech audit reports for each policy outcome.
 	{

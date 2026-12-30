@@ -339,6 +339,7 @@ idSoundWorldLocal::idSoundWorldLocal()
 	renderWorld = NULL;
 	writeDemo = NULL;
 	numSubtitleTails = 0;
+	numEffectCaptions = 0;
 
 	listener.axis.Identity();
 	listener.pos.Zero();

@@ -24,10 +24,15 @@ player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
   language.
 - **Sound Effects (CC)** is a new subtitle setting, off by default, under
   **Settings → Game Options → Accessibility** (**Settings → Audio** in the
-  classic menus). It captions a few Strogg computer announcements so far, and
-  any effects a caption pack describes. A fuller set of effect captions is still
-  to come.
-- **What to do.** Nothing. Caption packs still take priority, and French, Italian
+  classic menus). It needs **Dialogue Subtitles** on. It describes 263 of the
+  campaign's sounds with 25 captions in all 12 menu languages, from
+  *[Strogg growl]* to *[Weapon reload]*, and shows a few Strogg computer
+  announcements. The Awakening's own sounds have no captions yet.
+- **Speech comes first.** A described sound only uses a line that speech leaves
+  free, never costs a speaker their last words, and is not shown beside a line
+  that needs both rows. Sounds of one kind share a caption for up to four seconds.
+- **What to do.** Install the engine and game module together
+  (`GAME_API_VERSION` 72). Caption packs still take priority, and French, Italian
   and Spanish dialogue keeps its translations.
 
 ## Unreleased — Black walls after a level change on Vulkan (#259)

@@ -692,6 +692,25 @@ def validate_caption_tables() -> None:
             assert not re.search(r'\d_\d|#', text), f"{path.name}: {key}: script note in a caption"
 
 
+def validate_effect_captions() -> None:
+    """Descriptions of sounds that are not speech (#299): one entry per sound shader,
+    and every full-table language describes it, in the square brackets that tell a
+    sound from words."""
+    entry = re.compile(r'^\s*"(#str_\w+)"\s+"((?:\\.|[^"\\])*)"', re.MULTILINE)
+    source = read("content/baseoq4/pak0/lipsync/openq4_effect_captions.lipsync")
+    declarations = re.findall(r'^lipSync (effect/[a-z0-9_]+) \{ text "(#str_\d+)" \}$', source, re.MULTILINE)
+    assert declarations and len(declarations) == len(re.findall(r'^lipSync\b', source, re.MULTILINE)), "unparsed effect caption"
+    assert len({name for name, _ in declarations}) == len(declarations), "a sound is described twice"
+    used = {key for _, key in declarations}
+    tables = sorted(STRINGS_DIR.glob("*_openq4.lang"))
+    assert len(tables) == 12
+    for path in tables:
+        table = dict(entry.findall(path.read_text(encoding="utf-8")))
+        texts = [table.get(key, "") for key in sorted(used)]
+        assert all(re.fullmatch(r'\[[^\[\]]{2,40}\]', text) for text in texts), f"{path.name}: effect caption is missing or not in brackets"
+        assert len(set(texts)) == len(used), f"{path.name}: two effect captions read the same"
+
+
 def validate_ci_smoke() -> None:
     push = read(".github/workflows/push-verification.yml")
     commit = read(".github/workflows/commit-validation.yml")
@@ -716,6 +735,7 @@ def main() -> None:
     validate_translated_tables()
     validate_openq4_placeholders()
     validate_caption_tables()
+    validate_effect_captions()
     validate_ci_smoke()
     print("lang_table_encoding: ok")
 

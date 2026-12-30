@@ -817,7 +817,8 @@ extern rvGameLog *				gameLog;
 //     IsJobTimelineEnabled, GetJobTimelineClockMicroseconds,
 //     RecordJobTimelineSpan, SetCurrentThreadTimelineName, and
 //     RunFrameParallelForNamed; idRenderSystem appends GetProfilerSnapshot.
-const int GAME_API_VERSION		= 71;
+// 72: soundSubtitle_t appends effect: a closed caption that describes a sound (#299).
+const int GAME_API_VERSION		= 72;
 
 // openQ4 (CORE-07): what the engine loads the game library for. The logical
 // module names game_sp and game_mp (com_activeGameModule) are these two modes of
