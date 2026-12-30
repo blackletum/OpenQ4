@@ -28,7 +28,7 @@ public:
 			planned = lastStart = lastAsked = start;
 			interval = distance = share = 0.0;
 			lastSample = -(std::numeric_limits<double>::max)();
-			strayed = false;
+			strayed = 0;
 			measured = 0;
 			return;
 		}
@@ -43,17 +43,19 @@ public:
 		const double error = start - (planned + interval);
 		lastStart = lastAsked = start;
 		if (std::fabs(error) > interval * 0.5) {
-			// A missed frame, a stall, a load: go to where the frame is. Twice
-			// running, the rate itself has changed and has to prove itself.
+			// A missed frame, a stall, a load: go to where the frame is. A long frame
+			// empties the driver's queue, so the next start right behind it, until the
+			// display spaces them again, and the rate is what it was. Four running, it
+			// has changed and has to prove itself.
 			planned = start;
-			if (strayed || interval <= 0.0) {
+			if (strayed >= 3 || interval <= 0.0) {
 				interval = elapsed;
 				share = 0.0;
 				measured = 0;
 			}
-			strayed = true;
+			++strayed;
 		} else {
-			strayed = false;
+			strayed = 0;
 			planned += interval + error * FOLLOW;
 			interval += error * FOLLOW_RATE;
 			// Smooth, but never far from the frame itself.
@@ -97,8 +99,8 @@ private:
 	static constexpr double REACH = 2.0;
 	static constexpr double SHARE_STEP = 1.0 / 32.0;
 
-	bool valid = false, strayed = false;
-	int measured = 0;
+	bool valid = false;
+	int measured = 0, strayed = 0;
 	double planned = 0.0, lastStart = 0.0, interval = 0.0, share = 0.0;
 	double distance = 0.0, lastAsked = 0.0, lastSample = 0.0;
 };

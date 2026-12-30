@@ -384,13 +384,28 @@ static void SampleTimeFollows() {
 		if (i > 0 && i / 100 % 2 == 0 && i % 100 > 60) CHECK(at == start + 2.0 + wobble);	// the clock without it
 		last = at;
 	}
-	// Another rate has to prove itself: until then the time is the clock's.
+	// A long frame leaves the driver's queue empty: the next frame starts right behind it,
+	// the one after with the display again. That is no other rate, and the frames stay as
+	// even as they were, wherever in them the driver waits.
+	runAt(1000.0 / 60, 7.0, 300, 0.1, 100);
+	for (double early : {0.0, 9.0, 11.0, 13.0}) {
+		const double step = 1000.0 / 60;
+		for (double wait : {230.0, 3.5, step - early}) sample.BeginFrame(start += wait, 1, 60), last = sample.Sample(start + 2.0);
+		for (int i = 0; i < 60; ++i) {
+			sample.BeginFrame(start += step, 1, 60);
+			const double at = sample.Sample(start + (i % 2 ? 1.0 : 13.0));
+			if (i > 2) CHECK(Near(at - last, step, 0.35));
+			last = at;
+		}
+	}
+	// Another rate has to prove itself: from the fourth frame on, and until then, the
+	// time is the clock's.
 	runAt(1000.0 / 120, 0.5, 300, 0.1, 100);
 	for (int i = 0; i < 20; ++i) {
 		start += 1000.0 / 60;
 		sample.BeginFrame(start, 0, 120);
 		const double at = sample.Sample(start + 2.0);
-		CHECK(i == 0 || at == start + 2.0);
+		CHECK(i < 3 ? std::abs(at - start - 2.0) < 1.6 : at == start + 2.0);
 	}
 	// A clock that stops, runs backwards or fails starts over.
 	sample.BeginFrame(start, 1, 120);

@@ -77,7 +77,9 @@ frame starts: it corrects a fifth of each error, stays within 2 ms or a quarter 
 a frame of the frame's own start, and adds the mean distance from start to scene,
 so drawn poses are on average as old as before. A frame more than half an interval
 off is a stall, a load or a missed refresh: the sample is at that frame's start at
-once, and twice running the interval itself is replaced. The rule decides from the
+once. A long frame empties the driver's queue, so the next frame starts right behind
+it and the one after that with the display again; only the fourth such start running
+replaces the interval itself. The rule decides from the
 smoothed interval, which has to be within 0.5% of the refreshes V-Sync waits for,
 and changes over across 32 frames, so neither the change nor a doubtful rate shows
 as a step. The sample never runs backwards and the phase still cannot pass the
@@ -106,21 +108,21 @@ distance is measured to the frame's last request, which is the drawing's.
 
 Known limit: one frame start a refresh out of line looks like a stall to this rule.
 At two refreshes a frame that is just about half an interval, both when the start
-strays and when the next one is back in place, so the rule often takes the interval
-for changed as well. It then returns to the clock and needs 32 frames to leave it.
-OpenGL at 120 fps on a 240 Hz display, with V-Sync waiting for two refreshes, showed
-such starts in up to a tenth of the frames, although the images themselves were
-evenly spaced. The step between two drawn frames therefore still varies by 12%
-there (median of ten runs), against 23% in the build before the change, with 60
-ticks a second and the clock. Recognizing a single stray start and keeping the old
-rhythm would lower that further.
+strays and when the next one is back in place. OpenGL at 120 fps on a 240 Hz display,
+with V-Sync waiting for two refreshes, showed such starts in up to a tenth of the
+frames, although the images themselves were evenly spaced. Each is still sampled where
+it starts. While two such starts running replaced the interval as well, the rule often
+returned to the clock there and needed 32 frames to leave it. The step between two
+drawn frames varied by 12% then (median of ten runs), against 23% in the build before
+the change, with 60 ticks a second and the clock. With the interval kept, that has not
+been measured yet.
 
 Known limit, open until it is measured: the first two pictures after a long frame.
 They start while the driver's queue is empty, so they are sampled up to two refreshes
 closer to the moment they are shown than all others. From the third picture on the
 campaign is where it would be without the long frame. In a model of the half second
-after a stall at 60 Hz with V-Sync, a drawn step is off by 3.2 ms (rms) where the
-driver waits in the swap and by 4.8 ms where it waits in the first draw call. With 60
+after a stall at 60 Hz with V-Sync, a drawn step is off by 3.1 ms (rms) where the
+driver waits in the swap and by 3.2 ms where it waits in the first draw call. With 60
 ticks a second, before #315, it was 2.6 and 4.1 ms.
 
 ## Network games
