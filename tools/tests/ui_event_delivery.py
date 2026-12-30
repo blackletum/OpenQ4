@@ -6,6 +6,7 @@ production. Counted backend/host doubles isolate queue ownership and callbacks;
 the canonical event evaluator and renderer are covered by separate suites.
 """
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -523,6 +524,33 @@ def verify_gameover_contracts(session_source: str) -> None:
         assert needle in end_block, f'Session.cpp endOfGame branch missing {needle!r}'
 
 
+def verify_gameover_aspect() -> None:
+    """The end credits reach the real screen edge at any aspect ratio.
+
+    Bars wait, and pages leave, past the screen edge rather than the 4:3 canvas
+    edge, and the backing, monitor and fade layers cover the whole view.
+    """
+    gui = (ROOT / 'content/baseoq4/pak0/guis/gameover.gui').read_bytes().decode('latin-1')
+    x, y = '"gui::virtual_screen_x_expand"', '"gui::virtual_screen_y_expand"'
+    rests = dict(re.findall(r'definevec4\t"(\w+)"\t\( (-?\d+ [-+] "gui::virtual_screen_x_expand") \),', gui))
+    assert rests.get('credits_out') == f'640 + {x}', 'credits pages must leave past the real screen edge'
+    bars = re.findall(r'set "(screen\d+_bar\d+)::rect" "([^"]+)"', gui)
+    assert len(bars) == 42, f'expected 42 credits bars, found {len(bars)}'
+    for bar, operand in bars:
+        assert operand == f'$desktop::{bar}_rest', f'{bar} must wait at its expanded rest place, not {operand}'
+        start, sign = rests[f'{bar}_rest'].split()[:2]
+        assert sign == ('-' if int(start) < 0 else '+'), f'{bar} rests on the wrong side of the screen edge'
+    exits = re.findall(r'transition "(p_screen\d+)::rect" "[^"]+" "([^"]+)"', gui)
+    assert len(exits) == 13 and all(target == '$desktop::credits_out' for _, target in exits), exits
+    # A page that clips to its own 4:3 rect would cut its bars off mid-screen.
+    assert len(re.findall(r'windowDef p_screen\d+\s*\{\s*rect\t0,0,640,480\s*visible\t0\s*noclip\t1\s', gui)) == 13
+    size = f'( 640 + ( {x} * 2 ) ),( 480 + ( {y} * 2 ) )'
+    for name in ('backing', 'topstuff', 'fade'):
+        assert re.search(rf'windowDef {name}\s*\{{\s*rect\t' + re.escape(f'( 0 - {x} ),( 0 - {y} ),{size}'), gui), name
+    for name in ('sline1', 'sline2', 'scratches', 'topreflect1', 'monitor_darkedge'):
+        assert re.search(rf'windowDef {name}\s*\{{\s*rect\t' + re.escape(f'0,0,{size}'), gui), name
+
+
 def main():
     source = (ROOT / 'src/framework/Session_menu.cpp').read_text(encoding='utf-8')
     signatures = (
@@ -536,6 +564,7 @@ def main():
     implementation = '\n'.join(function_body(source, signature) for signature in signatures)
     session_source = (ROOT / 'src/framework/Session.cpp').read_text(encoding='utf-8')
     verify_gameover_contracts(session_source)
+    verify_gameover_aspect()
     implementation += '\n' + function_body(session_source, 'void idSessionLocal::TestGUI(')
     gameover_impl = '\n'.join(
         function_body(source, signature) for signature in (

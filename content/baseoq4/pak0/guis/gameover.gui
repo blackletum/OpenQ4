@@ -14,6 +14,53 @@ windowDef Desktop
 	definevec4	"white_5"	1,1,1,0.5
 	definevec4	"white_6"	1,1,1,0.6
 
+	// Off-stage places follow the real screen edge, not the 4:3 canvas edge.
+	// They are vec4s because a transition reads a window's rect only once, as
+	// the gui loads, before the screen's shape is known.
+	definevec4	"credits_out"	( 640 + "gui::virtual_screen_x_expand" ),0,640,480
+	definevec4	"screen1_bar1_rest"	( -223 - "gui::virtual_screen_x_expand" ),83,223,24
+	definevec4	"screen1_bar2_rest"	( -277 - "gui::virtual_screen_x_expand" ),163,277,23
+	definevec4	"screen1_bar3_rest"	( -214 - "gui::virtual_screen_x_expand" ),243,214,23
+	definevec4	"screen1_bar4_rest"	( -275 - "gui::virtual_screen_x_expand" ),323,275,23
+	definevec4	"screen2_bar1_rest"	( -213 - "gui::virtual_screen_x_expand" ),83,213,23
+	definevec4	"screen2_bar2_rest"	( -216 - "gui::virtual_screen_x_expand" ),188,216,23
+	definevec4	"screen2_bar3_rest"	( -393 - "gui::virtual_screen_x_expand" ),268,393,23
+	definevec4	"screen2_bar4_rest"	( -236 - "gui::virtual_screen_x_expand" ),348,236,23
+	definevec4	"screen3_bar1_rest"	( -257 - "gui::virtual_screen_x_expand" ),92,256,32
+	definevec4	"screen3_bar2_rest"	( 640 + "gui::virtual_screen_x_expand" ),273,311,32
+	definevec4	"screen4_bar1_rest"	( -218 - "gui::virtual_screen_x_expand" ),114,218,32
+	definevec4	"screen4_bar2_rest"	( -328 - "gui::virtual_screen_x_expand" ),251,328,32
+	definevec4	"screen5_bar1_rest"	( -246 - "gui::virtual_screen_x_expand" ),81,245,32
+	definevec4	"screen6_bar1_rest"	( -256 - "gui::virtual_screen_x_expand" ),54,256,32
+	definevec4	"screen6_bar2_rest"	( 640 + "gui::virtual_screen_x_expand" ),232,311,32
+	definevec4	"screen7_bar1_rest"	( -263 - "gui::virtual_screen_x_expand" ),81,263,23
+	definevec4	"screen7_bar2_rest"	( -224 - "gui::virtual_screen_x_expand" ),146,224,23
+	definevec4	"screen7_bar3_rest"	( -298 - "gui::virtual_screen_x_expand" ),211,298,23
+	definevec4	"screen7_bar4_rest"	( -161 - "gui::virtual_screen_x_expand" ),297,161,23
+	definevec4	"screen7_bar5_rest"	( -301 - "gui::virtual_screen_x_expand" ),362,301,23
+	definevec4	"screen7_bar6_rest"	( -301 - "gui::virtual_screen_x_expand" ),362,301,23
+	definevec4	"screen8_bar1_rest"	( 640 + "gui::virtual_screen_x_expand" ),175,302,23
+	definevec4	"screen8_bar2_rest"	( 640 + "gui::virtual_screen_x_expand" ),203,302,23
+	definevec4	"screen8_bar3_rest"	( 640 + "gui::virtual_screen_x_expand" ),231,302,23
+	definevec4	"screen8_bar4_rest"	( 640 + "gui::virtual_screen_x_expand" ),259,302,23
+	definevec4	"screen8_bar5_rest"	( 640 + "gui::virtual_screen_x_expand" ),287,302,23
+	definevec4	"screen8_bar6_rest"	( 640 + "gui::virtual_screen_x_expand" ),315,302,23
+	definevec4	"screen8_bar7_rest"	( 640 + "gui::virtual_screen_x_expand" ),343,302,23
+	definevec4	"screen8_bar8_rest"	( 640 + "gui::virtual_screen_x_expand" ),371,302,23
+	definevec4	"screen8_bar9_rest"	( 640 + "gui::virtual_screen_x_expand" ),399,302,23
+	definevec4	"screen9_bar1_rest"	( -218 - "gui::virtual_screen_x_expand" ),81,218,32
+	definevec4	"screen10_bar1_rest"	( -370 - "gui::virtual_screen_x_expand" ),150,370,23
+	definevec4	"screen10_bar2_rest"	( -478 - "gui::virtual_screen_x_expand" ),254,478,23
+	definevec4	"screen11_bar1_rest"	( -276 - "gui::virtual_screen_x_expand" ),76,276,23
+	definevec4	"screen11_bar2_rest"	( -192 - "gui::virtual_screen_x_expand" ),131,192,23
+	definevec4	"screen11_bar3_rest"	( -276 - "gui::virtual_screen_x_expand" ),186,276,23
+	definevec4	"screen11_bar4_rest"	( -279 - "gui::virtual_screen_x_expand" ),241,279,23
+	definevec4	"screen11_bar5_rest"	( -307 - "gui::virtual_screen_x_expand" ),296,307,23
+	definevec4	"screen11_bar6_rest"	( -305 - "gui::virtual_screen_x_expand" ),351,307,23
+	definevec4	"screen12_bar1_rest"	( -370 - "gui::virtual_screen_x_expand" ),150,370,23
+	definevec4	"screen12_bar2_rest"	( -478 - "gui::virtual_screen_x_expand" ),254,478,23
+	definevec4	"screen13_bar1_rest"	( -250 - "gui::virtual_screen_x_expand" ),102,250,23
+
 	onESC {
 		set "cmd" "exec disconnect" ;
 	}
@@ -22,10 +69,11 @@ windowDef Desktop
 		resettime "anim_credits" "0" ;
 	}
 
-	windowDef d_credits
+	windowDef backing
 	{
-		rect	640,0,640,480
+		rect	( 0 - "gui::virtual_screen_x_expand" ),( 0 - "gui::virtual_screen_y_expand" ),( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 480 + ( "gui::virtual_screen_y_expand" * 2 ) )
 		visible	1
+		backcolor	0,0,0,1
 	}
 	windowDef q4logo
 	{
@@ -95,6 +143,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -105,10 +154,10 @@ windowDef Desktop
 			set "screen1_bar2::matcolor" "$desktop::cr_orange" ;
 			set "screen1_bar3::matcolor" "$desktop::cr_orange" ;
 			set "screen1_bar4::matcolor" "$desktop::cr_orange" ;
-			set "screen1_bar1::rect" "-223,83,223,24" ;
-			set "screen1_bar2::rect" "-277,163,277,23" ;
-			set "screen1_bar3::rect" "-214,243,214,23" ;
-			set "screen1_bar4::rect" "-275,323,275,23" ;
+			set "screen1_bar1::rect" "$desktop::screen1_bar1_rest" ;
+			set "screen1_bar2::rect" "$desktop::screen1_bar2_rest" ;
+			set "screen1_bar3::rect" "$desktop::screen1_bar3_rest" ;
+			set "screen1_bar4::rect" "$desktop::screen1_bar4_rest" ;
 			
 			transition "screen1_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			transition "screen1_ts_2::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
@@ -208,7 +257,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen1::rect" "$p_screen1::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen1::rect" "$p_screen1::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen1_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen1_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
@@ -450,6 +499,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -460,10 +510,10 @@ windowDef Desktop
 			set "screen2_bar2::matcolor" "$desktop::cr_orange" ;
 			set "screen2_bar3::matcolor" "$desktop::cr_orange" ;
 			set "screen2_bar4::matcolor" "$desktop::cr_orange" ;
-			set "screen2_bar1::rect" "-213,83,213,23" ;
-			set "screen2_bar2::rect" "-216,188,216,23" ;
-			set "screen2_bar3::rect" "-393,268,393,23" ;
-			set "screen2_bar4::rect" "-236,348,236,23" ;
+			set "screen2_bar1::rect" "$desktop::screen2_bar1_rest" ;
+			set "screen2_bar2::rect" "$desktop::screen2_bar2_rest" ;
+			set "screen2_bar3::rect" "$desktop::screen2_bar3_rest" ;
+			set "screen2_bar4::rect" "$desktop::screen2_bar4_rest" ;
 			
 			transition "screen2_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			transition "screen2_ts_2::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
@@ -563,7 +613,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen2::rect" "$p_screen2::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen2::rect" "$p_screen2::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen2_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen2_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
@@ -805,6 +855,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -813,8 +864,8 @@ windowDef Desktop
 			
 			set "screen3_bar1::matcolor" "$desktop::cr_orange" ;
 			set "screen3_bar2::matcolor" "$desktop::cr_orange" ;
-			set "screen3_bar1::rect" "-257,92,256,32" ;
-			set "screen3_bar2::rect" "640,273,311,32" ;
+			set "screen3_bar1::rect" "$desktop::screen3_bar1_rest" ;
+			set "screen3_bar2::rect" "$desktop::screen3_bar2_rest" ;
 			
 			transition "screen3_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			transition "screen3_ts_2::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
@@ -1045,7 +1096,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen3::rect" "$p_screen3::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen3::rect" "$p_screen3::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen3_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen3_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;	
@@ -1450,6 +1501,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -1458,8 +1510,8 @@ windowDef Desktop
 			
 			set "screen4_bar1::matcolor" "$desktop::cr_orange" ;
 			set "screen4_bar2::matcolor" "$desktop::cr_orange" ;
-			set "screen4_bar1::rect" "-218,114,218,32" ;
-			set "screen4_bar2::rect" "-328,251,328,32" ;
+			set "screen4_bar1::rect" "$desktop::screen4_bar1_rest" ;
+			set "screen4_bar2::rect" "$desktop::screen4_bar2_rest" ;
 			
 			transition "screen4_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			transition "screen4_ts_2::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
@@ -1578,7 +1630,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen4::rect" "$p_screen4::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen4::rect" "$p_screen4::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen4_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen4_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;	
@@ -1829,6 +1881,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -1836,7 +1889,7 @@ windowDef Desktop
 			set "visible" "1" ;
 			
 			set "screen5_bar1::matcolor" "$desktop::cr_orange" ;
-			set "screen5_bar1::rect" "-246,81,245,32" ;
+			set "screen5_bar1::rect" "$desktop::screen5_bar1_rest" ;
 			
 			transition "screen5_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			
@@ -1998,7 +2051,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen5::rect" "$p_screen5::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen5::rect" "$p_screen5::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen5_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen5_n_1::forecolor" "$desktop::cr_green" "$desktop::cr_green_0" "300" ;
@@ -2273,6 +2326,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -2281,8 +2335,8 @@ windowDef Desktop
 			
 			set "screen6_bar1::matcolor" "$desktop::cr_orange" ;
 			set "screen6_bar2::matcolor" "$desktop::cr_orange" ;
-			set "screen6_bar1::rect" "-256,54,256,32" ;
-			set "screen6_bar2::rect" "640,232,311,32" ;
+			set "screen6_bar1::rect" "$desktop::screen6_bar1_rest" ;
+			set "screen6_bar2::rect" "$desktop::screen6_bar2_rest" ;
 			
 			transition "screen6_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			transition "screen6_ts_2::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
@@ -2575,7 +2629,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen6::rect" "$p_screen6::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen6::rect" "$p_screen6::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen6_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen6_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;	
@@ -3132,6 +3186,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -3144,12 +3199,12 @@ windowDef Desktop
 			set "screen7_bar4::matcolor" "$desktop::cr_orange" ;
 			set "screen7_bar5::matcolor" "$desktop::cr_orange" ;
 			set "screen7_bar6::matcolor" "$desktop::cr_orange" ;
-			set "screen7_bar1::rect" "-263,81,263,23" ;
-			set "screen7_bar2::rect" "-224,146,224,23" ;
-			set "screen7_bar3::rect" "-298,211,298,23" ;
-			set "screen7_bar4::rect" "-161,297,161,23" ;
-			set "screen7_bar5::rect" "-301,362,301,23" ;
-			set "screen7_bar6::rect" "-301,362,301,23" ;
+			set "screen7_bar1::rect" "$desktop::screen7_bar1_rest" ;
+			set "screen7_bar2::rect" "$desktop::screen7_bar2_rest" ;
+			set "screen7_bar3::rect" "$desktop::screen7_bar3_rest" ;
+			set "screen7_bar4::rect" "$desktop::screen7_bar4_rest" ;
+			set "screen7_bar5::rect" "$desktop::screen7_bar5_rest" ;
+			set "screen7_bar6::rect" "$desktop::screen7_bar6_rest" ;
 			
 			transition "screen7_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			transition "screen7_ts_2::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
@@ -3285,7 +3340,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen7::rect" "$p_screen7::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen7::rect" "$p_screen7::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen7_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen7_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
@@ -3631,6 +3686,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -3646,15 +3702,15 @@ windowDef Desktop
 			set "screen8_bar7::matcolor" "$desktop::cr_orange" ;
 			set "screen8_bar8::matcolor" "$desktop::cr_orange" ;
 			set "screen8_bar9::matcolor" "$desktop::cr_orange" ;
-			set "screen8_bar1::rect" "640,175,302,23" ;
-			set "screen8_bar2::rect" "640,203,302,23" ;
-			set "screen8_bar3::rect" "640,231,302,23" ;
-			set "screen8_bar4::rect" "640,259,302,23" ;
-			set "screen8_bar5::rect" "640,287,302,23" ;
-			set "screen8_bar6::rect" "640,315,302,23" ;
-			set "screen8_bar7::rect" "640,343,302,23" ;
-			set "screen8_bar8::rect" "640,371,302,23" ;
-			set "screen8_bar9::rect" "640,399,302,23" ;
+			set "screen8_bar1::rect" "$desktop::screen8_bar1_rest" ;
+			set "screen8_bar2::rect" "$desktop::screen8_bar2_rest" ;
+			set "screen8_bar3::rect" "$desktop::screen8_bar3_rest" ;
+			set "screen8_bar4::rect" "$desktop::screen8_bar4_rest" ;
+			set "screen8_bar5::rect" "$desktop::screen8_bar5_rest" ;
+			set "screen8_bar6::rect" "$desktop::screen8_bar6_rest" ;
+			set "screen8_bar7::rect" "$desktop::screen8_bar7_rest" ;
+			set "screen8_bar8::rect" "$desktop::screen8_bar8_rest" ;
+			set "screen8_bar9::rect" "$desktop::screen8_bar9_rest" ;
 			
 			transition "id::matcolor" "0,0,0,0" "$desktop::cr_green" "2000" ;
 			transition "screen8_ts::forecolor" "$desktop::white_0" "$desktop::white_6" "2000" ;
@@ -3849,7 +3905,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen8::rect" "$p_screen8::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen8::rect" "$p_screen8::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen8_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen8_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
@@ -4378,6 +4434,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -4385,7 +4442,7 @@ windowDef Desktop
 			set "visible" "1" ;
 			
 			set "screen9_bar1::matcolor" "$desktop::cr_orange" ;
-			set "screen9_bar1::rect" "-218,81,218,32" ;
+			set "screen9_bar1::rect" "$desktop::screen9_bar1_rest" ;
 			
 			transition "screen9_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			
@@ -4669,7 +4726,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen9::rect" "$p_screen8::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen9::rect" "$p_screen8::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen9_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			
@@ -5252,6 +5309,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -5260,8 +5318,8 @@ windowDef Desktop
 			
 			set "screen10_bar1::matcolor" "$desktop::cr_orange" ;
 			set "screen10_bar2::matcolor" "$desktop::cr_orange" ;
-			set "screen10_bar1::rect" "-370,150,370,23" ;
-			set "screen10_bar2::rect" "-478,254,478,23" ;
+			set "screen10_bar1::rect" "$desktop::screen10_bar1_rest" ;
+			set "screen10_bar2::rect" "$desktop::screen10_bar2_rest" ;
 			
 			transition "screen10_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			transition "screen10_ts_2::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
@@ -5325,7 +5383,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen10::rect" "$p_screen8::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen10::rect" "$p_screen8::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen10_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen10_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
@@ -5482,6 +5540,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -5494,12 +5553,12 @@ windowDef Desktop
 			set "screen11_bar4::matcolor" "$desktop::cr_orange" ;
 			set "screen11_bar5::matcolor" "$desktop::cr_orange" ;
 			set "screen11_bar6::matcolor" "$desktop::cr_orange" ;
-			set "screen11_bar1::rect" "-276,76,276,23" ;
-			set "screen11_bar2::rect" "-192,131,192,23" ;
-			set "screen11_bar3::rect" "-276,186,276,23" ;
-			set "screen11_bar4::rect" "-279,241,279,23" ;
-			set "screen11_bar5::rect" "-307,296,307,23" ;
-			set "screen11_bar6::rect" "-305,351,307,23" ;
+			set "screen11_bar1::rect" "$desktop::screen11_bar1_rest" ;
+			set "screen11_bar2::rect" "$desktop::screen11_bar2_rest" ;
+			set "screen11_bar3::rect" "$desktop::screen11_bar3_rest" ;
+			set "screen11_bar4::rect" "$desktop::screen11_bar4_rest" ;
+			set "screen11_bar5::rect" "$desktop::screen11_bar5_rest" ;
+			set "screen11_bar6::rect" "$desktop::screen11_bar6_rest" ;
 			
 			transition "atvi::matcolor" "0,0,0,0" "$desktop::cr_green" "2000" ;
 			
@@ -5630,7 +5689,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen11::rect" "$p_screen11::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen11::rect" "$p_screen11::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen11_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen11_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
@@ -5966,6 +6025,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -5974,8 +6034,8 @@ windowDef Desktop
 			
 			set "screen12_bar1::matcolor" "$desktop::cr_orange" ;
 			set "screen12_bar2::matcolor" "$desktop::cr_orange" ;
-			set "screen12_bar1::rect" "-370,150,370,23" ;
-			set "screen12_bar2::rect" "-478,254,478,23" ;
+			set "screen12_bar1::rect" "$desktop::screen12_bar1_rest" ;
+			set "screen12_bar2::rect" "$desktop::screen12_bar2_rest" ;
 			
 			transition "screen12_ts_1::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
 			transition "screen12_ts_2::forecolor" "$desktop::cr_orange_0" "$desktop::cr_orange" "2000" ;
@@ -6025,7 +6085,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen12::rect" "$p_screen8::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen12::rect" "$p_screen8::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen12_t_1::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
 			transition "screen12_t_2::forecolor" "$desktop::cr_orange" "$desktop::cr_orange_0" "300" ;
@@ -6144,6 +6204,7 @@ windowDef Desktop
 	{
 		rect	0,0,640,480
 		visible	0
+		noclip	1
 		notime	1
 
 		onTime 0 {
@@ -6157,7 +6218,7 @@ windowDef Desktop
 			transition "screen13_ns_3::forecolor" "$desktop::cr_green_0" "$desktop::cr_green" "2000" ;
 			
 			set "screen13_bar1::matcolor" "$desktop::cr_orange" ;
-			set "screen13_bar1::rect" "-250,102,250,23" ;	
+			set "screen13_bar1::rect" "$desktop::screen13_bar1_rest" ;
 		}
 
 		onTime +2000 {
@@ -6204,7 +6265,7 @@ windowDef Desktop
 		}
 
 		onTime +3500 {
-			transition "p_screen13::rect" "$p_screen13::rect" "$d_credits::rect" "500" "200" "200" ;
+			transition "p_screen13::rect" "$p_screen13::rect" "$desktop::credits_out" "500" "200" "200" ;
 			
 			transition "screen13_n_1::forecolor" "$desktop::white_6" "$desktop::white_0" "300" ;
 			transition "screen13_n_2::forecolor" "$desktop::cr_green" "$desktop::cr_green_0" "300" ;
@@ -6322,46 +6383,46 @@ windowDef Desktop
 	}
 	windowDef topstuff
 	{
-		rect	0,0,640,480
+		rect	( 0 - "gui::virtual_screen_x_expand" ),( 0 - "gui::virtual_screen_y_expand" ),( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 480 + ( "gui::virtual_screen_y_expand" * 2 ) )
 		visible	1
 		windowDef sline1
 		{
-			rect	0,0,640,480
+			rect	0,0,( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 480 + ( "gui::virtual_screen_y_expand" * 2 ) )
 			visible	1
 			background	"gfx/guis/common/monitor_line3"
 			matcolor	0.325,0.325,0.325,1
 		}
 		windowDef sline2
 		{
-			rect	0,0,640,480
+			rect	0,0,( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 480 + ( "gui::virtual_screen_y_expand" * 2 ) )
 			visible	1
 			background	"gfx/guis/common/monitor_line4"
 			matcolor	0.749,0.905,0.745,0.06
 		}
 		windowDef scratches
 		{
-			rect	0,0,640,480
+			rect	0,0,( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 480 + ( "gui::virtual_screen_y_expand" * 2 ) )
 			visible	1
 			background	"gfx/guis/common/screen_scratches2"
 			matcolor	0.937,0.988,0.772,0.06
 		}
 		windowDef topreflect1
 		{
-			rect	0,0,640,480
+			rect	0,0,( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 480 + ( "gui::virtual_screen_y_expand" * 2 ) )
 			visible	1
 			background	"gfx/guis/common/monitor_glow3"
 			matcolor	0.976,1,0.917,0.419*guitable_random1[time*0.0001]
 		}
 		windowDef topreflect2
 		{
-			rect	0,-55,640,554
+			rect	0,-55,( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 554 + ( "gui::virtual_screen_y_expand" * 2 ) )
 			visible	0
 			background	"gfx/guis/common/monitor_reflect2"
 			matcolor	0.117,0.129,0.113,1
 		}
 		windowDef monitor_darkedge
 		{
-			rect	0,0,640,480
+			rect	0,0,( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 480 + ( "gui::virtual_screen_y_expand" * 2 ) )
 			visible	1
 			background	"gfx/guis/common/monitor_darkedge2"
 			matcolor	0,0,0,1
@@ -6369,7 +6430,7 @@ windowDef Desktop
 	}
 	windowDef fade
 	{
-		rect	0,0,640,480
+		rect	( 0 - "gui::virtual_screen_x_expand" ),( 0 - "gui::virtual_screen_y_expand" ),( 640 + ( "gui::virtual_screen_x_expand" * 2 ) ),( 480 + ( "gui::virtual_screen_y_expand" * 2 ) )
 		visible	1
 		backcolor	0,0,0,1
 	}
