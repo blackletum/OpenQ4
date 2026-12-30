@@ -59,6 +59,9 @@ typedef struct classicFlash_s {
 	qhandle_t			handle;
 	int					startTime;
 	int					endTime;
+	int					source;				// the weapon that raised it, 0 for everything else
+	int					firstTime;			// when a held flash was first raised; startTime is the last time
+	int					litUntil;			// when a held flash starts to fade, 0 for one that is not held
 	float				startRadius;
 	idVec3				color;
 	bool				explosion;			// an explosion flash, not a muzzle flash
@@ -431,6 +434,98 @@ static classicFlash_t *G_AllocClassicFlash( void ) {
 
 /*
 ================
+G_NewClassicFlashSource
+
+An id for one weapon object.  Every weapon change and respawn makes a new
+object, so a flash is never carried over to another weapon or another player.
+================
+*/
+int G_NewClassicFlashSource( void ) {
+	static int lastSource = 0;
+	return ++lastSource;
+}
+
+/*
+================
+G_HoldClassicFlash
+
+The Lightning Gun flashes on every tic while its beam burns, and a light for each
+left half a dozen on one spot.  True when this weapon raised a flash on the tic
+before, which then stands for the new one too: it moves to the muzzle and stays
+lit, as wide as the separate flashes are on average.  Everything here runs on game
+time and the game's own tic, so slow motion, a pause and a frame that runs several
+tics all hold the same light.
+
+The same tic twice changes nothing.  Tics a multiplayer client predicts again do
+not get here at all (G_ClassicFlashAllowed).  After a longer gap, between the
+shots of any other weapon or when a snapshot jumps the clock, a new flash starts
+while the old one fades.
+================
+*/
+static bool G_HoldClassicFlash( int source, float heldRadius, const idVec3 &origin, int durationMS, int shadowLightId, bool castShadows ) {
+	if ( source == 0 || !classicFlashesInitialized ) {
+		return false;
+	}
+
+	classicFlash_t *flash = NULL;
+	for ( int i = 0; i < MAX_CLASSIC_FLASHES; i++ ) {
+		if ( classicFlashes[ i ].endTime != 0 && classicFlashes[ i ].source == source &&
+			 ( !flash || classicFlashes[ i ].startTime > flash->startTime ) ) {
+			flash = &classicFlashes[ i ];
+		}
+	}
+	if ( !flash || gameLocal.time - flash->startTime > gameLocal.GetMSec() ) {
+		return false;
+	}
+	if ( gameLocal.time <= flash->startTime ) {
+		return true;
+	}
+
+	flash->startTime		= gameLocal.time;
+	flash->endTime			= gameLocal.time + durationMS;
+	flash->litUntil			= gameLocal.time + gameLocal.GetMSec();		// when the next tic is due
+	flash->startRadius		= heldRadius;
+	flash->light.origin		= origin;
+	flash->light.noShadows	= !castShadows;
+	flash->light.lightId	= castShadows ? shadowLightId : 0;
+	return true;
+}
+
+/*
+================
+G_ClassicHeldFlash
+
+A held flash is as bright as one flash per tic would be, each fading over its
+lifetime: they add up to about three.  intensity is the sum over that row from
+its newest flash to its oldest, and age the point in a lifetime whose radius
+stands for them all.
+
+The sum is the mean over a tic, half a tic either way, so the light does not
+ripple with the tics.  It counts ordinary tics, so slow motion, which raises more
+of them in a lifetime, does not brighten it.
+================
+*/
+static void G_ClassicHeldFlash( const classicFlash_t &flash, int now, float &intensity, float &age ) {
+	const float lifetime = ( float )( flash.endTime - flash.startTime );
+	const float tic = ( float )common->GetUserCmdMSec() / lifetime;
+
+	// The presentation clock waits at the time the next tic is due when that tic is
+	// late, so the light still has to burn then.
+	now = Max( now, flash.startTime );
+	const float newest = ( now <= flash.litUntil ) ? 0.0f :
+		Max( 0.0f, ( float )( now - flash.startTime ) / lifetime - 0.5f * tic );
+	const float oldest = Min( 1.0f, ( float )( now - flash.firstTime ) / lifetime + 0.5f * tic );
+
+	const float squares = 0.5f * ( oldest * oldest - newest * newest );
+	const float cubes = ( oldest * oldest * oldest - newest * newest * newest ) / 3.0f;
+	const float light = oldest - newest - squares;
+
+	intensity = light / tic;
+	age = ( squares - cubes ) / light;
+}
+
+/*
+================
 G_FindClassicExplosionFlash
 
 A live explosion flash raised for the same event: started this frame or the
@@ -501,10 +596,13 @@ G_RaiseClassicFlash
 shadowLightId names a light id whose shadows the caster already suppresses
 (the firing weapon's muzzle flash).  An explosion flash passes 0 and gets an id
 of its own, with the entities it starts inside kept out of its shadows.
+
+source is the weapon a muzzle flash belongs to (G_NewClassicFlashSource), and
+heldRadius the size of the light it holds while it flashes on every tic.
 ================
 */
 static void G_RaiseClassicFlash( const idVec3 &origin, const idVec3 &color, float radius, int durationMS,
-								 bool explosion, bool generic, int shadowLightId, bool castShadows ) {
+								 bool explosion, bool generic, int shadowLightId, bool castShadows, int source = 0, float heldRadius = 0.0f ) {
 	if ( !G_ClassicFlashAllowed() ) {
 		return;
 	}
@@ -521,6 +619,10 @@ static void G_RaiseClassicFlash( const idVec3 &origin, const idVec3 &color, floa
 	// A listen server runs every instance; only the one being watched draws.
 	if ( gameLocal.isListenServer && gameLocal.currentThinkingEntity &&
 		 gameLocal.currentThinkingEntity->GetInstance() != player->GetInstance() ) {
+		return;
+	}
+
+	if ( G_HoldClassicFlash( source, heldRadius, origin, durationMS, shadowLightId, castShadows ) ) {
 		return;
 	}
 
@@ -565,6 +667,9 @@ static void G_RaiseClassicFlash( const idVec3 &origin, const idVec3 &color, floa
 	flash->startRadius	= radius;
 	flash->startTime	= gameLocal.time;
 	flash->endTime		= gameLocal.time + durationMS;
+	flash->source		= source;
+	flash->firstTime	= gameLocal.time;
+	flash->litUntil		= 0;
 	flash->handle		= -1;
 	flash->explosion	= explosion;
 	flash->generic		= generic;
@@ -594,7 +699,7 @@ void G_ClassicFlash( const idVec3 &origin, const idVec3 &color, float radius, in
 G_ClassicMuzzleFlash
 ================
 */
-void G_ClassicMuzzleFlash( const idDict &weaponDef, const idVec3 &origin, int shadowLightId, bool castShadows ) {
+void G_ClassicMuzzleFlash( const idDict &weaponDef, const idVec3 &origin, int shadowLightId, bool castShadows, int source ) {
 	idVec4 flashColor;
 	idVec3 color;
 
@@ -615,13 +720,15 @@ void G_ClassicMuzzleFlash( const idDict &weaponDef, const idVec3 &origin, int sh
 	radius *= CLASSIC_MUZZLEFLASH_WIDEN;
 
 	// Quake II jittered the muzzle flash radius every shot so repeated fire
-	// never strobes at a fixed size.
+	// never strobes at a fixed size.  A held light stands for many shots, so it
+	// takes the middle: one shot's radius would tint the whole burst.
+	const float heldRadius = radius + 0.5f * CLASSIC_MUZZLEFLASH_JITTER;
 	radius += classicFlashRandom.RandomFloat() * CLASSIC_MUZZLEFLASH_JITTER;
 
 	// Without a light id the firer suppresses, the gun would shadow its own
 	// flash, so a muzzle flash only casts when the weapon hands one over.
 	G_RaiseClassicFlash( origin, color, radius * G_ClassicLightScale(), CLASSIC_MUZZLEFLASH_TIME,
-		false, false, shadowLightId, castShadows && shadowLightId != 0 );
+		false, false, shadowLightId, castShadows && shadowLightId != 0, source, heldRadius * G_ClassicLightScale() );
 }
 
 /*
@@ -805,7 +912,10 @@ void G_UpdateClassicLights( void ) {
 			continue;
 		}
 
-		if ( !enabled || now >= flash.endTime || flash.endTime <= flash.startTime ) {
+		// A flash further ahead of the clock than it lasts is left over from
+		// before a match recording was rewound.
+		if ( !enabled || now >= flash.endTime || flash.endTime <= flash.startTime ||
+			 flash.startTime - now > flash.endTime - flash.startTime ) {
 			if ( flash.handle != -1 ) {
 				gameRenderWorld->FreeLightDef( flash.handle );
 				flash.handle = -1;
@@ -815,9 +925,12 @@ void G_UpdateClassicLights( void ) {
 			continue;
 		}
 
-		const float frac = idMath::ClampFloat( 0.0f, 1.0f,
+		float frac = idMath::ClampFloat( 0.0f, 1.0f,
 			( float )( now - flash.startTime ) / ( float )( flash.endTime - flash.startTime ) );
-		const float intensity = 1.0f - frac;
+		float intensity = 1.0f - frac;
+		if ( flash.litUntil != 0 ) {
+			G_ClassicHeldFlash( flash, now, intensity, frac );
+		}
 		const float radius = flash.startRadius * ( 1.0f - frac * ( 1.0f - CLASSIC_FLASH_END_SCALE ) );
 
 		flash.light.lightRadius[0] = radius;

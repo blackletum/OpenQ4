@@ -1009,6 +1009,15 @@ equal work), FPS-07 (one unexplained event-pump stall, not the build's) and FPS-
   and the optional Vulkan render thread. No slowdown over budget held up
   on repeat. The suite now removes each spawned wave and retries launches
   that unexpectedly pick up a frame cap, even if the GPU was busy earlier.
+  **30 December 2026, the Lightning Gun's light (#344).** The gun raised a
+  shadowed classic flash of 100 ms on every tic, so six or seven full light
+  passes and shadow cubes lay on one spot. One held light replaces them.
+  In a dark room of storage2 the lit wall gained 33.1 of 255 on Vulkan and
+  34.1 on OpenGL, against 35.2 and 35.8 before, taken halfway between the start
+  and the end of a tic: 5 to 6% darker. The old lights swung from 43.7 to 26.8
+  within every tic, and the held one does not. `classic_flash_hold_contract.py`
+  runs the flash pool both ways and covers the build-up, the fade and the random
+  radius of each flash. Frame times before and after were not measured.
 - [x] **FPS-09 — P1, qualification: regression gate.** Use the optional
   [performance suite](../performance-report.md#9-regression-prevention)
   to measure changes against the FPS-01 budgets. Publishing no longer requires

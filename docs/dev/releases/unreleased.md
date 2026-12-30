@@ -10,6 +10,10 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Highlights
 
+- **The Lightning Gun asks less of your graphics card.** Its beam now lights the
+  room with one steady light, about as bright as before, instead of six or seven
+  on the same spot. That matters most with weapon light shadows on, as on
+  Quality, Ultra and Maximum (#344).
 - **Russian subtitles for the campaign.** Set the language to Russian and turn
   on **Dialogue Subtitles** to read the original campaign's dialogue and radio
   chatter in Russian. Voices stay as installed (#307).
