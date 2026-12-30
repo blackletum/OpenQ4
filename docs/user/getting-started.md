@@ -1,13 +1,13 @@
 # Getting started with openQ4
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 This guide gets you from download to playing. It covers what you need, installing, where openQ4 looks for Quake 4, updating, and notes for each platform.
 
 ## What you need
 
 - **Your own copy of Quake 4.** openQ4 doesn't include game data. It uses the `q4base` folder from your installation, including original CD installs. If you need a copy, see [Steam](https://store.steampowered.com/app/2210/Quake_4/) or [GOG](https://www.gog.com/en/game/quake_4).
-- **The openQ4 package for your system** from the [Releases page](https://github.com/themuffinator/openQ4/releases). Pick the one that matches your computer: `x64` for most PCs, `arm64` for ARM machines. Linux ARM64 packages are a preview and Windows ARM64 packages are experimental.
+- **The openQ4 package for your system** from the [Releases page](https://github.com/openQ4/openQ4/releases). Pick the one that matches your computer: `x64` for most PCs, `arm64` for ARM machines. Linux ARM64 packages are a preview and Windows ARM64 packages are experimental.
 - **Disk space** for openQ4 and Quake 4 together; see below.
 
 ## System requirements
@@ -48,7 +48,7 @@ Leave Quake 4 where you installed it and keep openQ4 in a separate folder. If op
 - `baseoq4/` from openQ4
 - `q4base/` copied from your Quake 4 installation
 
-**After 0.15.0**, you can also keep all user files (configs, saves, screenshots, videos, logs, crash dumps and caches) beside openQ4 instead of in your OS profile folder by placing an empty `portable.txt` file next to the openQ4 executable, or by launching with `--portable` (or `+set fs_portable 1`). Everything is then stored under `user/` next to the executable (with regenerable caches separated in `user/cache/`).
+**From 0.16.0**, you can also keep all user files (configs, saves, screenshots, videos, logs, crash dumps and caches) beside openQ4 instead of in your OS profile folder by placing an empty `portable.txt` file next to the openQ4 executable, or by launching with `--portable` (or `+set fs_portable 1`). Everything is then stored under `user/` next to the executable (with regenerable caches separated in `user/cache/`).
 
 > [!IMPORTANT]
 > Never copy Quake 4's `.pk4` files into `baseoq4/`; that folder is for openQ4's own files. Copy the **complete** `q4base/` folder, including the language archive without a number, such as `zpak_english.pk4`. Files such as `zpak_english_01.pk4` are small patches, not a replacement. Without the main language archive, characters are silent and some story scenes never continue. If it's missing, verify or reinstall the game; don't rename a patch file.
@@ -104,14 +104,14 @@ The Windows installer and the Linux AppImage always update as whole downloads. W
 
 - Use the installer or the `.zip`; both contain everything openQ4 needs.
 - openQ4 is tested mainly on Windows 10 and 11. Windows 7, 8 and 8.1 should still work but get less testing.
-- If openQ4 crashes, look in `baseoq4/crashes/` inside your save folder (after 0.15.0; run `openCrashesFolder` in the console, or check the `crashes/` folder beside the program if a crash happened before startup finished) for a log and a dump file, and attach both to your report.
+- If openQ4 crashes, look in `baseoq4/crashes/` inside your save folder (new in 0.16.0; run `openCrashesFolder` in the console, or check the `crashes/` folder beside the program if a crash happened before startup finished) for a log and a dump file, and attach both to your report.
 - **Windows ARM64 packages are experimental.** They are built natively for Arm, and automated tests start the dedicated server, but nothing has started the game client automatically yet, and nobody has reported running them on real hardware. If the game doesn't start, try each renderer in turn with `+set r_renderApi vulkan` or `+set r_renderApi gl`. Please tell us what happens, even if it simply works, with the Windows ARM64 issue template.
 
 ### Linux
 
 - **The easiest way to play** is the AppImage, a single file that runs without installing: `openq4-<version>-x86_64.AppImage` on most PCs, or the clearly marked `openq4-<version>-preview-aarch64.AppImage` on ARM64. Make it executable with `chmod +x openq4-*.AppImage` and run it.
 - The AppImage includes openQ4 and its libraries. It looks for your installed Quake 4 files at launch. If it can't find them, add `+set fs_basepath "/path/to/Quake 4"` when you launch it.
-- The `.tar.xz` archive has the same game as loose files, plus the dedicated server, the Steam Deck launcher and offline documentation. Extract it anywhere. Releases after 0.15.0 also offer the same archive as `.tar.gz`, for sites and tools that don't take `.tar.xz`.
+- The `.tar.xz` archive has the same game as loose files, plus the dedicated server, the Steam Deck launcher and offline documentation. Extract it anywhere. Releases from 0.16.0 on also offer the same archive as `.tar.gz`, for sites and tools that don't take `.tar.xz`.
 - openQ4 targets a 64-bit desktop comparable to Ubuntu 24.04, with working OpenGL graphics drivers. It runs on both Wayland and X11 desktops.
 - **Linux ARM64 packages are preview builds** until they have been fully tested on real ARM64 hardware. They need a 64-bit ARM computer with full desktop OpenGL drivers; boards that only offer OpenGL ES aren't supported.
 
@@ -146,7 +146,7 @@ Our GitHub macOS packages remain a preview for Apple Silicon/arm64 Macs on macOS
 
 openQ4 needs the installed game's `q4base/` folder; it can't read a GOG setup `.exe` or its `.bin` files directly. Either copy the complete `q4base/` folder from a Windows installation, or extract the GOG offline installer on the Mac:
 
-- **Without Terminal:** [Mac Source Ports Extractor](https://www.macsourceports.com/utility/extractor/) opens supported GOG installers. Keep the `.exe` and its `.bin` files together and extract into a new folder. A player [confirmed this works for Quake 4](https://github.com/themuffinator/openQ4/issues/185#issuecomment-6253641976), though not every installer version has been tried.
+- **Without Terminal:** [Mac Source Ports Extractor](https://www.macsourceports.com/utility/extractor/) opens supported GOG installers. Keep the `.exe` and its `.bin` files together and extract into a new folder. A player [confirmed this works for Quake 4](https://github.com/openQ4/openQ4/issues/185#issuecomment-6253641976), though not every installer version has been tried.
 - **With Homebrew:** install [innoextract](https://formulae.brew.sh/formula/innoextract) with `brew install innoextract`. Keep the setup `.exe` and all its `.bin` parts together under their original names. In a new, empty folder, run (replacing the example path):
 
   ```sh
@@ -177,7 +177,7 @@ Reproduce the problem, quit, and find `openq4.log` in the `baseoq4/logs` folder 
 | Linux and Steam Deck | `~/.local/share/openq4` |
 | macOS | `~/Library/Application Support/openQ4` |
 
-Then [open an issue](https://github.com/themuffinator/openQ4/issues/new/choose) and pick the form that fits: a bug, a crash, a performance problem, or one of the platform and VR reports. Each form asks only a few required questions and says where to find anything else. **After 0.15.0**, you can run `paths` in the console to print every active user/media/log/cache/crash directory, or use `openLogsFolder`, `openCrashesFolder`, `openSaveFolder`, `openConfigFolder`, `openScreenshotsFolder`, `openVideosFolder` and `openDemosFolder` to open them directly in your desktop file manager. After a Windows crash, also attach the files from `baseoq4\crashes` in your save folder (or `crashes` next to `openQ4-client_x64.exe` for early startup crashes). On a Mac, follow [macOS Support Data](macos-support-data.md).
+Then [open an issue](https://github.com/openQ4/openQ4/issues/new/choose) and pick the form that fits: a bug, a crash, a performance problem, or one of the platform and VR reports. Each form asks only a few required questions and says where to find anything else. **From 0.16.0**, you can run `paths` in the console to print every active user/media/log/cache/crash directory, or use `openLogsFolder`, `openCrashesFolder`, `openSaveFolder`, `openConfigFolder`, `openScreenshotsFolder`, `openVideosFolder` and `openDemosFolder` to open them directly in your desktop file manager. After a Windows crash, also attach the files from `baseoq4\crashes` in your save folder (or `crashes` next to `openQ4-client_x64.exe` for early startup crashes). On a Mac, follow [macOS Support Data](macos-support-data.md).
 
 **If openQ4 stops with an error window on Windows**, you don't need to capture a log first: the game saves the error and its startup log to `fatal.log` in the same `baseoq4\logs` folder, and the window shows the full path. Attach that file.
 

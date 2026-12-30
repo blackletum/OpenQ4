@@ -1,6 +1,6 @@
 # Multiplayer networking
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > Part of the [multiplayer guide](multiplayer.md), which covers joining, game types and match rules and lists every multiplayer guide.
 
@@ -40,7 +40,7 @@ your choice.
   servers answer.
 
 **Where the Internet list comes from.** **Get New List** asks the master server
-in `net_master0` (Quake 4's own, by default). After 0.15.0 it can also read an
+in `net_master0` (Quake 4's own, by default). From 0.16.0 it can also read an
 HTTPS server list, the kind an openQ4 master publishes: set
 `net_serverListUrl` to its `https://` address, and the browser lists the
 servers both name, each once. Nothing is read while the setting is empty, as
@@ -79,23 +79,24 @@ join it with `connect [::1]:<port>`.
 
 ### Retail Quake 4 servers
 
-Retail Quake 4 1.4.2 servers use network protocol 2.85 and openQ4 uses 2.42, so
+Retail Quake 4 1.4.2 servers use network protocol 2.85 and openQ4 0.16.0 uses 2.43, so
 the two cannot play together:
 
 - A LAN scan leaves retail servers out of the list. The console notes each one
   as `ignored - protocol 2.85`.
 - Connecting to one directly shows **Network protocol mismatch** with both
   versions, before openQ4 would switch to the retail server's `q4mp` folder.
-- A retail player who tries an openQ4 server sees `server uses protocol 2.42`.
+- A retail player who tries an openQ4 server sees `server uses protocol 2.43`.
 
 See [server security](server-security.md#retail-quake-4-clients-and-servers)
 for more.
 
 ### Older openQ4 versions
 
-openQ4 0.15.0 and later speak network protocol 2.42; 0.14.1 and earlier speak
-2.41. The two refuse each other the same way: a newer server tells an older
-client `server uses protocol 2.42`, an older server shows a newer client
+openQ4 0.16.0 speaks network protocol 2.43, 0.15.0 speaks 2.42, and 0.14.1 and
+earlier speak 2.41. Development builds after 0.16.0 use 2.44. Different
+protocols refuse each other the same way: a newer server tells an older
+client which protocol it uses (`server uses protocol 2.43`), an older server shows a newer client
 **Network protocol mismatch**, and the server list leaves the other version
 out. Everyone in a match needs the same version. Recordings you made with an
 older version still play.
@@ -280,7 +281,7 @@ Type these into the console, or put them in your configuration file.
 | `net_clientMaxRate` | `128000` | Client | The most a server may send you each second, in bytes. Lower it below your real download speed if matches stutter on a slow or shared line. |
 | `net_serverMaxClientRate` | `128000` | Server | The most the server sends any one player each second, in bytes, whatever they ask for. |
 | `ui_browserView` | `0` | Client | Server browser layout in the new menus: `0` compact table, `1` media list, `2` graphical tiles. |
-| `net_serverListUrl` | *(empty)* | Client | After 0.15.0: an `https://` server list the browser reads beside the master at each **Get New List**. |
+| `net_serverListUrl` | *(empty)* | Client | New in 0.16.0: an `https://` server list the browser reads beside the master at each **Get New List**. |
 
 ### Prediction and lag compensation
 

@@ -1,6 +1,6 @@
 # Arena Campaign
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > **Experimental.** The Arena Campaign and multiplayer are still under active development. Expect rough edges, bugs and behaviour that changes between versions.
 
@@ -80,7 +80,7 @@ A match has to be played out to count. Leaving before the end any other way, for
 
 Arena matches have no spectator mode and no team picker. The campaign sets the roster, the sides and the number of players, so the join, spectate and team controls are refused for the whole match, and no game rule can bench you: a campaign Duel is a one-on-one deathmatch rather than the multiplayer tournament mode, and a tie never sends the trailing fighter to spectate during sudden death. In Clan Arena you still sit out the rest of a round after being eliminated, which is that mode's own rule, and return for the next round.
 
-**Campground Clash** (Tier 3, Match 2) is the only Arena match with **Weapon Stay**. If a bot reaches a weapon first, you can still pick it up. Once you have that weapon, use ammo boxes to refill it. Leaving Arena restores your multiplayer settings.
+**After 0.16.0**, **Campground Clash** (Tier 3, Match 2) is the only Arena match with **Weapon Stay**. If a bot reaches a weapon first, you can still pick it up. Once you have that weapon, use ammo boxes to refill it. Leaving Arena restores your multiplayer settings.
 
 Any end-of-match awards you earn are listed on the match report beside the score and any unlock.
 

@@ -1,6 +1,6 @@
 # Quake 4 and The Awakening campaigns
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 openQ4 plays two story campaigns: the original Quake 4 campaign and **The Awakening**, the recovered Quake 4 expansion. Both run on openQ4's own game code and keep their own saves. This guide covers choosing a campaign, installing The Awakening's files, saves and known issues. For the bot ladder on the multiplayer maps, see [Arena Campaign](arena-campaign.md); for what openQ4 changes inside the expansion, see [The Awakening on openQ4](awakening.md).
 

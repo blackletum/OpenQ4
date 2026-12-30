@@ -1,5 +1,7 @@
 # Multiplayer Splitscreen
 
+> **After 0.16.0.** Splitscreen is only in development builds for now. See [release status](release-status.md) for what each download includes.
+
 openQ4 supports local multiplayer splitscreen for up to **4 players** on one screen — playing together on a local listen server, fighting alongside or against bots, tackling **Horde mode** waves together, or joining remote LAN and dedicated servers over a single connection.
 
 > **Multiplayer only:** Splitscreen is available in multiplayer modes (Deathmatch, Team DM, CTF, Clan Arena, Freeze Tag, Red Rover, Overload, Harvester, Domination, Attack & Defend, DeadZone, Tourney, Duel, and Horde mode). Single-player campaign, *The Awakening*, and SP Arena remain single-player.
@@ -48,7 +50,7 @@ Each guest seat (Players 2–4) inherits Player 1's global settings by default a
 
 ## Joining LAN & dedicated servers
 
-When a splitscreen client connects to a remote or dedicated server (protocol `2.44`), all local seats travel over **one UDP connection** using union-PVS snapshots and multiplexed per-seat commands:
+When a splitscreen client connects to a remote or dedicated server (network protocol 2.44, so 0.16.0 servers can't take part), all local seats travel over **one UDP connection** using union-PVS snapshots and multiplexed per-seat commands:
 
 - Every local seat occupies a full server player slot with its own name, model, score, lag compensation, and player identity.
 - Server operators control splitscreen admission with two server-info cvars (also exposed in **Create Server**):

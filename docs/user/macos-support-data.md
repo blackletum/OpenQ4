@@ -1,6 +1,6 @@
 # macOS Support Data
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 This page shows Mac players how to put together a useful bug report. macOS
 support is a preview for Apple Silicon (arm64) Macs, and the maintainer may not
@@ -15,7 +15,7 @@ The short version:
 2. [Run the support collector](#run-the-support-collector) to make a support
    archive.
 3. Attach both, plus the crash report if macOS made one, to your
-   [GitHub issue](https://github.com/themuffinator/openQ4/issues).
+   [GitHub issue](https://github.com/openQ4/openQ4/issues).
 
 Never attach your retail Quake 4 `q4base/*.pk4` files.
 
@@ -151,7 +151,7 @@ reason, such as a code-signing or missing-library problem.
 ## Start-up crashes and flat lighting
 
 Some Macs crashed at start-up in Apple's older OpenGL 2.1 driver, as in
-[GitHub issue #73](https://github.com/themuffinator/openQ4/issues/73), with the
+[GitHub issue #73](https://github.com/openQ4/openQ4/issues/73), with the
 last lines of output in the lighting shader setup. Current builds default to
 `r_appleARB2Interactions 0`: normal surfaces draw their lighting with a
 compatible shader, and anything else falls back to the simpler

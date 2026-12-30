@@ -1,6 +1,6 @@
 # Android setup, backups and logs
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 openQ4 runs Quake 4 on Android phones and tablets, with touch controls,
 controllers or a keyboard. This guide covers setting it up, playing with touch
@@ -15,8 +15,8 @@ the PC version.
 - An ARM64 phone or tablet with Android 7.0 (API 24) or newer and OpenGL ES 3.0.
 - Your own Quake 4 1.4.2 game files: the `q4base` folder from your PC
   installation. The app does not include them.
-- The signed openQ4 APK from the
-  [0.14.1 release](https://github.com/themuffinator/openQ4/releases/tag/v0.14.1).
+- The openQ4 APK from the
+  [0.16.0 release](https://github.com/openQ4/openQ4/releases/tag/v0.16.0).
   Android may ask you to allow installing apps from your browser or file
   manager.
 
@@ -33,8 +33,8 @@ The setup screen is available in English, German, Spanish and French.
    only give a warning.
 4. When the files are ready, select **Single player** or **Multiplayer**.
 
-> **Post-0.15.0 development note (removable SD & zero-copy folders):** On
-> devices with a microSD card, newer builds show a **Storage location** selector
+> **After 0.16.0 (microSD cards and playing without copying):** On
+> devices with a microSD card, development builds show a **Storage location** selector
 > in setup so game packs and caches can live on removable storage while your
 > saves and logs stay safely in internal app storage. When you pick a local or
 > SD `q4base` folder, setup verifies and mounts compatible `.pk4` files in place
@@ -70,7 +70,7 @@ top.
 
 With a gamepad, the device's own gyro can aim: see
 [Gyro on an Android phone or handheld](input-settings.md#gyro-on-an-android-phone-or-handheld).
-This is experimental, not in 0.16.0, and not yet tried on a real device.
+**After 0.16.0.** This is experimental and not yet tried on a real device.
 
 ### Portrait play
 
@@ -79,10 +79,10 @@ Interface page (see [Adjust menu and text size](#adjust-menu-and-text-size)).
 Held upright, the game view sits at the top and the band below it becomes the
 thumb deck: drag in its left half to move, and find fire in its right half with
 the weapon button above it, jump and crouch toward the edge, and zoom and
-reload toward the middle. Dragging anywhere else looks. The Remastered HUD moves health, armour and ammunition above the deck (and, in
-post-0.15.0 builds, automatically clears raised portrait controls such as the
-weapon button by 8 dp, while keeping Classic/stock HUDs clear of cutouts and the
-thumb deck too).
+reload toward the middle. Dragging anywhere else looks. The Remastered HUD
+moves health, armour and ammunition above the deck. **After 0.16.0** it also
+stays clear of raised buttons such as the weapon button, and the classic HUD
+avoids the deck and screen cutouts too.
 
 Turning the device keeps your game, but releases any buttons you are holding.
 On shorter phones some buttons can sit above the deck, and at larger button

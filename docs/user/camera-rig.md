@@ -1,6 +1,6 @@
 # Camera Rigs: Film Demos Like a Cinematographer
 
-> **After 0.15.0.** See [release status](release-status.md) for what each download includes.
+> **New in 0.16.0.** See [release status](release-status.md) for what each download includes.
 
 A camera rig is a scripted camera move for filming: crane shots, orbits round
 a player, telephoto tracking, a pull-out from a player's eyes to over their

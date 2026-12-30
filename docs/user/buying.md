@@ -1,6 +1,6 @@
 # Buying in multiplayer
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > Part of the [multiplayer guide](multiplayer.md), which covers joining, game types and match rules and lists every multiplayer guide.
 
@@ -13,8 +13,9 @@ not need The Awakening installed to play by its rules.
 
 Buying works in Deathmatch, Team DM, the four Capture the Flag modes and
 DeadZone. Tourney, Duel, Horde and the round modes (Clan Arena, Freeze Tag, Red
-Rover) do not use the buy menu; Create Server locks the **Buying** option for
-them and keeps any saved setting from affecting those matches.
+Rover) do not use the buy menu. **After 0.16.0**, Create Server locks the
+**Buying** option for them and keeps any saved setting from affecting those
+matches.
 
 ## Opening the buy menu
 

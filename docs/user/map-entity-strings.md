@@ -1,6 +1,6 @@
 # Map entity strings
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 Map entity strings let you change what spawns in a stock Quake 4 map (its
 lights, spawn points, items, triggers, scripts and other entities) without

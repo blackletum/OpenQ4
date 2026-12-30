@@ -1,6 +1,6 @@
 # Multiplayer chat
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > Part of the [multiplayer guide](multiplayer.md), which covers joining, game types and match rules and lists every multiplayer guide.
 
@@ -154,8 +154,10 @@ connection: it does not carry over to someone who later takes the same slot.
   dropped, so a congested connection can cause gaps in speech while the game
   carries on.
 - The server and every player need openQ4 0.14.1.
-- Voice chat has been tested on Windows, but not yet with a wide range of real
-  microphones or on other operating systems. Please report problems.
+- Voice chat passes automated tests on Windows, and on Linux running inside
+  Windows (WSL2). It has not yet been tested with a wide range of real
+  microphones, on a dedicated Linux PC or on other operating systems. Please
+  report problems.
 
 ### If it does not work
 

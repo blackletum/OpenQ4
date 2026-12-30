@@ -4,7 +4,7 @@ openQ4 has a camera-style depth of field for promotional shots: the subject
 sharp, the foreground and background melting into soft, round (or bladed)
 bokeh. It is a capture tool, not a setting: it has no menu entry, and its
 console variables are cheats. They work in single player, while watching a
-multi-view demo (**after 0.15.0**), and in multiplayer only on a server with
+multi-view demo (**new in 0.16.0**), and in multiplayer only on a server with
 cheats on; joining a server without cheats resets them. A
 [camera rig](camera-rig.md) sets them itself, shot by shot.
 
@@ -13,7 +13,7 @@ wheel is open, your weapon stays raised, it and everything within about
 three metres stay sharp, the distance falls out of focus, and the crosshair
 hides; a screen you are using (a terminal, a door panel) stays sharp while
 the room behind it softens; and the campaign's cutscenes keep whoever the shot
-is about in focus. That needs no cheats: the
+is about in focus (more reliably **after 0.16.0**). That needs no cheats: the
 **Depth of Field** setting (Settings → Display → Effects, `r_depthOfField`, on
 from the Enhanced preset up) turns it on or off. With it off, the wheel blurs
 the whole scene as before.
@@ -74,7 +74,7 @@ One world unit counts as one inch.
 | `r_dofBladeRoundness` | 0.25 | Curves the blades, from straight (0) to round (1) |
 | `r_dofHighlights` | 1 | How strongly bright points bloom into bokeh discs |
 | `r_dofHighlightThreshold` | 0.7 | The brightness above which a point counts as a highlight |
-| `r_dofDebug` | 0 | Shows the blur instead of the picture: orange in front of the focus, blue behind, green in focus, and a white ring at the autofocus point. Works for the game's own focus too, without `r_dof 1` |
+| `r_dofDebug` | 0 | Shows the blur instead of the picture: orange in front of the focus, blue behind, green in focus, and a white ring at the autofocus point. **After 0.16.0** it works for the game's own focus too, without `r_dof 1` |
 
 Blur sizes follow the picture's height, so a shot looks the same at 1080p
 and 4K.

@@ -1,6 +1,6 @@
 # Level editor (experimental)
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 openQ4 has a built-in level editor for making and changing Quake 4 maps. You
 edit brushes, patches and entities in 2D and 3D views, then build and play the

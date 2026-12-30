@@ -1,6 +1,6 @@
 # Input settings
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 This guide shows how to set up your keyboard, mouse and controller in openQ4: changing bindings, tuning aim, using gyro and touch controls, and keeping your settings in config files. Steam Deck players should also read the [Steam Deck guide](steam-deck.md).
 
@@ -28,7 +28,7 @@ Open **Settings → Controls**. Its tabs group the actions:
 | **Other** | Quick save and load, chat and team chat, voting, multiplayer statistics, ready status, emotes and voice chat. |
 | **Mouse** | Not bindings: the [mouse settings](#mouse-settings), led by Free Look, Toggle Zoom and Scope Sensitivity. **New in 0.15.0.** |
 | **Controller** | Not bindings: the [controller settings](#controller-settings). **New in 0.15.0.** |
-| **Aim** | More controller settings: [stick aim](#stick-aim) and [gyro, touchpad and touchscreen](#gyro-touchpad-and-touchscreen). Not in 0.15.0. |
+| **Aim** | More controller settings: [stick aim](#stick-aim) and [gyro, touchpad and touchscreen](#gyro-touchpad-and-touchscreen). New in 0.16.0. |
 
 To bind an action, select its row and press the key, mouse button or controller button you want. Analogue sticks are set up in the controller settings rather than bound as buttons.
 
@@ -93,7 +93,7 @@ The mouse controls are on **Settings → Controls → Mouse**, which starts with
 | Last weapon | `G` (**New in 0.15.0**) |
 | Weapon wheel | `E` or `Q` |
 | Next / previous weapon | Mouse wheel down / up, or `[` / `]` |
-| Weapons | `1` to `0` and `-`, in weapon-slot order; in The Awakening, `=` and `Backspace` for the goob gun and freeze gun (development builds after 0.15.0) |
+| Weapons | `1` to `0` and `-`, in weapon-slot order; in The Awakening, `=` and `Backspace` for the goob gun and freeze gun (new in 0.16.0) |
 | Grappling hook (Classic multiplayer ruleset) | `Mouse4` (**New in 0.15.0**) |
 | Console | `` ` ``, `~`, or `Shift+Esc` |
 | Menu | `Escape` |
@@ -117,14 +117,14 @@ openQ4 supports Xbox, PlayStation, Nintendo Switch, Steam Deck and other control
 
 ### Controller settings
 
-> The **Aim** tab, and the rows marked *new*, are in the development builds after 0.15.0. In 0.15.0 the **Controller** tab holds **Stick Dead Zone**, **Look Sensitivity**, **Look Curve** and the gyro and touchpad rows instead.
+> The **Aim** tab, and the rows marked *new*, are new in 0.16.0. In 0.15.0 the **Controller** tab holds **Stick Dead Zone**, **Look Sensitivity**, **Look Curve** and the gyro and touchpad rows instead.
 
 Tune your controller on **Settings → Controls**. The **Controller** tab holds the controller itself, its buttons, and its [rumble, triggers and lights](#rumble-triggers-and-lights):
 
 | Menu setting | Console setting | Default | What it does |
 |---|---|---:|---|
 | Controller | `in_joystick` | On | Turns controller input on or off. |
-| Active Controller *new* | `in_joystickDevice`, `in_joystickCopilot` | Automatic | **Automatic** uses whichever controller you used last. **This Controller** keeps the one in your hands. **Co-Pilot** lets two connected controllers drive the single local player together. See [More than one controller](#more-than-one-controller). |
+| Active Controller *new* | `in_joystickDevice`, `in_joystickCopilot` | Automatic | **Automatic** uses whichever controller you used last. **This Controller** keeps the one in your hands. **Co-Pilot** (**after 0.16.0**) lets two connected controllers drive the single local player together. See [More than one controller](#more-than-one-controller). |
 | Test Controller *new* | | | Opens a panel that shows what the controller is doing. See [Testing your controller](#testing-your-controller). |
 | Stick Layout | `in_joystickSouthpaw` | Default | **Southpaw** swaps the movement and look sticks. |
 | Wheel Sensitivity | `in_weaponWheelSensitivity` | `4.0` | Cursor speed on the classic interface's weapon wheel, `0.25` to `16`. The new interface's wheel follows the stick's direction once you push it past about a third. |
@@ -145,7 +145,7 @@ The **Aim** tab sets how the look stick turns the view. Its right-hand column ho
 
 | Menu setting | Console setting | Default | What it does |
 |---|---|---:|---|
-| Response | `in_joystickResponse` | Classic | A preset for the look curve, the dead zones and the turn boost together. **Classic** is how every earlier release aimed. **Precise** has a smaller dead zone and a gentler centre. **Dynamic** adds a fast turn when you hold the stick over. **Flick Stick** points your horizontal heading directly where you push the right stick and turns 1:1 as you sweep around the rim, leaving vertical aim to [gyro](#gyro-touchpad-and-touchscreen). Changing a rate-preset value afterwards shows **Custom**. |
+| Response | `in_joystickResponse` | Classic | A preset for the look curve, the dead zones and the turn boost together. **Classic** is how every earlier release aimed. **Precise** has a smaller dead zone and a gentler centre. **Dynamic** adds a fast turn when you hold the stick over. **Flick Stick** (**after 0.16.0**) points your horizontal heading directly where you push the right stick and turns 1:1 as you sweep around the rim, leaving vertical aim to [gyro](#gyro-touchpad-and-touchscreen). Changing a rate-preset value afterwards shows **Custom**. |
 | Turn Speed | `in_joystickYawSpeed` | `157.5` | How fast the view turns at full stick, in degrees per second. |
 | Look Up/Down Speed | `in_joystickPitchSpeed` | `157.5` | The same for looking up and down. |
 | Invert Look | `in_joystickInvertLook` | Off | Flips vertical look. It does not affect the menus. |
@@ -170,7 +170,7 @@ If you upgrade from 0.15.0 or earlier, your **Stick Dead Zone** and **Look Sensi
 - Small aim corrections are twitchy: raise **Look Curve**, or try **Response → Precise**.
 - Full turn speed is hard to reach: raise **Look Stick Outer Zone**, or lower **Look Curve** towards `1.0`.
 - Triggers fire too easily: raise **Trigger Press**. Triggers feel unresponsive: lower it.
-- Using **Flick Stick** with gyro: fine-tune from the console with `in_joystickFlickThreshold` (deflection that starts a flick, default `0.75`), `in_joystickFlickTime` (snap ease duration in seconds, default `0.10`, `0` = instant), `in_joystickFlickSmooth` (optional rim smoothing, default `0`), and `in_joystickFlickForwardDeadZone` (optional forward cone in degrees without an initial snap, default `0`).
+- Using **Flick Stick** with gyro (**after 0.16.0**): fine-tune from the console with `in_joystickFlickThreshold` (deflection that starts a flick, default `0.75`), `in_joystickFlickTime` (snap ease duration in seconds, default `0.10`, `0` = instant), `in_joystickFlickSmooth` (optional rim smoothing, default `0`), and `in_joystickFlickForwardDeadZone` (optional forward cone in degrees without an initial snap, default `0`).
 
 ### Aim assist
 
@@ -189,7 +189,7 @@ Every connected controller is ready to use. With **Active Controller** on **Auto
 
 Set **Active Controller** to **This Controller** to keep the one in your hands in charge whatever else is connected, for example a Steam Deck with an external pad, or a remapping tool that shows a second, virtual controller. While that controller is unplugged the others work as usual, and it takes charge again when it comes back.
 
-Set **Active Controller** to **Co-Pilot** (`in_joystickCopilot 1`) to let two connected controllers control the single local player at the same time—for example, splitting movement and aim across two pads or assisting another player. Button prompts stay anchored to the primary controller, buttons stay held until neither controller holds them, sticks and gyro merge smoothly, lights and rumble mirror to both pads (Player 1 and Player 2), and unplugging either controller hands off without pausing as long as the other stays connected. Optionally pin a specific second pad with `in_joystickCopilotDevice` from `listControllers`.
+**After 0.16.0**, set **Active Controller** to **Co-Pilot** (`in_joystickCopilot 1`) to let two connected controllers control the single local player at the same time—for example, splitting movement and aim across two pads or assisting another player. Button prompts stay anchored to the primary controller, buttons stay held until neither controller holds them, sticks and gyro merge smoothly, lights and rumble mirror to both pads (Player 1 and Player 2), and unplugging either controller hands off without pausing as long as the other stays connected. Optionally pin a specific second pad with `in_joystickCopilotDevice` from `listControllers`.
 
 If the controller you are playing with disconnects, single-player pauses on the pause menu, and reconnecting does not resume the game for you. A multiplayer match cannot pause: its HUD tells you until a controller is back.
 
@@ -249,7 +249,7 @@ The right-hand column of the **Controller** tab:
 
 | Menu setting | Console setting | Default | What it does |
 |---|---|---:|---|
-| Rumble | `in_joystickRumble` | Standard | **Off** stops vibration and trigger effects. **Standard** uses standard motor rumble. **HD Haptics** sends frequency-shaped dual-actuator effects to DualSense (4-channel USB VCM audio or Bluetooth HID) and Nintendo Switch (HD Rumble LRA) controllers, and falls back to standard rumble on Xbox and other controllers. |
+| Rumble | `in_joystickRumble` | Standard | **Off** stops vibration and trigger effects. **Standard** uses standard motor rumble. **HD Haptics** (**after 0.16.0**; in 0.16.0 this row is a plain on/off switch) sends frequency-shaped dual-actuator effects to DualSense (4-channel USB VCM audio or Bluetooth HID) and Nintendo Switch (HD Rumble LRA) controllers, and falls back to standard rumble on Xbox and other controllers. |
 | Rumble Strength | `in_joystickRumbleScale` | `1.0` | Vibration strength, `0` to `2`. |
 | Trigger Rumble | `in_joystickTriggerRumble` | On | The trigger you fire with pulses with each shot, on controllers with trigger motors (Xbox One and later). |
 | Adaptive Triggers | `in_joystickAdaptiveTriggers` | On | On a DualSense, the trigger's resistance follows your weapon: light for automatic weapons, firm for the shotgun, launchers and railgun, a hum for the lightning gun and gauntlet. |
@@ -266,7 +266,7 @@ If a controller stays quiet, choose **Test Controller → Test Rumble**.
 This runs each available motor even when gameplay rumble is off. If the
 test works, try **Standard** with **Rumble Strength** at `1` and fire a
 few shots. For a bug report, run `listControllers` and
-`set in_joystickRumbleLog 1` in the console before firing. Include the
+`set in_joystickRumbleLog 1` (**after 0.16.0**) in the console before firing. Include the
 lines starting with `rumble`, your connection type and which motors you
 felt during the test. Use `set in_joystickRumbleLog 0` to stop logging.
 
@@ -403,7 +403,7 @@ Flight sticks and other devices that are not standard gamepads use raw axes. ope
 
 Controllers with motion sensors or a touchpad (PlayStation controllers, Switch Pro controllers, the Steam Deck and others) can aim with gyro and use the touchpad. Set them up in the right-hand column of **Settings → Controls → Aim**. The Steam Deck profile turns gyro aiming and the touchpad menu cursor on for you.
 
-> In 0.15.0 gyro aiming went through the mouse settings and had only **Gyro** and **Gyro Sensitivity**. The settings below are in the development builds after 0.15.0. If you already aimed with gyro, your speed carries over the first time you start.
+> In 0.15.0 gyro aiming went through the mouse settings and had only **Gyro** and **Gyro Sensitivity**. The settings below are new in 0.16.0. If you already aimed with gyro, your speed carries over the first time you start.
 
 | Menu setting | Console setting | Default | What it does |
 |---|---|---:|---|
@@ -426,7 +426,7 @@ Gyro aiming has its own speed. Mouse Sensitivity, Mouse CPI, Smooth Mouse, View 
 
 ### Gyro on an Android phone or handheld
 
-*Experimental, not in 0.16.0, and not yet tried on a real device.*
+**After 0.16.0.** *Experimental, and not yet tried on a real device.*
 
 When the gamepad has no gyro of its own, as with the built-in controls of most handhelds and many clip-on and Bluetooth gamepads, openQ4 uses the gyro of the phone or handheld itself. Turn on **Gyro** as above; all the settings in the table work the same. A gamepad with its own gyro keeps using that.
 

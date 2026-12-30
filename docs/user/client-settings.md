@@ -1,6 +1,6 @@
 # Client settings guide
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 This page shows where openQ4's most useful options live, so you can set the game up without reading every guide. Open **Settings** from the main menu or the pause menu.
 
@@ -16,8 +16,8 @@ This page shows where openQ4's most useful options live, so you can set the game
 | Tab | What you'll find |
 |---|---|
 | **Controls** | Key and button bindings for movement, weapons, attack and look, and everything else (chat, quick chat, voice chat, the weapon wheel, quick save and load), then mouse feel (aim, sensitivity, acceleration) and controller options (sticks, triggers and rumble, gyro and touch, button prompts). |
-| **Game Options** | Gameplay: auto reload and weapon switch, corpses and decals, language, cinematics and multiplayer looks; **Files & Storage** (screenshot naming, clipboard copy, save notices, native folder pickers, cache clearing and quick **Open Folder** buttons); the HUD and crosshair; the view weapon's position and field of view; accessibility: camera kick and shake, reduced flashing and the opaque menu backing; and Virtual Reality options including **Separate VR Profile** (`openQ4_vr.cfg`). |
-| **Display** | Performance preset and Auto-Detect, renderer and graphics card, interface and text size, monitor, fullscreen and window size, V-Sync and the frame rate cap, resolution scale, anti-aliasing and texture filtering, and effects such as shadows and shadow maps, bloom, ambient occlusion, HDR, motion blur and the CRT filter. Press **Apply Changes** to use them: most take effect without a restart, and screen changes ask you to keep or revert them. |
+| **Game Options** | Gameplay: auto reload and weapon switch, corpses and decals, language, cinematics and multiplayer looks; **Files & Storage** (screenshot naming, clipboard copy, save notices, native folder pickers, cache clearing and quick **Open Folder** buttons); the HUD and crosshair; the view weapon's position and field of view; accessibility: camera kick and shake, reduced flashing, the opaque menu backing and (**after 0.16.0**) color vision filters; and Virtual Reality options including **Separate VR Profile** (`openQ4_vr.cfg`). |
+| **Display** | Performance preset and Auto-Detect, renderer and graphics card, interface and text size, monitor, fullscreen and window size, V-Sync and the frame rate cap, variable refresh rate and low latency (**new in 0.16.0**), resolution scale, anti-aliasing and texture filtering, and effects such as shadows and shadow maps, bloom, ambient occlusion, HDR, motion blur and the CRT filter. Press **Apply Changes** to use them: most take effect without a restart, and screen changes ask you to keep or revert them. |
 | **Audio** | Volume, music and dialogue volume, sound device, speaker layout and headphone mode, and dialogue subtitles. |
 
 The classic menus have the same options in a different layout, and call the **Display** tab **System**.
@@ -39,10 +39,10 @@ To change difficulty during a single-player game, choose **Restart Level** in th
 
 ## New and classic interface
 
-openQ4 0.14.1 uses its new interface by default: rebuilt menus, settings, loading screens and the Remastered HUD, made for controllers, touch, tall screens and large text. The classic Quake 4 menus and HUD are still there.
+openQ4 uses its new interface by default: rebuilt menus, settings, loading screens and the Remastered HUD, made for controllers, touch, tall screens and large text. The classic Quake 4 menus and HUD are still there.
 
 - To switch, open the console and enter `seta ui_retained 0` for the classic interface or `seta ui_retained 1` for the new one. Your choice is saved, and upgrading never changes a choice you already made.
 - If a new screen can't be shown, openQ4 shows the classic one instead. This happens when a mod brings its own main menu, or when a screen's files are missing or damaged. There is nothing for you to fix.
-- The centred ammo, health and armour bar has its own [size and screen-edge settings](gameplay-settings.md#gameplay-status-bar). In builds after 0.16.0, you can also adjust the [full-screen colour filter](gameplay-settings.md#color-vision) under **Game Options → Accessibility**.
+- The centred ammo, health and armour bar has its own [size and screen-edge settings](gameplay-settings.md#gameplay-status-bar). **After 0.16.0**, you can also adjust the [full-screen colour filter](gameplay-settings.md#color-vision) under **Game Options → Accessibility**.
 
 For console-level configuration and file locations, see [TECHNICAL.md](../../TECHNICAL.md).

@@ -1,6 +1,6 @@
 # Competitive matches
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > Part of the [multiplayer guide](multiplayer.md), which covers joining, game types and match rules and lists every multiplayer guide.
 
@@ -354,7 +354,7 @@ configuration or at the server's own console before the match starts. The game
 keeps only a check value made from it and clears the setting when the match
 begins. It is not the rcon password; do not reuse your administration password.
 
-After 0.15.0 the setting is private: it stays out of the console history, the
+From 0.16.0 the setting is private: it stays out of the console history, the
 server's log and its configuration file. In 0.15.0 it does not, so there put
 it in a configuration file only you can read, and do not type it at a console
 or pass it on the command line.

@@ -1,6 +1,6 @@
 # Demos and multi-view demos
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 openQ4 records and plays back two main kinds of demo:
 
@@ -10,10 +10,10 @@ openQ4 records and plays back two main kinds of demo:
   the server. Instead of one player's view, they hold the full match, so when
   you watch you can follow any player or fly a free camera.
 - **Your own view of a match**, recorded on any server you join, is a `.mvd`
-  file too (**after 0.15.0**). It holds what you saw, so it plays back from
+  file too (**new in 0.16.0**). It holds what you saw, so it plays back from
   your point of view only.
 - **Quake 4 1.4.2 network demos** (`.ndmo85` files), recorded by the original
-  game, play too (**after 0.15.0**). See
+  game, play too (**new in 0.16.0**). See
   [Watch a Quake 4 1.4.2 network demo](#watch-a-quake-4-142-network-demo).
 
 Both appear in the **Demos** library, with the controls each format supports.
@@ -29,7 +29,7 @@ Only the controls the selected demo supports are available. A demo file in
 your own `demos/` folder (in your save path) can be deleted after you confirm;
 demos inside packages are read-only.
 
-**After 0.15.0:** the details line names the players in a multi-view demo, or
+**New in 0.16.0:** the details line names the players in a multi-view demo, or
 whose view a recording of one player's view shows, and a recording made where
 there was a view shows its own picture in place of the map's levelshot (a
 320x240 `demos/<name>_thumb.png` taken three seconds in). `demoFind <text>`
@@ -49,8 +49,8 @@ The controls include:
 - skip back or forward 10 or 30 seconds;
 - speeds of 0.25x, 0.5x, 1x, 2x and 4x;
 - **Follow next** and **Free roam** in multi-view demos, and **Players**, a
-  list of everyone recorded to follow by name (**after 0.15.0**);
-- **Step back**, a frame at a time (**after 0.15.0**);
+  list of everyone recorded to follow by name (**new in 0.16.0**);
+- **Step back**, a frame at a time (**new in 0.16.0**);
 - **Prev Marker** and **Next Marker**, when the demo has markers;
 - **Auto-Track**, which cycles Off, Killer and Action;
 - stop and close.
@@ -65,7 +65,7 @@ The free camera shows the match clock and scores only. Set `g_showHud 0` to
 watch without the HUD. A [camera rig](camera-rig.md) shows the followed
 player's HUD only while it looks through their eyes.
 
-**A Horde over The Awakening demo plays like any other** (**after 0.15.0**).
+**A Horde over The Awakening demo plays like any other** (**new in 0.16.0**).
 openQ4 reads which content the match ran on and, as it would to join that
 server, restarts into The Awakening's content before playback starts, or out
 of it for a demo recorded without it. If The Awakening is not installed, the
@@ -108,7 +108,7 @@ you.
 
 ### Watch a Quake 4 1.4.2 network demo
 
-> **After 0.15.0.** This describes the development build.
+> **New in 0.16.0.**
 
 The original Quake 4 records multiplayer demos with `recordNetDemo`. Version
 1.4.2 names them by network protocol, so its files end in `.ndmo85`, and it
@@ -145,12 +145,12 @@ These work for any demo whose format supports the action:
 | `demoSpeed <0.05-16>` | Set a playback speed beyond the menu presets. |
 | `demoSeek <seconds>` | Go to a time, counted from the start. |
 | `demoSkip <seconds>` | Move back or forward, such as `demoSkip -10`. |
-| `demoStep [frames]` | Pause and advance one frame, or that many; a negative number steps back (**after 0.15.0**). |
+| `demoStep [frames]` | Pause and advance one frame, or that many; a negative number steps back (**new in 0.16.0**). |
 | `demoFollow [next\|prev\|free\|<slot>\|<name>]` | In a multi-view demo, follow the next or previous player, a player slot or a player by name. |
 | `demoFreeRoam` | Leave follow mode and fly freely. |
 | `demoMarker next\|prev [kind]` | Jump to the next or previous marker. |
 | `demoAutoTrack [off\|killer\|action] [any\|marine\|strogg]` | Set auto-tracking, or cycle it with no arguments. |
-| `demoPlayers` | List a multi-view demo's recorded players, to follow with `demoFollow` (**after 0.15.0**). |
+| `demoPlayers` | List a multi-view demo's recorded players, to follow with `demoFollow` (**new in 0.16.0**). |
 | `demoStop` | Stop the demo. |
 
 A name matches whole names first, ignoring colours and case, then the one name
@@ -250,12 +250,11 @@ file is.
 
 The familiar Quake 4 commands `recordNetDemo`, `stopNetDemo` and `playNetDemo`
 use this system too. Their files are `.mvd`, not the old `.netdemo` format.
-**After 0.15.0**, `playNetDemo` also plays a Quake 4 1.4.2 `.ndmo85` file.
+**From 0.16.0**, `playNetDemo` also plays a Quake 4 1.4.2 `.ndmo85` file.
 
 ### Record your view on any server
 
-> **After 0.15.0.** This describes the development build; 0.15.0 records only
-> on a server you host.
+> **New in 0.16.0.** 0.15.0 records only on a server you host.
 
 On a server you joined, enter:
 
@@ -283,7 +282,7 @@ part of one that was cut short, as for a server's recording.
 
 ### Record every match automatically
 
-> **After 0.15.0.**
+> **New in 0.16.0.**
 
 Set `ui_autoAction` to the things to do for every match you play:
 
@@ -366,10 +365,10 @@ recording with no complete snapshot cannot be recovered.
 |---|---|---|---|
 | openQ4 MVD `.mvd` 1.3 | Supported | Pause, speed, step, and fast seeking from the nearest keyframe | Free camera over the whole match, player follow, markers and auto-tracking |
 | openQ4 MVD `.mvd` 1.0–1.2 | Supported, from game versions openQ4 still recognises | Pause, speed, step, and replay-based seek (replays from the start) | Free camera over the whole match, player follow and auto-tracking |
-| openQ4 `.mvd` of one player's view (after 0.15.0) | Supported | Pause, speed, step, and replay-based seek (replays from the start) | The recorder's view only |
+| openQ4 `.mvd` of one player's view (new in 0.16.0) | Supported | Pause, speed, step, and replay-based seek (replays from the start) | The recorder's view only |
 | openQ4 render `.demo`, including campaign demos | Supported | Pause, speed, step, level markers, and fast seeking from the nearest keyframe (older recordings replay from the start) | The recorded view only |
-| Retail Quake 4 render `.demo` (after 0.15.0) | Supported | Pause, speed, step, and replay-based seek (replays from the start) | The recorded view only |
-| Quake 4 1.4.2 network demo `.ndmo85` (after 0.15.0) | Supported | Pause, speed, step, and replay-based seek (replays from the start) | A player's recording: their view only. A server's recording: free camera and player follow |
+| Retail Quake 4 render `.demo` (new in 0.16.0) | Supported | Pause, speed, step, and replay-based seek (replays from the start) | The recorded view only |
+| Quake 4 1.4.2 network demo `.ndmo85` (new in 0.16.0) | Supported | Pause, speed, step, and replay-based seek (replays from the start) | A player's recording: their view only. A server's recording: free camera and player follow |
 | Retail Quake 4 `.netdemo`, before 1.4.2 | Not supported | None | None |
 | Command `.cdemo` | Developer use only | Play and stop only | Whatever the recording did |
 | `.mvd.part`, `.part`, `.ucmd` | Incomplete and not playable (`mvdRecover` can save an interrupted `.mvd.part`) | None | None |
@@ -393,7 +392,7 @@ of the file is damaged, playback skips ahead to the next keyframe or level,
 at most ten seconds later, tells you in the console how much was lost, and
 carries on to the end.
 
-**Retail Quake 4 render demos** (after 0.15.0): a `.demo` recorded with the
+**Retail Quake 4 render demos** (new in 0.16.0): a `.demo` recorded with the
 original game's `recordDemo` plays like any other render demo. Put it in the
 `demos/` folder of your save path; the library lists it as **Retail Quake 4
 render demo** with its level, and `playDemo name` plays it from the console.
@@ -478,7 +477,7 @@ smoothly and a damaged file cannot freeze the game.
 
 When the game data checksum differs, the console names the packs that differ
 from the ones the demo was recorded with, or says that every pack matches and
-loose files or a mod changed the game data (**after 0.15.0**; older demos do
+loose files or a mod changed the game data (**new in 0.16.0**; older demos do
 not record their packs).
 
 `mvd_enforceContent 0` skips only the game data checksum, for troubleshooting.

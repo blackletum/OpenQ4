@@ -1,6 +1,6 @@
 # Level-load cache
 
-> This guide matches the current development tree (0.16.0 candidate). In openQ4 0.15.0 the level-load cache was experimental and off by default. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. In openQ4 0.15.0 the level-load cache was experimental and off by default. See [release status](release-status.md) for what each download includes.
 
 The level-load cache makes maps load faster after your first visit. On the first
 visit, openQ4 notes which files the map uses and writes one ready-processed

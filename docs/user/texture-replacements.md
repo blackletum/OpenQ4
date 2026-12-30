@@ -1,6 +1,6 @@
 # DDS texture replacements
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 openQ4 can load texture packs made of DDS files (a compressed image format that
 graphics cards read directly) in place of Quake 4's own textures, without
@@ -16,7 +16,7 @@ pack authors.
 
 1. Put the pack in openQ4's `baseoq4` folder: either its loose `dds/` folder,
    or the pack's PK4 file (a Quake 4 package, which is a renamed zip file).
-   **After 0.15.0:** openQ4 reads 64-bit and Zip64 PK4 archives larger than
+   **New in 0.16.0:** openQ4 reads 64-bit and Zip64 PK4 archives larger than
    2 GB / 4 GB or containing more than 65,535 entries, so large BC7 texture
    packs no longer need to be split across multiple 2 GB archives.
 2. Start openQ4 and load a map. Replacements are on by default, so there is
@@ -191,7 +191,7 @@ openQ4 rebuilds Z from them.
 > plain RGB, so such a pack shows flat lighting; encode it again without
 > `-r2a`. Only DXT5 and true `RXGB` files use the swapped layout.
 >
-> **After 0.15.0:** openQ4 recognises a BC7 normal map that keeps X in alpha,
+> **New in 0.16.0:** openQ4 recognises a BC7 normal map that keeps X in alpha,
 > as Quake 4's own DXT5 normal maps do, and reads it correctly. Such files come
 > from converting Quake 4's normal maps to BC7 without moving the channels back,
 > or from `-r2a`. In 0.15.0 they light one half of a mirrored face and darken

@@ -1,6 +1,6 @@
 # Liquids
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 openQ4 adds real water, slime and lava, the way the older Quake games had them:
 you wade, swim and drown, and slime and lava hurt. They work in maps built for

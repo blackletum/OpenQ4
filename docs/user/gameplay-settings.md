@@ -1,6 +1,6 @@
 # Gameplay settings
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 This guide covers how the game plays, looks and sounds: difficulty and Turbo Mode, the HUD and crosshair, multiplayer hit feedback, field of view, subtitles and sound, and a few convenience options. For keys, mouse and controllers, see [Input settings](input-settings.md).
 
@@ -45,7 +45,7 @@ The console setting is `g_turboMode` (`0` off, `1` on). Turning it on during a r
 
 ## Single-player cheats
 
-**Settings → Game Options → General → Protect Companions** keeps your companions alive: marines and everyone else on your side, the vehicles they drive and the marines' tram lose no health. Companions still flinch when they are hit, and enemies take damage as usual. **(Unreleased.)**
+**Settings → Game Options → General → Protect Companions** keeps your companions alive: marines and everyone else on your side, the vehicles they drive and the marines' tram lose no health. Companions still flinch when they are hit, and enemies take damage as usual. **After 0.16.0.**
 
 It starts at **Off** every time you launch the game, isn't stored in saved games and is greyed out in a multiplayer game, where it does nothing.
 
@@ -89,7 +89,7 @@ If the new HUD cannot load, the classic HUD appears automatically.
 
 ### Color vision
 
-In builds after 0.16.0, open **Settings → Game Options → Accessibility → Color Vision**. Changes take effect immediately and stay saved.
+**After 0.16.0**, open **Settings → Game Options → Accessibility → Color Vision**. Changes take effect immediately and stay saved.
 
 Under **Screen Filter**, try **Protan** for reds, **Deutan** for greens or **Tritan** for blues. Adjust **Filter Strength** while looking at a familiar scene. Start at 65 and move toward 100 for a stronger effect. Zero restores the unfiltered picture. Choose **Off** to disable the filter without losing your preferred strength.
 
@@ -400,7 +400,7 @@ All of these are saved automatically. Type them in the console, or put them in a
 |---|---:|---|
 | `g_skill` | `1` | Difficulty, `0` Private to `4` Warlord. A saved game brings back its own. |
 | `g_turboMode` | `0` | Turbo Mode (single-player). |
-| `g_protectCompanions` | `0` | `1` keeps your companions and their vehicles from losing health (single-player cheat, not saved; **Protect Companions** in the menu). **(Unreleased.)** |
+| `g_protectCompanions` | `0` | `1` keeps your companions and their vehicles from losing health (single-player cheat, not saved; **Protect Companions** in the menu). **After 0.16.0.** |
 | `ui_autoSwitch` | `2` | Weapon pickups: `0` never switch, `1` always switch (Quake 4), `2` smart. **New in 0.15.0:** Quake 4's switch was `0` or `1`, default `1`. |
 | `g_fov` | `90` | Field of view, measured on a 4:3 screen. |
 | `com_skipLogoVideos` | `0` | `1` skips the logo movies at launch. |

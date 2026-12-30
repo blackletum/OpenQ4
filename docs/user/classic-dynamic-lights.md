@@ -1,6 +1,6 @@
 # Classic dynamic lights
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 In Quake II and Quake III, the action lit the world: muzzle flashes threw light across the room, rockets and plasma carried their glow down the corridor, and explosions flashed the walls. Quake 4's shipped effects mostly don't: apart from the single-player rocket and grenade trails, player projectiles carry no light, and no explosion in the game lights the room. openQ4 adds that classic layer back, in single-player and multiplayer. It is on by default.
 

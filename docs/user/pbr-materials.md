@@ -1,6 +1,6 @@
 # Authoring PBR materials
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 openQ4 lets mods add physically based (PBR) materials: surfaces described by
 their real colour, roughness and metalness, which light realistically under
@@ -259,7 +259,7 @@ stages.
 
 ## Automatic PBR for stock materials
 
-Two switches light ordinary Quake 4 materials as PBR without editing a single
+**After 0.16.0.** Two switches light ordinary Quake 4 materials as PBR without editing a single
 material. Both are off by default, both work on OpenGL and Vulkan, and turning
 them off again restores the classic picture exactly.
 
@@ -443,8 +443,8 @@ These are console variables (cvars).
 | `r_pbrMaterials` | 1 | Draws PBR materials as PBR; `0` uses every material's classic stages. Configs saved with the old default of 0 are switched on once; after that your choice is kept. |
 | `r_rendererModernQuality` | 1 | Master switch for openQ4's modern lighting features, including PBR; `0` turns them all off. |
 | `r_glPBR` | 1 | OpenGL only: draws PBR surfaces in the normal lighting pass; `0` uses their classic stages. Not saved. |
-| `r_pbrInferFromLegacyMaterials` | 0 | [Automatic PBR](#automatic-pbr-for-stock-materials): gives suitable stock materials roughness, metalness and reflection values from a table. |
-| `r_pbrSidecarMaps` | 0 | Automatic PBR: uses `_orm`, `_rmao` and `_ao` maps found beside a diffuse map. |
+| `r_pbrInferFromLegacyMaterials` | 0 | **After 0.16.0.** [Automatic PBR](#automatic-pbr-for-stock-materials): gives suitable stock materials roughness, metalness and reflection values from a table. |
+| `r_pbrSidecarMaps` | 0 | **After 0.16.0.** Automatic PBR: uses `_orm`, `_rmao` and `_ao` maps found beside a diffuse map. |
 | `r_pbrIBL` | 1 | Environment lighting and reflections from probes for PBR surfaces. |
 | `r_pbrIBLIntensity` | 1 | Scales that environment lighting (0 to 4). |
 | `r_rendererReflectionProbes` | 0 | Turns on authored reflection probes. |

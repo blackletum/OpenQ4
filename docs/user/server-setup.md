@@ -1,6 +1,6 @@
 # Server setup guide
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > Part of the [multiplayer guide](multiplayer.md), which covers joining, game types and match rules and lists every multiplayer guide.
 
@@ -26,7 +26,7 @@ Accessibility). Settings that cannot act on the chosen game type dim, and a
 setting that depends on another, such as the join password, dims until that
 one is on.
 
-After 0.15.0 the page also offers what only the console set before: the match
+From 0.16.0 the page also offers what only the console set before: the match
 type, the ready-up share, the countdown, round and timeout lengths, team
 locks, the disconnect pause and rejoin window, vote rules, the tick rate, the
 message of the day and the admin and referee passwords.
@@ -370,7 +370,7 @@ it, for example `connect [2001:db8::1]:28004`. Every address form is under
 | `si_ruleset` | `1` plays the [Classic ruleset](classic-ruleset.md), inspired by Quake 2; `0` is Quake 4's (**Ruleset**). It takes effect when the map next loads or restarts (`serverMapRestart`). **New in 0.15.0** |
 | `si_classicGrapple` | Under the Classic ruleset, where the grappling hook works: `0` nowhere, `1` flag modes (default), `2` every mode (**Grappling Hook**). **New in 0.15.0** |
 | `si_warmup` | Whether matches start with a warmup |
-| `si_autoJoin`, `si_ownerAutoJoin` | `si_autoJoin 1` (default) automatically joins connecting players into active play instead of stopping at the welcome screen (**Auto-Join Players** on **Start Server → Match**). `si_ownerAutoJoin 1` (default) applies the same behavior to the listen server host (**Host Auto-Join**). **After 0.15.0** |
+| `si_autoJoin`, `si_ownerAutoJoin` | `si_autoJoin 1` (default) automatically joins connecting players into active play instead of stopping at the welcome screen (**Auto-Join Players** on **Start Server → Match**). `si_ownerAutoJoin 1` (default) applies the same behavior to the listen server host (**Host Auto-Join**). **New in 0.16.0** |
 | `si_isBuyingEnabled`, `si_buyingRules` | Buying on (`1`) and its rules: `0` Quake 4, `1` The Awakening (**New in 0.15.0**; see [Buying](buying.md)) |
 | `si_instagib` | `1` plays any game type as [Instagib](#instagib): railguns only, and one hit kills (**New in 0.15.0**) |
 | `si_quadHog`, `si_vampiric`, `si_weaponsFrenzy`, `si_weaponArena`, `si_powerups` | The other [modifiers](#modifiers-and-presets) (**New in 0.15.0**) |
@@ -378,25 +378,25 @@ it, for example `connect [2001:db8::1]:28004`. Every address form is under
 | `si_preset` | The [preset](#presets) in force, set by the `preset` command (**New in 0.15.0**) |
 | `si_usePass`, `g_password` | `si_usePass 1` admits only players who give the password set in `g_password` |
 | `si_mapCycle` | The rotation's maps, in order, separated by semicolons; automatically synced when using an advanced map cycle |
-| `g_mapCycleFile` | Named structured map cycle playlist under `mapcycles/<name>.cycle` (built visually from Create Server or edited by hand); see [Advanced map cycles](#advanced-map-cycles). **After 0.15.0** |
+| `g_mapCycleFile` | Named structured map cycle playlist under `mapcycles/<name>.cycle` (built visually from Create Server or edited by hand); see [Advanced map cycles](#advanced-map-cycles). **New in 0.16.0** |
 | `g_mapRotation` | What follows a match: `0` the same map, `1` the rotation (default), `2` a shuffled rotation, `3` the `g_mapCycle` script (**New in 0.15.0**) |
 | `g_mapQueue` | `1` lets players queue maps with `mymap` (default); `0` turns the queue off (**New in 0.15.0**) |
 | `g_mapPick` | `1` offers three maps to pick from when a match ends (**New in 0.15.0**) |
-| `si_autoAction` | What the server does for every match it runs: `demo` records a multi-view demo, `stats` writes `stats/<match>.json`, e.g. `si_autoAction "demo stats"`. Players see it in the server information. A managed match records itself. **After 0.15.0** |
-| `g_intermissionAnnounce` | `1` names the next map while the final scoreboard is up and reads out each player's end-of-match awards; see [Picking the next map](#picking-the-next-map). Off by default. **After 0.15.0** |
-| `g_gameReviewReady` | `1` (default) lets players leave the final scoreboard early with Next Game, fire or `ready`: the next game starts when every player has asked, or 10 seconds after the first, never under 5 seconds; `0` always waits `g_gameReviewPause`. **After 0.15.0** |
+| `si_autoAction` | What the server does for every match it runs: `demo` records a multi-view demo, `stats` writes `stats/<match>.json`, e.g. `si_autoAction "demo stats"`. Players see it in the server information. A managed match records itself. **New in 0.16.0** |
+| `g_intermissionAnnounce` | `1` names the next map while the final scoreboard is up and reads out each player's end-of-match awards; see [Picking the next map](#picking-the-next-map). Off by default. **New in 0.16.0** |
+| `g_gameReviewReady` | `1` (default) lets players leave the final scoreboard early with Next Game, fire or `ready`: the next game starts when every player has asked, or 10 seconds after the first, never under 5 seconds; `0` always waits `g_gameReviewPause`. **New in 0.16.0** |
 | `g_mapDatabase` | The file that adjusts the map database, `mapdb.txt` by default (**New in 0.15.0**) |
 | `g_mapCycle` | Map cycle script. In 0.14.1 it runs whenever `si_mapCycle` is empty; from 0.15.0 only with `g_mapRotation 3` |
 | `si_allowVoting`, `si_voteFlags` | `si_allowVoting 1` lets players call votes; `si_voteFlags` is a bit mask of the votes you forbid (type `si_voteFlags` for the bits) |
 | `g_votePercent` | Percentage of the players eligible when a vote starts that must vote yes for it to pass (default 51, a plain majority). **New in 0.15.0** |
 | `g_voteLimit` | Most votes one player may call on a map; `0` for no limit. **New in 0.15.0** |
 | `si_spectatorVote` | `1` lets spectators call and cast votes. A player who is out for the round or on the scoreboard is not a spectator and can always vote. **New in 0.15.0** |
-| `si_timeouts`, `si_timeoutLength` | Team timeouts each side may call in a team match (`0` for none) and how long one lasts, in seconds. See [Timeouts](multiplayer.md#timeouts). **New in 0.15.0**; each Duel seat gets them too after 0.15.0 |
-| `g_teamLock` | `1` lets players lock and unlock their own team with `lock` and `unlock`; `0` (the default) leaves team locks to the host, admins, referees and the console. See [Match commands](multiplayer.md#match-commands). **After 0.15.0** |
+| `si_timeouts`, `si_timeoutLength` | Team timeouts each side may call in a team match (`0` for none) and how long one lasts, in seconds. See [Timeouts](multiplayer.md#timeouts). **New in 0.15.0**; each Duel seat gets them too from 0.16.0 |
+| `g_teamLock` | `1` lets players lock and unlock their own team with `lock` and `unlock`; `0` (the default) leaves team locks to the host, admins, referees and the console. See [Match commands](multiplayer.md#match-commands). **New in 0.16.0** |
 | `si_spectatorLock` | During live play, `1` keeps spectators, and anyone who connects, from joining the game until it ends and `2` keeps players from leaving it too. **New in 0.15.0** |
 | `g_inactivity` | Seconds a playing human may send no input before being moved to spectators (or dropped when `si_spectators` is off); `0` turns it off. **New in 0.15.0** |
 | `g_pauseOnDisconnect` | Seconds a live team match pauses when a playing human loses their connection, so they can reconnect; `0` turns it off. One pause a side a match; it ends when the player is back, and a kick or an idle drop does not start one. **New in 0.15.0** |
-| `g_matchLog` | `1` keeps a record of every match the server runs (joins, kills, scores, standings) in `logs/match.ndjson`; see [the match log](server-security.md#bans-mutes-and-chat-limits). **After 0.15.0** |
+| `g_matchLog` | `1` keeps a record of every match the server runs (joins, kills, scores, standings) in `logs/match.ndjson`; see [the match log](server-security.md#bans-mutes-and-chat-limits). **New in 0.16.0** |
 | `g_precachePlayerModels` | `1` (default) loads every player model with a multiplayer map, so a player or bot arriving with a model nobody has used yet does not hitch the match; `0` loads only your own and the defaults, for a machine short of memory. Set on each machine; it is not a server rule. **New in 0.15.0** |
 
 Bot settings are listed under [Bots](#bots).
@@ -411,7 +411,7 @@ See [Multiplayer Client Options](multiplayer-client-options.md#for-server-operat
 
 ## Identities, returning players and rankings
 
-> **After 0.15.0.** This describes the development build.
+> **New in 0.16.0.**
 
 Players' games prove an identity to your server when they join (see
 [Your identity](multiplayer.md#your-identity-and-coming-back-after-a-dropped-connection)).
@@ -436,7 +436,7 @@ updated.
 
 ## Run a master server
 
-> **After 0.15.0.** The program is in the source tree; openQ4 does not run one
+> **New in 0.16.0.** The program is in the source tree; openQ4 does not run one
 > for you yet.
 
 A master server is how players' browsers find Internet servers. openQ4
@@ -512,7 +512,7 @@ advanced `.cycle` playlist lets you repeat a map across steps with different mod
 
 ### Advanced map cycles
 
-**After 0.15.0.** Open **Multiplayer → Create Server** and click the **Map Cycle** icon in the footer (or the **CYCLE** tab on touch) to build, reorder, save and share structured multi-mode playlists without editing config files:
+**New in 0.16.0.** Open **Multiplayer → Create Server** and click the **Map Cycle** icon in the footer (or the **CYCLE** tab on touch) to build, reorder, save and share structured multi-mode playlists without editing config files:
 
 - **One-click curation:** click **+** on the selected map card (or click any map tile while the cycle builder is open) to append maps; toggle **All Maps** to mix maps across game types (such as DM, CTF, Clan Arena and Duel).
 - **Per-step rules:** open **Step Rules** on any entry to override the step's **Game Type**, **Preset** (e.g. `instagib`, `instactf`, `rocketarena`), **Score Limit**, **Time Limit**, **Min/Max Players**, or temporarily disable a step. Overrides apply cleanly when the step loads and revert automatically afterwards.
@@ -636,7 +636,7 @@ sooner; see `g_gameReviewReady`.
 The pick is not offered when a map is queued, in Tourney, or when fewer than
 two maps can be offered.
 
-**After 0.15.0:** with `g_intermissionAnnounce 1`, the scoreboard that ends a
+**New in 0.16.0:** with `g_intermissionAnnounce 1`, the scoreboard that ends a
 casual match also names the next map in chat, so players know where they are
 going before the map changes, and then reads out each player's awards from the
 match (the stats screen's Perfect, Rail Master and the rest), one every two
@@ -649,7 +649,7 @@ queue and the pick are off and a map's `set` lines are not applied.
 
 ## Console commands
 
-The identity commands (after 0.15.0): `identity` (your identity on this
+The identity commands (new in 0.16.0): `identity` (your identity on this
 server), `identityReset confirm`, `ghost <code>`, `history` (on a player's
 game) and `rankings [game type]` (on the server).
 
@@ -660,16 +660,16 @@ game) and `rankings [game type]` (on the server).
 | `disconnect` | Shuts the server down |
 | `serverMapRestart` | Restarts the current map |
 | `serverNextMap` | Moves to the next map |
-| `mapdb` | Lists the map database: `mapdb list`, `rotation`, `cycle`, `queue`, `next`, `settings`, `check`, `reload` (**New in 0.15.0**; `cycle` added after 0.15.0) |
+| `mapdb` | Lists the map database: `mapdb list`, `rotation`, `cycle`, `queue`, `next`, `settings`, `check`, `reload` (**New in 0.15.0**; `cycle` added in 0.16.0) |
 | `mymap` | Queues a map for the next change, for the player who types it: `mymap <map>`, `mymap`, `mymap clear` (**New in 0.15.0**) |
 | `mappick` | Chooses a map of the end-of-match pick: `mappick <1-3>` (**New in 0.15.0**) |
 | `kick` | Kicks a player by slot number |
 | `gameKick` | Kicks a player by name |
-| `status`, `ban`, `unban`, `banlist`, `mute`, `unmute` | See who is connected, ban an address and mute a player; see [Bans, mutes and chat limits](server-security.md#bans-mutes-and-chat-limits). **After 0.15.0** |
-| `admin` | Typed by a trusted player: logs them in with the server's admin password so they can kick, mute and ban from their own console. On the server: lists the admins; `admin revoke <slot\|name\|all>` ends a login and `admin off` turns admin logins off. See [Admins](server-security.md#admins). **After 0.15.0** |
-| `serverShutdown <match\|now\|time\|cancel>` | Stops the server after telling the players, at the end of the match or after a time; see [Stopping the server](server-security.md#stopping-the-server). **After 0.15.0** |
+| `status`, `ban`, `unban`, `banlist`, `mute`, `unmute` | See who is connected, ban an address and mute a player; see [Bans, mutes and chat limits](server-security.md#bans-mutes-and-chat-limits). **New in 0.16.0** |
+| `admin` | Typed by a trusted player: logs them in with the server's admin password so they can kick, mute and ban from their own console. On the server: lists the admins; `admin revoke <slot\|name\|all>` ends a login and `admin off` turns admin logins off. See [Admins](server-security.md#admins). **New in 0.16.0** |
+| `serverShutdown <match\|now\|time\|cancel>` | Stops the server after telling the players, at the end of the match or after a time; see [Stopping the server](server-security.md#stopping-the-server). **New in 0.16.0** |
 | `addbot [name] [skill] [exact]` | Adds one bot, optionally by name, skill (`1`–`5`) and `exact`. Follows `bot_withHumans` and automatic trimming |
-| `addbot_persistent [name] [skill] [exact]` | Adds one persistent bot with the same arguments as `addbot`; ignored by `bot_withHumans` and automatic over-target trimming until an admin removes it |
+| `addbot_persistent [name] [skill] [exact]` | **After 0.16.0.** Adds one persistent bot with the same arguments as `addbot`; ignored by `bot_withHumans` and automatic over-target trimming until an admin removes it |
 | `removebot [name]` | Removes one bot by name (including persistent bots), or without a name removes the last non-persistent bot first and then persistent bots |
 | `kickbots` | Removes every bot, including persistent bots |
 | `botlist` | Lists the bots, their characters and stats, marking persistent bots with `[persistent]` |
@@ -677,8 +677,8 @@ game) and `rankings [game type]` (on the server).
 | `timeout [marine\|strogg]` | Calls a team timeout; players call one for their own side, the dedicated console names the side. **New in 0.15.0** |
 | `timein`, `unpause` | Ends the running timeout or pause early. **New in 0.15.0** |
 | `pause` | Pauses the match with no timeout charged (host, referee or dedicated console); `timein` resumes. **New in 0.15.0** |
-| `abort`, `allready`, `forfeit <side>`, `lock <team>`, `unlock <team>`, `setteam <player> <team>`, `shuffle`, `resetmatch`, `setmap <map>`, `forcevote yes\|no` | Run the match: end it without a result, ready everyone, concede for a side, lock a team, move a player, shuffle, restart, change the map, settle a vote. A logged-in admin can type them too. See [Match commands](multiplayer.md#match-commands). **After 0.15.0** |
-| `players` | Lists the players with their slot, team and ready state, and the locked teams. **After 0.15.0** |
+| `abort`, `allready`, `forfeit <side>`, `lock <team>`, `unlock <team>`, `setteam <player> <team>`, `shuffle`, `resetmatch`, `setmap <map>`, `forcevote yes\|no` | Run the match: end it without a result, ready everyone, concede for a side, lock a team, move a player, shuffle, restart, change the map, settle a vote. A logged-in admin can type them too. See [Match commands](multiplayer.md#match-commands). **New in 0.16.0** |
+| `players` | Lists the players with their slot, team and ready state, and the locked teams. **New in 0.16.0** |
 | `modifier <name> <0\|1>` | Turns `instagib`, `quadhog`, `vampiric` or `frenzy` on or off and restarts the match; alone, it lists them (**New in 0.15.0**) |
 | `weaponArena <weapon\|none>` | Starts or ends a [weapon arena](#modifiers-and-presets) and restarts the match (**New in 0.15.0**) |
 | `preset <name>` | Applies a [preset](#presets) and restarts the match (**New in 0.15.0**) |
@@ -689,7 +689,7 @@ game) and `rankings [game type]` (on the server).
 openQ4's bots play any multiplayer map with no per-map setup, so your server
 stays busy when it is quiet. Set **Fill With Bots** (`bot_minPlayers`) to the
 number of players you want and the server adds bots to reach it, freeing a
-slot each time a real player joins. Set `bot_withHumans 1` on a dedicated
+slot each time a real player joins. **After 0.16.0**, set `bot_withHumans 1` on a dedicated
 server if bots should leave when the last person disconnects: `bot_minPlayers`
 only fills while a human is present, and when the last human leaves a dedicated
 server, every non-persistent bot leaves — both automatic `bot_minPlayers` bots
@@ -715,7 +715,7 @@ longer lines, and Quake 4's typing icon shows above it until it sends.
 | Setting | What it controls |
 |---|---|
 | `bot_minPlayers` | Keep the match topped up to this many players with bots (`0` turns bots off) |
-| `bot_withHumans` | When set (`1`), `bot_minPlayers` fills only while a human is connected or connecting; when the last human leaves a dedicated server, every non-persistent bot leaves (`bot_minPlayers` autofill and normal `addbot` bots) while `addbot_persistent` bots stay and keep the server ticking until an admin removes them. Once no bots remain, the empty server can idle-pause. Listen servers and Arena Campaign keep manually added bots (`0` default) |
+| `bot_withHumans` | **After 0.16.0.** When set (`1`), `bot_minPlayers` fills only while a human is connected or connecting; when the last human leaves a dedicated server, every non-persistent bot leaves (`bot_minPlayers` autofill and normal `addbot` bots) while `addbot_persistent` bots stay and keep the server ticking until an admin removes them. Once no bots remain, the empty server can idle-pause. Listen servers and Arena Campaign keep manually added bots (`0` default) |
 | `bot_skill` | Bot difficulty, 1 (harmless) to 5 (unpleasant); default 3 |
 | `bot_skillVariance` | Spread bot skill this many levels either side of `bot_skill`, so a match is not all one difficulty |
 | `bot_characters` | `1` gives bots named characters with their own play style and voice; `0` uses anonymous bots on the plain skill curve |

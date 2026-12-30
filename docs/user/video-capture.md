@@ -32,7 +32,7 @@ bind F10 toggleVideo
 
 The console says where the file went when the recording starts and when it
 is saved, and a brief confirmation notice appears on screen (with an **Open
-Folder** button in retained menus). **After 0.15.0**, videos default to your
+Folder** button in retained menus). **From 0.16.0**, videos default to your
 operating system's Videos folder under `openQ4` (`Videos\openQ4` on Windows,
 `~/Videos/openQ4` on Linux, `~/Movies/openQ4` on macOS), or `user/videos` in
 portable mode. Set `fs_videoPath` to `savepath` to keep them under
@@ -49,7 +49,7 @@ stopping take a moment while the sound device switches over.
 ## How recording keeps the video smooth
 
 In single-player and when playing back demos, every video frame is one exact
-step of the game (multi-view demos too, **after 0.15.0**). The video plays smoothly whatever your computer manages
+step of the game (multi-view demos too, **new in 0.16.0**). The video plays smoothly whatever your computer manages
 while recording: if encoding cannot keep up, the game slows down while you
 record instead of dropping frames. Online, the game cannot slow the server
 down, so recordings follow the clock: when the game draws slower than the
@@ -120,7 +120,7 @@ Changes apply to the next recording. Everything else is a console setting:
 | `com_videoEncoder` | `auto` | Force `mediafoundation`, `ffmpeg` or `builtin` |
 | `com_videoPreset` | `auto` | Speed of FFmpeg's software H.264/HEVC encoders (x264 names such as `veryfast` or `slow`) |
 | `com_videoFFmpeg` | empty | Full local path to `ffmpeg` or its folder, set at launch only |
-| `fs_videoPath` | `system` | Destination root (**after 0.15.0**): `system` (OS Videos/Movies `openQ4` folder, or `user/videos` in portable mode), `savepath`, or an absolute folder path |
+| `fs_videoPath` | `system` | Destination root (**new in 0.16.0**): `system` (OS Videos/Movies `openQ4` folder, or `user/videos` in portable mode), `savepath`, or an absolute folder path |
 | `com_videoFolder` | `videos` | Legacy subfolder name under your save folder (honoured automatically when customized away from `videos` or when `fs_videoPath` is `savepath`) |
 
 For example, a 1080p, 30-frame recording as small as it will go while still
@@ -151,7 +151,7 @@ step a frame, so the video is smooth even on a slow computer.
   the recording started at.
 - A recording continues across level changes; the loading screens are left
   out.
-- **After 0.15.0:** `recordVideo` while the previous file is still being
+- **New in 0.16.0:** `recordVideo` while the previous file is still being
   saved waits for it to finish, then starts, so scripted shots can follow
   each other directly. [Camera rigs](camera-rig.md) script the camera for
   such shots.

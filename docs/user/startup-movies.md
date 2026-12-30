@@ -1,6 +1,6 @@
 # Widescreen startup movies
 
-Development builds after 0.15.0 play the id Software, Raven Software and
+openQ4 0.16.0 and later play the id Software, Raven Software and
 Bethesda movies in 1080p with their Quake 4 soundtracks. The game reframes
 the movies from your Quake 4 installation as they play. You don't need to
 download or convert anything.

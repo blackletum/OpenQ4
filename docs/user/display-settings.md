@@ -1,6 +1,6 @@
 # Display settings
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 This guide covers how openQ4 looks and how smoothly it runs: performance presets, fullscreen and windowed play, multiple monitors, resolution scale, anti-aliasing, V-Sync and frame rate, and choosing a renderer and graphics card. Almost everything here is on **Settings → Display** (the classic menus call this page **System**). Console settings come after the menu route in each section, and the [console reference](#console-reference) at the end lists the rest.
 
@@ -10,19 +10,19 @@ This guide covers how openQ4 looks and how smoothly it runs: performance presets
 - **Fullscreen or window.** Press `Alt+Enter` to switch at any time, or set it on **Settings → Display → Screen**.
 - **Changes apply straight away.** You don't need to restart the game; only a new renderer or graphics card needs **Restart Renderer**. Resolution, window, fullscreen, monitor and MSAA changes ask you to keep or revert them; if you don't answer, your previous display comes back.
 
-The Display page has four tabs, and after 0.15.0 a fifth, **Experimental** (in 0.14.1, three: MSAA was on **Screen**, and the lighting and effects rows were on **Image Quality**):
+The Display page has four tabs, and from 0.16.0 a fifth, **Experimental** (in 0.14.1, three: MSAA was on **Screen**, and the lighting and effects rows were on **Image Quality**):
 
 | Tab | What it holds |
 |---|---|
 | **Graphics** | Performance Preset, Auto-Detect, Rendering Backend, Rendering Device, Restart Renderer, UI Scale, Text Size, UI Aspect |
 | **Screen** | Display Device, Expand Across Displays, Window Mode, V-Sync, Frame Rate Cap, Variable Refresh Rate (VRR), HDR Output and its levels, window size, Display Resolution, custom fullscreen size, Refresh Rate, Low Latency (NVIDIA Reflex / AMD Anti-Lag on Vulkan) |
 | **Image Quality** | Brightness, Resolution Scale, MSAA, Post AA Mode, Anisotropic Filtering, specular, bump maps, detailed sky, ambient light |
-| **Effects** | Lighting: Shadows, Character Self-Shadows, Volumetric Lighting, Contact Shadows, Skin Subsurface, Lit Decal Highlights, Reactive Decals, Irradiance Volumes, Preload Light Grids. Post-processing: Bloom, Ambient Occlusion, HDR Tonemap, Motion Blur, Depth of Field, CRT Emulation |
-| **Experimental** | After 0.15.0. Advanced lighting: Screen-Space Reflections, Screen-Space Bounce Light, Ray Tracing. Performance: Dynamic Resolution, Lowest Resolution, GPU Skinning, Character Mesh Detail. See [Experimental features](#experimental-features) |
+| **Effects** | Lighting: Shadows, Character Self-Shadows, Volumetric Lighting (**after 0.16.0**), Contact Shadows, Skin Subsurface, Lit Decal Highlights, Reactive Decals, Irradiance Volumes, Preload Light Grids. Post-processing: Bloom, Ambient Occlusion, HDR Tonemap, Motion Blur, Depth of Field, CRT Emulation |
+| **Experimental** | New in 0.16.0. Advanced lighting: Volumetric Lighting and Volumetric Detail (0.16.0 only), Screen-Space Reflections, Screen-Space Bounce Light, Ray Tracing. Performance: Dynamic Resolution, Lowest Resolution, GPU Skinning, Character Mesh Detail. See [Experimental features](#experimental-features) |
 
 **Frame Rate Cap**, **Anisotropic Filtering**, **Shadow Maps** and **Motion Blur** are not in 0.14.1, where only the presets and the console set them. Choosing a preset still sets all four; change one afterwards and the rest of the preset stays as it was.
 
-**After 0.15.0:** one **Shadows** list replaces the **Enable Shadows** and **Shadow Maps** switches, **Volumetric Lighting** joins **Effects** as a preset-backed quality list, and any setting you change away from its preset is marked so you can put it back; see [Shadows](#shadows), [Volumetric lighting](#volumetric-lighting) and [Custom settings](#custom-settings). 0.15.0 and the classic menus keep the shadow switches.
+**New in 0.16.0:** one **Shadows** list replaces the **Enable Shadows** and **Shadow Maps** switches, and any setting you change away from its preset is marked so you can put it back; see [Shadows](#shadows) and [Custom settings](#custom-settings). **After 0.16.0**, **Volumetric Lighting** moves to **Effects** as a quality list the presets set; see [Volumetric lighting](#volumetric-lighting). 0.15.0 and the classic menus keep the shadow switches.
 
 ## Performance presets
 
@@ -42,10 +42,12 @@ No preset, and not Auto-Detect, ever changes your resolution or your resolution 
 | `ultra` | The best image that still plays smoothly on a strong graphics card | 4x MSAA with SMAA ultra, larger and softer shadow maps, volumetric lighting (High), more SSAO detail, 240 FPS cap |
 | `maximum` | Everything on, with no frame-rate target | As Ultra, plus 8x MSAA (not in 0.14.1, which asks for 16x), the largest shadow maps, cascades for spotlights as well as sunlight, full-resolution volumetric lighting (Ultra), and motion blur |
 
+The volumetric lighting levels in this table are **after 0.16.0**; in 0.16.0 no preset turns volumetric lighting on.
+
 What the effects are:
 
 - **Shadow maps** give soft, detailed shadows; see [Shadow mapping](shadow-mapping.md). Performance and Balanced keep the original game's sharp-edged shadows. Minimum, Low Power and Low draw no shadows at all, which on integrated graphics saves about as much as halving the number of pixels drawn.
-- **Volumetric lighting** (after 0.15.0) lets lamps, spotlights, sunlight and map fog patches cast shadowed light shafts through the air; see [Volumetric lighting](#volumetric-lighting). Balanced and lower presets leave it off. Enhanced turns it on at Low (half resolution, 8 slices, up to 8 lights), Quality steps up to Medium (12 slices, 16 lights, mirrors and cameras included), Ultra uses High (16 slices, 32 lights), and Maximum draws full-resolution Ultra with no light limit.
+- **Volumetric lighting** (set by presets **after 0.16.0**) lets lamps, spotlights, sunlight and map fog patches cast shadowed light shafts through the air; see [Volumetric lighting](#volumetric-lighting). Balanced and lower presets leave it off. Enhanced turns it on at Low (half resolution, 8 slices, up to 8 lights), Quality steps up to Medium (12 slices, 16 lights, mirrors and cameras included), Ultra uses High (16 slices, 32 lights), and Maximum draws full-resolution Ultra with no light limit.
 - **Light grids** add openQ4's bounced light to maps that ship one. **New in 0.15.0:** Minimum and Low Power turn them off and use the original game's lighting. If you lower **Resolution Scale** yourself, their 30 FPS cap stretches the smaller scene instead of rebuilding it with [temporal upscaling](temporal-presentation.md#automatic-upscaling-default).
 - **Depth of Field** lets the game focus like a camera: the weapon wheel keeps your weapon and everything close by sharp while the distance softens, an in-world screen you are using stays crisp while the room behind it softens, and cutscenes that use it pull focus between characters. Enhanced and the presets above turn it on; see [Depth of field](#depth-of-field).
 - **Bloom** adds a glow around bright lights. **SSAO** (ambient occlusion) adds soft shading in corners and creases. **Tone mapping** balances very bright and dark areas. Presets below Enhanced leave these off.
@@ -57,7 +59,7 @@ Brightness, exposure, CRT emulation and the experimental rendering modes are sep
 
 ### Shadows
 
-**After 0.15.0.** **Settings → Display → Effects → Shadows** is one list with the same six levels the presets use, so you can pick a preset's shadows by hand without the console:
+**New in 0.16.0.** **Settings → Display → Effects → Shadows** is one list with the same six levels the presets use, so you can pick a preset's shadows by hand without the console:
 
 | Shadows | What you get | Preset that uses it |
 |---|---|---|
@@ -72,7 +74,7 @@ The list reads **Custom** when your shadow settings match none of these, which o
 
 ### Volumetric lighting
 
-**After 0.15.0.** **Settings → Display → Effects → Volumetric Lighting** is one list with the same five levels the presets use, letting shadow-mapped lights and map fog volumes cast shafts through the air without the console:
+**After 0.16.0.** In 0.16.0, **Volumetric Lighting** and **Volumetric Detail** are on the **Experimental** tab instead, off by default. **Settings → Display → Effects → Volumetric Lighting** is one list with the same five levels the presets use, letting shadow-mapped lights and map fog volumes cast shafts through the air without the console:
 
 | Volumetric Lighting | What you get | Preset that uses it |
 |---|---|---|
@@ -84,7 +86,7 @@ The list reads **Custom** when your shadow settings match none of these, which o
 
 The list reads **Custom** when your volumetric console settings match none of these, or if stencil lights are forced to scatter (`r_volumetricStencilLights 1`). Choosing a level writes that level's recipe and keeps `r_volumetricStencilLights 0` so beams never shine through walls. The row waits while **Rendering Backend** is OpenGL ES, which does not draw volumetric lighting. [Advanced screen-space lighting](advanced-screen-space-lighting.md#volumetric-lighting) explains the finer console settings.
 
-**After 0.15.0: lighting refinements.** Four opt-in lighting controls on **Settings → Display → Effects** apply immediately without **Apply Changes** and are left alone by presets (all off by default):
+**New in 0.16.0: lighting refinements.** Four opt-in lighting controls on **Settings → Display → Effects** apply immediately without **Apply Changes** and are left alone by presets (all off by default):
 
 - **Contact Shadows** (`r_contactShadows 1`): adds short per-light screen-space shadows that ground small geometry — feet, pickups, pipes, trim and view-weapon crevices — where shadow-map resolution leaves small contact gaps. Automatically stands down when hardware ray-traced shadows (`r_rayTracing 1`) are active; waits on OpenGL ES.
 - **Skin Subsurface** (`r_skinSubsurface 1`): softens and warms lighting on character skin and organic Strogg flesh with RGB wrapped diffuse and red-shifted shadow-edge scattering while leaving armor, glass and world architecture untouched. Works across classic, PBR and hybrid ray-traced lighting; waits on OpenGL ES.
@@ -94,7 +96,7 @@ The list reads **Custom** when your volumetric console settings match none of th
 
 ### Custom settings
 
-**After 0.15.0.** A preset is only a starting point. Change any setting it fills (MSAA, Post AA Mode, Anisotropic Filtering, Shadows, Volumetric Lighting, the lighting and post-processing switches, specular, bump maps or the sky) and:
+**New in 0.16.0.** A preset is only a starting point. Change any setting it fills (MSAA, Post AA Mode, Anisotropic Filtering, Shadows, Volumetric Lighting, the lighting and post-processing switches, specular, bump maps or the sky) and:
 
 - **Performance Preset** reads **Custom**. openQ4 still remembers the preset you chose.
 - Each setting you changed shows a small orange return arrow before its name. Click it, or move down onto it and press Accept, to put that one setting back to the preset's value.
@@ -145,7 +147,7 @@ From the console, `applyPerformancePreset <name>` applies a preset by its name f
 Typical results:
 
 - **Minimum:** software rendering, graphics too limited for the original materials, 2 GB of RAM or less, or a graphics card with 512 MB of memory or less.
-- **Low:** a PC at the minimum requirements, with 4 GB of RAM or less, or a graphics card with 1 GB of memory or less. Also (not in 0.15.0) a PC whose only graphics are integrated (Intel or AMD graphics built into the processor, and Windows on ARM): Low holds 60 FPS at 1080p on an Intel Iris Xe, and the shadows of the presets above it do not. openQ4 cannot tell a faster integrated chip from a slower one, so if yours has room to spare, choose Performance or Balanced yourself.
+- **Low:** a PC at the minimum requirements, with 4 GB of RAM or less, or a graphics card with 1 GB of memory or less. Also (new in 0.16.0) a PC whose only graphics are integrated (Intel or AMD graphics built into the processor, and Windows on ARM): Low holds 60 FPS at 1080p on an Intel Iris Xe, and the shadows of the presets above it do not. openQ4 cannot tell a faster integrated chip from a slower one, so if yours has room to spare, choose Performance or Balanced yourself.
 - **Low Power:** a Raspberry Pi, or when you set the environment variable `OPENQ4_LOWPOWER=1` or `OPENQ4_RASPBERRYPI=1`.
 - **Performance:** a Steam Deck, or a graphics driver that doesn't report its memory. Fewer than four CPU threads also limit any recommendation to Performance.
 - **ARM boards (New in 0.15.0):** at most Performance on any ARM64 Linux board without a separate graphics card, such as Rockchip, Orange Pi, Radxa or NVIDIA Jetson boards, because openQ4 cannot tell how fast their graphics are. A Raspberry Pi still gets Low Power. Apple Silicon, including Asahi Linux, and Windows on ARM are not limited this way.
@@ -190,9 +192,9 @@ Only the size and resolution rows that apply to the chosen mode can be changed. 
   - **Custom FS Width** and **Custom FS Height** set a custom size; editing them selects Custom.
   - **Refresh Rate** offers Auto plus the rates your display reports for that resolution. Auto keeps your desktop's refresh rate, or the nearest rate that resolution offers, and openQ4 picks the same rate every time. Leave it on Auto unless you need a specific rate. On macOS, Auto uses the desktop rate rather than the display's highest; this has not yet been confirmed on a Mac.
 - Switching away with Alt+Tab is instant in **Fullscreen** and **Borderless**: the game stays on screen behind the window you switch to. On Windows, **Exclusive Fullscreen** minimizes when you switch away, so the desktop's display mode comes back and the Snipping Tool can come to the front cleanly. `PrintScreen` opens the Windows snipping tool; press `F12` for an openQ4 screenshot, or set `win_printScreenToSystemTool 0` to bind `PrintScreen` in game.
-- **Screenshots:** choose **Settings → Game Options → General → Screenshot Format** to save screenshots as **PNG** (`r_screenshotFormat 1`, lossless, default after 0.15.0; previously **TGA** `0`), **TGA** (`0`) or **JPG** (`2`, smallest for sharing 1440p/4K shots, added after 0.15.0). It applies from the next screenshot and is remembered. `image_pngCompressionLevel` (0 to 9, default 4) trades PNG file size for capture time; `r_screenshotJpgQuality` (1 to 100, default 90) sets JPEG quality. Explicit filenames always pick the format from the extension: `screenshot <name>.png` writes PNG and `screenshot <name>.jpg` (or `.jpeg`) writes JPEG, whatever the setting.
-  - **Where screenshots go (after 0.15.0):** interactive screenshots (`F12` or `screenshot` with no filename) save to your operating system's Pictures folder under `openQ4` (`Pictures\openQ4` on Windows, `~/Pictures/openQ4` on Linux and macOS) using readable `<map>_YYYYMMDD-HHMMSS` names (`r_screenshotNaming 1` restores legacy `shot00000` numbering). Configure **Screenshot Naming**, **Copy to Clipboard**, **Capture Save Notice**, **Capture Save Sound**, and **Folders & Storage** (to switch between OS Pictures, Save Folder, or pick a custom directory with your system's native folder picker, clear regenerable caches, or open Screenshots, Videos, Saves, Demos, Config, Logs, and Crashes folders directly) under **Settings → Game Options → General → Files & Storage** — or set `fs_screenshotPath` directly in the console (`system`, `savepath`, or an absolute folder path). Launching with an explicit command-line `+set fs_savepath` keeps `system` isolated inside that save folder.
-  - **Confirmation and quick access (after 0.15.0):** saving a screenshot shows a brief on-screen confirmation (`r_screenshotNotice 0` disables it; `r_screenshotSound 0` mutes the subtle click) and prints the full path to the console. In retained menus, the notice includes an **Open Folder** button, and desktop **Load Game**, **Save Game**, and **Demos** screens include contextual **Open Folder** buttons; from the console, run `openScreenshotsFolder`, `clearCache`, or `paths`. Set `r_screenshotCopyClipboard 1` to also copy interactive screenshots to the system clipboard.
+- **Screenshots:** choose **Settings → Game Options → General → Screenshot Format** to save screenshots as **PNG** (`r_screenshotFormat 1`, lossless, default from 0.16.0; previously **TGA** `0`), **TGA** (`0`) or **JPG** (`2`, smallest for sharing 1440p/4K shots, added in 0.16.0). It applies from the next screenshot and is remembered. `image_pngCompressionLevel` (0 to 9, default 4) trades PNG file size for capture time; `r_screenshotJpgQuality` (1 to 100, default 90) sets JPEG quality. Explicit filenames always pick the format from the extension: `screenshot <name>.png` writes PNG and `screenshot <name>.jpg` (or `.jpeg`) writes JPEG, whatever the setting.
+  - **Where screenshots go (new in 0.16.0):** interactive screenshots (`F12` or `screenshot` with no filename) save to your operating system's Pictures folder under `openQ4` (`Pictures\openQ4` on Windows, `~/Pictures/openQ4` on Linux and macOS) using readable `<map>_YYYYMMDD-HHMMSS` names (`r_screenshotNaming 1` restores legacy `shot00000` numbering). Configure **Screenshot Naming**, **Copy to Clipboard**, **Capture Save Notice**, **Capture Save Sound**, and **Folders & Storage** (to switch between OS Pictures, Save Folder, or pick a custom directory with your system's native folder picker, clear regenerable caches, or open Screenshots, Videos, Saves, Demos, Config, Logs, and Crashes folders directly) under **Settings → Game Options → General → Files & Storage** — or set `fs_screenshotPath` directly in the console (`system`, `savepath`, or an absolute folder path). Launching with an explicit command-line `+set fs_savepath` keeps `system` isolated inside that save folder.
+  - **Confirmation and quick access (new in 0.16.0):** saving a screenshot shows a brief on-screen confirmation (`r_screenshotNotice 0` disables it; `r_screenshotSound 0` mutes the subtle click) and prints the full path to the console. In retained menus, the notice includes an **Open Folder** button, and desktop **Load Game**, **Save Game**, and **Demos** screens include contextual **Open Folder** buttons; from the console, run `openScreenshotsFolder`, `clearCache`, or `paths`. Set `r_screenshotCopyClipboard 1` to also copy interactive screenshots to the system clipboard.
 
 ### Windowed and borderless
 
@@ -219,7 +221,7 @@ openQ4 follows whatever shape your window or screen is, so there is no aspect-ra
 
 **Settings → Display → Image Quality → Resolution Scale** renders the 3D world at a percentage of your screen's resolution: 10%, 25%, 50%, 75%, 85%, 100%, 125%, 150% or 200%. Below 100% is faster and softer; above 100% renders more pixels than your screen has and scales them down, which is sharper and slower. The HUD and menus always stay at full resolution.
 
-Below 100%, [temporal anti-aliasing](temporal-presentation.md) upscales the scene by default, which keeps edges smooth and recovers detail a plain stretch loses. **After 0.15.0:** while it upscales, the world's textures are also drawn from sharper detail levels, so they keep more of their detail at a lower scale.
+Below 100%, [temporal anti-aliasing](temporal-presentation.md) upscales the scene by default, which keeps edges smooth and recovers detail a plain stretch loses. **New in 0.16.0:** while it upscales, the world's textures are also drawn from sharper detail levels, so they keep more of their detail at a lower scale.
 
 The console setting `r_resolutionScaleMode` chooses how a scene below 100% is stretched to your screen, on OpenGL and Vulkan, in single-player and multiplayer:
 
@@ -261,9 +263,9 @@ Notes:
 
 Each preset sets a **frame-rate cap**. Change it on **Settings → Display → Screen → Frame Rate Cap** (not in 0.14.1): 30 to 360 frames a second, or **Unlimited**. In the console, `com_maxfps` sets any cap (`0` removes it); the menu shows no choice for a cap it doesn't list. A minimized or hidden window draws at most 60 frames a second.
 
-**Variable Refresh Rate (after 0.15.0):** turn on **Settings → Display → Screen → Variable Refresh Rate** (`r_vrr 1`) on G-SYNC, FreeSync and Adaptive-Sync monitors. It applies at once on both Vulkan and OpenGL: openQ4 keeps V-Sync enabled and automatically caps presentation slightly below your display's active refresh rate (for example 138 FPS at 144 Hz or 224 FPS at 240 Hz, unless you set a lower `com_maxfps`), eliminating tearing without hitting the fixed-refresh V-Sync latency wall.
+**Variable Refresh Rate (new in 0.16.0):** turn on **Settings → Display → Screen → Variable Refresh Rate** (`r_vrr 1`) on G-SYNC, FreeSync and Adaptive-Sync monitors. It applies at once on both Vulkan and OpenGL: openQ4 keeps V-Sync enabled and automatically caps presentation slightly below your display's active refresh rate (for example 138 FPS at 144 Hz or 224 FPS at 240 Hz, unless you set a lower `com_maxfps`), eliminating tearing without hitting the fixed-refresh V-Sync latency wall.
 
-**Low Latency (after 0.15.0, Vulkan):** choose **Settings → Display → Screen → Low Latency** (`r_lowLatency`) to minimize the CPU-to-GPU render queue on supported GPUs. On NVIDIA GPUs (`VK_NV_low_latency2`, NVIDIA Reflex), **On** (`1`) aligns frame start just before GPU completion and **On + Boost** (`2`) also requests higher GPU clocks. On AMD GPUs (`VK_AMD_anti_lag`, AMD Anti-Lag), **On** (`1`) enables driver input-to-present pacing. Changes take effect immediately; run `rendererLowLatencyInfo` in the console (or set `r_lowLatencyStats 1` on NVIDIA Reflex) to inspect driver-reported pipeline timings.
+**Low Latency (new in 0.16.0, Vulkan):** choose **Settings → Display → Screen → Low Latency** (`r_lowLatency`) to minimize the CPU-to-GPU render queue on supported GPUs. On NVIDIA GPUs (`VK_NV_low_latency2`, NVIDIA Reflex), **On** (`1`) aligns frame start just before GPU completion and **On + Boost** (`2`) also requests higher GPU clocks. On AMD GPUs (`VK_AMD_anti_lag`, AMD Anti-Lag), **On** (`1`) enables driver input-to-present pacing. Changes take effect immediately; run `rendererLowLatencyInfo` in the console (or set `r_lowLatencyStats 1` on NVIDIA Reflex) to inspect driver-reported pipeline timings.
 
 On a Steam Deck, openQ4 applies a Deck-friendly cap while `com_maxfps` is still at its default of 240; any other value you set is kept. See the [Steam Deck guide](steam-deck.md#performance).
 
@@ -271,7 +273,7 @@ On a Steam Deck, openQ4 applies a Deck-friendly cap while `com_maxfps` is still 
 
 ## HDR displays
 
-This is in development builds after 0.15.0, on the **Vulkan** renderer only, and off by default. It has been checked by measuring the picture openQ4 sends, not yet on a physical HDR display, so treat it as a preview.
+**New in 0.16.0**, on the **Vulkan** renderer only, and off by default. It has been checked by measuring the picture openQ4 sends, not yet on a physical HDR display, so treat it as a preview.
 
 **Settings → Display → Screen → HDR Output** shows the game in HDR when your display is in HDR mode (on Windows: **Settings → System → Display → Use HDR**). Unlike the rest of this page, the HDR rows take effect as soon as you change them, with no **Apply Changes**.
 
@@ -286,7 +288,7 @@ Screenshots, save-game previews, level shots and recorded video are ordinary (SD
 
 ## Experimental features
 
-This is in development builds after 0.15.0. **Settings → Display → Experimental** turns on openQ4's newer rendering techniques, the kind of effects later id Tech games introduced, which used to need the console. They are all off by default and no preset turns them on. Like the HDR rows, they take effect as soon as you change them, with no **Apply Changes**, and **Auto-Detect** and the presets leave them as they are. They can lower your frame rate, and how they work may change in later versions.
+**New in 0.16.0.** **Settings → Display → Experimental** turns on openQ4's newer rendering techniques, the kind of effects later id Tech games introduced, which used to need the console. They are all off by default and no preset turns them on. Like the HDR rows, they take effect as soon as you change them, with no **Apply Changes**, and **Auto-Detect** and the presets leave them as they are. They can lower your frame rate, and how they work may change in later versions.
 
 | Row | What it does | Console setting |
 |---|---|---|
@@ -298,7 +300,7 @@ This is in development builds after 0.15.0. **Settings → Display → Experimen
 | **GPU Skinning** | Animates characters on the graphics card instead of the processor. The picture is the same; Quake 4's own characters are light enough that it rarely helps, but heavily animated mods or **Character Mesh Detail** can gain. | `r_gpuSkinning` |
 | **Character Mesh Detail** | Rounds animated character silhouettes (heads, shoulders, Strogg flesh) using crease-preserving subdivision (**Off** [default], **Medium** 4× triangles, **High** 16× triangles) while keeping hard armor edges, flat panels, decals, shadows, and hit detection intact. Works on OpenGL, Vulkan, OpenGL ES, and MoltenVK without new assets. Fine-tuning: `r_md5SubdivisionCreaseAngle` (`45`), `r_md5SubdivisionStrength` (`0.55`), `r_md5SubdivisionScope` (`0` characters / `1` all MD5), and `rendererMd5RefinementStatus`. | `r_md5Subdivision` (`0`, `1`, `2`) |
 
-The two screen-space lighting rows wait while **Rendering Backend** is OpenGL ES, which can't draw them. **Volumetric Lighting** graduated from Experimental to **Settings → Display → Effects** and is now part of the Enhanced through Maximum presets; see [Volumetric lighting](#volumetric-lighting). **Ray Tracing** stays off by default, is left untouched by presets and Auto-Detect, and waits with an explanation on OpenGL, OpenGL ES, or Vulkan GPUs without hardware ray-tracing extensions; if a driver or allocation error occurs during play, openQ4 falls back to rasterized Vulkan for that session. [Advanced screen-space lighting](advanced-screen-space-lighting.md) explains the screen-space lighting effects and their finer console settings, [Temporal AA and dynamic resolution](temporal-presentation.md) the scaling, and [Vulkan ray tracing](../dev/vulkan-ray-tracing.md) the ray-tracing modes and console options (`r_rtShadows`, `r_rtAO`, `r_rtReflections`, `r_rtBounces`, `r_rtReSTIR`, `r_rtDenoise`, `rendererVulkanRTInfo`). The Vulkan render thread stays a console setting: see [Experimental: Vulkan render thread](#experimental-vulkan-render-thread).
+The two screen-space lighting rows wait while **Rendering Backend** is OpenGL ES, which can't draw them. **After 0.16.0**, **Volumetric Lighting** moves from this tab to **Settings → Display → Effects** and joins the Enhanced through Maximum presets; see [Volumetric lighting](#volumetric-lighting). **Ray Tracing** stays off by default, is left untouched by presets and Auto-Detect, and waits with an explanation on OpenGL, OpenGL ES, or Vulkan GPUs without hardware ray-tracing extensions; if a driver or allocation error occurs during play, openQ4 falls back to rasterized Vulkan for that session. [Advanced screen-space lighting](advanced-screen-space-lighting.md) explains the screen-space lighting effects and their finer console settings, [Temporal AA and dynamic resolution](temporal-presentation.md) the scaling, and [Vulkan ray tracing](../dev/vulkan-ray-tracing.md) the ray-tracing modes and console options (`r_rtShadows`, `r_rtAO`, `r_rtReflections`, `r_rtBounces`, `r_rtReSTIR`, `r_rtDenoise`, `rendererVulkanRTInfo`). The Vulkan render thread stays a console setting: see [Experimental: Vulkan render thread](#experimental-vulkan-render-thread).
 
 ### Smooth motion between game ticks
 
@@ -413,7 +415,7 @@ seta image_filter GL_NEAREST_MIPMAP_NEAREST
 
 The pixelated modes skip anisotropic filtering so that `image_anisotropy` can't blur the pixel edges.
 
-**After 0.15.0: texture sharpness.** `image_lodbias` makes the world's textures sharper or softer by choosing a different detail level: negative values are sharper and can shimmer in motion, positive values are softer. It runs from `-2` to `2` in steps of a quarter level, the default `0` changes nothing, and it takes effect at once. Menus, the HUD and text are not affected, and OpenGL ES devices ignore it.
+**New in 0.16.0: texture sharpness.** `image_lodbias` makes the world's textures sharper or softer by choosing a different detail level: negative values are sharper and can shimmer in motion, positive values are softer. It runs from `-2` to `2` in steps of a quarter level, the default `0` changes nothing, and it takes effect at once. Menus, the HUD and text are not affected, and OpenGL ES devices ignore it.
 
 On NVIDIA graphics cards the Vulkan renderer used to draw textures seen at an angle slightly softer than OpenGL did. It now corrects for that by itself, so both renderers look the same; `r_vkAnisotropicLodBias 0` turns the correction off. Other graphics cards did not have the difference and get no correction.
 
@@ -482,7 +484,7 @@ seta gui_textBackgroundPadding 2
 
 ## View weapon position and field of view
 
-Open **Settings → Game Options → View Weapon → Gun Position**. **Lower Right** restores the default view. **Right** raises the weapon on the same side. Choose **Centered** to line up the barrel under the crosshair, or **Left** to hold the weapon in your left hand.
+**After 0.16.0**, **Gun Position** works as described here. Open **Settings → Game Options → View Weapon → Gun Position**. **Lower Right** restores the default view. **Right** raises the weapon on the same side. Choose **Centered** to line up the barrel under the crosshair, or **Left** to hold the weapon in your left hand.
 
 If you used **Right** or **Centered** in 0.16.0, select it again after upgrading to apply the new position. Your fine adjustments stay in place.
 
@@ -492,7 +494,7 @@ If you chose **Centered** in an older build, select it again once. Older configs
 
 | Setting | Default | What it does |
 |---|---:|---|
-| `cl_gunHand` | `0` | `0` right-handed, `1` centered, `2` left-handed. Both right-side presets use `0`. |
+| `cl_gunHand` | `0` | **After 0.16.0.** `0` right-handed, `1` centered, `2` left-handed. Both right-side presets use `0`. |
 | `cl_gunfov` | `0` | Weapon field of view. `0` follows your view's field of view. Lower values bring the weapon closer; anything from `1` to `49` counts as `50`, so the weapon stays on screen. |
 | `cl_gunfov_adjust` | `1` | `1` keeps the classic 4:3 weapon framing on any screen shape; `0` converts the field of view directly for your screen. |
 | `cl_gun_x` | `0` | Positive values move the weapon forward. |
@@ -593,7 +595,7 @@ Settings ("console variables") can be typed in the console or added to your conf
 
 | Setting or command | Default | What it does |
 |---|---:|---|
-| `r_hdrOutput` | `0` | HDR display output on Vulkan: `0` off, `1` when the display is in HDR mode, `2` whenever the graphics driver offers an HDR format, whatever the display reports. Development builds after 0.15.0. |
+| `r_hdrOutput` | `0` | HDR display output on Vulkan: `0` off, `1` when the display is in HDR mode, `2` whenever the graphics driver offers an HDR format, whatever the display reports. New in 0.16.0. |
 | `r_hdrOutputPeak` | `0` | The display's peak brightness in nits; `0` uses what the display reports, or 1000. |
 | `r_hdrOutputPaperWhite` | `0` | Brightness of white in menus and ordinary scenes, in nits; `0` uses the operating system's SDR brightness, or 200. |
 | `r_hdrOutputFormat` | `0` | `0` automatic (HDR10 first), `1` HDR10, `2` scRGB. |
@@ -646,8 +648,8 @@ Settings ("console variables") can be typed in the console or added to your conf
 | Setting | Default | What it does |
 |---|---:|---|
 | `r_swapInterval` | `0` | V-Sync: `0` off, `1` on. |
-| `r_vrr` | `0` | Variable refresh rate pacing (after 0.15.0): `1` keeps V-Sync on and caps just below the display's active refresh rate for G-SYNC, FreeSync and Adaptive-Sync displays. |
-| `r_lowLatency` | `0` | Vulkan low-latency frame pacing (after 0.15.0): `0` off, `1` on (NVIDIA Reflex / AMD Anti-Lag), `2` on + boost (NVIDIA Reflex higher GPU clocks; acts as `1` on AMD Anti-Lag). |
+| `r_vrr` | `0` | Variable refresh rate pacing (new in 0.16.0): `1` keeps V-Sync on and caps just below the display's active refresh rate for G-SYNC, FreeSync and Adaptive-Sync displays. |
+| `r_lowLatency` | `0` | Vulkan low-latency frame pacing (new in 0.16.0): `0` off, `1` on (NVIDIA Reflex / AMD Anti-Lag), `2` on + boost (NVIDIA Reflex higher GPU clocks; acts as `1` on AMD Anti-Lag). |
 | `r_lowLatencyStats` | `0` | Diagnostic (Vulkan NVIDIA Reflex): `1` logs periodic driver pipeline latency timings (works with `r_lowLatency 0` for A/B comparison). |
 | `r_lowLatencyAvailable` | (read-only) | `1` when the active Vulkan device supports `VK_NV_low_latency2` or `VK_AMD_anti_lag`. |
 | `r_lowLatencyStatus` | (read-only) | Low-latency capability token: `reflex`, `antilag`, `requires_vulkan` or `unsupported`. |
@@ -663,7 +665,7 @@ Settings ("console variables") can be typed in the console or added to your conf
 
 ### Lighting refinements
 
-All off (`0`) or neutral (`1.0`) by default; changes apply on the next frame (after 0.15.0).
+All off (`0`) or neutral (`1.0`) by default; changes apply on the next frame (new in 0.16.0).
 
 | Setting | Default | What it does |
 |---|---:|---|
@@ -712,7 +714,7 @@ All off (`0`) or neutral (`1.0`) by default; changes apply on the next frame (af
 
 ### Tone mapping, color grading and dithering
 
-All off (`0`) or neutral by default; changes apply on the next frame across OpenGL and Vulkan (after 0.15.0).
+All off (`0`) or neutral by default; changes apply on the next frame across OpenGL and Vulkan (new in 0.16.0).
 
 | Setting | Default | What it does |
 |---|---:|---|
@@ -746,8 +748,8 @@ All off (`0`) or neutral by default; changes apply on the next frame across Open
 | `r_vkRenderThread` | `0` | Experimental Vulkan render thread mode (`0` to `2`). |
 | `r_vkStaticGeometry` | `1` | Vulkan keeps level geometry on the graphics card instead of copying it every frame. `0` copies every frame, as before; the picture is the same either way. |
 | `r_vkStaticGeometryMegs` | `96` | MiB set aside for that geometry (8 to 512). Applies after **Restart Renderer** or `vid_restart`. |
-| `r_vkDiagnosticCheckpoints` | `0` | Diagnostic (Vulkan, NVIDIA `VK_NV_device_diagnostic_checkpoints`, after 0.15.0): `1` records command-buffer breadcrumbs and automatically dumps active GPU queue checkpoints on `VK_ERROR_DEVICE_LOST`. Applies on `vid_restart`. |
-| `r_vkPipelineExecutableInfo` | `0` | Diagnostic (Vulkan, `VK_KHR_pipeline_executable_properties`, after 0.15.0): `1` captures driver shader statistics (registers, spills, instructions, subgroup size); `2` also captures internal representations / ISA text. Pauses disk pipeline cache writes while non-zero (`vid_restart` to recapture existing pipelines). |
+| `r_vkDiagnosticCheckpoints` | `0` | Diagnostic (Vulkan, NVIDIA `VK_NV_device_diagnostic_checkpoints`, new in 0.16.0): `1` records command-buffer breadcrumbs and automatically dumps active GPU queue checkpoints on `VK_ERROR_DEVICE_LOST`. Applies on `vid_restart`. |
+| `r_vkPipelineExecutableInfo` | `0` | Diagnostic (Vulkan, `VK_KHR_pipeline_executable_properties`, new in 0.16.0): `1` captures driver shader statistics (registers, spills, instructions, subgroup size); `2` also captures internal representations / ISA text. Pauses disk pipeline cache writes while non-zero (`vid_restart` to recapture existing pipelines). |
 | `rendererDevices` | | Lists graphics cards and their IDs. |
 | `gfxInfo` | | Prints the renderer, graphics card, anti-aliasing state and any fallback reason. |
 | `rendererMotionBlurStatus` | | Prints what motion blur did and why any views were skipped; `reset` clears the counts. |

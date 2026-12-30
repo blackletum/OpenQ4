@@ -1,6 +1,6 @@
 # Multiplayer guide
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > **Experimental.** Multiplayer is still under active development. Expect rough
 > edges, bugs and behaviour that changes between versions.
@@ -18,8 +18,8 @@ by task.
   need the same openQ4 version and the same game files. Different versions are
   not guaranteed to play together: 0.13.0 and 0.14.1, for example, refuse each
   other, with a pure server reporting missing packages and other servers
-  reporting that data is out of sync. 0.15.0 also uses a newer network
-  protocol (2.42, where 0.14.1 uses 2.41), so 0.15.0 and 0.14.1 leave each
+  reporting that data is out of sync. 0.16.0 also uses a newer network
+  protocol (2.43, where 0.15.0 uses 2.42), so 0.16.0 and 0.15.0 leave each
   other out of the server list. See
   [Older openQ4 versions](multiplayer-networking.md#older-openq4-versions).
 - **Retail Quake 4 cannot play with openQ4.** Retail Quake 4 1.4.2 clients and
@@ -41,7 +41,7 @@ Choose **Multiplayer** on the main menu:
 | **Create Server** | Host a match of your own: the map, game type, rules, modifiers and bots. See [Hosting from the game](server-setup.md#hosting-from-the-game). |
 | **Demos** | Watch matches you recorded, following any player. See [Watch a demo](multiview-demos.md#watch-a-demo). |
 | **Player Setup** | Your name, clan tag, player model, rail colour and handicap, beside a preview of your player. See [Your multiplayer settings](#your-multiplayer-settings). |
-| **Preferences** | Everything else that is yours rather than the server's, on four tabs: **Gameplay**, **Audio**, **HUD** and **Appearance**. **After 0.15.0**; in 0.15.0 these were tabs of Player Setup. See [Your multiplayer settings](#your-multiplayer-settings). |
+| **Preferences** | Everything else that is yours rather than the server's, on four tabs: **Gameplay**, **Audio**, **HUD** and **Appearance**. **New in 0.16.0**; in 0.15.0 these were tabs of Player Setup. See [Your multiplayer settings](#your-multiplayer-settings). |
 
 The classic menus (`ui_retained 0`) offer the same things in Quake 4's
 original layout.
@@ -308,7 +308,7 @@ pass. Who can vote is fixed until the vote ends, even if players disconnect.
 offers every vote below but `scorelimit`: the map, **Skip to Next Map** and
 **Random Map**, the game type and its limits, the **Overtime Period**, the
 **Ruleset**, **Instagib**, buying, balance and shuffle, **Ready Everyone**,
-a **Coin Toss** and kicking a player. After 0.15.0 the page also offers
+a **Coin Toss** and kicking a player. From 0.16.0 the page also offers
 **Quad Hog** (in Deathmatch), **Vampiric Damage**, **Weapons Frenzy**, a
 **Weapon Arena**, a **Preset**, **Spectator Chat** and **Mute Instead of
 Kicking** for the player chosen. The old `clientCallVote` still works.
@@ -323,11 +323,11 @@ The votes are:
 | `readyall` | Mark everyone ready, during a warmup that waits for ready players |
 | `kick <name>`, `restart`, `buying 0\|1\|2`, `controlTime <sec>` | Kick a player, restart the map, change the buying rules, change DeadZone's control time |
 | `cointoss` | Nothing changes; the server announces heads or tails for everyone |
-| `mute <name>` | Stop that player's text chat reaching anyone, for ten minutes unless the server sets another time. **After 0.15.0**; players on 0.15.0 do not see the vote |
-| `modifier <name> 0\|1`, or the modifier's name: `quadhog 1`, `vampiric 1`, `frenzy 1` | Turn a [modifier](server-setup.md#modifiers-and-presets) on or off; Quad Hog only in Deathmatch. The match restarts. **After 0.15.0** |
-| `arena <weapon>`, `arena none` | Play a single-weapon arena (`rocketlauncher`, `railgun` and the rest), or none. The match restarts. **After 0.15.0** |
-| `preset <name>` | Apply a [preset](server-setup.md#modifiers-and-presets), built in or one of the server's own; it sets the game type, ruleset, modifiers and limits together, so it is a vote of its own. **After 0.15.0** |
-| `spectatorchat 0\|1` | Let spectators' all-chat reach the players during live play, or keep it to spectators. **After 0.15.0** |
+| `mute <name>` | Stop that player's text chat reaching anyone, for ten minutes unless the server sets another time. **New in 0.16.0**; players on 0.15.0 do not see the vote |
+| `modifier <name> 0\|1`, or the modifier's name: `quadhog 1`, `vampiric 1`, `frenzy 1` | Turn a [modifier](server-setup.md#modifiers-and-presets) on or off; Quad Hog only in Deathmatch. The match restarts. **New in 0.16.0** |
+| `arena <weapon>`, `arena none` | Play a single-weapon arena (`rocketlauncher`, `railgun` and the rest), or none. The match restarts. **New in 0.16.0** |
+| `preset <name>` | Apply a [preset](server-setup.md#modifiers-and-presets), built in or one of the server's own; it sets the game type, ruleset, modifiers and limits together, so it is a vote of its own. **New in 0.16.0** |
+| `spectatorchat 0\|1` | Let spectators' all-chat reach the players during live play, or keep it to spectators. **New in 0.16.0** |
 
 The operator chooses the rules of voting: `g_votePercent` (the share of the
 eligible players that must say yes, 51 by default, so a plain majority),
@@ -361,7 +361,7 @@ the whole server sees who called it and when play resumes, after a short
 countdown. The host, a signed-in referee or the dedicated console can also
 `pause` the match without spending a timeout, and `timein` or `unpause` ends
 that pause. On a Duel server each seated player gets that many timeouts
-and calls them with `timeout` (**after 0.15.0**).
+and calls them with `timeout` (**new in 0.16.0**).
 
 While the match is paused:
 
@@ -373,7 +373,7 @@ While the match is paused:
 
 ### Match commands
 
-**After 0.15.0.** The match controls players know from CPMA, Muff Mode and
+**New in 0.16.0.** The match controls players know from CPMA, Muff Mode and
 Q4MAX work on every server. Type them in the console.
 
 | Command | Who | What it does |
@@ -519,7 +519,7 @@ them on:
 
 ### Your identity, and coming back after a dropped connection
 
-> **After 0.15.0.** This describes the development build; 0.15.0 has none of it.
+> **New in 0.16.0.**
 
 openQ4 lets each server recognise you when you come back, with no account and
 nothing sent anywhere else. The first time a server asks, your game makes a
@@ -559,7 +559,7 @@ the most used of them (**Player**, **Appearance**, **HUD** and **Audio**) and a
   rainbow text editor), player model, 26-color rail colour picker and handicap,
   beside a preview of your player. See
   [26-color rainbow text, railgun colors, and the color editor](multiplayer-client-options.md#26-color-rainbow-text-railgun-colors-and-the-color-editor).
-- **Preferences** (**After 0.15.0**; in 0.15.0 these were tabs of Player
+- **Preferences** (**New in 0.16.0**; in 0.15.0 these were tabs of Player
   Setup), on four tabs:
   - **Gameplay:** your
     [weapon order](multiplayer-client-options.md#weapon-preference-order)

@@ -1,6 +1,6 @@
 # Multiplayer Client Options
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > Part of the [multiplayer guide](multiplayer.md), which covers joining, game types and match rules and lists every multiplayer guide.
 
@@ -193,7 +193,7 @@ clock is unchanged.
 
 ## 26-color rainbow text, railgun colors, and the color editor
 
-**After 0.15.0.** openQ4 replaces Quake 4's original 7-color rail picker and
+**New in 0.16.0.** openQ4 replaces Quake 4's original 7-color rail picker and
 text palette with Quake Live's full 26-color rainbow palette: 24 spectral hues
 spaced every 15 degrees (`^a` red through `^x` crimson), pure white (`^y`), and
 gray (`^z`), alongside `^0` (reset to default) and existing `^1`–`^9`/`^cDDD`

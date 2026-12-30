@@ -1,8 +1,8 @@
 # Classic Multiplayer Ruleset
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
-> **After 0.15.0.** The development build corrects these Classic rules: quad damage is four times, seeking nails lose their splash, the napalm launcher respawns in 30 seconds, Scout carriers take no armour, Regeneration's extra health drains, and the CTF defence and assist bonuses follow Threewave CTF. 0.15.0 plays without these corrections.
+> **New in 0.16.0.** 0.16.0 corrects these Classic rules: quad damage is four times, seeking nails lose their splash, the napalm launcher respawns in 30 seconds, Scout carriers take no armour, Regeneration's extra health drains, and the CTF defence and assist bonuses follow Threewave CTF. 0.15.0 plays without these corrections.
 
 > Part of the [multiplayer guide](multiplayer.md), which covers joining, game types and match rules and lists every multiplayer guide.
 

@@ -1,10 +1,10 @@
 # Temporal AA and dynamic resolution
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 Temporal anti-aliasing (TAA) combines detail from several frames. It smooths edges and, when the 3D scene renders below your screen's resolution, rebuilds a much sharper image than a plain stretch. It works on OpenGL and Vulkan, and a still picture stays still: when nothing moves, nothing on screen moves. Dynamic resolution builds on it, lowering the scene's resolution when your graphics card is busy.
 
-Temporal AA has no menu control of its own and uses console settings ("console variables"). **After 0.15.0** dynamic resolution has two rows on **Settings → Display → Experimental**: **Dynamic Resolution** and **Lowest Resolution** (50% to 85%), which take effect at once. Most players never need to change them.
+Temporal AA has no menu control of its own and uses console settings ("console variables"). **From 0.16.0** dynamic resolution has two rows on **Settings → Display → Experimental**: **Dynamic Resolution** and **Lowest Resolution** (50% to 85%), which take effect at once. Most players never need to change them.
 
 ## Automatic upscaling (default)
 
@@ -46,7 +46,7 @@ For a fixed scale instead, leave `r_rendererDynamicResolution 0` and lower **Res
 |---|---:|---|
 | `r_temporalAA` | `2` | `0` off, `1` always on (full resolution too), `2` automatic: on below full resolution, unless the frame cap is 30 or lower. |
 | `r_temporalAASharpness` | `0.5` | Sharpening applied to the image you see (`0` to `1`). The frames TAA collects stay unsharpened. |
-| `r_temporalAALodBias` | `1` | **After 0.15.0.** Texture detail while upscaling (`0` to `1.5`). At `1` the world's textures are drawn as sharp as they would be at full resolution, which the upscale turns into real detail; `0` turns this off. It has no effect at 100% scale. |
+| `r_temporalAALodBias` | `1` | **New in 0.16.0.** Texture detail while upscaling (`0` to `1.5`). At `1` the world's textures are drawn as sharp as they would be at full resolution, which the upscale turns into real detail; `0` turns this off. It has no effect at 100% scale. |
 | `r_temporalAAFeedback` | `0.9` | How much of earlier frames is kept (`0` to `0.98`). Higher is smoother but slower to react. Still parts of the picture keep a little more. |
 | `r_temporalAAReactiveEffects` | `0.85` | How strongly particles, effects and moving glass ignore earlier frames (`0` to `1`), which stops them smearing. |
 | `r_temporalAAReactiveScale` | `1.0` | Multiplies that rejection for everything (`0` to `2`). |

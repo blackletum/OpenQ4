@@ -57,7 +57,7 @@ Upgrading? Read the [upgrade guide](docs/user/release-status.md#installing-or-up
 - 🪐 **Two campaigns.** Play Quake 4 or [The Awakening](docs/user/awakening.md), the recovered expansion, from **Single Player → Campaign**, each with its own saves. You supply the expansion files.
 - 🖥️ **A new interface.** Rebuilt menus and settings, the Remastered HUD, weapon wheels, scopes and animated crosshairs, ready for controllers, touch, tall screens and larger text. The classic look is one setting away.
 - 🌗 **Modern lighting, each switchable**: stable [shadow maps](docs/user/shadow-mapping.md) on the higher presets, bloom, HDR, [temporal AA](docs/user/temporal-presentation.md), motion blur, [baked light grids](docs/user/light-grids.md), [cel shading](docs/user/cel-shading.md) and a CRT filter.
-- ⚡ **Built for modern displays.** Widescreen, ultrawide and portrait screens, smooth motion at 144 Hz and beyond, presets with Auto-Detect, and display changes that apply without a restart.
+- ⚡ **Built for modern displays.** Widescreen, ultrawide and portrait screens, smooth motion at 144 Hz and beyond, presets with Auto-Detect, and display changes that apply without a restart. [Variable refresh rate and low latency](docs/user/display-settings.md#v-sync-and-frame-rate) options cover G-SYNC, FreeSync, NVIDIA Reflex and AMD Anti-Lag.
 - 🔺 **Your choice of renderer.** Vulkan is supported on Windows and chosen automatically, with OpenGL as the fallback.
 - 🎯 **Multiplayer your way** (experimental): a Quake 2-style [Classic ruleset](docs/user/classic-ruleset.md) with a grappling hook, [bots that take orders](docs/user/multiplayer.md#give-bots-orders), quick and voice chat, objective markers, a server browser with favourites, [readable chat](docs/user/multiplayer-chat.md), a [buy menu](docs/user/buying.md) with Quake 4's or The Awakening's rules, [Instagib, Quad Hog, weapon arenas and presets](docs/user/server-setup.md#modifiers-and-presets) for any game type, [spectator cameras that follow the action](docs/user/multiplayer.md#spectate), and netcode that draws your shots the moment you fire. Start with the [multiplayer guide](docs/user/multiplayer.md).
 - 📼 **A demo library and player** for full matches and whole campaigns, with markers, fast seeking, Auto-Track and free-fly playback, and it plays the original Quake 4 1.4.2 network demos too. See [demos](docs/user/multiview-demos.md).
@@ -68,7 +68,7 @@ Upgrading? Read the [upgrade guide](docs/user/release-status.md#installing-or-up
 - 🌊 **Real liquids.** Swim, wade and drown in water, and take damage in slime and lava, in maps built for them. See [Liquids](docs/user/liquids.md).
 - 🕶️ **Stereoscopic 3D without a headset** on 3D TVs and monitors, side-by-side video glasses, passive 3D displays or red/cyan glasses, switched on in the menu. See [Stereoscopic 3D](docs/user/stereoscopic-3d.md).
 - 🥽 **VR through OpenXR** (experimental), with your own body in the headset. [Try it](docs/user/vr.md#quick-start) and [tell us how it runs](https://github.com/openQ4/openQ4/issues/new?template=vr-headset-report.yml).
-- 🧪 **Experimental extras**: an [Android app](docs/user/android-setup.md), a [level editor](docs/user/level-editor.md), [PBR materials](docs/user/pbr-materials.md) for mods and [enhanced physics](docs/user/gameplay-settings.md#enhanced-physics) for ragdolls and debris.
+- 🧪 **Experimental extras**: [ray-traced lighting](docs/user/display-settings.md#experimental-features) and an [HDR display preview](docs/user/display-settings.md#hdr-displays) on Vulkan, an [Android app](docs/user/android-setup.md), a [level editor](docs/user/level-editor.md), [PBR materials](docs/user/pbr-materials.md) for mods and [enhanced physics](docs/user/gameplay-settings.md#enhanced-physics) for ragdolls and debris.
 
 Read the full [0.16.0 release notes](docs/dev/releases/v0.16.0.md). Development continues toward 1.0; see the [roadmap](docs/dev/roadmap.md).
 
@@ -128,15 +128,16 @@ See [release status](docs/user/release-status.md) for downloads and guides match
 - [Arena Campaign](docs/user/arena-campaign.md) (experimental): tiers, unlocks, maps and bots
 - [Multiplayer Guide](docs/user/multiplayer.md) (experimental): joining and hosting, game types, spectating, voting and bot orders, with links to every multiplayer guide
 - [Multiplayer Networking](docs/user/multiplayer-networking.md) (experimental) · [Multiplayer Chat](docs/user/multiplayer-chat.md) · [Buying](docs/user/buying.md) · [Competitive Matches](docs/user/competitive-matches.md) (experimental)
-- [Classic Multiplayer Ruleset](docs/user/classic-ruleset.md) (**New in 0.15.0**): Quake 2-style weapons, tiered armour, double jumps, Threewave CTF scoring and a grappling hook
-- [Multiplayer Client Options](docs/user/multiplayer-client-options.md) (**New in 0.15.0**): chat tokens, hit sounds by damage, a weapon order, item timers and team locations
-- [Multiplayer Splitscreen](docs/user/splitscreen.md) (**Development builds**): up to four local players on one screen in listen-server, dedicated-server, and Horde mode matches
+- [Classic Multiplayer Ruleset](docs/user/classic-ruleset.md): Quake 2-style weapons, tiered armour, double jumps, Threewave CTF scoring and a grappling hook
+- [Multiplayer Client Options](docs/user/multiplayer-client-options.md): chat tokens, hit sounds by damage, a weapon order, item timers and team locations
+- [Multiplayer Splitscreen](docs/user/splitscreen.md) (**After 0.16.0**, development builds only): up to four players on one screen, in local and online matches and Horde
 - [Demo Library and Multi-View Demos](docs/user/multiview-demos.md): browse, play back and record full matches
 
 **Look and feel**
-- **Development builds** play [widescreen startup movies](docs/user/startup-movies.md) in 1080p from your Quake 4 files, with the original stereo sound
+- [Widescreen Startup Movies](docs/user/startup-movies.md): the original logo movies in 1080p, reframed from your own Quake 4 files
 - [Shadow Mapping](docs/user/shadow-mapping.md) · [Light Grids](docs/user/light-grids.md) · [Classic Dynamic Lights](docs/user/classic-dynamic-lights.md) · [Cel Shading](docs/user/cel-shading.md)
 - [Temporal AA and Dynamic Resolution](docs/user/temporal-presentation.md) · [Advanced Screen-Space Lighting](docs/user/advanced-screen-space-lighting.md) (both experimental)
+- [Depth of Field for Screenshots and Video](docs/user/depth-of-field.md)
 - [DDS Texture Replacements](docs/user/texture-replacements.md) · [Level-Load Cache](docs/user/level-load-cache.md)
 
 **Host and create**
@@ -190,7 +191,7 @@ See [release status](docs/user/release-status.md) for downloads and guides match
 - **id Software's official Doom 3 and Doom 3 BFG source releases**: retained idTech 4 source lineage; see the [source-provenance inventory](docs/dev/source-provenance.md)
 - **id Software** and **Raven Software**: Quake 4 and the underlying technology
 - **Raven Software** and **Ritual Entertainment**: Quake 4: The Awakening, the unreleased expansion
-- **[ElevenLabs](https://elevenlabs.io)**: speech and sound synthesis for the Valkaryne's openQ4 voice in The Awakening, an original voice designed for openQ4 rather than cloned from a performer
+- **[ElevenLabs](https://elevenlabs.io)**: speech and sound synthesis for openQ4's new character voices in The Awakening, original voices designed for openQ4 rather than cloned from performers
 - **Chris Robinson and the [OpenAL Soft](https://openal-soft.org/) contributors**: cross-platform OpenAL runtime bundled in macOS packages
 - **Sam Lantinga and the [SDL contributors](https://github.com/libsdl-org/SDL/tree/release-3.4.18)**: cross-platform window, input and microphone support, including the dummy audio driver used in automated voice tests; SDL uses the zlib licence
 - **Jean-loup Gailly, Mark Adler and the [zlib-ng contributors](https://github.com/zlib-ng/zlib-ng/tree/2.3.3)**: zlib-licensed inflate and CRC-32 for reading PK4 packs, with run-time SIMD selection; [licence notice](LICENSES/zlib-ng.txt)

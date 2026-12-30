@@ -1,6 +1,6 @@
 # Server and remote-console security
 
-> This guide matches openQ4 0.15.0. Anything new in 0.15.0 is marked **New in 0.15.0**. See [release status](release-status.md) for what each download includes.
+> This guide matches openQ4 0.16.0. Labels such as **New in 0.16.0** show when something arrived; anything marked **After 0.16.0** is only in development builds for now. See [release status](release-status.md) for what each download includes.
 
 > Part of the [multiplayer guide](multiplayer.md), which covers joining, game types and match rules and lists every multiplayer guide.
 
@@ -56,8 +56,8 @@ first, then open **Admin** and choose **Accept** without typing in the field.
 
 ## Bans, mutes and chat limits
 
-> **After 0.15.0.** This section describes the development build. 0.15.0 does
-> not have these commands; see [release status](release-status.md).
+> **New in 0.16.0.** 0.15.0 does not have these commands; see
+> [release status](release-status.md).
 
 In Quake 4, and in openQ4 up to 0.15.0, a ban never kept anyone out: the ban
 list stored an ID that the game never sends, and the Admin page's **Ban**
@@ -74,7 +74,7 @@ nothing, unless that player has logged in as an [admin](#admins).
 | `ban <slot\|name\|address[/prefix]> [time] [reason]` | Bans an address or a range of addresses and removes every player in it |
 | `unban <row\|address[/prefix]>` | Lifts a ban, by its row in `banlist` or by its address |
 | `banlist` | Lists the bans with the time each has left; `banlist reload` reads the file again |
-| `ban id:<identity> [time] [reason]`, `unban id:<identity>` | Bans or lifts a player identity (after 0.15.0) |
+| `ban id:<identity> [time] [reason]`, `unban id:<identity>` | Bans or lifts a player identity (new in 0.16.0) |
 | `mute <slot\|name> [time]` | Stops a player's text chat and voice-menu lines reaching anyone |
 | `unmute <slot\|name>` | Lifts a mute |
 | `kick <slot>`, `gameKick <slot\|name>` | Removes a player without banning them |
@@ -83,7 +83,7 @@ nothing, unless that player has logged in as an [admin](#admins).
 The Admin page's **Ban** button now bans the chosen player's address, and the
 ban lists in the menus show addresses instead of IDs.
 
-**Identity bans (after 0.15.0).** A player whose game proved an identity to
+**Identity bans (new in 0.16.0).** A player whose game proved an identity to
 your server (see [Your identity](multiplayer.md#your-identity-and-coming-back-after-a-dropped-connection))
 is banned by it as well: `ban`, the Admin page's **Ban** and an admin's ban all
 add a second row, `id:<identity>`, beside the address range, so neither a new
@@ -96,7 +96,8 @@ make a new identity (`identityReset`), so an identity ban is a strong hint,
 not a lock; the address ban beside it still holds.
 
 **What identities tell a server, and what it keeps.** A server learns only the
-key a player's game made for that server and network endpoint. Because remote
+key a player's game made for that server. **After 0.16.0** the key also belongs to
+the server's network address: because remote
 clients bind key derivation to both the server's ID and the connected server
 address and lock to a single server ID per session, a hostile server cannot
 replay another server's ID to harvest or correlate a player's key across
@@ -403,7 +404,7 @@ in the save folder; 0.14.1 no longer uses them, so you can delete that folder.
 ## Retail Quake 4 clients and servers
 
 Retail Quake 4 clients cannot join an openQ4 server, and openQ4 cannot join a
-retail server. openQ4 uses network protocol 2.42 and retail Quake 4 1.4.2 uses
+retail server. openQ4 0.16.0 uses network protocol 2.43 and retail Quake 4 1.4.2 uses
 2.85, and the two differ in more than the version number. Each side is told
 why instead of being left waiting:
 
@@ -412,12 +413,12 @@ why instead of being left waiting:
   openQ4 checks this before following the server into its `q4mp` folder, so you
   see the real reason rather than a missing-mod error.
 - A retail client that tries an openQ4 server is told `server uses protocol
-  2.42`, the same message a retail server sends for a protocol mismatch.
+  2.43`, the same message a retail server sends for a protocol mismatch.
 
 Joining retail servers would need a separate project, not a version change.
 
-openQ4 builds before protocol 2.42 (0.14.1 and earlier) are refused the same
-way, with `server uses protocol 2.42`, so a server and its players need the
+Older openQ4 releases (0.15.0 uses 2.42; 0.14.1 and earlier use 2.41) are refused
+the same way, with `server uses protocol 2.43`, so a server and its players need the
 same version ([networking guide](multiplayer-networking.md#older-openq4-versions)).
 Since 2.42 every packet of a connection carries a tag made from a secret both
 ends got at the join, so nobody can end a player's connection by forging
@@ -495,10 +496,10 @@ A server also limits what one player can make it store or pass on:
 - Messages that follow a player's disconnect in the same packet are ignored.
 - A message too big for a packet once compressed is dropped instead of
   stopping the server.
-- Failed join-password (`g_password`) attempts consume the connection challenge,
+- **After 0.16.0:** failed join-password (`g_password`) attempts consume the connection challenge,
   compare secrets in constant time, and lock out repeated failures per source
   address or IPv6 `/64` prefix.
-- Per-frame UDP packet processing is bounded by count and wall-clock time so
+- **After 0.16.0:** per-frame UDP packet processing is bounded by count and wall-clock time so
   unauthenticated floods cannot starve simulation, snapshots, or rendering.
 - Muted players are blocked from both text chat and voice forwarding.
 
