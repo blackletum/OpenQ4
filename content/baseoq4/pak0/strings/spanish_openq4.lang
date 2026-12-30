@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Habla sin transcripción"
 	"#str_231314"	"[habla sin transcripción]"
 	"#str_231315"	"[habla]"
+	"#str_231316"	"Efectos de sonido (CC)"
+	"#str_231317"	"Mostrar subtítulos para efectos de sonido, monstruos y entorno."
 	"#str_231400"	"Configuración de Android"
 	"#str_231762"	"Disposición táctil"
 	"#str_231420"	"MANUALES"
@@ -2890,4 +2892,14 @@
 	"#str_234449"	"Proteger a los compañeros"
 	"#str_234450"	"No;Sí"
 	"#str_234451"	"Los marines de tu bando y los vehículos que conducen no pierden salud. Las muertes previstas en la historia siguen ocurriendo."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Alegre"
+	"#str_cue_furrow"	"Con el ceño fruncido"
+	"#str_cue_scared"	"Asustado"
+	"#str_cue_puzzled"	"Perplejo"
+	"#str_cue_confused"	"Confundido"
+	"#str_cue_concerned"	"Preocupado"
+	"#str_cue_pain"	"Con dolor"
+	"#str_cue_wry_smile"	"Sonrisa irónica"
 }

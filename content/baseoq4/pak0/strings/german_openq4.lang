@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Sprache ohne Transkript"
 	"#str_231314"	"[Sprache ohne Transkript]"
 	"#str_231315"	"[Sprache]"
+	"#str_231316"	"Soundeffekte (CC)"
+	"#str_231317"	"Untertitel für Soundeffekte, Monster und Umgebung anzeigen."
 	"#str_231400"	"Android-Einrichtung"
 	"#str_231762"	"Touch-Layout"
 	"#str_231420"	"MANUELL"
@@ -2890,4 +2892,14 @@
 	"#str_234449"	"Gefährten schützen"
 	"#str_234450"	"Aus;Ein"
 	"#str_234451"	"Marines auf deiner Seite und die Fahrzeuge, die sie fahren, verlieren keine Gesundheit. Tode, die zur Handlung gehören, geschehen trotzdem."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Fröhlich"
+	"#str_cue_furrow"	"Stirnrunzelnd"
+	"#str_cue_scared"	"Verängstigt"
+	"#str_cue_puzzled"	"Verblüfft"
+	"#str_cue_confused"	"Verwirrt"
+	"#str_cue_concerned"	"Besorgt"
+	"#str_cue_pain"	"Schmerzerfüllt"
+	"#str_cue_wry_smile"	"Schiefes Lächeln"
 }

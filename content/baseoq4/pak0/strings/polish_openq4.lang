@@ -1681,6 +1681,8 @@
 	"#str_231313"	"Mowa bez transkrypcji"
 	"#str_231314"	"[mowa bez transkrypcji]"
 	"#str_231315"	"[mowa]"
+	"#str_231316"	"Efekty dźwiękowe (CC)"
+	"#str_231317"	"Wyświetlaj napisy dla efektów dźwiękowych, potworów i otoczenia."
 	"#str_231400"	"Konfiguracja Androida"
 	"#str_231762"	"Układ dotykowy"
 	"#str_231420"	"RĘCZNE"
@@ -2954,4 +2956,14 @@
 	"#str_234449"	"Chroń towarzyszy"
 	"#str_234450"	"Wył.;Wł."
 	"#str_234451"	"Marines po twojej stronie i pojazdy, które prowadzą, nie tracą zdrowia. Postacie, które mają zginąć w fabule, nadal giną."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Radośnie"
+	"#str_cue_furrow"	"Posępnie"
+	"#str_cue_scared"	"Przestraszony"
+	"#str_cue_puzzled"	"Zdezorientowany"
+	"#str_cue_confused"	"Zmieszany"
+	"#str_cue_concerned"	"Zaniepokojony"
+	"#str_cue_pain"	"Z bólem"
+	"#str_cue_wry_smile"	"Krzywy uśmiech"
 }

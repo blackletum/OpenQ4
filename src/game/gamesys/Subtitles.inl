@@ -71,6 +71,8 @@ void idPlayerView::DrawSubtitles() {
 	const char* lang = cvSysLang ? cvSysLang->GetString() : cvarSystem->GetCVarString("sys_lang");
 	if (subtitleFontName.IsEmpty() || subtitleFontLang.Cmp(lang) != 0) {
 		subtitleFontLang = lang;
+		subtitleRawCue[0].Clear();
+		subtitleRawCue[1].Clear();
 		renderFontMetrics_t metrics;
 		subtitleFontName = va("fonts/%s/lowpixel", lang);
 		if (!renderSystem->GetRetainedFontMetrics(subtitleFontName.c_str(), 48, metrics)) {
@@ -98,7 +100,9 @@ void idPlayerView::DrawSubtitles() {
 			// The line's facial-animation cues read as stage directions: "(Furrow) Okay."
 			if (subtitleRawCue[i].Cmp(cue.text) != 0) {
 				subtitleRawCue[i] = cue.text;
-				const std::string spoken = OpenQ4Subtitles::FormatCues(cue.text);
+				const std::string spoken = OpenQ4Subtitles::FormatCues(cue.text, [](const char* key) {
+					return common->GetLanguageDict()->FindString(key);
+				});
 				subtitleFormattedCue[i] = spoken.c_str();
 			}
 			text = subtitleFormattedCue[i].c_str();

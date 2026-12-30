@@ -13,8 +13,8 @@ Sources: [audio implementation and remaining limits](../audio-modernization.md),
 qualification debt rather than missing core implementations. However, mobile
 memory bounds are substantive outstanding scope, not automatically satisfied by
 a listening pass. Subtitles now cover nearly every campaign line from installed data
-(lip-sync transcripts, helmet-radio copies and shader script lines); caption
-packs, which openQ4 supports but does not ship, correct or translate them, and
+(lip-sync transcripts, helmet-radio copies and shader script lines) and openQ4's
+own translatable captions for the gaps; caption packs correct or translate them, and
 the non-verbal remainder is marked for players rather than counted as covered.
 
 | Task / state | Completed points and evidence | Remaining completion subpoints |

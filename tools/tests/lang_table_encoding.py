@@ -663,6 +663,35 @@ def validate_openq4_placeholders() -> None:
                 assert formats.findall(original) == formats.findall(translated),                     f"{path.name}: {key}: printf arguments changed"
 
 
+def validate_caption_tables() -> None:
+    """openQ4's own captions: every declaration resolves in English, no text is
+    left unused, and a translated table keeps the English keys and order. A
+    language without a table shows the English captions, as with _lips tables."""
+    entry = re.compile(r'^\s*"(#str_\w+)"\s+"((?:\\.|[^"\\])*)"', re.MULTILINE)
+    source = read("content/baseoq4/pak0/lipsync/openq4_script_captions.lipsync")
+    declarations = re.findall(r'^lipSync (\S+)\s*\{\s*text\s+"([^"]*)"\s*\}', source, re.MULTILINE)
+    assert declarations and len(declarations) == len(re.findall(r'^lipSync\b', source, re.MULTILINE)), "unparsed caption"
+    names = [name.lower() for name, _ in declarations]
+    assert len(names) == len(set(names)), "a caption is declared twice"
+    # subtitle/ belongs to caption packs and beats installed text (SoundTranscriptText).
+    assert all(name.startswith("caption/") for name in names), "openQ4's captions must use the caption/ prefix"
+    captions = entry.findall(read("content/baseoq4/pak0/strings/english_captions.lang"))
+    keys = [key for key, _ in captions]
+    english = set()
+    for path in STRINGS_DIR.glob("english_*.lang"):
+        english.update(key for key, _ in entry.findall(path.read_text(encoding="utf-8")))
+    used = {key for _, key in declarations}
+    assert used <= english, f"captions without English text: {sorted(used - english)}"
+    assert set(keys) <= used, f"unused captions: {sorted(set(keys) - used)}"
+    for path in sorted(STRINGS_DIR.glob("*_captions.lang")):
+        table = entry.findall(path.read_text(encoding="utf-8"))
+        assert [key for key, _ in table] == keys, f"{path.name}: English key/order mismatch"
+        for key, text in table:
+            assert text.strip(), f"{path.name}: {key}: empty caption"
+            # Raven's pasted script rows ("1_2_1_105_2MARINE #1") are not speech.
+            assert not re.search(r'\d_\d|#', text), f"{path.name}: {key}: script note in a caption"
+
+
 def validate_ci_smoke() -> None:
     push = read(".github/workflows/push-verification.yml")
     commit = read(".github/workflows/commit-validation.yml")
@@ -686,6 +715,7 @@ def main() -> None:
     validate_language_menu()
     validate_translated_tables()
     validate_openq4_placeholders()
+    validate_caption_tables()
     validate_ci_smoke()
     print("lang_table_encoding: ok")
 

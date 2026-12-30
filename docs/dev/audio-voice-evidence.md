@@ -1855,6 +1855,10 @@ lip-sync text. For a single-sample shader's leadin with neither:
    with no words left, a `#` note or a lone sound label (laugh, pain, death,
    scream and the like) gives nothing, so it still shows the marker.
 
+Since #307, openQ4's own `caption/<sample path>` or `caption/<shader>`
+declaration comes between the two (`transcript=authored`). It carries a string
+key, so a language can translate it, which a script line cannot be.
+
 Random-variant shaders never use a description: it cannot say which file
 plays. Lip sync is unchanged; neither fallback is read for mouth animation.
 No transcript text is added to the repository, and the installed text is

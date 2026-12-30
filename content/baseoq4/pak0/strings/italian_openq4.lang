@@ -1626,6 +1626,8 @@
 	"#str_231313"	"Parlato senza trascrizione"
 	"#str_231314"	"[parlato senza trascrizione]"
 	"#str_231315"	"[parlato]"
+	"#str_231316"	"Effetti sonori (CC)"
+	"#str_231317"	"Mostra i sottotitoli per effetti sonori, mostri e ambiente."
 	"#str_231400"	"Configurazione Android"
 	"#str_231762"	"Layout touch"
 	"#str_231420"	"MANUALI"
@@ -2904,4 +2906,14 @@
 	"#str_234449"	"Proteggi i compagni"
 	"#str_234450"	"No;Sì"
 	"#str_234451"	"I marine dalla tua parte e i veicoli che guidano non perdono salute. Le morti previste dalla storia avvengono comunque."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Felice"
+	"#str_cue_furrow"	"Accigliato"
+	"#str_cue_scared"	"Spaventato"
+	"#str_cue_puzzled"	"Perplesso"
+	"#str_cue_confused"	"Confuso"
+	"#str_cue_concerned"	"Preoccupato"
+	"#str_cue_pain"	"Dolorante"
+	"#str_cue_wry_smile"	"Sorriso ironico"
 }

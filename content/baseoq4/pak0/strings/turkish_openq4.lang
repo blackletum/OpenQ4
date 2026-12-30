@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Metni olmayan konuşma"
 	"#str_231314"	"[metni olmayan konuşma]"
 	"#str_231315"	"[konuşma]"
+	"#str_231316"	"Ses efektleri (CC)"
+	"#str_231317"	"Ses efektleri, canavarlar ve çevre için altyazıları göster."
 	"#str_231400"	"Android kurulumu"
 	"#str_231762"	"Dokunmatik düzen"
 	"#str_231420"	"ELLE KAYITLAR"
@@ -2890,4 +2892,14 @@
 	"#str_234449"	"Yoldaşları Koru"
 	"#str_234450"	"Kapalı;Açık"
 	"#str_234451"	"Senin tarafındaki piyadeler ve kullandıkları araçlar sağlık kaybetmez. Senaryo gereği gerçekleşen ölümler yine olur."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Mutlu"
+	"#str_cue_furrow"	"Çatık kaşlı"
+	"#str_cue_scared"	"Korkmuş"
+	"#str_cue_puzzled"	"Şaşkın"
+	"#str_cue_confused"	"Kafası karışık"
+	"#str_cue_concerned"	"Endişeli"
+	"#str_cue_pain"	"Acı içinde"
+	"#str_cue_wry_smile"	"Alaycı gülümseme"
 }

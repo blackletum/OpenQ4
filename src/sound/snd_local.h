@@ -311,6 +311,7 @@ struct soundSubtitleTail_t {
 };
 
 extern idCVar ui_subtitleUntranscribed;
+extern idCVar ui_subtitleClosedCaptions;
 
 /*
 ===================================================================================

@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Fala sem transcrição"
 	"#str_231314"	"[fala sem transcrição]"
 	"#str_231315"	"[fala]"
+	"#str_231316"	"Efeitos sonoros (CC)"
+	"#str_231317"	"Exibir legendas ocultas para efeitos sonoros, monstros e ambiente."
 	"#str_231400"	"Configuração do Android"
 	"#str_231762"	"Layout de toque"
 	"#str_231420"	"MANUAIS"
@@ -2890,4 +2892,14 @@
 	"#str_234449"	"Proteger companheiros"
 	"#str_234450"	"Não;Sim"
 	"#str_234451"	"Os fuzileiros do seu lado e os veículos que eles conduzem não perdem saúde. As mortes previstas na história ainda acontecem."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Feliz"
+	"#str_cue_furrow"	"Com a testa franzida"
+	"#str_cue_scared"	"Assustado"
+	"#str_cue_puzzled"	"Perplexo"
+	"#str_cue_confused"	"Confuso"
+	"#str_cue_concerned"	"Preocupado"
+	"#str_cue_pain"	"Com dor"
+	"#str_cue_wry_smile"	"Sorriso irônico"
 }

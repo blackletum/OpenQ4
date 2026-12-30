@@ -1123,6 +1123,7 @@
   "ui_retainedVRTextScale": "1.25",
   "ui_retainedWarm": "1",
   "ui_subtitleBackground": "0.6",
+  "ui_subtitleClosedCaptions": "0",
   "ui_subtitleScale": "1",
   "ui_subtitleSpeakers": "1",
   "ui_subtitleUntranscribed": "1",

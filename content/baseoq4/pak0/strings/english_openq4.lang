@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Untranscribed Speech"
 	"#str_231314"	"[untranscribed speech]"
 	"#str_231315"	"[speech]"
+	"#str_231316"	"Sound Effects (CC)"
+	"#str_231317"	"Show closed captions for sound effects, monsters, and environment."
 	"#str_231400"	"Android setup"
 	"#str_231762"	"Touch Layout"
 	"#str_231420"	"MANUAL SAVES"
@@ -2890,4 +2892,14 @@
 	"#str_234449"	"Protect Companions"
 	"#str_234450"	"Off;On"
 	"#str_234451"	"Marines on your side and the vehicles they drive lose no health. Scripted deaths still happen."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Happy"
+	"#str_cue_furrow"	"Furrow"
+	"#str_cue_scared"	"Scared"
+	"#str_cue_puzzled"	"Puzzled"
+	"#str_cue_confused"	"Confused"
+	"#str_cue_concerned"	"Concerned"
+	"#str_cue_pain"	"Pain"
+	"#str_cue_wry_smile"	"Wry smile"
 }

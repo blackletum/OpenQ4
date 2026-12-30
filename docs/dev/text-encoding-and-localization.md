@@ -358,9 +358,27 @@ five languages above, so Russian is in `FULL_TABLE_LANGUAGES`.
   same text. The openQ4 table loads last, so its text was the one in effect,
   and what players see for those keys does not change.
 
-Campaign subtitles (`russian_lips.lang`) are not bundled. As with German, an
-installation's own Russian dialogue table stays in effect, and otherwise the
-English subtitles apply.
+Campaign subtitles (`russian_lips.lang`) came later, with pull request #307, and
+cover every key of `english_lips.lang`. Its names and terms differ throughout
+from the commercial tables offered in #243. Character names follow
+`russian_code.lang`, so a caption matches the speaker label in front of it.
+
+## openQ4's own captions
+
+`<language>_captions.lang` holds captions for voice lines the installed game has
+no transcript for; `lipsync/openq4_script_captions.lipsync` maps them to sounds.
+Like the `_lips` tables, they are partial: only English and Russian have one, and
+other languages show the English text. Keep them out of the `openq4` tables,
+which every full-table language must translate completely.
+
+The declarations are named `caption/<sample path or shader>`, not `subtitle/`.
+`subtitle/` is for caption packs and replaces installed text; `caption/` is read
+only after packs, installed transcripts and helmet copies, so it cannot replace a
+line French, Italian or Spanish already translates. `lang_table_encoding.py`
+checks the prefix, that every caption resolves and that none is unused.
+
+Facial-animation cues are `#str_cue_<name>` in the `openq4` tables. A cue without
+an entry shows its English name.
 
 ## What is not covered
 

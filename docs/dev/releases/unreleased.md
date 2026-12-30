@@ -10,6 +10,14 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Highlights
 
+- **Russian subtitles for the campaign.** Set the language to Russian and turn
+  on **Dialogue Subtitles** to read the original campaign's dialogue and radio
+  chatter in Russian. Voices stay as installed (#307).
+- **Stage directions in your language.** Cues such as *(Furrow)* are now
+  translated in all 12 menu languages (#307).
+- **Captions for more than dialogue.** **Sound Effects (CC)**, beside the other
+  subtitle settings, is off by default. It covers a few Strogg computer
+  announcements so far, and any effects a caption pack describes (#299).
 - **Levels load completely on Vulkan when you switch away.** Minimizing the
   game during a level change no longer leaves walls, models and weapons black
   (#259).
