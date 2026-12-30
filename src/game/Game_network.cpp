@@ -7313,7 +7313,9 @@ idGameLocal::IsDemoProtocolCompatible
 ===============
 */
 bool idGameLocal::IsDemoProtocolCompatible( int minor_ref, int minor ) const {
-	// openQ4: protocol 2.44 (MP-25) adds multiplexed splitscreen on the live wire while
+	// openQ4: protocol 2.45 (#315) changes the pace of network games, not a layout, so
+	// 2.44 recordings play without translation.
+	// Protocol 2.44 (MP-25) adds multiplexed splitscreen on the live wire while
 	// keeping 2.43/2.42's single-seat snapshot layout, so 2.43 and 2.42 recordings play
 	// without translation. Protocol 2.43 (0.16.0) adds Horde Mode, identity/moderation,
 	// Score Plums, extended votes and expanded announcer cues.
@@ -7323,6 +7325,7 @@ bool idGameLocal::IsDemoProtocolCompatible( int minor_ref, int minor ) const {
 	// openQ4 MP-22: and a retail Quake 4 1.4.2 network demo (2.85) reads in 1.4.2's layout
 	// (RetailSnapshotFormat), decoded and replayed by the engine's multi-view demo player.
 	return ( minor_ref == minor ||
+		( minor_ref == GAME_SNAPSHOT_PROTOCOL && minor == GAME_SNAPSHOT_PROTOCOL_244 ) ||
 		( minor_ref == GAME_SNAPSHOT_PROTOCOL && minor == GAME_SNAPSHOT_PROTOCOL_243 ) ||
 		( minor_ref == GAME_SNAPSHOT_PROTOCOL && minor == GAME_SNAPSHOT_PROTOCOL_242 ) ||
 		( minor_ref == GAME_SNAPSHOT_PROTOCOL && minor == GAME_SNAPSHOT_PROTOCOL_LEGACY ) ||

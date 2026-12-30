@@ -19,6 +19,37 @@ static const int KEYFRAME_FIXED_BYTES = 20;
 static const int KEYFRAME_TABLE_ENTRY_BYTES = 12;
 static const int BASELINE_VERSION = 1;
 
+// The header's rate (#315). Up to protocol 2.44 network games ran 60 frames a second;
+// since then a frame takes the 16 ms it counts, as in Quake 4. That is 62.5, and the
+// header holds whole numbers.
+static const std::uint32_t FRAME_RATE = 62;
+static const std::uint32_t FRAME_RATE_UP_TO_244 = 60;
+
+inline bool PlaysFrameRate( std::uint32_t hz ) {
+	return hz == FRAME_RATE || hz == FRAME_RATE_UP_TO_244;
+}
+
+// Milliseconds of a recording's timeline in one of the match as it was played. A
+// recording of the whole match is stamped with the game clock, which at 60 frames
+// counted 960 ms a second. One player's view is stamped with the real time.
+inline double RecordedPace( std::uint32_t hz, bool clientView ) {
+	return hz == FRAME_RATE_UP_TO_244 && !clientView ? 0.96 : 1.0;
+}
+
+// Where the timeline of a whole match starts to run: 3 ms into the frame it stands at,
+// the same moment of the match. Playback shows whole frames. A 60 Hz recording has one for
+// each picture of a 60 Hz display, and two for each one of a slower rate, so a timeline
+// that starts right on a frame shows none and two in turn, as the clock's milliseconds round.
+inline double SteadyStart( double gameTime, int frameMsec ) {
+	return static_cast<int>( gameTime ) / frameMsec * frameMsec + 3.0;
+}
+
+// Game frames from one snapshot of the whole match to the next.
+inline int SnapshotFrames( int delayMsec, int frameMsec ) {
+	const int frames = ( delayMsec + frameMsec / 2 ) / frameMsec;
+	return frames > 1 ? frames : 1;
+}
+
 struct Marker {
 	int gameTime = 0;
 	int kind = 0;

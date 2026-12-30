@@ -51,11 +51,11 @@ idCVar				idAsyncNetwork::serverDedicated( "net_serverDedicated", "0", CVAR_SERV
 #endif
 // openQ4: snapshots carry everything a client is told about the world - entity
 // state, projectiles, and the whole batch of replicated effects, hit scans and
-// events - so this interval is the granularity of all of it.  33ms is two 60Hz
+// events - so this interval is the granularity of all of it.  33ms is two
 // server frames and halves the worst-case age of a replicated effect against the
 // 50ms this shipped with, which is worth having now that the rate cap below no
 // longer throttles the stream below the asked-for rate anyway.
-idCVar				idAsyncNetwork::serverSnapshotDelay( "net_serverSnapshotDelay", "33", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NOCHEAT, "delay between snapshots in milliseconds" );
+idCVar				idAsyncNetwork::serverSnapshotDelay( "net_serverSnapshotDelay", "33", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NOCHEAT, "delay between snapshots in milliseconds, met by the nearest whole number of 16 ms game frames" );
 // openQ4: these are ceilings, not reservations - a match only ever uses what its
 // snapshots actually need.  But the channel's token bucket refuses to send until
 // the previous packet has been paid for at this rate, so a cap below
@@ -88,7 +88,7 @@ idCVar				idAsyncNetwork::serverAdminPassword( "net_serverAdminPassword", "", CV
 idCVar				idAsyncNetwork::serverRefereePassword( "g_refPassword", "", CVAR_SYSTEM | CVAR_NOCHEAT | CVAR_PRIVATE | CVAR_CASE_SENSITIVE, "private one-shot server-only referee credential; converted to a verifier and cleared at session start" );
 idCVar				idAsyncNetwork::clientAdminPassword( "net_clientAdminPassword", "", CVAR_SYSTEM | CVAR_NOCHEAT | CVAR_PRIVATE | CVAR_CASE_SENSITIVE, "private admin password the 'admin' command logs in to a server with; it is never sent" );
 idCVar				idAsyncNetwork::serverAllowLegacyRcon( "net_serverAllowLegacyRcon", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT, "allow the insecure legacy plaintext rcon protocol" );
-idCVar				idAsyncNetwork::clientPrediction( "net_clientPrediction", "16", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NOCHEAT, "additional client side prediction in milliseconds (legacy value 16 follows one exact base tic)" );
+idCVar				idAsyncNetwork::clientPrediction( "net_clientPrediction", "16", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NOCHEAT, "additional client side prediction in milliseconds" );
 idCVar				idAsyncNetwork::clientMaxPrediction( "net_clientMaxPrediction", "1000", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NOCHEAT, "maximum number of milliseconds a client can predict ahead of server." );
 idCVar				idAsyncNetwork::clientPredictionMargin( "net_clientPredictionMargin", "1", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT, "after a frame longer than net_clientPrediction covers, predict further ahead for a while so commands still reach the server in time (0: the target alone)" );
 idCVar				idAsyncNetwork::clientUsercmdBackup( "net_clientUsercmdBackup", "5", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NOCHEAT, "number of usercmds to resend" );

@@ -829,13 +829,12 @@ bool idUsercmdGenLocal::ShouldToggleRun( void ) const {
 ================
 Usercmd_TicSeconds
 
-Real seconds one usercmd covers, which look keys and sticks turn over. Network
-frames run on the exact 1000/Hz ladder; campaign tics are GetUserCmdMSec() apart
-(idCommon::GetTicTime).
+Real seconds one usercmd covers, which look keys and sticks turn over. Campaign
+tics and network frames are both GetUserCmdMSec() apart (idCommon::GetTicTime).
 ================
 */
 static float Usercmd_TicSeconds( void ) {
-	return idAsyncNetwork::IsActive() ? common->GetUserCmdSec() : common->GetUserCmdMSec() * 0.001f;
+	return common->GetUserCmdMSec() * 0.001f;
 }
 
 /*

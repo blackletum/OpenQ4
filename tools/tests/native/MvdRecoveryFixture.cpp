@@ -352,7 +352,7 @@ static Layout WriteSource( bool withStaleIndex ) {
 	writer.header.protocolMajor = ASYNC_PROTOCOL_MAJOR;
 	writer.header.protocolMinor = ASYNC_PROTOCOL_MINOR;
 	writer.header.gameSchemaVersion = 0x00010000u;
-	writer.header.usercmdHz = 60;
+	writer.header.usercmdHz = openq4_mvd::FRAME_RATE;
 	writer.header.startGameFrame = 600;
 	writer.header.startGameTime = 9600;
 	writer.header.snapshotDelay = 100;

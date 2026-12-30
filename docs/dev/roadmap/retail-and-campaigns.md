@@ -146,7 +146,7 @@ Completion substeps must keep three forms of evidence distinct:
   The campaign now runs at 62.5 ticks per second, a decision
   [HF-01](high-refresh.md) records. All three weapons match retail's intervals
   (112, 112 and 160 ms). A 45-second cinematic drifts 0.1 ms from its sound
-  instead of 1.8 s. Multiplayer keeps 60 ticks. Saves load in both directions
+  instead of 1.8 s. Multiplayer follows it since protocol 2.45. Saves load in both directions
   between 0.16.0 and this build, and command demos end in the same state.
 
   A first attempt was held back because the spread of drawn steps at 120 fps

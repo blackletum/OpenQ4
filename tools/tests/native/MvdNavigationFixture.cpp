@@ -8,6 +8,8 @@
 #include "src/game/mp/MvdMarkers.h"
 #include "src/game/mp/DemoAutoTrack.h"
 
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -33,6 +35,81 @@ static Marker MakeMarker( int time, int kind, int client, const char *text ) {
 		marker.text[i] = text[i];
 	}
 	return marker;
+}
+
+// Recordings from before #315 ran 60 frames a second and play as long as they lasted.
+static void TestFrameRates() {
+	CHECK( PlaysFrameRate( 62 ) && PlaysFrameRate( 60 ) );
+	for ( std::uint32_t hz : { 0u, 10u, 30u, 59u, 61u, 63u, 90u, 1000u } ) {
+		CHECK( !PlaysFrameRate( hz ) );
+	}
+	CHECK( FRAME_RATE == 1000 / 16 );
+	// The whole match is stamped with the game clock: 60 frames of 16 ms were a second.
+	CHECK( RecordedPace( 60, false ) == 0.96 && RecordedPace( 60, true ) == 1.0 );
+	CHECK( RecordedPace( 62, false ) == 1.0 && RecordedPace( 62, true ) == 1.0 );
+	// 50 ms, the default, are three frames; the delay's bounds hold.
+	CHECK( SnapshotFrames( 50, 16 ) == 3 && SnapshotFrames( 100, 16 ) == 6 && SnapshotFrames( 1000, 16 ) == 63 );
+	CHECK( SnapshotFrames( 16, 16 ) == 1 && SnapshotFrames( 0, 16 ) == 1 && SnapshotFrames( 24, 16 ) == 2 );
+}
+
+// The picture playback shows, against one that moved with the time itself: the errors of a
+// step and of the place, in game ms. Playback adds whole milliseconds and shows whole frames.
+struct Unevenness {
+	double step = 0.0;
+	double place = 0.0;
+};
+
+static Unevenness Play( double displayHz, double speed, bool steadyStart, int startMsec ) {
+	const int frameMsec = 16;
+	const double wanted = 1000.0 / displayHz * speed;
+	double timeline = 160000.0;		// a frame, where a file, a marker or a seek starts
+	if ( steadyStart ) {
+		const double started = SteadyStart( timeline, frameMsec );
+		CHECK( static_cast<int>( started ) / frameMsec == static_cast<int>( timeline ) / frameMsec );
+		timeline = started;
+	}
+	const int pictures = static_cast<int>( displayHz * 60.0 );
+	double now = startMsec * 0.0625;	// where in a millisecond the first picture falls
+	int last = static_cast<int>( now );
+	int shown = static_cast<int>( timeline ) / frameMsec;
+	std::uint32_t random = 1;
+	std::vector<double> places;
+	Unevenness result;
+	for ( int i = 0; i < pictures; i++ ) {
+		now += 1000.0 / displayHz;
+		random = random * 1664525u + 1013904223u;
+		const int read = static_cast<int>( now + ( random >> 24 ) / 256.0 * 0.6 );	// up to 0.6 ms late
+		timeline += ( read - last ) * speed;
+		last = read;
+		const int frame = static_cast<int>( timeline ) / frameMsec;
+		const double error = ( frame - shown ) * frameMsec - wanted;
+		shown = frame;
+		result.step += error * error;
+		places.push_back( frame * frameMsec - ( i + 1 ) * wanted );
+	}
+	double mean = 0.0;
+	for ( double place : places ) { mean += place / pictures; }
+	for ( double place : places ) { result.place += ( place - mean ) * ( place - mean ); }
+	result.step = std::sqrt( result.step / pictures );
+	result.place = std::sqrt( result.place / pictures );
+	return result;
+}
+
+static void TestPlaybackEvenness() {
+	for ( double displayHz : { 59.94, 60.0, 60.002, 120.0, 143.98, 240.0 } ) {
+		for ( double scale : { 1.0, 0.5 } ) {
+			for ( int start = 0; start < 16; start++ ) {
+				// A 60 Hz file used to play at 62.5 frames a second, as a new one still does.
+				const Unevenness before = Play( displayHz, scale, false, start );
+				for ( std::uint32_t hz : { FRAME_RATE, FRAME_RATE_UP_TO_244 } ) {
+					const Unevenness now = Play( displayHz, scale * RecordedPace( hz, false ), true, start );
+					CHECK( now.step <= before.step * 1.01 && now.place <= before.place * 1.05 );
+				}
+			}
+		}
+	}
+	// A 60 Hz recording on a 60 Hz display: one frame for each picture.
+	CHECK( Play( 60.0, RecordedPace( FRAME_RATE_UP_TO_244, false ), true, 0 ).step < 0.001 );
 }
 
 static void TestMarkerRecords() {
@@ -375,6 +452,8 @@ static void TestAutoTrack() {
 }
 
 int main() {
+	TestFrameRates();
+	TestPlaybackEvenness();
 	TestMarkerRecords();
 	TestMarkerTable();
 	TestKeyframes();

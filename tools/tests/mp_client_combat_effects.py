@@ -201,39 +201,34 @@ def validate_network_clock() -> None:
     server = read(ROOT / "src" / "framework" / "async" / "AsyncServer.cpp")
     client = read(ROOT / "src" / "framework" / "async" / "AsyncClient.cpp")
 
-    engine_exact = "gameTime = common->GetUserCmdTime( gameFrame );" in server
-    engine_tic = "gameTime = gameFrame * common->GetUserCmdMSec();" in server
-    if engine_exact == engine_tic:
+    if "gameTime = gameFrame * common->GetUserCmdMSec();" not in server:
         raise AssertionError(
             "idAsyncServer::RunFrame no longer stamps gameTime in a recognised way; the "
             "snapshot clock has to stay in step with idGameLocal's clock"
         )
     if "snapshotGameTime = snapshotGameFrame * common->GetUserCmdMSec();" not in client:
-        if engine_tic:
-            raise AssertionError(
-                "idAsyncClient advances snapshotGameTime on a different ladder from "
-                "idAsyncServer's gameTime"
-            )
+        raise AssertionError(
+            "idAsyncClient advances snapshotGameTime on a different ladder from "
+            "idAsyncServer's gameTime"
+        )
 
     mp = GAME_LIBS_ROOT / "src" / "game"
     if not mp.is_dir():
         return
 
     local = read(mp / "Game_local.cpp")
-    game_tic = "time += GetMSec();" in local
-    game_exact = "time = common->GetUserCmdTime( framenum );" in local
+    if "const int frameMsec = GetMSec();\n\t\ttime += frameMsec;" not in local.replace("\r\n", "\n"):
+        raise AssertionError(
+            "idGameLocal no longer advances gameLocal.time by GetUserCmdMSec() a frame, "
+            "as the engine stamps snapshots; the two clocks would drift apart and every "
+            "replicated timestamp decay with map time"
+        )
 
-    if game_tic and not engine_tic:
-        raise AssertionError(
-            "idGameLocal advances gameLocal.time by GetUserCmdMSec() while the engine "
-            "stamps snapshots from GetUserCmdTime()'s exact ladder; the two clocks drift "
-            "apart and every replicated timestamp decays with map time"
-        )
-    if game_exact and not engine_exact:
-        raise AssertionError(
-            "idGameLocal moved to the exact user-cmd time ladder; idAsyncServer::RunFrame "
-            "has to stamp gameTime with common->GetUserCmdTime( gameFrame ) to match"
-        )
+    # Each frame also has to last the game time it counts (#315).
+    for name, text in (("idAsyncServer", server), ("idAsyncClient", client)):
+        if "const int gameFrameMsec = common->GetUserCmdMSec();" not in text or \
+                "gameTimeResidual -= gameFrameMsec;" not in text:
+            raise AssertionError(f"{name} no longer paces its frames at the game time they count")
 
 
 def validate_reliable_routing() -> None:

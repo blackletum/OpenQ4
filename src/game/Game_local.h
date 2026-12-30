@@ -543,7 +543,8 @@ private:
 
 // openQ4: the network protocol minor whose snapshot layout this game writes, and the older
 // openQ4 layouts it still reads from a multiview demo (idGameLocal::IsDemoProtocolCompatible)
-const int GAME_SNAPSHOT_PROTOCOL			= 44;
+const int GAME_SNAPSHOT_PROTOCOL			= 45;
+const int GAME_SNAPSHOT_PROTOCOL_244		= 44;
 const int GAME_SNAPSHOT_PROTOCOL_243		= 43;
 const int GAME_SNAPSHOT_PROTOCOL_242		= 42;
 const int GAME_SNAPSHOT_PROTOCOL_LEGACY		= 41;

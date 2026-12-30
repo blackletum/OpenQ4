@@ -226,6 +226,8 @@ public:
 	netadr_t			GetBoundAdr( void ) const;
 	bool				IsActive( void ) const { return active; }
 	int					GetDelay( void ) const { return gameTimeResidual; }
+	// openQ4: idNetworkSystem::PresentationGameTime for a listen host
+	double				PresentationGameTime( double realMsec ) const;
 	int					GetOutgoingRate( void ) const;
 	int					GetIncomingRate( void ) const;
 	bool				IsClientInGame( int clientNum ) const;
