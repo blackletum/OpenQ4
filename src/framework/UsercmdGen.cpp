@@ -827,6 +827,19 @@ bool idUsercmdGenLocal::ShouldToggleRun( void ) const {
 
 /*
 ================
+Usercmd_TicSeconds
+
+Real seconds one usercmd covers, which look keys and sticks turn over. Network
+frames run on the exact 1000/Hz ladder; campaign tics are GetUserCmdMSec() apart
+(idCommon::GetTicTime).
+================
+*/
+static float Usercmd_TicSeconds( void ) {
+	return idAsyncNetwork::IsActive() ? common->GetUserCmdSec() : common->GetUserCmdMSec() * 0.001f;
+}
+
+/*
+================
 idUsercmdGenLocal::AdjustAngles
 
 Moves the local angle positions
@@ -834,7 +847,7 @@ Moves the local angle positions
 */
 void idUsercmdGenLocal::AdjustAngles( void ) {
 	float	speed;
-	const float usercmdSeconds = common->GetUserCmdSec();
+	const float usercmdSeconds = Usercmd_TicSeconds();
 	
 	if ( IsRunButtonActive() ) {
 		speed = usercmdSeconds * in_angleSpeedKey.GetFloat();
@@ -1357,7 +1370,7 @@ bool idUsercmdGenLocal::StickLookRate( const int axes[MAX_JOYSTICK_AXIS], bool r
 		boostAllowed = settings.boostSpeed > 0.0f && zoomScale >= 1.0f;
 	}
 
-	const float share = openq4::AdvanceTurnBoost( boost, lookAxisX, common->GetUserCmdSec(), boostAllowed, boostSettings );
+	const float share = openq4::AdvanceTurnBoost( boost, lookAxisX, Usercmd_TicSeconds(), boostAllowed, boostSettings );
 	const openq4::StickLookRate rate = openq4::ComputeStickLookRate( lookAxisX, lookAxisY, settings, share );
 	yawRate = rate.yaw;
 	pitchRate = rate.pitch;
@@ -1419,7 +1432,7 @@ idUsercmdGenLocal::JoystickMove
 =================
 */
 void idUsercmdGenLocal::JoystickMove( void ) {
-	const float usercmdSeconds = common->GetUserCmdSec();
+	const float usercmdSeconds = Usercmd_TicSeconds();
 	// AXIS_ROLL is used as a backend capability flag: non-zero means dedicated look axes are available.
 	const bool hasDedicatedLookAxis = joystickAxis[AXIS_ROLL] != 0;
 	const int moveAxisX = joystickAxis[AXIS_YAW];
@@ -2477,7 +2490,7 @@ bool idUsercmdGenLocal::GetPresentationViewAngles( float &yaw, float &pitch ) {
 			axes[axis] = idMath::ClampChar( value );
 		}
 		const double nowMsec = Sys_GetClockTicks() * 1000.0 / Sys_ClockTicksPerSecond();
-		const double tickSeconds = common->GetUserCmdSec();
+		const double tickSeconds = Usercmd_TicSeconds();
 		const double elapsedSeconds = idMath::ClampFloat( 0.0f, static_cast<float>( tickSeconds ),
 			static_cast<float>( ( nowMsec - builtMsec ) * 0.001 ) );
 		openq4::FlickStickState flickPreview = flickStick;
@@ -2533,7 +2546,7 @@ bool idUsercmdGenLocal::GetPresentationViewAngles( float &yaw, float &pitch ) {
 	if ( haveRate ) {
 		const double nowMsec = Sys_GetClockTicks() * 1000.0 / Sys_ClockTicksPerSecond();
 		const double elapsedSeconds = ( nowMsec - builtMsec ) * 0.001;
-		const double tickSeconds = common->GetUserCmdSec();
+		const double tickSeconds = Usercmd_TicSeconds();
 		yaw += openq4::PresentationRateShare( yawRate, elapsedSeconds, tickSeconds );
 		pitch += openq4::PresentationRateShare( pitchRate, elapsedSeconds, tickSeconds );
 	}
@@ -2830,7 +2843,7 @@ bool idUsercmdGenLocal::SeatStickLookRate( int seat, const int axes[MAX_JOYSTICK
 	boostSettings.ramp = cvarSystem->GetCVarFloat( "in_joystickTurnBoostRamp" );
 	const bool boostAllowed = settings.boostSpeed > 0.0f && zoomScale >= 1.0f;
 
-	const float share = openq4::AdvanceTurnBoost( boost, lookAxisX, common->GetUserCmdSec(), boostAllowed, boostSettings );
+	const float share = openq4::AdvanceTurnBoost( boost, lookAxisX, Usercmd_TicSeconds(), boostAllowed, boostSettings );
 	const openq4::StickLookRate rate = openq4::ComputeStickLookRate( lookAxisX, lookAxisY, settings, share );
 	yawRate = rate.yaw;
 	pitchRate = rate.pitch;
@@ -2852,7 +2865,7 @@ void idUsercmdGenLocal::ApplySeatProbe( int seat, usercmd_t &outCmd, idVec3 &ang
 	if ( !splitscreen->SampleSeatProbe( seat, Sys_Milliseconds(), probe ) ) {
 		return;
 	}
-	const float dt = common->GetUserCmdSec();
+	const float dt = Usercmd_TicSeconds();
 	angles[YAW] += probe.yawRateDegPerSec * dt;
 	angles[PITCH] += probe.pitchRateDegPerSec * dt;
 	outCmd.angles[0] = ANGLE2SHORT( angles[0] );
@@ -2914,7 +2927,7 @@ usercmd_t idUsercmdGenLocal::GetDirectUsercmdForSeat( int seat ) {
 
 	const bool inhibited = ( s.inhibitCommands != 0 ) || console->Active();
 	if ( !inhibited ) {
-		const float dt = common->GetUserCmdSec();
+		const float dt = Usercmd_TicSeconds();
 
 		// Toggles
 		s.toggled_crouch.Update( s.buttonState[UB_DOWN] > 0, s.buttonState[UB_UP] > 0, in_toggleCrouch.GetBool() );
@@ -3040,7 +3053,7 @@ bool idUsercmdGenLocal::GetPresentationViewAnglesForSeat( int seat, float &yaw, 
 	if ( haveRate ) {
 		const double nowMsec = Sys_GetClockTicks() * 1000.0 / Sys_ClockTicksPerSecond();
 		const double elapsedSeconds = ( nowMsec - s.lastBuildMsec ) * 0.001;
-		const double tickSeconds = common->GetUserCmdSec();
+		const double tickSeconds = Usercmd_TicSeconds();
 		yaw += openq4::PresentationRateShare( yawRate, elapsedSeconds, tickSeconds );
 		pitch += openq4::PresentationRateShare( pitchRate, elapsedSeconds, tickSeconds );
 	}

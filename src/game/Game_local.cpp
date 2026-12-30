@@ -6454,7 +6454,7 @@ void idGameLocal::PreparePlayerSceneForRender( idPlayer *player, bool menuPaused
 	// fraction.  Animation lives on the previous-to-current interval, whereas
 	// renderView.time is the current tic plus the same elapsed offset.
 	const int authoritativeInterval = Max( 0, time - previousTime );
-	presentationClockSample = GetPresentationTicFraction();
+	presentationClockSample = GetPresentationTicFraction( true );
 	presentationSceneFraction = GetPresentationInterpolationFraction();
 	const int maxSequentialInterval = static_cast<int>( idMath::Ceil( common->GetUserCmdMsecFloat() ) );
 	const bool sequentialInterval = authoritativeInterval > 0 && authoritativeInterval <= maxSequentialInterval &&
@@ -10879,8 +10879,10 @@ int idGameLocal::GetSpawnId( const idEntity* ent ) const {
 // Printing is deferred until collection ends to avoid changing each draw's pace.
 static const int MAX_PRESENTATION_CLOCK_SAMPLES = 8192;
 struct presentationClockSample_t {
-	double	realTimeHighRes;
-	int		gameStep, rate;
+	double	realTimeHighRes;		// when the draw was prepared
+	double	sampledTime;			// what its motion was sampled at
+	double	rate;
+	int		gameStep;
 	float	drawnYaw, authoritativeYaw, lookYaw, inputYaw, drawnZ;
 	int		look;
 	int		clientDebris, afBlends, listed, afFrames, gameplay, bse;
@@ -10958,9 +10960,10 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 
 	presentationClockSample_t &sample =
 		presentationClockCaptureSamples[ presentationClockCaptureCount++ ];
-	sample.realTimeHighRes = presentationClock.SampleTimeMilliseconds();
+	sample.realTimeHighRes = presentationPrepStartTicks * 1000.0 / idLib::sys->ClockTicksPerSecond();
+	sample.sampledTime = presentationClock.SampleTimeMilliseconds();
 	sample.gameStep = GetMSec();
-	sample.rate = common->GetUserCmdHz();
+	sample.rate = GetTicRate();
 	sample.clockFraction = presentationClockSample;
 	sample.realTime = Sys_Milliseconds();
 	sample.gameTime = time;
@@ -10991,7 +10994,7 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 	presentationClockCaptureDumped = true;
 	Printf( "presentationClock: %d samples\n", presentationClockCaptureCount );
 	for ( int i = 0; i < presentationClockCaptureCount; i++ ) {
-		Printf( "presentationClockSample rt=%d t=%d f=%.4f hrt=%.6f step=%d hz=%d phase=%.9f drawYaw=%.4f authYaw=%.4f look=%d lookYaw=%.4f inYaw=%.4f debris=%d afBlends=%d listed=%d afFrames=%d gameplay=%d bse=%d drawZ=%.3f prepMs=%.4f\n",
+		Printf( "presentationClockSample rt=%d t=%d f=%.4f hrt=%.6f step=%d hz=%g phase=%.9f drawYaw=%.4f authYaw=%.4f look=%d lookYaw=%.4f inYaw=%.4f debris=%d afBlends=%d listed=%d afFrames=%d gameplay=%d bse=%d drawZ=%.3f prepMs=%.4f sampled=%.6f\n",
 			presentationClockCaptureSamples[ i ].realTime,
 			presentationClockCaptureSamples[ i ].gameTime,
 			presentationClockCaptureSamples[ i ].fraction,
@@ -11011,9 +11014,23 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 			presentationClockCaptureSamples[ i ].gameplay,
 			presentationClockCaptureSamples[ i ].bse,
 			presentationClockCaptureSamples[ i ].drawnZ,
-			presentationClockCaptureSamples[ i ].prepMs );
+			presentationClockCaptureSamples[ i ].prepMs,
+			presentationClockCaptureSamples[ i ].sampledTime );
 	}
 	presentationClockCaptureCount = 0;
+}
+
+/*
+================
+idGameLocal::GetTicRate
+
+How often a new tic arrives in real time. The campaign runs on the scheduler,
+one tic per GetUserCmdMSec(); a network game still paces its own frames at
+GetUserCmdHz(), which is 4% slow.
+================
+*/
+double idGameLocal::GetTicRate( void ) const {
+	return isMultiplayer ? common->GetUserCmdHz() : 1000.0 / common->GetUserCmdMSec();
 }
 
 /*
@@ -11040,9 +11057,14 @@ by scheduling noise but never early, so an observation earlier than the predicte
 boundary is real information about a faster clock and is followed at once, while
 lateness is corrected at a strict crawl.  The anchor settles on the minimum
 observed lag, which is the boundary itself.
+
+Only the drawing may teach the clock that. In the campaign the player's think asks
+for the time inside a tic, long before the drawing where a driver waits for V-Sync
+before the scene is sampled, and would make every tic seem that much too early. So
+every request but the one that prepares the scene only reads.
 ================
 */
-float idGameLocal::GetPresentationTicFraction( void ) const {
+float idGameLocal::GetPresentationTicFraction( bool drawing ) const {
 	if ( presentationClockSample >= 0.0f ) {
 		return presentationClockSample;
 	}
@@ -11052,9 +11074,17 @@ float idGameLocal::GetPresentationTicFraction( void ) const {
 	if ( !isMultiplayer && cvarSystem->GetCVarBool( "com_videoFixedStep" ) ) {
 		return 1.0f;
 	}
-	const double realTime = idLib::sys->GetClockTicks() * 1000.0 / idLib::sys->ClockTicksPerSecond();
-	return presentationClock.Phase( time, Max( 1, GetMSec() ), common->GetUserCmdHz(), realTime,
-		!isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused ) );
+	// A network game still reads the clock here and follows any lag of a tic, until
+	// it gets the campaign's pace as well.
+	const double realTime = isMultiplayer
+		? idLib::sys->GetClockTicks() * 1000.0 / idLib::sys->ClockTicksPerSecond()
+		: common->GetPresentationSampleTime();
+	const bool frozen = !isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused );
+	if ( !isMultiplayer && !drawing ) {
+		return presentationClock.Read( time, Max( 1, GetMSec() ), GetTicRate(), realTime, frozen );
+	}
+	return presentationClock.Phase( time, Max( 1, GetMSec() ), GetTicRate(), realTime, frozen,
+		isMultiplayer ? 0.0 : openq4::PresentationClock::LAG_WINDOW_TICKS );
 }
 
 /*
@@ -11069,7 +11099,11 @@ int idGameLocal::GetPresentationTimeMsec( void ) const {
 		return time;
 	}
 
-	return presentationClock.MaterialTime( time, Max( 0, GetMSec() ), GetPresentationTicFraction() );
+	const float fraction = GetPresentationTicFraction();
+	if ( !isMultiplayer && presentationClockSample < 0.0f ) {
+		return presentationClock.ReadMaterialTime( time, Max( 0, GetMSec() ), fraction );
+	}
+	return presentationClock.MaterialTime( time, Max( 0, GetMSec() ), fraction );
 }
 
 /*

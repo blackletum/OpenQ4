@@ -92,7 +92,7 @@ def validate_session() -> None:
             "a recording keeps its sound without focus")
 
     game = read("src/game/Game_local.cpp")
-    fraction = between(game, "float idGameLocal::GetPresentationTicFraction( void ) const {", "idGameLocal::GetPresentationTimeMsec",
+    fraction = between(game, "float idGameLocal::GetPresentationTicFraction( bool drawing ) const {", "idGameLocal::GetPresentationTimeMsec",
                        "presentation fraction")
     require(fraction, 'cvarSystem->GetCVarBool( "com_videoFixedStep" )', "fixed-rate frames draw their tic's pose")
 

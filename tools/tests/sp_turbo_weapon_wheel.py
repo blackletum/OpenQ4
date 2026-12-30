@@ -91,8 +91,9 @@ CVar g_turboMode, in_angleSpeedKey{1.5f}, in_yawSpeed{140}, in_pitchSpeed{140}, 
 CVar in_aimAssistSlow{1}, in_aimAssistYaw{0}, in_aimAssistPitch{0};
 struct UserInfo { bool GetBool(const char*)const{return true;} };
 struct Game {bool isMultiplayer=false,isClient=false;int time=1000;UserInfo userInfo[1];float aspect=16.0f/9.0f;float GetScreenAspectRatio()const{return aspect;}} gameLocal;
-struct Common {float seconds=1.0f/60;float GetUserCmdSec()const{return seconds;}
+struct Common {float seconds=1.0f/60;
     void Printf(const char*,...){} } commonObject,*common=&commonObject;
+static float Usercmd_TicSeconds(){return common->seconds;}
 @TURBO@
 static bool OpenQ4_TurboWeaponReloadsDisabled(){return OpenQ4_TurboModeActive();}
 struct Inventory {

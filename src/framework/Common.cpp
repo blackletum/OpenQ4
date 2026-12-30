@@ -79,6 +79,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../sys/NetworkEndpoint.h"
 
 #include "PresentationPacing.h"
+#include "PresentationSampleTime.h"
 #include "../sys/DisplayModeRule.h"
 #include "FrameWorkProfile.h"
 #include "WarningSummary.h"
@@ -653,6 +654,7 @@ static int commonLastPresentationCap = -1;
 static double commonNextPresentationFrameClock = 0.0;
 static bool commonNextPresentationFrameValid = false;
 static double commonPresentationFrameStartClock = 0.0;
+static openq4::PresentationSampleTime commonPresentationSampleTime;
 
 // How late each throttled wake came against its target, the limiter's own
 // precision apart from the work a frame does (framePacingSnapshot, HF-07).
@@ -1005,6 +1007,11 @@ static void Common_BeginPresentationFrame( bool throttle ) {
 
 	com_frameRealTime = Sys_Milliseconds();
 	commonPresentationFrameStartClock = Common_GetPresentationClockNow();
+	// What V-Sync waits for. r_vrr keeps V-Sync on, but frames below its cap are
+	// shown as they come.
+	const int swapInterval = cvarSystem->GetCVarBool( "r_vrr" ) ? 0 : cvarSystem->GetCVarInteger( "r_swapInterval" );
+	commonPresentationSampleTime.BeginFrame( openQ4_GetPresentationFrameStartMsec(), swapInterval,
+		swapInterval != 0 ? openQ4_GetDisplayRefreshHz() : 0.0f );
 }
 
 void openQ4_BeginPresentationFrame( void ) {
@@ -1060,7 +1067,7 @@ int				time_backend;			// renderSystem backend time
 int				com_frameTime;			// simulation time for the current frame in milliseconds
 int				com_frameRealTime;		// presentation time for the current frame in milliseconds
 int				com_frameNumber;		// variable frame number
-volatile int	com_ticNumber;			// 60 hz tics
+volatile int	com_ticNumber;			// scheduler tics, one per GetUserCmdMSec()
 int				com_editors;			// currently opened editor(s)
 bool			com_editorActive;		//  true if an editor has focus
 
@@ -1450,6 +1457,7 @@ public:
 	virtual void				RecordJobTimelineSpan( const char *name, uint8_t category, uint64_t startUs, uint64_t endUs, uint8_t flags = JOB_TRACE_FLAG_NONE );
 	virtual void				SetCurrentThreadTimelineName( const char *name );
 	virtual void				RunFrameParallelForNamed( int count, jobFrameFunction_t func, void *userData, int minGrain, jobLane_t lane, const char *debugName, uint8_t traceCategory = JOB_TRACE_CAT_JOB_FG );
+	virtual double				GetPresentationSampleTime( void );
 	void						CaptureWarningSnapshot( const char *filter, openq4WarningSummarySnapshot_t &out ) const;
 	virtual void				DPrintf( const char *fmt, ... ) id_attribute((format(printf,2,3)));
 	virtual void				Warning( const char *fmt, ... ) id_attribute((format(printf,2,3)));
@@ -3361,6 +3369,25 @@ idCommonLocal::GetUserCmdDeltaMsec
 */
 int idCommonLocal::GetUserCmdDeltaMsec( int ticNumber ) const {
 	return idCommon::GetUserCmdDeltaMsec( ticNumber );
+}
+
+/*
+==================
+idCommonLocal::GetPresentationSampleTime
+==================
+*/
+double idCommonLocal::GetPresentationSampleTime( void ) {
+	const double clockUnitsPerSecond = Common_GetPresentationClockUnitsPerSecond();
+	if ( clockUnitsPerSecond <= 0.0 ) {
+		return 0.0;
+	}
+	const double now = ( Common_GetPresentationClockNow() * 1000.0 ) / clockUnitsPerSecond;
+	// A headset releases a frame after it began, so its frame starts are not
+	// what spaces it: there the moment itself is the even one.
+	if ( vrSystem != NULL && vrSystem->IsPacing() ) {
+		return now;
+	}
+	return commonPresentationSampleTime.Sample( now );
 }
 
 /*
@@ -8685,7 +8712,7 @@ void idCommonLocal::Frame( void ) {
 
 		eventLoop->RunEventLoop();
 
-		com_frameTime = GetUserCmdTime( com_ticNumber );
+		com_frameTime = GetTicTime( com_ticNumber );
 		LevelEditor_Frame();
 
 		idAsyncNetwork::RunFrame();
@@ -8812,7 +8839,7 @@ void idCommonLocal::GUIFrame( bool execCmd, bool network ) {
 	Sys_GenerateEvents();
 	UI_SettingsFrame( false ); // Poll only: loading callbacks must never restart recursively.
 	eventLoop->RunEventLoop( execCmd );	// and execute any commands
-	com_frameTime = GetUserCmdTime( com_ticNumber );
+	com_frameTime = GetTicTime( com_ticNumber );
 	if ( network ) {
 		idAsyncNetwork::RunFrame();
 	}
@@ -8839,8 +8866,8 @@ be VERY VERY careful about what it calls.
 */
 
 typedef struct {
-	int				milliseconds;			// should always be incremeting by 60hz
-	int				deltaMsec;				// should always be one exact 60 Hz tic
+	int				milliseconds;			// Sys_Milliseconds() when the tic ran
+	int				deltaMsec;				// should always be GetUserCmdMSec()
 	int				timeConsumed;			// msec spent in Com_AsyncThread()
 	int				clientPacketsReceived;
 	int				serverPacketsReceived;
@@ -8875,7 +8902,7 @@ void openQ4_GetAsyncTimingStats( openq4AsyncTimingStats_t &stats, int maxSamples
 		return;
 	}
 
-	const float targetDeltaMsec = 1000.0f / static_cast<float>( USERCMD_HZ );
+	const float targetDeltaMsec = static_cast<float>( USERCMD_MSEC );
 	float deltaSum = 0.0f;
 	float timeConsumedSum = 0.0f;
 	float jitterSum = 0.0f;
@@ -8974,7 +9001,7 @@ void idCommonLocal::Async( void ) {
 
 	int	msec = Sys_Milliseconds();
 	if ( !lastTicMsecValid ) {
-		lastTicMsec = static_cast<double>( msec ) - GetUserCmdMsecFloat();
+		lastTicMsec = static_cast<double>( msec ) - GetUserCmdMSec();
 		lastTicMsecValid = true;
 	}
 
@@ -8984,7 +9011,8 @@ void idCommonLocal::Async( void ) {
 		return;
 	}
 
-	double ticMsec = GetUserCmdMsecFloat();
+	// A tic takes as long as the game time it advances, not 1000/Hz (GetTicTime).
+	double ticMsec = GetUserCmdMSec();
 
 	// Accelerated time produces more tics. Slow time keeps the normal tic cadence
 	// and lets the single-player game advance simulation by a smaller delta.
@@ -9006,7 +9034,7 @@ void idCommonLocal::Async( void ) {
 	const double clampedCatchupMsec = 10.0 * ticMsec;
 #else
 	const bool boundCatchup = smoothSlowTime || timescale == 1.0f;
-	const double clampedCatchupMsec = 10.0 * GetUserCmdMsecFloat();
+	const double clampedCatchupMsec = 10.0 * GetUserCmdMSec();
 #endif
 	// openQ4: Sys_Milliseconds is an int and wraps to a large negative number
 	// after 24.86 days of uptime. The last tic used to be an int as well and
@@ -9033,7 +9061,7 @@ void idCommonLocal::Async( void ) {
 openQ4_GetAsyncThreadSleepMsec
 
 The POSIX (Linux/macOS) async thread used to poll every millisecond so Async()
-could hit the 60 Hz grid. Almost all of those wakes found nothing due. Sleep
+could hit the tic grid. Almost all of those wakes found nothing due. Sleep
 until just before the next tic instead. The last millisecond stays a short poll
 so the tic is not a whole scheduler quantum late, and com_preciseTic 0 keeps
 the historical 1 ms poll (one tic per wake).
@@ -9047,7 +9075,7 @@ int openQ4_GetAsyncThreadSleepMsec( void ) {
 	}
 
 	// Same interval Async() will use for the next tic, including timescale.
-	double ticMsec = common->GetUserCmdMsecFloat();
+	double ticMsec = common->GetUserCmdMSec();
 	const float timescale = com_timescale.GetFloat() * openQ4_gameTimeScale.load( std::memory_order_acquire );
 	if ( !openQ4_ShouldUseSmoothSingleplayerSlowTime( timescale ) && timescale != 1.0f ) {
 		if ( timescale > 0.0f && std::isfinite( timescale ) ) {

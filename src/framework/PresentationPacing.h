@@ -206,7 +206,7 @@ struct FramePacingBoundInput {
 	int presentationCap = 0;		// after the window policy, 0 = uncapped
 	int swapInterval = 0;			// r_swapInterval: 0 off, 1 vsync, -1 adaptive
 	float refreshHz = 0.0f;			// the window's display, 0 when unknown
-	float ticMsec = 1000.0f / 60.0f;
+	float ticMsec = 16.0f;
 	float avgTicsPerFrame = 0.0f;
 	float avgGameTicsPerFrame = 0.0f;
 	bool waitedForTic = false;

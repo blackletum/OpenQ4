@@ -2457,7 +2457,7 @@ static unsigned int Sys_AsyncThread(void* parm) {
 
 	while (!Sys_IsCurrentThreadStopRequested()) {
 #ifdef WIN32	
-		// Wake frequently enough that common->Async can service the exact 60 Hz schedule.
+		// Wake frequently enough that common->Async can service the tic schedule.
 		DWORD r = WaitForSingleObject(hTimer, 100);
 		if (Sys_IsCurrentThreadStopRequested()) {
 			break;
@@ -2492,7 +2492,7 @@ Start the thread that will call idCommon::Async()
 ==============
 */
 void Sys_StartAsyncThread(void) {
-	// Wake at a fine enough cadence that common->Async can hit the exact 60 Hz schedule.
+	// Wake at a fine enough cadence that common->Async can hit the tic schedule.
 	hTimer = CreateWaitableTimer(NULL, FALSE, NULL);
 	if (!hTimer) {
 		common->Error("idPacketServer::Spawn: CreateWaitableTimer failed");

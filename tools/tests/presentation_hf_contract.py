@@ -128,7 +128,7 @@ def check_engine(usercmd_h: str, usercmd_cpp: str, game_h: str, common_cpp: str)
     for token in ("in_joystickInvertLook", "ScoreboardScrolls()", "in_joystickLookSensitivity",
                   "in_joystickYawSpeed", "in_joystickPitchSpeed", "in_joystickTurnBoost",
                   "GetZoomLookSensitivityScale()", "zoomScale >= 1.0f",
-                  "openq4::AdvanceTurnBoost( boost, lookAxisX, common->GetUserCmdSec(), boostAllowed, boostSettings )",
+                  "openq4::AdvanceTurnBoost( boost, lookAxisX, Usercmd_TicSeconds(), boostAllowed, boostSettings )",
                   "openq4::ComputeStickLookRate( lookAxisX, lookAxisY, settings, share )"):
         require(stick, token, f"{context} shared stick transform")
     reject_pattern(stick, r"\b(viewangles|joystickAxis|scoreboardStick\w*|turnBoost|cmd\.\w+)\s*(\[[^\]]+\])?\s*[-+*/|&]?=(?!=)", f"{context} shared stick transform writes only its results")
@@ -166,7 +166,7 @@ def check_engine(usercmd_h: str, usercmd_cpp: str, game_h: str, common_cpp: str)
     require(console, "if ( Usercmd_ConsumeLatencyFlash() && com_latencyFlash.GetBool() ) {", "latency flash consumed every frame, drawn when enabled")
     require(console, '"latencyFlashTest", Con_LatencyFlashTest_f, CMD_FL_SYSTEM | CMD_FL_CHEAT', "latency flash test is cheat-gated")
 
-    require(game_h, "const int GAME_API_VERSION\t\t= 72;", "game ABI v72")
+    require(game_h, "const int GAME_API_VERSION\t\t= 73;", "game ABI v73")
     require(game_h, "idUsercmdGen *\t\t\t\tusercmdGen;", "gameImport_t carries the generator")
     require(common_cpp, "gameImport.usercmdGen\t\t\t\t= ::usercmdGen;", "engine hands the generator to the game")
 

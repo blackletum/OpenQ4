@@ -20,6 +20,11 @@ the [development roadmap](../roadmap.md) for current scope.
   *[Strogg growl]*, *[Explosion]* or *[Weapon reload]*, in all 12 menu languages.
   Spoken lines always come first, and repeated sounds share one caption. It is off
   by default and doesn't cover The Awakening's own sounds yet (#299).
+- **The campaign runs at Quake 4's own speed again.** Everything in it moves
+  about 4% faster than in 0.16.0, and automatic weapons fire at their original
+  rate. Your saves keep working (#315).
+- **Campaign motion at 120 FPS is more even** with V-Sync on OpenGL. The other
+  modes we measured are at least as smooth as before (#315).
 - **Levels load completely on Vulkan when you switch away.** Minimizing the
   game during a level change no longer leaves walls, models and weapons black
   (#259).
@@ -743,6 +748,10 @@ the [development roadmap](../roadmap.md) for current scope.
 - **Radio chatter and squad banter have subtitles.** About three in ten campaign lines had no transcript in the installed game, among them most radio transmissions. They now show the line as written in the game's own script, and marines heard over the helmet radio show the same text as face to face. What is left, screams, laughter and pain sounds, shows **[untranscribed speech]** after the speaker's name instead of nothing; turn it off with **Settings > Audio > Untranscribed Speech**. **Speaker Names** now shows who is talking, not only the radio label. Captions also stay up long enough to read after a line ends, and mods can correct or translate captions with caption packs. See [Dialogue subtitles](../../user/gameplay-settings.md#dialogue-subtitles).
 
 ## Upgrade Notes
+
+- **Campaign videos can look slightly slow.** The default frame-exact recording
+  plays about 4% slower than the game now runs. Set **Video Timing** to **Real
+  Time** under **Settings → Game Options** to record at the speed you play (#315).
 
 - **Multiplayer has a new announcer voice by default.** To keep Quake 4's
   original announcer, open Multiplayer, then Player Setup, and on the HUD tab

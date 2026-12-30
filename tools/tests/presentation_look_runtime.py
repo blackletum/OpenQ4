@@ -100,7 +100,7 @@ from mp_round_remote_smoke import verify_runtime_is_current, write_script
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = re.compile(
-    r"presentationClockSample rt=(-?\d+) t=(-?\d+) f=([-\d.]+) hrt=([-\d.]+) step=(\d+) hz=(\d+) phase=([-\d.]+)"
+    r"presentationClockSample rt=(-?\d+) t=(-?\d+) f=([-\d.]+) hrt=([-\d.]+) step=(\d+) hz=([\d.]+) phase=([-\d.]+)"
     r" drawYaw=([-\d.]+) authYaw=([-\d.]+) look=(\d) lookYaw=([-\d.]+) inYaw=([-\d.]+)"
     r"(?: debris=(\d+) afBlends=(\d+))?(?: listed=(\d+) afFrames=(\d+))?(?: gameplay=(\d+))?(?: bse=(\d+))?(?: drawZ=([-\d.]+))?(?: prepMs=([-\d.]+))?")
 TURNING = ("look", "thirdperson", "flick", "hidden", "minimized", "hitch", "zoom", "lift", "demo", "mphost", "mpclient", "mploss", "pacing")
@@ -318,7 +318,7 @@ def pacing(samples, fps, text, reference):
 
 def parse(text):
     return [{"rt": int(m[0]), "t": int(m[1]), "f": float(m[2]), "hrt": float(m[3]), "step": int(m[4]),
-             "hz": int(m[5]), "phase": float(m[6]), "drawYaw": float(m[7]), "authYaw": float(m[8]),
+             "hz": float(m[5]), "phase": float(m[6]), "drawYaw": float(m[7]), "authYaw": float(m[8]),
              "look": int(m[9]), "lookYaw": float(m[10]), "inYaw": float(m[11]),
              "debris": int(m[12] or 0), "afBlends": int(m[13] or 0),
              "listed": int(m[14] or 0), "afFrames": int(m[15] or 0), "gameplay": int(m[16] or 0),

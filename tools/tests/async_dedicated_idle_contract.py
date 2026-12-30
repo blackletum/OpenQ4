@@ -983,9 +983,7 @@ static bool openQ4_ShouldUseSmoothSingleplayerSlowTime( float ) { return smoothS
 struct idCommonLocal {
     void Async();
     void SingleAsyncTic() { ++com_ticNumber; }
-    int GetUserCmdMsecNumerator() const { return 1000; }
-    int GetUserCmdMsecDenominator() const { return 60; }
-    /* @USERCMD_INTERVAL@ */
+    int GetUserCmdMSec() const { return 16; }
 };
 static idCommonLocal commonValue;
 static idCommonLocal *common = &commonValue;
@@ -1028,11 +1026,11 @@ static void resetTimer( float scale = 1.0f, bool smooth = false ) {
 
 int main() {
     try {
-        // 1. Linux Sys_AsyncThread over 1000 ms at 60 Hz hits 60 tics with far fewer than 1000 wakes.
+        // 1. Linux Sys_AsyncThread over 1000 ms runs a tic every 16 ms with far fewer than 1000 wakes.
         resetTimer();
         stopAtNow = 1000;
         Sys_AsyncThread();
-        require( com_ticNumber >= 59 && com_ticNumber <= 61, "60 Hz async thread drifted off cadence" );
+        require( com_ticNumber >= 62 && com_ticNumber <= 63, "async thread drifted off the 16 ms cadence" );
         require( events == com_ticNumber, "wake event count did not match tic count" );
         require( recordedSleeps.size() < 250, "async thread is still polling every millisecond" );
 
@@ -1055,7 +1053,7 @@ int main() {
         require( openQ4_GetAsyncThreadSleepMsec() == 1, "wrap boundary did not return 1 ms" );
         common->Async();
         require( com_ticNumber >= 1, "Async() did not recover at wrap boundary" );
-        require( openQ4_GetAsyncThreadSleepMsec() == 15, "60 Hz sleep did not resume after wrap" );
+        require( openQ4_GetAsyncThreadSleepMsec() == 15, "sleep did not resume after wrap" );
 
         // 4. Slow timescale cap applied in floating point before int cast (extreme slow & degenerate).
         resetTimer( 1e-30f, false );
@@ -1731,9 +1729,7 @@ def build_server_source() -> str:
 
 def build_timer_source() -> str:
     common_cpp = (ROOT / "src/framework/Common.cpp").read_text(encoding="utf-8")
-    common_h = (ROOT / "src/framework/Common.h").read_text(encoding="utf-8")
     linux_main = (ROOT / "src/sys/linux/main.cpp").read_text(encoding="utf-8")
-    interval = definition(common_h, "GetUserCmdMsecFloat")
     funcs = "\n\n".join((
         function_body(common_cpp, "void idCommonLocal::Async("),
         function_body(common_cpp, "int openQ4_GetAsyncThreadSleepMsec("),
@@ -1741,7 +1737,6 @@ def build_timer_source() -> str:
     ))
     return (
         TIMER_SUPPORT
-        .replace("/* @USERCMD_INTERVAL@ */", interval)
         .replace("/* @TIMER_FUNCTIONS@ */", funcs)
         + TIMER_MAIN
     )

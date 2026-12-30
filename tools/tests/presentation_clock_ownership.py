@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 
+from filesystem_case_segments import function_body
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -32,7 +34,8 @@ def main():
     constants = '\n'.join(re.findall(r'const int USERCMD_(?:HZ|MSEC)\s*=.*?;', usercmd))
     assert len(constants.splitlines()) == 2
     methods = '\n'.join(definition(header, name) for name in (
-        'GetUserCmdTime', 'GetUserCmdDeltaMsec', 'GetUserCmdMsecNumerator', 'GetUserCmdMsecDenominator'))
+        'GetUserCmdTime', 'GetUserCmdDeltaMsec', 'GetUserCmdMsecNumerator', 'GetUserCmdMsecDenominator',
+        'GetTicTime', 'GetTicsForMsecFloor', 'GetTicsForMsecCeil'))
     methods += '\n' + '\n'.join(definition(common, 'idCommonLocal::' + name).replace('idCommonLocal::', '')
                                  for name in ('GetUserCmdHz', 'GetUserCmdMSec'))
     # One game module serves game_sp and game_mp, so both modes run the same
@@ -47,19 +50,54 @@ def main():
     frame_step = re.match(r'\} else do \{\s*(previousTime = time;.*?msec = time - previousTime;)', run_frame, re.S).group(1)
     assert re.search(r'const int frameMsec = GetMSec\(\);\s*time \+= frameMsec;', frame_step), 'the frame step moved'
     assert 'if ( isMultiplayer && serverGameFrame != framenum ) {' in frame_step, 'the frame resync lost its mode gate'
+    # Campaign weapons, movement and scripts wait on game time, so a scheduler tic
+    # has to last exactly the game time it advances: 1000/60 ms apart ran the
+    # campaign 4% slow (#315). Execute the production scheduler against a
+    # millisecond clock, with the campaign frame step on every tic it emits.
+    asynchronous = function_body(common, 'void idCommonLocal::Async(')
+    campaign_rate = function_body(game, 'double idGameLocal::GetTicRate(')
     network_step = re.search(r'gameTime = gameFrame \* common->GetUserCmdMSec\(\);', server).group()
     source = r'''
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 CHECK_CONSTANTS
-struct Common { CHECK_METHODS
+struct Cvar { float value; bool GetBool() const { return value!=0; } float GetFloat() const { return value; } };
+static Cvar com_preciseTic{1}, com_timescale{1};
+static std::atomic<float> openQ4_gameTimeScale{1};
+static bool com_shuttingDown=false, lastTicMsecValid=false;
+static double lastTicMsec=0;
+static int now=0, com_ticNumber=0;
+static int Sys_Milliseconds() { return now; }
+static bool openQ4_ShouldUseSmoothSingleplayerSlowTime( float scale ) { return scale<0.999f; }
+struct idCommonLocal { CHECK_METHODS
+  void Async(); void SingleAsyncTic() { ++com_ticNumber; }
   int warnings=0; template<class... A> void Warning(const char*, A...) { ++warnings; } };
-static Common owner; static Common *common=&owner;
+static idCommonLocal owner; static idCommonLocal *common=&owner;
+ASYNC_BODY
 struct gameReturn_t { int sessionCommand; };
 struct Game { int time=0, previousTime=0, msec=0, framenum=0, step=16; bool isMultiplayer=false;
   int GetMSec() const { return step; }
-  gameReturn_t Frame(int serverGameFrame) { gameReturn_t ret{1}; FRAME_STEP return ret; } };
+  gameReturn_t Frame(int serverGameFrame) { gameReturn_t ret{1}; FRAME_STEP return ret; }
+  double GetTicRate() const; };
+#define idGameLocal Game
+TIC_RATE
+#undef idGameLocal
+// Real milliseconds between shots of a weapon that waits delay ms of game time,
+// as rvWeapon does: nextAttackTime = time + delay, tested once a tic.
+static double ShotInterval(int delay, int intervals) {
+  Game game; int first=-1, last=0, shots=0, next=0;
+  now=1000; com_ticNumber=0; lastTicMsecValid=false; owner.Async();
+  for(int seen=com_ticNumber; shots<=intervals; ++now) {
+    owner.Async();
+    for(; seen<com_ticNumber; ++seen) {
+      game.Frame(0);
+      if(game.time>=next && shots<=intervals) { next=game.time+delay; last=now; if(first<0) first=now; ++shots; }
+    }
+  }
+  return double(last-first)/intervals;
+}
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #x); std::exit(1); } } while(0)
 int main() {
   Game sp,mp; mp.isMultiplayer=true;
@@ -74,6 +112,27 @@ int main() {
     const int delta=owner.GetUserCmdDeltaMsec(gameFrame); CHECK(delta==16 || delta==17);
   }
   CHECK(owner.warnings==0);
+  // The scheduler keeps the campaign on real time: a minute of either is a
+  // minute of the other, at the display's com_frameTime too.
+  { Game campaign; now=0; com_ticNumber=0; lastTicMsecValid=false; owner.Async();
+    const int start=com_ticNumber;
+    for(now=1;now<=60000;++now) owner.Async();
+    CHECK(com_ticNumber-start==3750);
+    for(int tic=start;tic<com_ticNumber;++tic) campaign.Frame(0);
+    CHECK(campaign.time==60000 && owner.GetTicTime(com_ticNumber-start)==60000); }
+  CHECK(owner.GetTicTime(-1)==0 && owner.GetTicTime(0)==0 && owner.GetTicTime(1)==16);
+  CHECK(owner.GetTicTime(134217727)==2147483632);
+  for(int msec=-5;msec<2000;++msec) {
+    const int floor=owner.GetTicsForMsecFloor(msec), ceil=owner.GetTicsForMsecCeil(msec);
+    if(msec<=0) { CHECK(floor==0 && ceil==0); continue; }
+    CHECK(floor*16<=msec && (floor+1)*16>msec && ceil*16>=msec && (ceil-1)*16<msec);
+  }
+  CHECK(owner.GetTicsForMsecCeil(2147483647)==134217728);
+  CHECK(sp.GetTicRate()==62.5 && mp.GetTicRate()==60.0);
+  // Retail Quake 4: 20 machinegun intervals (fireRate .1) in 2.24 s, 39 rounds
+  // in 4.37 s, a nail (.16) every 160 ms, the hover tank's machinegun as the
+  // hand-held one.
+  CHECK(ShotInterval(100,20)*20==2240 && ShotInterval(100,39)*39==4368 && ShotInterval(160,20)==160);
   // A campaign tic follows its (slow-motion) step and never resyncs to the
   // serverGameFrame the session leaves at 0.
   sp.step=8; const int before=sp.time; sp.Frame(0); CHECK(sp.time==before+8 && sp.msec==8 && owner.warnings==0);
@@ -83,11 +142,12 @@ int main() {
   CHECK(behind.Frame(3).sessionCommand==1 && behind.framenum==4 && behind.time==64 && behind.msec==64 && owner.warnings==1);
   Game ahead; ahead.isMultiplayer=true; ahead.framenum=5; ahead.time=80;
   CHECK(ahead.Frame(2).sessionCommand==0 && ahead.framenum==5 && ahead.time==80 && owner.warnings==2);
-  std::puts("production scheduler/SP/MP/network clocks: one million ticks agree");
+  std::puts("production scheduler/SP/MP/network clocks: one million ticks agree; campaign tics keep real time");
 }
 '''
     for marker, value in [('CHECK_CONSTANTS', constants), ('CHECK_METHODS', methods),
-                          ('FRAME_STEP', frame_step), ('NETWORK_STEP', network_step)]:
+                          ('FRAME_STEP', frame_step), ('NETWORK_STEP', network_step),
+                          ('ASYNC_BODY', asynchronous), ('TIC_RATE', campaign_rate)]:
         source = source.replace(marker, value)
     temporary = ROOT / '.tmp/clock-ownership'
     temporary.mkdir(parents=True, exist_ok=True)

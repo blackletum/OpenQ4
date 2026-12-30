@@ -27,14 +27,17 @@ struct idMath {
     static int ClampInt(int lo,int hi,int n){return Max(lo,Min(hi,n));}
     static float ClampFloat(float lo,float hi,float n){return Max(lo,Min(hi,n));}
 };
-struct {int GetUserCmdHz()const{return 60;}} commonObject;
+// one campaign tic every 16 ms, 60 network frames a second
+// The campaign samples at the time the engine gives its frame, which under V-Sync
+// is not the clock's.
+double realTime=1000,frameOffset=0;
+struct {int GetUserCmdHz()const{return 60;}int GetUserCmdMSec()const{return 16;}double GetPresentationSampleTime()const{return realTime+frameOffset;}} commonObject;
 auto* common=&commonObject;
 struct {bool value=false;bool GetBool()const{return value;}} g_stopTime;
 // A fixed-rate video capture's flag (com_videoFixedStep, VideoCapture.cpp),
 // which the game reads by name.
 struct {bool videoFixedStep=false;bool GetCVarBool(const char* name)const{assert(std::strcmp(name,"com_videoFixedStep")==0);return videoFixedStep;}} cvarObject;
 auto* cvarSystem=&cvarObject;
-double realTime=1000;
 struct Clock { double GetClockTicks()const{return realTime;} double ClockTicksPerSecond()const{return 1000;} } clockSource;
 struct idLib {static Clock* sys;}; Clock* idLib::sys=&clockSource;
 enum {DEMO_PLAYING=1};
@@ -47,32 +50,36 @@ struct idGameLocal {
     int GetMSec()const{return 16;}
     int GetDemoState()const{return demo?DEMO_PLAYING:0;}
     bool IsTimeDemo()const{return timedemo;}
-    float GetPresentationTicFraction()const;
+    double GetTicRate()const;
+    float GetPresentationTicFraction(bool drawing=false)const;
     float GetPresentationInterpolationFraction()const;
     int GetPresentationTimeMsec()const;
     void EndPresentationSceneForRender();
 };
 '''
     bodies = '\n'.join(function_body(source, signature) for signature in (
-        'float idGameLocal::GetPresentationTicFraction(', 'float idGameLocal::GetPresentationInterpolationFraction(',
+        'double idGameLocal::GetTicRate(', 'float idGameLocal::GetPresentationTicFraction(', 'float idGameLocal::GetPresentationInterpolationFraction(',
         'int idGameLocal::GetPresentationTimeMsec(', 'void idGameLocal::EndPresentationSceneForRender('))
     return declarations + constants + '\n' + bodies + r'''
 int main(){
     idGameLocal game;
-    assert(game.GetPresentationTicFraction()==0);
-    realTime+=1000.0/120;assert(game.GetPresentationTicFraction()==.5f);
+    // Asked before the first drawing, the campaign shows the tic itself.
+    assert(game.GetPresentationTicFraction()==0 && game.GetPresentationTimeMsec()==100);
+    realTime+=5;assert(game.GetPresentationTicFraction(true)==0);
+    realTime+=8;assert(game.GetPresentationTicFraction()==.5f && game.GetPresentationTicFraction(true)==.5f);
     game.presentationMenuPaused=true;
     // A long ordinary pause must never periodically re-anchor at fraction zero,
     // move the camera backwards or invalidate an otherwise unchanged scene.
     for(int i=0;i<1000;++i){
         realTime+=13;
+        assert(game.GetPresentationTicFraction(true)==1);
         assert(game.GetPresentationTicFraction()==1 && game.GetPresentationInterpolationFraction()==1);
         assert(game.GetPresentationTimeMsec()==game.time);
     }
     game.EndPresentationSceneForRender();assert(!game.presentationMenuPaused);
-    assert(game.GetPresentationTicFraction()==0);
-    realTime+=1000.0/120;assert(game.GetPresentationTicFraction()==.5f && game.GetPresentationTimeMsec()==108);
-    game.time+=16;realTime+=1000.0/120;assert(game.GetPresentationTicFraction()==0);
+    assert(game.GetPresentationTicFraction(true)==0);
+    realTime+=8;assert(game.GetPresentationTicFraction()==.5f && game.GetPresentationTimeMsec()==108);
+    game.time+=16;realTime+=8;assert(game.GetPresentationTicFraction()<.00001f && game.GetPresentationTicFraction(true)<.00001f);
     g_stopTime.value=true;assert(game.GetPresentationTicFraction()==1 && game.GetPresentationTimeMsec()==116);
     // Multiplayer keeps its running simulation/presentation clock even if a
     // caller supplies the pause hint or the single-player diagnostic stop flag.
@@ -98,6 +105,28 @@ int main(){
     idGameLocal online;online.isMultiplayer=true;
     assert(online.GetPresentationTicFraction()==0);realTime+=1000.0/120;assert(online.GetPresentationTicFraction()==.5f);
     cvarObject.videoFixedStep=false;
+    // Multiplayer draws as it did before #315, until its own change: it reads the
+    // clock itself, and follows any lag of a tic by up to 1 ms. The campaign takes
+    // its frame's sample time and leaves an ordinary lag alone.
+    idGameLocal campaign,network;network.isMultiplayer=true;
+    assert(campaign.GetPresentationTicFraction(true)==0 && network.GetPresentationTicFraction()==0);
+    const double began=realTime;
+    campaign.time+=16;network.time+=16;
+    realTime=began+16+5;frameOffset=2;
+    assert(std::fabs(campaign.GetPresentationTicFraction(true)-(5+2)/16.0)<1e-5);
+    realTime=began+1000.0/60+5;
+    assert(std::fabs(network.GetPresentationTicFraction()-(5-1)/(1000.0/60))<1e-5);
+    // Under V-Sync a driver may wait 13 ms before the scene is sampled. The player's
+    // think asks as soon as the tic runs, long before the drawing sees it; that must
+    // not move the clock, or the drawing would stand at the newest tic.
+    frameOffset=0;
+    idGameLocal waiting;
+    const double drawn=realTime;
+    assert(waiting.GetPresentationTicFraction(true)==0);
+    waiting.time+=16;realTime=drawn+3.5;
+    assert(waiting.GetPresentationTicFraction()==0 && waiting.GetPresentationInterpolationFraction()==0 && waiting.GetPresentationTimeMsec()==116);
+    realTime=drawn+1000.0/60;
+    assert(std::fabs(waiting.GetPresentationTicFraction(true)-(1000.0/60-16)/16)<1e-5);
     std::puts("retained pause: long menu pause holds the authoritative scene clock; resume, stop-time, multiplayer, demo and fixed-step capture contracts passed");
 }
 '''

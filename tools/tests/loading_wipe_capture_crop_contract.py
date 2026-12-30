@@ -86,7 +86,7 @@ struct {const idMaterial *FindMaterial(const char*,bool){return &fadeMaterial;}}
 struct {int GetReadCount(){return 40;}} fileSystemValue,*fileSystem=&fileSystemValue;
 struct {
     int GetPresentationTime(){return clockMsec;}
-    int GetUserCmdTicsForMsecCeil(int msec){return (msec+15)/16;}
+    int GetTicsForMsecCeil(int msec){return (msec+15)/16;}
 } commonValue,*common=&commonValue;
 struct GUI {
     float shown=0.0f;

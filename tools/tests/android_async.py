@@ -39,9 +39,7 @@ static bool openQ4_ShouldUseSmoothSingleplayerSlowTime(float){return smooth;}
 struct idCommonLocal {
     void Async();
     void SingleAsyncTic(){if(++perCall>512)throw std::runtime_error("unbounded asynchronous catch-up");++com_ticNumber;}
-    int GetUserCmdMsecNumerator()const{return 1000;}
-    int GetUserCmdMsecDenominator()const{return 60;}
-    /* @USERCMD_INTERVAL@ */
+    int GetUserCmdMSec()const{return 16;}
 } commonValue,*common=&commonValue;
 struct SDL_AtomicInt {std::atomic<int> value{0};};static SDL_AtomicInt s_sdlAppBackgrounded;
 static int SDL_GetAtomicInt(SDL_AtomicInt* value){return value->value.load();}
@@ -79,7 +77,7 @@ int main(){try {
         if(slow && scale>=1)continue;
         reset(scale,slow);
         for(now=1;now<=1000;++now)common->Async();
-        const int expected=static_cast<int>(std::floor(1000/(slow?common->GetUserCmdMsecFloat():std::fmax(1.0,common->GetUserCmdMsecFloat()/scale))));
+        const int expected=static_cast<int>(std::floor(1000/(slow?16.0:std::fmax(1.0,16.0/scale))));
         require(std::abs(com_ticNumber-expected)<=1,"foreground timescale cadence changed");
     }
 #if defined(__ANDROID__)
@@ -102,7 +100,7 @@ int main(){try {
 #else
     // Preserve the existing desktop accelerated-time policy; only Android
     // changes its long-suspension budget in this work item.
-    reset(2);now=2000;common->Async();require(perCall>=239 && perCall<=240,"desktop accelerated catch-up changed");
+    reset(2);now=2000;common->Async();require(perCall>=249 && perCall<=250,"desktop accelerated catch-up changed");
 #endif
     reset(.25f,true);now=3600000;common->Async();require(perCall>0 && perCall<=10,"smooth slow-time budget changed");
     reset();com_preciseTic.value=0;now=3600000;common->Async();require(com_ticNumber==1,"imprecise timer no longer emits one tic");
@@ -117,11 +115,11 @@ int main(){try {
     require(com_ticNumber>beforeWrap && perCall<=10,"tics stopped when the millisecond clock wrapped");
     const int afterWrap=com_ticNumber;now+=1000;common->Async();
     require(com_ticNumber>afterWrap,"tics did not resume their cadence after the wrap");
-    // Sleep-interval calculation for POSIX async threads: normal 60 Hz pacing,
+    // Sleep-interval calculation for POSIX async threads: normal 16 ms pacing,
     // imprecise poll mode, timescale cap, and wrap/overflow boundaries without
     // float-cast-overflow under UBSan.
     reset();now=1000;lastTicMsec=1000.0;
-    require(openQ4_GetAsyncThreadSleepMsec()==15,"60 Hz sleep interval did not target the next tic");
+    require(openQ4_GetAsyncThreadSleepMsec()==15,"sleep interval did not target the next tic");
     now=1015;
     require(openQ4_GetAsyncThreadSleepMsec()==1,"final two milliseconds did not stay a 1 ms poll");
     reset();com_preciseTic.value=0;now=1000;lastTicMsec=1000.0;
@@ -129,7 +127,7 @@ int main(){try {
     reset();lastTicMsecValid=false;now=1000;
     require(openQ4_GetAsyncThreadSleepMsec()==1,"uninitialized lastTicMsec did not keep the 1 ms poll");
     reset(.25f,true);now=1000;lastTicMsec=1000.0;
-    require(openQ4_GetAsyncThreadSleepMsec()==15,"smooth slow time did not keep 60 Hz sleep pacing");
+    require(openQ4_GetAsyncThreadSleepMsec()==15,"smooth slow time did not keep the normal sleep pacing");
     reset(.1f,false);now=1000;lastTicMsec=1000.0;
     require(openQ4_GetAsyncThreadSleepMsec()==50,"slow timescale did not cap sleep at 50 ms");
     reset(10.0f,false);now=1000;lastTicMsec=1000.0;
@@ -140,7 +138,7 @@ int main(){try {
     require(openQ4_GetAsyncThreadSleepMsec()==1,"wrapped clock did not wake in 1 ms");
     common->Async();
     require(com_ticNumber>=1,"Async() did not advance after wrapped sleep check");
-    require(openQ4_GetAsyncThreadSleepMsec()==15,"sleep interval did not resume 60 Hz pacing after wrap");
+    require(openQ4_GetAsyncThreadSleepMsec()==15,"sleep interval did not resume its pacing after wrap");
     // Extreme slow timescale pushes remaining past INT_MAX; cap in floating point first.
     reset(1e-30f,false);now=1000;lastTicMsec=1000.0;
     require(openQ4_GetAsyncThreadSleepMsec()==50,"extreme slow timescale did not cap before int conversion");
@@ -156,10 +154,9 @@ int main(){try {
 
 def source():
     common = (ROOT/'src/framework/Common.cpp').read_text()
-    interval = definition((ROOT/'src/framework/Common.h').read_text(), 'GetUserCmdMsecFloat')
     backend = (ROOT/'src/sys/sdl3/sdl3_backend.cpp').read_text()
     thread = (ROOT/'src/sys/android/android_main.cpp').read_text()
-    return (SUPPORT.replace('/* @USERCMD_INTERVAL@ */', interval)
+    return (SUPPORT
             + function_body(backend, 'bool Sys_SDL_IsAppBackgrounded(')
             + function_body(common, 'void idCommonLocal::Async(')
             + function_body(common, 'int openQ4_GetAsyncThreadSleepMsec(')
