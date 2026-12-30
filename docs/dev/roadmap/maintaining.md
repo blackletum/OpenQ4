@@ -1,6 +1,6 @@
 # Maintaining the roadmap
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
 
 Rules for keeping the [openQ4 development roadmap](../roadmap.md) accurate.
 

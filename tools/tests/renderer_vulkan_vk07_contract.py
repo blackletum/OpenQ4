@@ -12,6 +12,11 @@ Verifies:
    labelled frame/view/target identity, bounded slots, failed-submit discard,
    and absence of synchronous GPU waits on the diagnostic readback path.
 5. Bounded deferred-destroy queue retirement and memory telemetry.
+6. The narrowest weapon field of view (#328): both copies of
+   R_GetDepthHackProjectionMatrix agree for every value of the menu slider, on
+   every screen shape and with either aspect setting, and none of them magnifies
+   the weapon beyond the limit that keeps it on the screen. The game takes back
+   the weapon offsets that would push the gun out of that same picture.
 """
 
 from __future__ import annotations
@@ -186,6 +191,23 @@ def test_native_cpp_behaviors() -> None:
 
     calc_fov_body = function_body(debug_cpp, "static float VK_Debug_CalcFovForAspect( float fovX, float width, float height )")
     depth_hack_body = function_body(debug_cpp, "void R_GetDepthHackProjectionMatrix( const viewDef_t *viewDef, bool weaponDepthHack, float modelDepthHack, float matrix[16] )")
+    # The OpenGL and OpenGL ES copy of the same math, and the limit they share.
+    backend_cpp = read("src/renderer/tr_backend.cpp")
+    gl_calc_fov_body = function_body(backend_cpp, "static float RB_CalcFovForAspect( float fovX, float width, float height )")
+    gl_depth_hack_body = function_body(backend_cpp, "void R_GetDepthHackProjectionMatrix( const viewDef_t *viewDef, bool weaponDepthHack, float modelDepthHack, float matrix[16] )")
+    weapon_fov_min = re.search(r"^const float WEAPON_FOV_MIN = [\d.]+f;$", read("src/renderer/tr_local.h"), re.M)
+    assert weapon_fov_min, "Could not locate WEAPON_FOV_MIN in tr_local.h"
+    # The game's side of it: the offset sliders.
+    player_cpp = read("src/game/Player.cpp")
+    view_fov_min = re.search(r"^static const float VIEW_WEAPON_FOV_MIN = [\d.]+f;$", player_cpp, re.M)
+    assert view_fov_min, "Could not locate VIEW_WEAPON_FOV_MIN in Player.cpp"
+    half_height_body = function_body(player_cpp, "static float Player_ViewWeaponHalfHeight( float viewHalfHeight, float aspect, float gunFov, bool gunFovAdjust )")
+    keep_on_screen_body = function_body(player_cpp, "static void Player_KeepViewWeaponOnScreen( idVec3 &gunpos, float halfHeight, float aspect, int hand )")
+    weapon_pos_body = function_body(player_cpp, "void idPlayer::CalculateViewWeaponPos( idVec3 &origin, idMat3 &axis, const idVec3 *viewOriginOverride, const idMat3 *viewAxisOverride )")
+    require(weapon_pos_body, "gunpos = GetViewWeaponOffset( handOffset );", "weapon offsets are limited where the weapon is placed")
+    weapon_offset_body = function_body(player_cpp, "idVec3 idPlayer::GetViewWeaponOffset( float &handOffset ) const")
+    weapon_hand_body = function_body(read("src/game/Weapon.cpp"), "void rvWeapon::ApplyViewWeaponHand( const idVec3 &eye, const idMat3 &view, idVec3 &origin, idMat3 &axis ) const")
+    mirror_point_body = function_body(read("src/framework/VRBody.h"), "ID_INLINE idVec3 VRBody_MirrorPoint( const idVec3 &in, const idVec3 &point, const idVec3 &normal )")
     print_stencil_body = function_body(debug_cpp, "void VK_DebugTools_PrintStencilReadback( const byte *stencil, int width, int height, int mode )")
     uses_range_body = function_body(hooks_h, "static inline bool\tVK_UsesWeaponDepthRange( const viewEntity_t *space )")
 
@@ -202,7 +224,9 @@ def test_native_cpp_behaviors() -> None:
 #include <cassert>
 #include <cmath>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -217,12 +241,14 @@ struct idMath {{
     static float ClampFloat(float lo, float hi, float v) {{ return v < lo ? lo : (v > hi ? hi : v); }}
     static float Tan(float x) {{ return std::tan(x); }}
     static float ATan(float x) {{ return std::atan(x); }}
+    static float Fabs(float x) {{ return std::fabs(x); }}
 }};
 struct CVar {{
     float value = 0.0f;
     float GetFloat() const {{ return value; }}
+    int GetInteger() const {{ return int(value); }}
     bool GetBool() const {{ return value != 0.0f; }}
-}} cl_gunfov, cl_gunfov_adjust;
+}} cl_gunfov, cl_gunfov_adjust, cl_gunHand, cl_gun_x, cl_gun_y, cl_gun_z, g_gun_x, g_gun_y, g_gun_z, g_fov, g_weaponFovEffect;
 
 struct viewDef_t {{
     float projectionMatrix[16];
@@ -261,8 +287,91 @@ struct {{
 static float g_lastLineWidth = -1.0f;
 static void vkCmdSetLineWidth(void *, float w) {{ g_lastLineWidth = w; }}
 
+{weapon_fov_min.group(0)}
 {calc_fov_body}
 {depth_hack_body}
+namespace gl {{
+{gl_calc_fov_body}
+{gl_depth_hack_body}
+}}
+// As much of the game as placing the view weapon takes.
+#define ID_INLINE inline
+struct idVec3 {{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    idVec3() {{}}
+    idVec3(float X, float Y, float Z) : x(X), y(Y), z(Z) {{}}
+    idVec3 operator+(const idVec3 &b) const {{ return idVec3(x + b.x, y + b.y, z + b.z); }}
+    idVec3 operator-(const idVec3 &b) const {{ return idVec3(x - b.x, y - b.y, z - b.z); }}
+    idVec3 operator*(float f) const {{ return idVec3(x * f, y * f, z * f); }}
+    float operator*(const idVec3 &b) const {{ return x * b.x + y * b.y + z * b.z; }}
+    idVec3 &operator-=(const idVec3 &b) {{ return *this = *this - b; }}
+    float ToYaw() const {{ return std::atan2(y, x) * 57.29577951f; }}
+}};
+static idVec3 operator*(float f, const idVec3 &v) {{ return v * f; }}
+struct idMat3 {{
+    idVec3 row[3] = {{ idVec3(1, 0, 0), idVec3(0, 1, 0), idVec3(0, 0, 1) }};
+    idVec3 &operator[](int i) {{ return row[i]; }}
+    const idVec3 &operator[](int i) const {{ return row[i]; }}
+    idMat3 Transpose() const {{
+        idMat3 t;
+        t[0] = idVec3(row[0].x, row[1].x, row[2].x);
+        t[1] = idVec3(row[0].y, row[1].y, row[2].y);
+        t[2] = idVec3(row[0].z, row[1].z, row[2].z);
+        return t;
+    }}
+}};
+static idVec3 operator*(const idVec3 &v, const idMat3 &m) {{ return m[0] * v.x + m[1] * v.y + m[2] * v.z; }}
+static idMat3 operator*(const idMat3 &a, const idMat3 &b) {{
+    idMat3 r;
+    for (int i = 0; i < 3; ++i) r[i] = a[i] * b;
+    return r;
+}}
+struct idAngles {{
+    float yaw = 0.0f;
+    idAngles() {{}}
+    idAngles(float, float y, float) : yaw(y) {{}}
+    idMat3 ToMat3() const {{
+        const float c = std::cos(yaw / 57.29577951f), s = std::sin(yaw / 57.29577951f);
+        idMat3 m;
+        m[0] = idVec3(c, s, 0);
+        m[1] = idVec3(-s, c, 0);
+        return m;
+    }}
+}};
+static const idVec3 vec3_origin;
+template<typename T> T Min(T a, T b) {{ return a < b ? a : b; }}
+struct VRSystem {{ bool IsActive() const {{ return true; }} }};
+static VRSystem *vrSystem = nullptr;
+struct CVarSystem {{
+    float GetCVarFloat(const char *name) const {{ assert(!std::strcmp(name, "cl_gunfov")); return cl_gunfov.value; }}
+    bool GetCVarBool(const char *name) const {{ assert(!std::strcmp(name, "cl_gunfov_adjust")); return cl_gunfov_adjust.GetBool(); }}
+}};
+static CVarSystem cvarSystemLocal, *cvarSystem = &cvarSystemLocal;
+struct GameLocal {{
+    bool isMultiplayer = false;
+    float fovX = 90.0f, fovY = 73.7f;
+    void CalcFov(float, float &x, float &y) const {{ x = fovX; y = fovY; }}
+}};
+static GameLocal gameLocal;
+struct idPlayer {{
+    float DefaultFov() const {{ return 90.0f; }}
+    idVec3 GetViewWeaponOffset(float &handOffset) const;
+}};
+struct rvWeapon {{
+    const idPlayer *owner;
+    const void *viewAnimator;
+    idAngles viewModelAngles;
+    idVec3 viewModelOffset, vrHoldBarrel, vrHoldMuzzle;
+    void MeasureViewModelHold() const {{}}
+    idMat3 ForeshortenAxis(const idMat3 &axis) const {{ return axis; }}
+    void ApplyViewWeaponHand(const idVec3 &eye, const idMat3 &view, idVec3 &origin, idMat3 &axis) const;
+}};
+{view_fov_min.group(0)}
+{half_height_body}
+{keep_on_screen_body}
+{weapon_offset_body}
+{mirror_point_body}
+{weapon_hand_body}
 {print_stencil_body}
 {uses_range_body}
 
@@ -334,6 +443,125 @@ int main() {{
     R_GetDepthHackProjectionMatrix(&vd, true, 0.4f, m);
     assert(std::fabs(m[14] - (-6.4f)) < 1e-5f); // modelDepthHack takes precedence
     assert(std::fabs(m[0] - 1.0f) < 1e-6f);     // gunfov NOT applied
+
+    // 2b. The weapon field of view limit (#328)
+    const float narrowestY = VK_Debug_CalcFovForAspect(WEAPON_FOV_MIN, 4.0f, 3.0f);
+    const float mostY = 1.0f / std::tan(DEG2RAD(narrowestY) * 0.5f);
+    const int shapes[][2] = {{ {{ 1024, 768 }}, {{ 1280, 1024 }}, {{ 1280, 800 }}, {{ 1920, 1080 }}, {{ 3440, 1440 }}, {{ 5120, 1440 }} }};
+    for (const auto &shape : shapes) {{
+        vd.viewport = {{ 0, 0, shape[0] - 1, shape[1] - 1 }};
+        const float aspect = float(shape[0]) / float(shape[1]);
+        for (int adjust = 0; adjust < 2; ++adjust) {{
+            cl_gunfov_adjust.value = float(adjust);
+            float last = 0.0f;
+            for (int fov = 179; fov >= 0; --fov) {{
+                cl_gunfov.value = float(fov);
+                float g[16];
+                R_GetDepthHackProjectionMatrix(&vd, true, 0.0f, m);
+                gl::R_GetDepthHackProjectionMatrix(&vd, true, 0.0f, g);
+                for (int i = 0; i < 16; ++i) assert(std::fabs(m[i] - g[i]) < 1e-5f);
+                if (fov == 0) {{ // follows the view
+                    assert(m[0] == vd.projectionMatrix[0] && m[5] == vd.projectionMatrix[5]);
+                    continue;
+                }}
+                assert(m[5] <= mostY * 1.0001f);
+                assert(std::fabs(m[5] - m[0] * aspect) < 1e-3f * m[5]); // square pixels
+                assert(m[5] >= last * 0.9999f);                         // narrower never shrinks it
+                last = m[5];
+                // Values above the limit still mean exactly what they say.
+                const float wanted = std::fmin(float(fov), 160.0f);
+                if (adjust) {{
+                    if (wanted >= WEAPON_FOV_MIN) assert(std::fabs(m[5] * 3.0f / 4.0f - 1.0f / std::tan(DEG2RAD(wanted) * 0.5f)) < 1e-3f * m[5]);
+                }} else if (aspect / std::tan(DEG2RAD(wanted) * 0.5f) < mostY && wanted >= WEAPON_FOV_MIN) {{
+                    assert(std::fabs(m[0] - 1.0f / std::tan(DEG2RAD(wanted) * 0.5f)) < 1e-3f * m[0]);
+                }}
+            }}
+        }}
+    }}
+
+    // 2c. The offset sliders (#328): whatever they and an old config hold, the tip
+    // of the smallest weapon stays in the picture the renderers draw it in, in every
+    // hold. Placed and drawn by the game's own code.
+    assert(WEAPON_FOV_MIN == VIEW_WEAPON_FOV_MIN); // the game and the renderers share the limit
+    const idPlayer player;
+    rvWeapon gun;
+    gun.owner = &player;
+    gun.viewAnimator = &gun;
+    gun.vrHoldBarrel = idVec3(1, 0, 0);
+    gun.vrHoldMuzzle = idVec3(8.5f, -3.3f, -1.8f); // where the smallest weapon leaves the picture
+    const idVec3 eye(100, 200, 300);
+    const idMat3 view = idAngles(0, 30, 0).ToMat3();
+    const auto setView = [&](float width, float height, float fov, int adjust) {{
+        const float aspect = width / height, viewHeight = 0.75f * std::fmax(1.0f, 4.0f / 3.0f / aspect);
+        vd.viewport = {{ 0, 0, int(width) - 1, int(height) - 1 }};
+        vd.projectionMatrix[0] = 1.0f / (viewHeight * aspect);
+        vd.projectionMatrix[5] = 1.0f / viewHeight;
+        gameLocal.fovX = 2.0f * std::atan(viewHeight * aspect) * 57.29577951f;
+        gameLocal.fovY = 2.0f * std::atan(viewHeight) * 57.29577951f;
+        cl_gunfov.value = fov;
+        cl_gunfov_adjust.value = float(adjust);
+        R_GetDepthHackProjectionMatrix(&vd, true, 0.0f, m);
+        assert(std::fabs(Player_ViewWeaponHalfHeight(viewHeight, aspect, fov, adjust != 0) * m[5] - 1.0f) < 1e-3f);
+    }};
+    idVec3 got;
+    float handOffset = 0.0f;
+    const auto place = [&](int hand, float x, float y, float z) {{ // true when the player's offset is left alone
+        cl_gunHand.value = float(hand);
+        cl_gun_x.value = x;
+        cl_gun_y.value = y;
+        cl_gun_z.value = z;
+        got = player.GetViewWeaponOffset(handOffset);
+        return got.x == 1.0f + x && got.z == -1.0f + z && handOffset == y;
+    }};
+    std::vector<int> steps = {{ -40, -30, -20, -10 }};
+    for (int i = -7; i <= 5; ++i) steps.push_back(i);
+    int untouched = 0, held = 0;
+    g_gun_x.value = 1.0f;
+    g_gun_z.value = -1.0f;
+    for (const auto &shape : shapes) for (int adjust = 0; adjust < 2; ++adjust)
+    for (float fov : {{ 0.0f, 1.0f, 30.0f, 50.0f, 65.0f, 90.0f, 120.0f, 179.0f }}) {{
+        setView(float(shape[0]), float(shape[1]), fov, adjust);
+        for (int hand = 0; hand < 3; ++hand) for (float gunY : {{ 0.0f, -2.0f, 3.0f }})
+        for (int x : steps) for (int z : steps) for (int y = -5; y <= 5; ++y) {{
+            g_gun_y.value = gunY;
+            place(hand, float(x), float(y), float(z)) ? ++untouched : ++held;
+            idVec3 origin = eye + got * view;
+            idMat3 axis = view;
+            if (hand) gun.ApplyViewWeaponHand(eye, view, origin, axis); // as FlatViewWeaponHand does
+            const idVec3 tip = (origin + gun.vrHoldMuzzle * axis - eye) * view.Transpose();
+            assert(tip.x > 0.0f);
+            assert(-tip.z / tip.x * m[5] < 0.98f);
+            assert(std::fabs(tip.y / tip.x * m[0]) < 0.96f);
+            // It only ever gives an offset back, and stops at the stock position.
+            assert(got.x == 1.0f + x || (got.x > 1.0f + x && got.x <= 1.0f));
+            assert(got.z == -1.0f + z || (got.z > -1.0f + z && got.z <= -1.0f));
+            assert(std::fabs(got.y - (gunY + handOffset)) < 1e-4f);
+            if (gunY == 0.0f) assert(std::fabs(handOffset) <= std::abs(y) && handOffset * y >= 0.0f);
+        }}
+    }}
+    assert(untouched > 0 && held > 0);
+
+    // Ordinary offsets are the player's choice. At 16:9 every one from -2 to 2 on
+    // the three sliders is left alone, down to the weapon FOV where the smallest
+    // weapon would be gone. From 70 on only a gun that is also pulled back is held.
+    g_gun_y.value = 0.0f;
+    for (int hand = 0; hand < 3; ++hand) for (int fov = 0; fov <= 120; fov += fov ? 1 : 60) {{
+        setView(1920.0f, 1080.0f, float(fov), 1);
+        const bool all = fov == 0 || fov >= 83;
+        for (int x = -20; x <= 20; ++x) for (int y = -20; y <= 20; y += 5) for (int z = -20; z <= 20; ++z) {{
+            const bool same = place(hand, x * 0.1f, y * 0.1f, z * 0.1f);
+            if (all || (x >= 0 && (fov >= 70 || z >= -10))) assert(same);
+            assert(handOffset == y * 0.1f && std::fabs(got.x - (1.0f + x * 0.1f)) < 1e-5f); // only the height is held
+        }}
+    }}
+
+    // In VR the hand places the weapon: the offsets are passed on as they are.
+    VRSystem headset;
+    vrSystem = &headset;
+    cl_gun_x.value = cl_gun_z.value = -40.0f;
+    const idVec3 raw = player.GetViewWeaponOffset(handOffset);
+    assert(raw.x == -39.0f && raw.z == -41.0f && handOffset == cl_gun_y.value);
+    vrSystem = nullptr;
 
     // 3. Stencil readback count & histogram scan formatting
     const byte stencil[4] = {{ 0, 1, 2, 3 }};

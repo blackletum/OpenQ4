@@ -2497,13 +2497,11 @@ idImageManager::LoadLevelImages
 ===============
 */
 // A renderer device that failed and waits for the restart its backend queued
-// (a lost Vulkan device) presents nothing until then. A device that is simply
-// not up yet (startup, a dedicated server) reports a pending or unavailable
-// outcome instead of a failure.
+// (a lost Vulkan device) reloads every image then. A window minimized during a
+// level load only fails its swapchain rebuilds: no restart follows, so work left
+// for one would never be done and the level's surfaces stayed black (#259).
 static bool R_RendererDeviceAwaitsRestart() {
-	renderDisplayPresentation_t presentation{};
-	R_GetDisplayPresentation( &presentation );
-	return presentation.available == 0 && presentation.outcome >= RDP_INIT_FAILED;
+	return R_DisplayPresentationAwaitsRestart();
 }
 
 /*

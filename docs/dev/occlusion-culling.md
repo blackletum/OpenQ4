@@ -55,7 +55,10 @@ outside does not count as drawn, and what shows through the gap stays.
 **What is asked.** Entities, bounded lights and the static surfaces of the world.
 An object found visible is asked again after 1, 2, 4 up to 16 frames and a few
 more that differ per object; a hidden one is asked every frame. Each view asks
-for at most 32 new occluders in auto mode.
+for at most 32 new occluders in auto mode. What the materials of an entity allow
+is noted when a view has built its model (`R_Occlusion_ModelsBuilt`), because the
+model of a character that moves is gone again before the next question. So a
+character is drawn once before it can be culled.
 
 **Jobs.** The front end collects the questions of a view, answers them and then
 applies the answers in the order of the questions, lights before all else. With
@@ -97,18 +100,29 @@ part in the picture. These rules keep it:
 **Views it leaves alone.** Mirrors, portal skies, x-ray, editor and independent
 views and oblique near planes. Every view, too, while a feature is on that
 chooses among all the lights or surfaces of a view: traced light, emissive fill
-lights, lit smoke, decal surface response, the transparency layer cap, clustered
-decals, clustered forward lighting, the modern OpenGL executor, the linear PBR
-scene and translucent PBR materials. A new feature of this kind belongs in
-`R_Occ_FeaturesShareTheView`.
+lights, lit smoke, decal surface response, the transparency layer cap,
+transparency batching where it runs without the cap (`r_transparencyCapSkip 0`
+or the heat map), clustered decals, clustered forward lighting, the modern
+OpenGL executor, the linear PBR scene and translucent PBR materials. A new
+feature of this kind belongs in `R_Occ_FeaturesShareTheView`.
 
-**Auto mode.** `OcclusionGovernor_t` compares the stage's measured time with the
-estimated cost of what it removed (`OCC_SAVED_*`, fitted to measured frame
-times; a hidden surface saves about 4 us on OpenGL and 1 us on Vulkan, a hidden
-light with a shadow 40 to 55 us). It looks at 32 frames after 16 to settle,
-starts at a profit of 1.5 and stops below 1.0, then rests 256 frames and twice as
-long after each failed trial, up to 2048. The same history always gives the same
-decisions. Views that the portals already hold to a room or two
+**Views it culls in.** The main view, both eyes of flat stereo and of a headset,
+and the view of a camera that a screen shows. Each is a view of its own: it has its
+own eye, its own frustum planes and its own answers. The answers of the frame
+before only choose which triangle a query tries first, so a view that takes over
+the memory of another one loses time but cannot get a wrong answer.
+
+**Auto mode.** `OcclusionGovernor_t` compares what the stage costs with what
+the objects that it removed would have cost. Both are estimates fitted to
+measured times on one machine: a view costs 20 us, a question 0.35 us and a
+triangle of a flood 0.045 us (`OCC_COST_*`); a hidden surface saves about 4 us
+on OpenGL and 1 us on Vulkan, a hidden light with a shadow 40 to 55 us
+(`OCC_SAVED_*`). The clock has no part in it: a slow or busy processor takes
+longer over both, and a measured cost against a fixed saving would put the
+stage to rest where it gains most. The governor looks at 32 frames after 16 to
+settle, starts at a profit of 1.5 and stops below 1.0, then rests 256 frames
+and twice as long after each failed trial, up to 2048. The same history always
+gives the same decisions. Views that the portals already hold to a room or two
 (`r_occlusionMinEntities`, `r_occlusionMinSurfaces`) are left out before that.
 
 **Instruction sets.** Only the test of a point against the cone's planes is
@@ -144,6 +158,18 @@ shaders `hiz_downsample.comp` and `gpu_cull.comp`.
 Devices without the needed features decline the stage and draw as before. That
 includes OpenGL ES and the OpenGL 2.1 path on macOS.
 
+## Where it gains
+
+It gains where walls of the world hide much: the heavy view of q4dm1 takes a
+quarter to a third less time, in flat stereo 32 to 40%. Open maps gain little.
+Half to two thirds of their draws leave no pixel, but at 2560x1440 the graphics card is the limit, and
+a culler that dropped all of them for free would win less than 2% on airdefense1
+and convoy1. At 1280x720 it could win more, but only a third (airdefense1)
+or a sixth (convoy1) of the draws has its box behind static geometry; the rest is
+behind models that move, such as the dropship of convoy1. Auto mode rests on both
+maps. It runs in the trenches of `m01_stranarus_trench1` on OpenGL, where hidden
+lights and surfaces cost more than on Vulkan.
+
 ## Tests
 
 - `openq4-occlusion-culling-core-test`: meshes, folds, gaps, scissor
@@ -153,7 +179,11 @@ includes OpenGL ES and the OpenGL 2.1 path on macOS.
   pixel they stand for, frustum planes and the two phases.
 - `tools/tests/renderer_occlusion_culling.py`: live runs of the staged game. Its
   cases are `parity`, `sweep`, `live`, `rollback`, `lifetime`, `timing` and
-  `phases`; the head of the file says what each proves. `--haze 8` and
+  `phases`; the head of the file says what each proves. The scene
+  `q4dm1_camera` stands before a screen that shows a camera in another room and
+  fails unless something is culled in the camera's view; `q4dm1_characters` has a
+  monster in every room and fails unless one of them is culled. They hold one pose
+  in `parity` and `sweep` and move between the pictures of `live`. `--haze 8` and
   `--shadow-maps` turn on the features that share a budget, which the harness
   otherwise keeps off whatever preset the machine would get. `--multiplayer
   --bots 6` watches the outlines of team mates through walls, and `--set
@@ -162,3 +192,8 @@ includes OpenGL ES and the OpenGL 2.1 path on macOS.
   of one build can still differ by a rounding step where glows overlap, because
   entities are sorted by the address of their model; a picture has to be the
   bytes of one that the baseline drew in up to twelve launches.
+- `tools/tests/openxr_vr_occlusion_smoke.py`: both eyes of a headset, which look
+  through off-axis frustums, on the OpenXR test runtime. Every eye picture has to
+  be the bytes of the one without culling.
+- Times of a busy machine say little. `--case timing --rounds 6 --leg 500` takes
+  short legs off, on, on, off and compares within each round.

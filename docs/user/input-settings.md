@@ -40,7 +40,7 @@ To bind from the console or a config file, see [Console commands for bindings](#
 
 ### Mouse settings
 
-The mouse controls are on **Settings → Controls → Mouse**, which starts with **Free Look**, **Toggle Zoom** and **Scope Sensitivity**. **Console Access** stays on **Settings → Game Options → General**.
+The mouse controls are on **Settings → Controls → Mouse**, which starts with **Free Look**, **Toggle Zoom**, **Toggle Crouch** and **Scope Sensitivity**. **Console Access** stays on **Settings → Game Options → General**.
 
 | Menu setting | Console setting | Default | What it does |
 |---|---|---:|---|
@@ -56,6 +56,7 @@ The mouse controls are on **Settings → Controls → Mouse**, which starts with
 | Sensitivity Cap | `cl_mouseSensCap` | `0` | Upper limit for accelerated sensitivity; `0` means no limit. |
 | Free Look | `in_freeLook` | On | The mouse always looks around. |
 | Toggle Zoom | `in_toggleZoom` | Off | Zoom toggles on and off instead of zooming while held. |
+| Toggle Crouch | `in_toggleCrouch` | Off | Press Crouch once to crouch and again to stand, instead of holding it. Pressing Jump also stands you up. It works on every device; the same setting is on the **Controller** tab. **After 0.16.0** it is on this tab and in the classic menu, and Jump works from a toggled crouch. |
 | Scope Sensitivity | `pm_zoomedSlow` | `50` | Look speed while zoomed, as a percentage of normal speed. |
 | Console Access | `con_allowConsole` | Tilde (`1`) | **Tilde** opens the console with `` ` `` or `~`; **Ctrl+Alt+Tilde** (`0`) needs all three keys. `Shift+Esc` always toggles the console on any keyboard layout. |
 | *(console)* | `in_ignoreConsoleKey` | `0` | Set to `1` to ignore the layout console key (`` ` `` / `^` / `§`) so it can be bound or typed in chat/console while `Shift+Esc` still toggles the console. |
@@ -132,7 +133,7 @@ Tune your controller on **Settings → Controls**. The **Controller** tab holds 
 | Swap Confirm and Back | `in_swapConfirmBack` | Automatic | Which face button confirms in menus. See [Confirm and back](#confirm-and-back). |
 | Button Layout *new* | `in_joystickLayout` | Classic | Rebinds the controller's buttons to a layout. See [Button layouts](#button-layouts). |
 | Trigger Press | `in_joystickTriggerThreshold` | `0.35` | How far a trigger must be pressed to count. |
-| Toggle Crouch *new* | `in_toggleCrouch` | Off | Crouch toggles instead of holding. |
+| Toggle Crouch *new* | `in_toggleCrouch` | Off | Crouch toggles instead of holding, on a key as well as a button. The same setting as on the **Mouse** tab. |
 | Always Run *new* | `in_alwaysRun` | On | Run by default; the Run / walk button walks. |
 | Context Buttons *new* | `in_joystickContextActions` | On | Buttons take the vote, match and quick save commands at the right moment. See [Context buttons](#context-buttons). |
 | Reset Controller *new* | `resetController` | | Restores the controller's buttons and settings. Keyboard and mouse are left alone. |
@@ -422,6 +423,22 @@ Controllers with motion sensors or a touchpad (PlayStation controllers, Switch P
 | Touchscreen | `in_touchscreen` | On | Taps and drags on a touchscreen work the menus, the console and the loading screen's continue prompt. |
 
 Gyro aiming has its own speed. Mouse Sensitivity, Mouse CPI, Smooth Mouse, View Filter and mouse acceleration no longer change it, and it works with the mouse turned off.
+
+### Gyro on an Android phone or handheld
+
+*Experimental, not in 0.16.0, and not yet tried on a real device.*
+
+When the gamepad has no gyro of its own, as with the built-in controls of most handhelds and many clip-on and Bluetooth gamepads, openQ4 uses the gyro of the phone or handheld itself. Turn on **Gyro** as above; all the settings in the table work the same. A gamepad with its own gyro keeps using that.
+
+- It follows the screen: aiming stays the right way round when you turn the device over.
+- It needs a gamepad. Playing with the touch controls alone does not use the gyro.
+- With a separate Bluetooth gamepad, it is the phone that aims, not the gamepad in your hands. If the phone lies on a table or stands in a dock, leave **Gyro** off.
+- **Calibrate Gyro** measures the phone or handheld, so that is what must lie still.
+- `listControllers` prints `gyro source: this device` while it is in use, and which way up it takes the screen to be.
+
+If a direction is wrong, please [report it](https://github.com/openQ4/openQ4/issues) with that line. Until then, **Invert Gyro Turn** and **Invert Gyro Tilt** correct it.
+
+### If nothing happens
 
 If gyro or the touchpad does nothing, run `listControllers` to see whether the game can see them, and check that Steam Input is not turning them into mouse movement first (see the [Steam Deck guide](steam-deck.md)).
 

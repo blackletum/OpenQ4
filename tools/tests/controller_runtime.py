@@ -37,9 +37,10 @@ Scenarios:
   assist    (PAD-03) aim assistance slows the stick with a live enemy under
             the crosshair, by more at a higher strength, not at all when off,
             and never for the allies standing around the player
-  menu      the Controller and Aim tabs of Settings > Controls: a preset, aim
-            assist and a layout chosen from their rows take effect, and the
-            Reset Controller button restores the controller alone
+  menu      the Mouse, Controller and Aim tabs of Settings > Controls: Toggle
+            Crouch, a preset, aim assist and a layout chosen from their rows
+            take effect, and the Reset Controller button restores the
+            controller alone
   keyboard  (PAD-05) the on-screen keyboard: it shows when the save name's
             edit opens, types capitals, an accented letter and a Cyrillic one
             from its layers, DONE commits the name and closes it, and the game
@@ -53,6 +54,14 @@ Scenarios:
             stays nearly straight instead of snapping to full strafe, half
             throttle scales speed, and vertical wobble while strafing stays
             a clean sideways strafe
+  crouch    Toggle Crouch (issue #324): one press crouches and the next stands,
+            a press of Jump stands up and jumps; under a low ceiling the player
+            stays down after Jump and stands once there is room; turning the
+            setting off stands the player up, and it then ducks only while the
+            button is held; a quick load and a level change start standing, and
+            Jump leaves a vehicle entered with the crouch on
+  crouchmp  the same toggle in multiplayer: the jump, and a death and respawn
+  crouchsplit  two seats of one splitscreen match, each with its own toggle
   flickstick (PAD-10) direct heading snaps (-90, +90), continuous 1:1 rim
             sweep, invert-look independence, gyro pairing and Classic restore
   copilot   (PAD-10) two controllers driving one player simultaneously: no
@@ -154,6 +163,8 @@ def keyboard_type(text: str) -> list[str]:
 
 KEYBOARD_NAME = "Pad 7 \u00e9\u0416"      # a capital, a space, a digit, e-acute and a capital Cyrillic zhe: 11 bytes of UTF-8
 SWEEP_SAMPLES = 14
+GUEST_PAD = "0"          # the first controller to connect takes the free second seat
+JUMP_SAMPLES = 8        # 80 ms apart: the rise and most of the fall of one jump
 MOTOR_SAMPLES = 32      # 100 ms apart: the rumble test's four turns of 600 ms, and its end
 
 
@@ -163,6 +174,35 @@ def sweep(name: str, stick: float) -> list[str]:
     for index in range(SWEEP_SAMPLES):
         lines += ["waitMsec 100", "in_aimAssistSlow", f"echo PAD_STEP {name}_{index}"]
     return lines + ["virtualController axis 0 righty 0", "waitMsec 200"]
+
+
+def tap(button: str, name: str) -> list[str]:
+    """Press and release a button, then where the eyes have come to rest."""
+    return [f"virtualController button 0 {button} 1", WAIT, f"virtualController button 0 {button} 0", "waitMsec 900",
+            *step(name), "getviewpos"]
+
+
+def jump(name: str) -> list[str]:
+    """Hold Jump, sampling the height of the eyes, and land."""
+    lines = ["virtualController button 0 south 1"]
+    for index in range(JUMP_SAMPLES):
+        lines += ["waitMsec 80", *step(f"{name}_{index}"), "getviewpos"]
+    return lines + ["virtualController button 0 south 0", "waitMsec 1200", *step(f"{name}_landed"), "getviewpos"]
+
+
+def split_run(name: str) -> list[str]:
+    """Both seats run forward and back, the first by its movement probe: the
+    speed each reaches, which a crouch cuts, is the state multiplayer reports.
+    Two ways, because a spawn point may face a wall."""
+    lines = []
+    for index, (key, stick) in enumerate((("_forward", -1), ("_back", 1))):
+        lines += [f'set in_movementProbe "{key}"', f"virtualController axis {{guest}} lefty {stick}", "waitMsec 500",
+                  "openq4_reportMPState", *step(f"{name}_{index}")]
+    return lines + ['set in_movementProbe ""', "virtualController axis {guest} lefty 0", "waitMsec 500"]
+
+
+# The next command loads a map, and the commands after it run once that is up.
+STAGE = "@stage"
 
 SCENARIOS = {
     # nothing but a map load and a quit: the reference for the exit code
@@ -313,6 +353,52 @@ SCENARIOS = {
         "listControllers",
         *step("end"),
     ],
+    # Three maps: each stage runs from its own map load (see launch).
+    "crouch": [
+        "virtualController attach xbox", "god", "notarget", "set in_toggleCrouch 1", "waitMsec 1000",
+        *step("standing"), "getviewpos",
+        *tap("east", "down"), *tap("east", "up"),
+        *tap("east", "down_again"), *jump("jump"),
+        # the jump ended the crouch: the next press crouches, it does not stand
+        *tap("east", "down_after_jump"), *tap("east", "up_after_jump"),
+        # a slab a crouched player fits under: Jump ends the crouch, the ceiling keeps the
+        # player down, and once it is gone they stand without another press
+        *tap("east", "down_low"),
+        'spawn func_static name crouch_ceiling solid 1 mins "-160 -160 44" maxs "160 160 52"', WAIT,
+        *tap("south", "under_ceiling"), "remove crouch_ceiling", "waitMsec 900", *step("ceiling_gone"), "getviewpos",
+        # the setting turned off while crouched: the player stands
+        *tap("east", "down_before_off"), "set in_toggleCrouch 0", "waitMsec 900", *step("option_off"), "getviewpos",
+        "virtualController button 0 east 1", "waitMsec 900", *step("held"), "getviewpos",
+        "virtualController button 0 east 0", "waitMsec 900", *step("released"), "getviewpos",
+        # saved crouched, with the toggle on
+        "set in_toggleCrouch 1", WAIT, *tap("east", "down_saved"), "savegame quick", "waitMsec 1500",
+        STAGE, "loadgame quick",
+        "waitMsec 1500", *step("loaded"), "getviewpos", *tap("east", "loaded_down"),
+        STAGE, "map game/walker",
+        "virtualController report", "waitMsec 2500", *step("arrived"), "getviewpos", *tap("east", "arrived_down"),
+        # Jump leaves a vehicle, also with the crouch still on from before it was boarded
+        "testVehicle playerWalker enter", "waitMsec 3500", 'script "$playerWalker.lock( 0 );"', WAIT, "testVehicle playerWalker", *step("boarded"),
+        "virtualController button 0 south 1", WAIT, "virtualController button 0 south 0", "waitMsec 3500",
+        "testVehicle playerWalker", *step("left"), "getviewpos", *tap("east", "left_down"),
+    ],
+    "crouchmp": [
+        "virtualController attach xbox", "waitMsec 1000", "set in_toggleCrouch 1", WAIT,
+        *step("standing"), "getviewpos", *tap("east", "down"), *jump("jump"), *tap("east", "down_again"), *tap("east", "up"),
+        # killed crouched, and back into the match with Jump
+        *tap("east", "down_killed"), "kill", "waitMsec 3000", "openq4_reportMPState", *step("dead"),
+        "virtualController button 0 south 1", WAIT, "virtualController button 0 south 0", "waitMsec 2500",
+        "openq4_reportMPState", *step("respawned"), "getviewpos", *tap("east", "respawned_down"),
+        # killed crouched again, and back with the attack button
+        "kill", "waitMsec 3000", "virtualController axis 0 righttrigger 1", WAIT, "virtualController axis 0 righttrigger 0", "waitMsec 2500",
+        "openq4_reportMPState", *step("respawned_attack"), "getviewpos", *tap("east", "respawned_attack_pressed"),
+    ],
+    "crouchsplit": [
+        "virtualController attach xbox", "virtualController attach playstation", "waitMsec 1500", "set in_toggleCrouch 1", WAIT,
+        "splitscreen status", *step("seated"),
+        *split_run("standing"),
+        "virtualController button {guest} east 1", WAIT, "virtualController button {guest} east 0", "waitMsec 600", *split_run("guest_down"),
+        "virtualController button {guest} east 1", WAIT, "virtualController button {guest} east 0", "waitMsec 600", *split_run("guest_up"),
+    ],
     "rumblelog": [
         "set in_joystickRumbleLog 1", "virtualController attach nomotors", REST,
         *step("idle"), *SHOT, *step("unsupported"),
@@ -387,7 +473,12 @@ SCENARIOS = {
         "openq4_assertMenuActivation 10000", "waitMsec 1500",
         "openq4_retainedGui focus nav_settings", *press("accept"), "waitMsec 1500",
         "openq4_retainedGui focus controls", *press("accept"), "waitMsec 2000",
-        "openq4_retainedGui event tab_controller", "waitMsec 600", "openq4_retainedGui focus controls_layout", "waitMsec 300",
+        # Toggle Crouch stands beside Toggle Zoom for the key, as well as with the controller's buttons
+        "openq4_retainedGui event tab_mouse", "waitMsec 600", "openq4_retainedGui focus controls_crouchkey", *press("accept"), "waitMsec 300",
+        "openq4_retainedGui report", "in_toggleCrouch", 'screenshot "screenshots/controls-mouse.tga"', *step("crouch_chosen"),
+        "openq4_retainedGui event tab_controller", "waitMsec 600", "openq4_retainedGui focus controls_togglecrouch", *press("accept"), "waitMsec 300",
+        "openq4_retainedGui report", "in_toggleCrouch", *step("crouch_cleared"),
+        "openq4_retainedGui focus controls_layout", "waitMsec 300",
         "openq4_retainedGui report", 'screenshot "screenshots/controls-controller.tga"', *step("controller_tab"),
         # Button Layout: Classic to Bumper Jumper
         *press("right"), "waitMsec 500", "in_joystickLayout", "bind JOY1", *step("layout_chosen"),
@@ -560,14 +651,27 @@ SCENARIOS = {
 }
 
 SCENARIO_MAPS = {"walker": "walker"}
+MULTIPLAYER = {"com_gameMode": "MP", "si_gameType": "DM", "si_pure": "0", "net_allowCheats": "1", "net_port": "28341",
+               "ui_spectate": "Play", "ui_ready": "Ready", "si_warmup": "0"}
+SCENARIO_SETTINGS = {"crouchmp": MULTIPLAYER, "crouchsplit": {**MULTIPLAYER, "split_seats": "2"}}
 
 
 def launch(args, name: str) -> tuple[str, object]:
     home = task_path(args.output / name)
     game = home / "baseoq4"
     game.mkdir(parents=True, exist_ok=True)
-    lines = ["waitMsec 2500", *SCENARIOS[name], f"echo PAD_RUNTIME_DONE {name}", "waitMsec 250", "quit"]
-    (game / "controller_runtime.cfg").write_text("\n".join(lines) + "\n", encoding="ascii")
+    stages: list[list[str]] = [["waitMsec 2500"]]
+    for line in [*SCENARIOS[name], f"echo PAD_RUNTIME_DONE {name}", "waitMsec 250", "quit"]:
+        if line == STAGE:
+            stages.append([])
+        elif len(stages) > 1 and not stages[-1]:
+            stages[-2] += [f"set g_autoExecAfterMapLoad controller_runtime_{len(stages)}.cfg", line]
+            stages[-1].append("waitMsec 2500")
+        else:
+            stages[-1].append(line.replace("{guest}", GUEST_PAD))
+    for index, stage in enumerate(stages, 1):
+        config_name = "controller_runtime.cfg" if index == 1 else f"controller_runtime_{index}.cfg"
+        (game / config_name).write_text("\n".join(stage) + "\n", encoding="ascii")
     log_relative = f"logs/controller_{name}.log"
     log_path = game / log_relative
     if log_path.exists():
@@ -589,12 +693,12 @@ def launch(args, name: str) -> tuple[str, object]:
         "fs_devpath": str(home), "fs_cachepath": str(home / "cache"),
         "fs_game": "baseoq4", "si_gameType": "singleplayer", "ui_autoJoin": "1", "ui_retained": "1",
         "r_renderApi": args.renderer, "g_autoExecAfterMapLoad": "controller_runtime.cfg",
-        "g_autoExecAfterMapLoadDelayMs": "500",
+        "g_autoExecAfterMapLoadDelayMs": "500", **SCENARIO_SETTINGS.get(name, {}),
     }
     command = [str(exe)]
     for key, value in settings.items():
         command += ["+set", key, value]
-    command += ["+map", "game/" + SCENARIO_MAPS.get(name, args.map)]
+    command += ["+spawnServer", "mp/q4dm1"] if name in SCENARIO_SETTINGS else ["+map", "game/" + SCENARIO_MAPS.get(name, args.map)]
     stdout_path = game / "logs" / f"controller_{name}.stdout"
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     with stdout_path.open("w", encoding="utf-8") as output:
@@ -652,6 +756,7 @@ class Steps:
                 "count": int(state.group(8)) if state else None,
                 "time": int(state.group(9)) if state else None,
                 "yaw": float(view.group(2)) if view else None,
+                "eye": float(view.group(1).split()[2]) if view else None,
             }
             self.order.append(name)
             previous_text = text
@@ -927,6 +1032,10 @@ OUTPUT_DIR = ROOT / ".tmp/controller-runtime"
 
 def check_menu(steps: Steps, failures: list[str]) -> dict:
     s = steps
+    expect("focus=controls_crouchkey" in s["crouch_chosen"]["since"] and said(s["crouch_chosen"], '"in_toggleCrouch" is:"1"'),
+           "Toggle Crouch chosen from its row on the Mouse tab", failures)
+    expect("focus=controls_togglecrouch" in s["crouch_cleared"]["since"] and said(s["crouch_cleared"], '"in_toggleCrouch" is:"0"'),
+           "the Controller tab's row is the same setting", failures)
     expect("path=guis/menu/settings/controls" in s["controller_tab"]["since"] and "focus=controls_layout" in s["controller_tab"]["since"],
            "the Controller tab opens with the Button Layout row", failures)
     expect(said(s["layout_chosen"], '"in_joystickLayout" is:"2"') and said(s["layout_chosen"], '"JOY1" = "_moveup"'),
@@ -941,9 +1050,9 @@ def check_menu(steps: Steps, failures: list[str]) -> dict:
            said(reset, '"in_joystickResponse" is:"1"') and said(reset, '"in_aimAssist" is:"0"'),
            "Reset Controller restores the controller's buttons and settings", failures)
     expect(said(reset, '"w" = "_back"'), "Reset Controller leaves the keyboard alone", failures)
-    shots = [name for name in ("controls-controller", "controls-aim", "controls-aim-gyro")
+    shots = [name for name in ("controls-mouse", "controls-controller", "controls-aim", "controls-aim-gyro")
              if (OUTPUT_DIR / "menu" / "baseoq4" / "screenshots" / f"{name}.tga").is_file()]
-    expect(len(shots) == 3, f"the three captures were written: {shots}", failures)
+    expect(len(shots) == 4, f"the four captures were written: {shots}", failures)
     return {"captures": len(shots)}
 
 
@@ -1102,6 +1211,60 @@ def check_walker(steps: Steps, failures: list[str]) -> dict:
     }
 
 
+def check_crouch(steps: Steps, failures: list[str]) -> dict:
+    standing = steps["standing"]["eye"]
+    height = {name: round(steps[name]["eye"] - standing, 1) for name in steps.order
+              if name != "standing" and steps[name]["eye"] is not None}
+    apex = max(height[f"jump_{index}"] for index in range(JUMP_SAMPLES))
+    for name in ("down", "down_again", "down_after_jump", "down_low", "under_ceiling", "down_before_off", "held", "down_saved",
+                 "loaded_down"):
+        expect(height[name] < -20.0, f"{name}: the player is not crouched: {height[name]}", failures)
+    for name in ("up", "jump_landed", "up_after_jump", "ceiling_gone", "option_off", "released", "loaded"):
+        expect(abs(height[name]) < 2.0, f"{name}: the player is not standing: {height[name]}", failures)
+    expect(apex > 20.0, f"Jump from a toggled crouch leaves the ground: {apex}", failures)
+    # on another map, the drop of the first press shows the player had arrived standing
+    arrived = round(steps["arrived_down"]["eye"] - steps["arrived"]["eye"], 1)
+    left = round(steps["left_down"]["eye"] - steps["left"]["eye"], 1)
+    expect(arrived < -20.0, f"a new level starts standing: the first press moved the eyes by {arrived}", failures)
+    expect("playerSeat=0" in steps["boarded"]["since"] and "playerSeat=-1" in steps["left"]["since"], "Jump leaves the vehicle", failures)
+    expect(left < -20.0, f"the player left the vehicle standing: the first press moved the eyes by {left}", failures)
+    return {"crouched": height["down"], "jump_apex": apex, "arrived": arrived, "left_vehicle": left}
+
+
+def check_crouchmp(steps: Steps, failures: list[str]) -> dict:
+    standing = steps["standing"]["eye"]
+    height = {name: round(steps[name]["eye"] - standing, 1) for name in ("down", "jump_landed", "down_again", "up", "down_killed")}
+    apex = round(max(steps[f"jump_{index}"]["eye"] for index in range(JUMP_SAMPLES)) - standing, 1)
+    for name in ("down", "down_again", "down_killed"):
+        expect(height[name] < -20.0, f"{name}: the player is not crouched: {height[name]}", failures)
+    for name in ("jump_landed", "up"):
+        expect(abs(height[name]) < 2.0, f"{name}: the player is not standing: {height[name]}", failures)
+    expect(apex > 20.0, f"Jump from a toggled crouch leaves the ground: {apex}", failures)
+    respawned = round(steps["respawned_down"]["eye"] - steps["respawned"]["eye"], 1)
+    attacked = round(steps["respawned_attack_pressed"]["eye"] - steps["respawned_attack"]["eye"], 1)
+    expect(respawned < -20.0, f"respawning with Jump stands: the next press moved the eyes by {respawned}", failures)
+    return {"crouched": height["down"], "jump_apex": apex, "respawned_jump": respawned, "respawned_attack": attacked}
+
+
+def check_crouchsplit(steps: Steps, failures: list[str]) -> dict:
+    def speeds(name: str) -> tuple[float, float]:
+        found = {}
+        for index in (0, 1):
+            for slot, x, y in re.findall(r"MP_PHYSICS slot=(\d+) grounded=\d+ health=-?\d+ velocity=(-?[\d.]+) (-?[\d.]+)",
+                                         steps[f"{name}_{index}"]["since"]):
+                found[int(slot)] = max(found.get(int(slot), 0.0), math.hypot(float(x), float(y)))
+        assert 0 in found and 1 in found, f"{name}: a seat is missing: {found}"
+        return round(found[0], 1), round(found[1], 1)
+
+    result = {name: speeds(name) for name in ("standing", "guest_down", "guest_up")}
+    fast = min(result["standing"])
+    expect(fast > 100.0, f"both seats run: {result['standing']}", failures)
+    expect(result["guest_down"][0] > fast * 0.8 and result["guest_down"][1] < fast * 0.6,
+           f"only the second seat crouches on its press: {result['guest_down']}", failures)
+    expect(min(result["guest_up"]) > fast * 0.8, f"its next press stands it up: {result['guest_up']}", failures)
+    return result
+
+
 def check_flickstick(steps: Steps, failures: list[str]) -> dict:
     s = steps
     right = round(turned(s, "start", "flick_right"), 1)
@@ -1185,7 +1348,7 @@ def check_hdhaptics(steps: Steps, failures: list[str]) -> dict:
             "xbox_rumble": xb_fb["rumble"] - xb_idle["rumble"]}
 
 
-CHECKS = {"flickstick": check_flickstick, "copilot": check_copilot, "hdhaptics": check_hdhaptics, "walker": check_walker, "keyboard": check_keyboard, "testpanel": check_testpanel, "menu": check_menu, "assist": check_assist, "layout": check_layout, "feedback": check_feedback, "rumblelog": check_rumblelog, "gyro": check_gyro, "baseline": lambda steps, failures: {}, "handover": check_handover, "twins": check_twins, "pause": check_pause, "battery": check_battery, "turnrate": check_turnrate}
+CHECKS = {"crouch": check_crouch, "crouchmp": check_crouchmp, "crouchsplit": check_crouchsplit, "flickstick": check_flickstick, "copilot": check_copilot, "hdhaptics": check_hdhaptics, "walker": check_walker, "keyboard": check_keyboard, "testpanel": check_testpanel, "menu": check_menu, "assist": check_assist, "layout": check_layout, "feedback": check_feedback, "rumblelog": check_rumblelog, "gyro": check_gyro, "baseline": lambda steps, failures: {}, "handover": check_handover, "twins": check_twins, "pause": check_pause, "battery": check_battery, "turnrate": check_turnrate}
 
 
 def main() -> int:

@@ -1029,7 +1029,7 @@ bool EvaluateBinding( TRInstance *instance, XrPath binding, float &value, float 
 	x = y = 0.0f;
 	if ( component == "trigger/value" || component == "trigger/click" || component == "trigger" || component == "select/click" ) {
 		value = input.trigger;
-	} else if ( component == "squeeze/value" || component == "squeeze/click" || component == "squeeze" ) {
+	} else if ( component == "squeeze/value" || component == "squeeze/click" || component == "squeeze/force" || component == "squeeze" ) {
 		value = input.squeeze;
 	} else if ( component == "bumper/click" || component == "bumper" ) {
 		value = input.bumper ? 1.0f : 0.0f;

@@ -2344,7 +2344,24 @@ static void R_ScenePackets_AddInteractionPass( idScenePacketFrame &packetFrame, 
 	}
 }
 
-static void R_ScenePackets_AddShadowMapPass( idScenePacketFrame &packetFrame, const viewDef_t *viewDef ) {
+static bool R_ScenePackets_ViewLightHasShadowMapCasters( const viewLight_t *vLight ) {
+	const drawSurf_t *chains[] = {
+		vLight->globalShadowMapCasters, vLight->localShadowMapCasters,
+		vLight->globalShadowMapDynamicCasters, vLight->localShadowMapDynamicCasters,
+		vLight->globalTranslucentShadowMapCasters, vLight->localTranslucentShadowMapCasters,
+		vLight->globalShadowMapStencilSupplements, vLight->localShadowMapStencilSupplements
+	};
+	for ( const drawSurf_t *cursor : chains ) {
+		for ( ; cursor != NULL; cursor = cursor->nextOnLight ) {
+			if ( R_ScenePackets_DrawSurfShadowEligible( cursor ) ) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static void R_ScenePackets_AddShadowMapPass( idScenePacketFrame &packetFrame, const viewDef_t *viewDef, const bool shadowMapCasters ) {
 	if ( !r_useShadowMap.GetBool() || viewDef == NULL ) {
 		return;
 	}
@@ -2356,6 +2373,13 @@ static void R_ScenePackets_AddShadowMapPass( idScenePacketFrame &packetFrame, co
 			vLight = vLight->next, ++lightOrdinal ) {
 		if ( !R_ScenePackets_ViewLightHasMaterialInteractions( vLight )
 				|| !R_ScenePackets_ViewLightCanUseShadowMaps( vLight ) ) {
+			continue;
+		}
+		if ( !shadowMapCasters ) {
+			if ( R_ScenePackets_ViewLightHasShadowMapCasters( vLight ) ) {
+				packetFrame.AddPass( RENDER_PASS_SHADOW_MAP, true );
+				return;
+			}
 			continue;
 		}
 		if ( !R_ScenePackets_AppendShadowChainLazyPass( packetFrame, vLight,
@@ -2548,7 +2572,7 @@ static void R_ScenePackets_AddRootPostProcessPasses( idScenePacketFrame &packetF
 	}
 }
 
-static void R_ScenePackets_AddDrawView( idScenePacketFrame &packetFrame, const viewDef_t *viewDef, bool legacyBridge ) {
+static void R_ScenePackets_AddDrawView( idScenePacketFrame &packetFrame, const viewDef_t *viewDef, bool legacyBridge, const bool shadowMapCasters = true ) {
 	packetFrame.AddLegacyDrawView();
 	if ( !packetFrame.AddScene( viewDef, legacyBridge ) ) {
 		return;
@@ -2557,7 +2581,7 @@ static void R_ScenePackets_AddDrawView( idScenePacketFrame &packetFrame, const v
 	const bool worldView = viewDef != NULL && viewDef->viewEntitys != NULL;
 	if ( worldView ) {
 		R_ScenePackets_AddFilteredDrawSurfPass( packetFrame, viewDef, RENDER_PASS_DEPTH, R_ScenePackets_DrawSurfDepthEligible );
-		R_ScenePackets_AddShadowMapPass( packetFrame, viewDef );
+		R_ScenePackets_AddShadowMapPass( packetFrame, viewDef, shadowMapCasters );
 		R_ScenePackets_AddStencilShadowPass( packetFrame, viewDef );
 		R_ScenePackets_AddInteractionPass( packetFrame, viewDef );
 		R_ScenePackets_AddFilteredDrawSurfPass( packetFrame, viewDef, RENDER_PASS_AMBIENT, R_ScenePackets_DrawSurfAmbientEligible );
@@ -2700,7 +2724,17 @@ bool R_ScenePackets_CommandStreamHasPBR( const emptyCommand_t *cmds ) {
 	return false;
 }
 
-void R_ScenePackets_BuildLegacyCommandStream( const emptyCommand_t *cmds, idScenePacketFrame &packetFrame ) {
+bool R_ScenePackets_ShadowMapCastersRead( const emptyCommand_t *cmds ) {
+	// The shared interaction domain draws from them, the metrics report counts
+	// them, and a frame with PBR surfaces is owned only if every caster material is.
+	return !r_rendererModernVisible.GetBool()
+		|| r_rendererSharedWorldInteraction.GetBool()
+		|| r_rendererMetrics.GetInteger() >= 2
+		|| r_rendererModernLightingParity.GetInteger() != 0
+		|| R_ScenePackets_CommandStreamHasPBR( cmds );
+}
+
+void R_ScenePackets_BuildLegacyCommandStream( const emptyCommand_t *cmds, idScenePacketFrame &packetFrame, const bool shadowMapCasters ) {
 	packetFrame.Clear();
 	packetFrame.MarkBackendDerived();
 	const viewDef_t *lastDrawView = NULL;
@@ -2709,7 +2743,7 @@ void R_ScenePackets_BuildLegacyCommandStream( const emptyCommand_t *cmds, idScen
 		switch ( cmd->commandId ) {
 		case RC_DRAW_VIEW:
 			lastDrawView = reinterpret_cast<const drawSurfsCommand_t *>( cmd )->viewDef;
-			R_ScenePackets_AddDrawView( packetFrame, lastDrawView, true );
+			R_ScenePackets_AddDrawView( packetFrame, lastDrawView, true, shadowMapCasters );
 			break;
 		case RC_DRAW_SPECIAL_EFFECTS:
 			R_ScenePackets_AddCommandPass( packetFrame, RENDER_PASS_SPECIAL_EFFECTS, reinterpret_cast<const drawSpecialEffectsCommand_t *>( cmd )->viewDef, true );

@@ -1434,6 +1434,8 @@ private:
 
 	void					Event_FindEnemy						( float distSquare );
 	void					Event_SetKey						( const char *key, const char *value );
+	void					Event_SetOrigin						( const idVec3 &org );
+	void					Event_SetWorldOrigin				( const idVec3 &org );
 
 	
 	/*

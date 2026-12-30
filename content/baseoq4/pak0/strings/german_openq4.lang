@@ -2888,6 +2888,10 @@
 	"#str_234445"	"Filterstärke"
 	"#str_234446"	"Passt das ganze Bild an, auch Menüs und HUD. Probiere Protan für Rot, Deutan für Grün oder Tritan für Blau."
 	"#str_234447"	"Bestimmt die Stärke des Filters. Bei null siehst du die ursprünglichen Farben."
+	"#str_234448"	"CHEATS"
+	"#str_234449"	"Gefährten schützen"
+	"#str_234450"	"Aus;Ein"
+	"#str_234451"	"Marines auf deiner Seite und die Fahrzeuge, die sie fahren, verlieren keine Gesundheit. Tode, die zur Handlung gehören, geschehen trotzdem."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Fröhlich"

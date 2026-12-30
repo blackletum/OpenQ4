@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Regression contract for Vulkan GUI image residency during level loads."""
+"""Regression contract for Vulkan image residency: GUI draws and lit draws load what a level load purged or missed."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,6 +137,122 @@ def validate_vulkan_lazy_residency_contract() -> None:
     )
 
 
+# VK_Exec_ResidentImage runs as compiled, around doubles of what it asks.
+RESIDENT_SUPPORT = r"""
+#undef NDEBUG
+#include <cassert>
+#include <cstddef>
+static int now = 1000, reads = 0, warnings = 0;
+static bool loadWorks = true, tableFull = false, onRenderThread = false, overlap = false;
+struct idImage {
+	bool loaded = false;
+	int retryMsec = 0;
+	bool IsLoaded() const { return loaded; }
+	bool DemandLoadDue( int t ) const { return t >= retryMsec; }
+	void DeferDemandLoad( int until ) { retryMsec = until; }
+	void ActuallyLoadImage( bool ) { ++reads; loaded = loadWorks; }
+	const char *GetName() const { return "textures/test"; }
+};
+struct { void Warning( const char *, const char * ) { ++warnings; } } commonDouble, *common = &commonDouble;
+static int Sys_Milliseconds() { return now; }
+static bool VK_Image_TableExhausted() { return tableFull; }
+static bool R_RenderThread_OnRenderThread() { return onRenderThread; }
+static bool R_RenderThread_FrontEndMayOverlap() { return overlap; }
+"""
+
+RESIDENT_CASES = r"""
+int main() {
+	idImage white, wall;
+	white.loaded = true;
+	// a texture the level load missed is loaded by the first draw that needs it
+	assert( VK_Exec_ResidentImage( &wall, &white ) == &wall && reads == 1 );
+	assert( VK_Exec_ResidentImage( &wall, &white ) == &wall && reads == 1 );
+	assert( VK_Exec_ResidentImage( nullptr, &white ) == &white );
+	// one that cannot be loaded leaves the surface drawn, and is read again only after a wait
+	idImage broken;
+	loadWorks = false;
+	assert( VK_Exec_ResidentImage( &broken, &white ) == &white && reads == 2 && warnings == 1 );
+	now += 16;
+	assert( VK_Exec_ResidentImage( &broken, &white ) == &white && reads == 2 );
+	loadWorks = true;
+	now += VK_DEMAND_LOAD_RETRY_MSEC;
+	assert( VK_Exec_ResidentImage( &broken, nullptr ) == &broken && reads == 3 );
+	// a full image table is known without reading a file; a freed slot lets the load through
+	idImage waiting;
+	tableFull = true;
+	assert( VK_Exec_ResidentImage( &waiting, &white ) == &white && reads == 3 );
+	tableFull = false;
+	assert( VK_Exec_ResidentImage( &waiting, &white ) == &waiting && reads == 4 );
+	// files are never read on a render thread the front end may be running beside
+	idImage threaded;
+	onRenderThread = overlap = true;
+	assert( VK_Exec_ResidentImage( &threaded, &white ) == &white && reads == 4 );
+	overlap = false;
+	assert( VK_Exec_ResidentImage( &threaded, &white ) == &threaded && reads == 5 );
+	return 0;
+}
+"""
+
+
+def validate_resident_image_behavior() -> None:
+    executor = read("src/renderer/Vulkan/vk_GuiExecutor.cpp")
+    retry = next(line for line in executor.splitlines() if line.startswith("static const int VK_DEMAND_LOAD_RETRY_MSEC"))
+    source = "\n".join((
+        RESIDENT_SUPPORT,
+        retry,
+        braced_body(executor, "idImage *VK_Exec_ResidentImage( idImage *image, idImage *standIn )", "resident image"),
+        RESIDENT_CASES,
+    ))
+    compiler = next((path for name in ("clang++", "g++", "c++") if (path := shutil.which(name))), None)
+    if compiler is None:
+        raise RuntimeError("a C++ compiler is required")
+    (ROOT / ".tmp").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="residency-", dir=ROOT / ".tmp") as directory:
+        cpp = Path(directory) / "residency.cpp"
+        cpp.write_text(source, encoding="utf-8")
+        exe = Path(directory) / ("residency.exe" if os.name == "nt" else "residency")
+        subprocess.run([compiler, "-std=c++20", str(cpp), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+
+
+def validate_lit_draw_residency_contract() -> None:
+    """A lit draw that skips a missing texture is a black surface (#259)."""
+    interactions = read("src/renderer/Vulkan/vk_Interactions.cpp")
+    single = braced_body(interactions, "static void VK_DrawSingleInteractionMode(", "Vulkan interaction draw")
+    # the stand-in of each slot leaves the surface lit
+    for needle in (
+        "nativePBR ? pbr.normalImage : din->bumpImage, globalImages->flatNormalMap )",
+        "nativePBR ? pbr.albedoImage : din->diffuseImage, globalImages->whiteImage )",
+        "nativePBR ? pbrDataImage : globalImages->blackImage )",
+        "VK_Exec_ResidentImage( din->lightFalloffImage, globalImages->noFalloffImage )",
+        "VK_Exec_ResidentImage( din->lightImage, globalImages->whiteImage )",
+    ):
+        require(single, needle, "resident images of a Vulkan interaction")
+    # outside developer mode the default image is black
+    if "defaultImage" in single:
+        raise AssertionError("a lit draw must not fall back to the default image")
+    ready = braced_body(interactions, "static bool VK_PBRImageReady(", "PBR image readiness")
+    require(ready, "VK_Exec_ResidentImage( image, NULL ) != NULL", "PBR images load before a material turns classic")
+    blend = braced_body(interactions, "static void VK_BlendLight( const drawSurf_t *drawSurfs, const drawSurf_t *drawSurfs2 )", "blend light")
+    if blend.count("VK_Exec_ResidentImage(") != 2:
+        raise AssertionError("a blend light's falloff and stage images must be resident")
+    for path, count in (
+        ("src/renderer/Vulkan/vk_ClusteredLighting.cpp", 3),
+        ("src/renderer/Vulkan/vk_ShadowMap.cpp", 3),
+        ("src/renderer/Vulkan/vk_SurfaceBuffer.cpp", 1),
+    ):
+        if read(path).count("VK_Exec_ResidentImage(") != count:
+            raise AssertionError(f"{path} must load the images it draws with")
+    executor = read("src/renderer/Vulkan/vk_GuiExecutor.cpp")
+    for signature in ("static bool VK_Exec_FillDepthSurface(", "static bool VK_Exec_FillDepthPhaseParallel("):
+        depth = braced_body(executor, signature, "alpha-tested depth")
+        # without its depth an alpha-tested surface fails every EQUAL-tested light
+        require(depth, "VK_Exec_ResidentImage( depthImage, globalImages->whiteImage )", signature)
+    # a freed slot ends the refusal, or one full level would block loads for good
+    purge = braced_body(read("src/renderer/Vulkan/vk_Image.cpp"), "void idImage::PurgeImage( void )", "Vulkan image purge")
+    require_order(purge, ("memset( entry, 0, sizeof( *entry ) );", "vkImageTableWarned = false;"), "image slot release")
+
+
 def validate_ci_registration() -> None:
     validator = read("tools/validation/openq4_validate.py")
     commit = read(".github/workflows/commit-validation.yml")
@@ -154,6 +274,8 @@ def validate_ci_registration() -> None:
 def main() -> None:
     validate_level_load_residency_scenario()
     validate_vulkan_lazy_residency_contract()
+    validate_resident_image_behavior()
+    validate_lit_draw_residency_contract()
     validate_ci_registration()
     print("renderer_vulkan_gui_residency: ok")
 

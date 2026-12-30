@@ -199,12 +199,23 @@ int R_TemporalPresentation_HistorySlot( void ) {
 	return idMath::ClampInt( 0, MAX_TEMPORAL_HISTORY_SLOTS - 1, seatSlot * 2 + eyeOffset );
 }
 
+bool R_TemporalPresentation_ScreenSpaceEffectsSupported( void ) {
+#if defined( OPENQ4_RENDERER_GLES_MODULE )
+	return false;
+#elif defined( OPENQ4_RENDERER_VK_MODULE )
+	return true;
+#else
+	return glConfig.GLSLProgramAvailable && glConfig.GLSL130Available;
+#endif
+}
+
 // REN-09 moved the froxel leaf out of the presentation tail: it scatters the
 // view's lights in the scene before translucent surfaces (VolumetricLighting.h)
 // and needs neither the resolve nor its history, so it no longer requests
 // this tail and runs in VR too.
 static advancedScreenSpaceConfig_t R_TemporalPresentation_BuildAdvancedScreenSpaceConfig( void ) {
-	const bool allowed = !R_TemporalPresentation_VRFrame();
+	const bool allowed = !R_TemporalPresentation_VRFrame()
+		&& R_TemporalPresentation_ScreenSpaceEffectsSupported();
 	return AdvancedScreenSpaceCore_Build(
 		allowed && r_rendererModernQuality.GetBool(),
 		false,

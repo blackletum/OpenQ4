@@ -556,7 +556,10 @@ typedef enum {
 temporalSurfaceMotion_t R_ScenePackets_TemporalSurfaceMotion( const drawSurf_t *drawSurf );
 // Reactive strength [0,1] written for a REACTIVE surface.
 float R_ScenePackets_TemporalSurfaceReactiveStrength( const drawSurf_t *drawSurf );
-void R_ScenePackets_BuildLegacyCommandStream( const emptyCommand_t *cmds, idScenePacketFrame &packetFrame );
+// Whether anything reads the caster packets of the shadow map pass. ARB2's own
+// lists fill the maps the modern path samples; without a reader the pass has no draws.
+bool R_ScenePackets_ShadowMapCastersRead( const emptyCommand_t *cmds );
+void R_ScenePackets_BuildLegacyCommandStream( const emptyCommand_t *cmds, idScenePacketFrame &packetFrame, bool shadowMapCasters = true );
 // True when a view of the command stream draws a PBR-authored material.
 bool R_ScenePackets_CommandStreamHasPBR( const emptyCommand_t *cmds );
 void R_ScenePackets_LogIfVerbose( const idScenePacketFrame &packetFrame );

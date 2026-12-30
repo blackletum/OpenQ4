@@ -5204,7 +5204,9 @@ bool Runtime::Frame(const Viewport& viewport, double seconds) {
 	}
 	impl->backend->renderer.EndFrame();
 	if (!replayed) impl->backend->renderer.FinishRecording();
-	impl->paintDirty=false;
+	// A vector drawn between scales compiles exactly on its next render, which
+	// neither a recording nor an unchanged frame may skip.
+	impl->paintDirty=statistics.vectorScaleReuses!=0;
 	impl->changedProjections.clear();
 	// RmlUi resolves transform state while rendering. Hit/navigation bounds
 	// therefore follow the just-presented frame, not stale transform matrices.

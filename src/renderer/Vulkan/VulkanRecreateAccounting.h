@@ -20,6 +20,7 @@ typedef enum {
 	VK_RECREATE_SWAP_INTERVAL,          // requested swap interval changed
 	VK_RECREATE_HDR_OUTPUT,             // requested or display HDR output state changed
 	VK_RECREATE_LOW_LATENCY,            // VK_NV_low_latency2 swapchain mode toggled
+	VK_RECREATE_RESTORED,               // the window has an area again after being minimized
 	VK_RECREATE_OTHER,                  // explicit recovery, withheld images, or torn-down swapchain
 	VK_RECREATE_REASON_COUNT
 } vkRecreateReason_t;
@@ -43,6 +44,7 @@ inline const char *VK_RecreateAccounting_ReasonName( vkRecreateReason_t reason )
 		case VK_RECREATE_SWAP_INTERVAL: return "swap-interval";
 		case VK_RECREATE_HDR_OUTPUT: return "hdr-output";
 		case VK_RECREATE_LOW_LATENCY: return "low-latency";
+		case VK_RECREATE_RESTORED: return "restored";
 		case VK_RECREATE_OTHER:
 		default: return "other";
 	}

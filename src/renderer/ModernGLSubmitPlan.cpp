@@ -791,6 +791,7 @@ bool idModernGLSubmitPlan::AddCommand( const modernGLDrawPlanEntry_t &entry ) {
 	command.modelViewMatrixLocation = entry.modelViewMatrixLocation;
 	command.projectionMatrixLocation = entry.projectionMatrixLocation;
 	command.classicStageLocation = entry.classicStageLocation;
+	command.lightsExcludedLocation = entry.lightsExcludedLocation;
 	command.debugColorLocation = entry.debugColorLocation;
 	command.localParamsLocation = entry.localParamsLocation;
 	command.pbrIBLLocation = entry.pbrIBLLocation;

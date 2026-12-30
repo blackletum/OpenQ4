@@ -709,6 +709,10 @@ void R_Volumetric_PrintStatus() {
 		r_volumetricLightLimit.GetFloat(), r_volumetricFillLimit.GetFloat(), r_volumetricTotalLimit.GetFloat(),
 		r_volumetricFogVolumes.GetBool() ? 1 : 0, r_volumetricFogIntensity.GetFloat(),
 		rg_volumetricTargetAllocations );
+#if defined( OPENQ4_RENDERER_GLES_MODULE )
+	// No pass in this module scatters light, so no view ever reports.
+	common->Printf( "Volumetric lighting gles: effective=0 decline=opengl-es-module\n" );
+#endif
 	for ( int slot = 0; slot < 2; slot++ ) {
 		const volumetricViewStats_t &stats = rg_volumetricStats[slot];
 		if ( rg_volumetricStatsBackend[slot][0] == '\0' ) {

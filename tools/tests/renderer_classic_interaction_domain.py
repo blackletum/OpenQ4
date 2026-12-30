@@ -83,7 +83,63 @@ def reject_raw_authored_reads(body: str, label: str) -> None:
         raise AssertionError(f"{label} rereads authored material state: {', '.join(found)}")
 
 
+SHADOW_CASTER_TOKENS = (
+    "SCENE_SHADOW_CASTER_", "shadowCasterClass", "shadowLightOrdinal", "shadowChainOrdinal", "shadowSourceOrdinal",
+)
+
+
+def check_shadow_map_caster_readers(sources: dict[str, str]) -> None:
+    """The modern OpenGL frame leaves these packets out unless a listed reader is on.
+
+    A new reader would find an empty pass, so it has to be named in
+    R_ScenePackets_ShadowMapCastersRead and here.
+    """
+    casters = {name for name, text in sources.items() if any(token in text for token in SHADOW_CASTER_TOKENS)}
+    if casters != {"ScenePackets.cpp", "ClassicInteractionDomain.cpp"}:
+        raise AssertionError(f"shadow caster packets are read in {sorted(casters)}")
+    passes = {name for name, text in sources.items() if "RENDER_PASS_SHADOW_MAP" in text}
+    if passes != {
+        "ClassicInteractionDomain.cpp", "ClassicWorldAmbientDomain.cpp", "draw_common.cpp",
+        "ModernGLDrawPlan.cpp", "ModernGLExecutor.cpp", "ModernGLShaderLibrary.cpp",
+        "ModernGLSubmitPlan.cpp", "RenderGraph.cpp", "ScenePackets.cpp",
+    }:
+        raise AssertionError(f"the shadow map pass is named in {sorted(passes)}")
+    reject(
+        compact(sources["ModernGLExecutor.cpp"]),
+        compact("R_ModernGLExecutor_ExecuteVisibleDepthPass( RENDER_PASS_SHADOW_MAP"),
+        "a draw of the shadow map pass's commands",
+    )
+    require_order(
+        function_body(sources["ScenePackets.cpp"], "bool R_ScenePackets_ShadowMapCastersRead("),
+        (
+            "!r_rendererModernVisible.GetBool()",
+            "r_rendererSharedWorldInteraction.GetBool()",
+            "r_rendererMetrics.GetInteger() >= 2",
+            "r_rendererModernLightingParity.GetInteger() != 0",
+            "R_ScenePackets_CommandStreamHasPBR( cmds )",
+        ),
+        "every reader of the shadow caster packets",
+    )
+
+
+def validate_shadow_map_caster_readers() -> None:
+    sources = {path.name: path.read_text(encoding="utf-8", errors="replace")
+               for path in (ROOT / "src/renderer").rglob("*.cpp")}
+    check_shadow_map_caster_readers(sources)
+    for name, text in (
+        ("ModernShadowPlanner.cpp", "\nstatic int Reader( const drawPacket_t &p ) { return p.shadowCasterClass; }\n"),
+        ("RenderGraphResources.cpp", "\nstatic bool Reader( const drawPacket_t &p ) { return p.passCategory == RENDER_PASS_SHADOW_MAP; }\n"),
+        ("ModernGLExecutor.cpp", "\nvoid Reader() { R_ModernGLExecutor_ExecuteVisibleDepthPass( RENDER_PASS_SHADOW_MAP, stats, NULL ); }\n"),
+    ):
+        try:
+            check_shadow_map_caster_readers({**sources, name: sources[name] + text})
+        except AssertionError:
+            continue
+        raise AssertionError(f"a new reader in {name} goes unnoticed")
+
+
 def main() -> None:
+    validate_shadow_map_caster_readers()
     header = read("src/renderer/ClassicInteractionDomain.h")
     source = read("src/renderer/ClassicInteractionDomain.cpp")
     shadow_classification = read("src/renderer/ShadowMapClassification.cpp")

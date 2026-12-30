@@ -397,6 +397,7 @@ static VkDescriptorSet VK_SurfaceBuffer_AllocSet( VkDescriptorSetLayout layout )
 }
 
 static VkDescriptorSet VK_SurfaceBuffer_Descriptor( idImage *image ) {
+	image = VK_Exec_ResidentImage( image, NULL );
 	VkDescriptorSet set = image != NULL ? VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true ) : VK_NULL_HANDLE;
 	return set != VK_NULL_HANDLE ? set : VK_Exec_ImageDescriptor( globalImages->whiteImage->GetDeviceHandle(), true );
 }
@@ -1206,6 +1207,7 @@ bool VK_SurfaceBuffer_DrawView( const viewDef_t *viewDef, drawSurf_t **drawSurfs
 		block.frameInfo[ 3 ] = status.ownDepth ? 1.0f : 0.0f;
 		block.filterInfo[ 3 ] = base.topDown ? static_cast<float>( base.targetHeight ) : 0.0f;
 		status.depthLevels = R_SurfaceBuffer_DepthLevels( consumers, block, SURFACE_DEPTH_MIPS );
+		status.levelsDispatched = true;
 		vkSurface.linearDepth = VK_SurfaceBuffer_BuildPyramid( worldDepth );
 		if ( vkSurface.linearDepth && ( consumers & SURFACE_CONSUMER_OCCLUSION ) != 0 ) {
 			vkGpuPhaseScope timing( VK_Exec_ActiveCmd(), VK_GPU_PHASE_SURFACE_OCCLUSION );

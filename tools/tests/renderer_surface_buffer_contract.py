@@ -49,12 +49,17 @@ def validate_shared_shader_text() -> None:
         vulkan = body(read(SHADERS / f"{name}.glsl"), mark, f"{name}.glsl")
         opengl = body(read(PROGRAMS / f"{name}.fs"), mark, f"{name}.fs")
         assert vulkan == opengl, f"{name}.glsl and {name}.fs differ between their marks"
-    # The compute pyramid builds what the OpenGL passes build.
-    occlusion, compute = read(SHADERS / "surface_ao.glsl"), read(SHADERS / "surface_depth.comp")
-    for signature in ("float LinearizeDepth( float depth )", "float FilterDepthBlock( vec4 depths, float radius )"):
-        assert function(occlusion, signature, "surface_ao.glsl") \
-            == function(compute, signature, "surface_depth.comp").replace("pc.depthInfo", "depthInfo"), \
-            f"surface_depth.comp: {signature} differs from surface_ao.glsl"
+    # Both compute programs build the levels that the OpenGL passes draw.
+    occlusion = read(SHADERS / "surface_ao.glsl")
+    for path in (SHADERS / "surface_depth.comp", RENDERER / "draw_surfacebuffer.cpp"):
+        for signature in ("float LinearizeDepth( float depth )", "float FilterDepthBlock( vec4 depths, float radius )"):
+            assert function(occlusion, signature, "surface_ao.glsl") \
+                == function(read(path), signature, path.name).replace("pc.depthInfo", "depthInfo"), \
+                f"{path.name}: {signature} differs from surface_ao.glsl"
+    # A dispatch waits for the last eye's or frame's reads only where it is told to.
+    dispatch = function(read(RENDERER / "draw_surfacebuffer.cpp"), "static void RB_SurfaceBuffer_DispatchPyramid(", "draw_surfacebuffer.cpp")
+    assert 0 < dispatch.find("glMemoryBarrier( GL_SHADER_IMAGE_ACCESS_BARRIER_BIT );") < dispatch.find("glDispatchCompute(") \
+        < dispatch.find("glMemoryBarrier( GL_TEXTURE_FETCH_BARRIER_BIT"), "draw_surfacebuffer.cpp: the dispatch needs a barrier on either side"
     # The passes read one buffer: its texels and the pyramid mean one thing.
     reflection = read(SHADERS / "surface_ssr.glsl")
     for signature in ("vec2 EncodeOctahedral( vec3 n )", "vec3 DecodeOctahedral( vec2 e )", "float SurfaceKind( vec4 surface )",

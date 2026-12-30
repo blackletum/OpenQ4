@@ -26,8 +26,8 @@ version.
 
 idCVar r_parallelFrontEndStages( "r_parallelFrontEndStages", "3", CVAR_RENDERER | CVAR_INTEGER,
 	"front-end geometry prepared on foreground jobs while r_parallelFrontEnd is on: 1 = light interactions, 2 = material deforms and decals (bits add up)", 0, 3, idCmdSystem::ArgCompletion_Integer<0,3> );
-idCVar r_parallelFrontEndMinCost( "r_parallelFrontEndMinCost", "600", CVAR_RENDERER | CVAR_INTEGER,
-	"estimated microseconds of front-end geometry work below which one thread does it; 0 = always share it", 0, 100000 );
+idCVar r_parallelFrontEndMinCost( "r_parallelFrontEndMinCost", "150", CVAR_RENDERER | CVAR_INTEGER,
+	"microseconds that sharing a view's geometry work must be expected to take off the main thread, below which that does it alone; 0 = always share", 0, 100000 );
 idCVar r_parallelFrontEndVerify( "r_parallelFrontEndVerify", "0", CVAR_RENDERER | CVAR_BOOL,
 	"work out every shared light-interaction result again on the main thread, and vertex streams where they can be read, and count differences (rendererFrontEndPrepStatus)" );
 

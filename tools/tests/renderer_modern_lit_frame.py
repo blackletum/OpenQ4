@@ -32,6 +32,7 @@ which starts each one with the settings it is written for.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -105,6 +106,15 @@ VIEWS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     "q4dm1": ("mp/q4dm1", (
         ("spawn", ""),
     )),
+    "airdefense2": ("game/airdefense2", (
+        ("start", ""),
+    )),
+}
+
+# Views only the image comparison takes, once. The eye stands at a wall, so no weapon is drawn.
+WEAPONLESS_VIEWS: dict[str, tuple[tuple[str, str], ...]] = {
+    # more shadow-mapped lights than a view gets maps for, of like importance
+    "q4dm1": (("lamps", "setviewpos -3100 3673 260 0 78 0"),),
 }
 
 # Each entry: the weapon, commands once it is raised, commands just before the freeze.
@@ -127,6 +137,7 @@ DEFAULT_WEAPONS = {
     "airdefense1": ("machinegun", "machinegun_scope", "machinegun_fire", "railgun", "gunfov"),
     "hub2": ("shotgun", "hyperblaster_fire", "nailgun", "lightninggun"),
     "q4dm1": ("machinegun", "rocketlauncher_fire", "dmg"),
+    "airdefense2": ("machinegun",),
 }
 
 def path_commands(modern: bool, shapes: int) -> list[str]:
@@ -263,6 +274,8 @@ def ownership(info: str) -> dict[str, object]:
         "stencilLights": fields.get("stencilLights", -1), "singlePass": fields.get("singlePass", -1),
         "ambientDraws": fields.get("ambientDraws", -1), "translucent": fields.get("translucent", -1),
         "deferGrid": fields.get("deferGrid", -1), "deferFog": fields.get("deferFog", -1),
+        "residual": {name: int(count) for name, count in
+                     re.findall(r"([\w-]+)=(\d+)", line_after("Modern classic residual lights:")) if count != "0"},
         "timing": line_after("Modern GL timing(us):").strip(),
         "gpuPasses": line_after("GL GPU pass timing(us):").strip(),
     }
@@ -284,21 +297,26 @@ def freeze_commands(place: str, weapon: str) -> list[str]:
     return lines + [f"testWeaponScope {entity}", "wait 150", *raised, *last, "g_stopTime 1", "wait 12"]
 
 
-def capture_script(views, weapons, shapes: int) -> list[str]:
+STILL_FRAMES = (7, 20, 37)
+
+
+def capture_script(captures, shapes: int) -> list[str]:
     lines = ["wait 90", "god", "notarget", "noclip", "give all", "wait 10"]
     modern, classic = path_commands(True, shapes), path_commands(False, shapes)
-    for view, place in views:
-        for weapon in weapons:
-            name = f"{view}_{weapon}"
-            lines += freeze_commands(place, weapon) + classic + ["wait 6"]
-            lines += shot(f"{name}_arb2") + shot(f"{name}_arb2_again")
-            lines += modern + ["wait 10"] + shot(f"{name}_modern") + report(f"{name}_modern")
-            lines += [f"r_rendererModernClassicShapes {shapes & ~SHAPE_DEPTH_HACK}", "wait 6"]
-            lines += shot(f"{name}_rollback") + report(f"{name}_rollback")
-            lines += classic + ["wait 6"] + shot(f"{name}_after")
-            lines += ["ui_showGun 0", "wait 8"] + shot(f"{name}_hidden")
-            lines += modern + ["wait 10"] + shot(f"{name}_hidden_modern") + report(f"{name}_hidden_modern")
-            lines += classic + ["wait 4", "ui_showGun 1", "wait 8"]
+    for view, place, weapon, _ in captures:
+        name = f"{view}_{weapon}"
+        lines += freeze_commands(place, weapon) + classic + ["wait 6"]
+        lines += shot(f"{name}_arb2") + shot(f"{name}_arb2_again")
+        lines += modern + ["wait 10"] + shot(f"{name}_modern") + report(f"{name}_modern")
+        # frames apart by no common step: whatever takes turns must not line up with them
+        for index, frames in enumerate(STILL_FRAMES):
+            lines += [f"wait {frames}"] + shot(f"{name}_modern_still{index}")
+        lines += [f"r_rendererModernClassicShapes {shapes & ~SHAPE_DEPTH_HACK}", "wait 6"]
+        lines += shot(f"{name}_rollback") + report(f"{name}_rollback")
+        lines += classic + ["wait 6"] + shot(f"{name}_after")
+        lines += ["ui_showGun 0", "wait 8"] + shot(f"{name}_hidden")
+        lines += modern + ["wait 10"] + shot(f"{name}_hidden_modern") + report(f"{name}_hidden_modern")
+        lines += classic + ["wait 4", "ui_showGun 1", "wait 8"]
     return lines + ["g_stopTime 0", "wait 4", "quit"]
 
 
@@ -313,6 +331,9 @@ def identity_script(views, weapons, shapes: int) -> list[str]:
             for weapon in weapons:
                 name = f"{view}_{weapon}"
                 lines += freeze_commands(place, weapon)
+                if used:
+                    # Hiding the weapon ends its muzzle flash, so do it before the first of the two frames as well.
+                    lines += ["ui_showGun 0", "wait 8", "ui_showGun 1", "wait 8"]
                 lines += shot(f"{name}_{'before' if used else 'off'}") + ["ui_showGun 0", "wait 8"]
                 lines += shot(f"{name}_{'hidden_before' if used else 'hidden'}")
                 if used:
@@ -421,63 +442,73 @@ def run_identity(args, map_key: str, shadow: str) -> dict[str, object]:
 
 def run_images(args, map_key: str, shadow: str) -> dict[str, object]:
     map_name, views = VIEWS[map_key]
-    views = [view for view in views if not args.view or view[0] in args.view]
     weapons = args.weapon or DEFAULT_WEAPONS[map_key]
+    # view, how to get there, weapon, whether the picture shows it
+    captures = [(view, place, weapon, "scope" not in weapon) for view, place in views for weapon in weapons]
+    captures += [(view, place, "machinegun", False) for view, place in WEAPONLESS_VIEWS.get(map_key, ())]
+    captures = [capture for capture in captures if not args.view or capture[0] in args.view]
     cvars = {**SHADOW_MODES[shadow], "r_customWidth": args.width, "r_customHeight": args.height,
              "r_windowWidth": args.width, "r_windowHeight": args.height,
              "r_glDebugContext": int(args.gl_debug), "r_glDebugOutput": 1, "r_glDebugSynchronous": int(args.gl_debug)}
     cvars.update(dict(item.split("=", 1) for item in args.set))
     save = args.output / f"{map_key}-{shadow}"
     code, log = run_client(args.binary, save, args.basepath, map_name, cvars,
-                           capture_script(views, weapons, args.shapes), args.timeout)
+                           capture_script(captures, args.shapes), args.timeout)
     failures = log_failures(log)
     if code != 0:
         failures.append(f"client exit {code}")
     shots = save / "baseoq4" / "screenshots"
     results = []
-    for view, _ in views:
-        for weapon in weapons:
-            name = f"{view}_{weapon}"
-            files = {key: shots / f"{name}_{key}.tga" for key in
-                     ("arb2", "arb2_again", "modern", "rollback", "after", "hidden", "hidden_modern")}
-            missing = [key for key, path in files.items() if not path.is_file()]
-            if missing:
-                failures.append(f"{name}: no capture for {', '.join(missing)}")
-                continue
-            entry: dict[str, object] = {"name": name, "noise": compare(files["arb2"], files["arb2_again"])}
-            gun = shots / f"{name}_mask.png"
-            entry["gunPixels"] = write_mask(files["arb2"], files["hidden"], gun)
-            entry["shown"] = compare(files["arb2"], files["modern"])
-            entry["gun"] = compare(files["arb2"], files["modern"], gun) if entry["gunPixels"] else None
-            entry["hidden"] = compare(files["hidden"], files["hidden_modern"])
-            entry["owner"] = ownership(section(log, f"{name}_modern"))
-            entry["ownerRollback"] = ownership(section(log, f"{name}_rollback"))
-            entry["ownerHidden"] = ownership(section(log, f"{name}_hidden_modern"))
-            entry["rollbackIdentical"] = digest(files["rollback"]) == digest(files["arb2"])
-            entry["afterIdentical"] = digest(files["after"]) == digest(files["arb2"])
-            write_difference(files["arb2"], files["modern"], shots / f"{name}_difference.png")
-            results.append(entry)
-            owner, rolled, hidden = entry["owner"], entry["ownerRollback"], entry["ownerHidden"]
-            weapon_drawn = "scope" not in weapon
-            if entry["noise"]["max"] != 0:
-                failures.append(f"{name}: the frozen ARB2 frame is not still: {entry['noise']}")
-            if weapon_drawn and not entry["gunPixels"]:
-                failures.append(f"{name}: hiding the weapon changed nothing")
-            for label, state in (("shown", owner), ("hidden", hidden)):
-                if state["executed"] != 1 or state["composed"] != 1:
-                    failures.append(f"{name}: {label} frame not owned: decline={state['decline']} "
-                                    f"refusal={state['refusal']} blocker={state['blocker']}")
-                if entry[label]["mean"] > args.max_mean:
-                    failures.append(f"{name}: {label} mean difference {entry[label]['mean']}")
-            if weapon_drawn and entry["gunPixels"]:
-                if owner["executed"] == 1 and owner["viewmodel"] <= 0:
-                    failures.append(f"{name}: no view-model draw in the modern frame")
-                if rolled["executed"] != 0 or not str(rolled["decline"]).startswith("rollback-depth-hack"):
-                    failures.append(f"{name}: cleared shape did not decline by name: {rolled['decline']}")
-                if not entry["rollbackIdentical"]:
-                    failures.append(f"{name}: rolled-back frame differs from ARB2")
-            if not entry["afterIdentical"]:
-                failures.append(f"{name}: ARB2 frame changed after the modern path was turned off")
+    for view, _, weapon, weapon_drawn in captures:
+        name = f"{view}_{weapon}"
+        files = {key: shots / f"{name}_{key}.tga" for key in
+                 ("arb2", "arb2_again", "modern", "rollback", "after", "hidden", "hidden_modern")}
+        missing = [key for key, path in files.items() if not path.is_file()]
+        if missing:
+            failures.append(f"{name}: no capture for {', '.join(missing)}")
+            continue
+        entry: dict[str, object] = {"name": name, "weapon": weapon_drawn,
+                                    "noise": compare(files["arb2"], files["arb2_again"])}
+        gun = shots / f"{name}_mask.png"
+        entry["gunPixels"] = write_mask(files["arb2"], files["hidden"], gun)
+        entry["shown"] = compare(files["arb2"], files["modern"])
+        entry["gun"] = compare(files["arb2"], files["modern"], gun) if entry["gunPixels"] else None
+        entry["hidden"] = compare(files["hidden"], files["hidden_modern"])
+        entry["owner"] = ownership(section(log, f"{name}_modern"))
+        entry["ownerRollback"] = ownership(section(log, f"{name}_rollback"))
+        entry["ownerHidden"] = ownership(section(log, f"{name}_hidden_modern"))
+        entry["rollbackIdentical"] = digest(files["rollback"]) == digest(files["arb2"])
+        entry["afterIdentical"] = digest(files["after"]) == digest(files["arb2"])
+        write_difference(files["arb2"], files["modern"], shots / f"{name}_difference.png")
+        results.append(entry)
+        owner, rolled, hidden = entry["owner"], entry["ownerRollback"], entry["ownerHidden"]
+        if entry["noise"]["max"] != 0:
+            failures.append(f"{name}: the frozen ARB2 frame is not still: {entry['noise']}")
+        for index in range(len(STILL_FRAMES)):
+            later = shots / f"{name}_modern_still{index}.tga"
+            if not later.is_file():
+                failures.append(f"{name}: no capture for modern_still{index}")
+            elif digest(later) != digest(files["modern"]):
+                failures.append(f"{name}: the frozen modern frame is not still: {compare(files['modern'], later)}")
+        if view in dict(WEAPONLESS_VIEWS.get(map_key, ())) and shadow == "shadowmap" and not owner["residual"].get("policy"):
+            failures.append(f"{name}: no light was over the shadow map budget, so nothing could take turns")
+        if weapon_drawn and not entry["gunPixels"]:
+            failures.append(f"{name}: hiding the weapon changed nothing")
+        for label, state in (("shown", owner), ("hidden", hidden)):
+            if state["executed"] != 1 or state["composed"] != 1:
+                failures.append(f"{name}: {label} frame not owned: decline={state['decline']} "
+                                f"refusal={state['refusal']} blocker={state['blocker']}")
+            if entry[label]["mean"] > args.max_mean:
+                failures.append(f"{name}: {label} mean difference {entry[label]['mean']}")
+        if weapon_drawn and entry["gunPixels"]:
+            if owner["executed"] == 1 and owner["viewmodel"] <= 0:
+                failures.append(f"{name}: no view-model draw in the modern frame")
+            if rolled["executed"] != 0 or not str(rolled["decline"]).startswith("rollback-depth-hack"):
+                failures.append(f"{name}: cleared shape did not decline by name: {rolled['decline']}")
+            if not entry["rollbackIdentical"]:
+                failures.append(f"{name}: rolled-back frame differs from ARB2")
+        if not entry["afterIdentical"]:
+            failures.append(f"{name}: ARB2 frame changed after the modern path was turned off")
     return {"case": f"{map_key}-{shadow}", "exit": code, "failures": failures, "views": results}
 
 
@@ -522,24 +553,44 @@ def parse_variant(text: str) -> tuple[str, dict[str, str]]:
     return name, values
 
 
-def timing_script(views, weapon: str, rounds: int, frames: int, variants, shapes: int) -> list[str]:
+# Where a frame's CPU time goes on either path, in the renderer's timing trace. The
+# front end builds the frame; the back end is the other columns and what is left.
+TRACE_FRONT, TRACE_BACK = "frameBuildUs", "frameSubmitUs"
+TRACE_PARTS = ("modernPipelineUs", "draw3dUs", "draw2dUs", "composeUs", "presentUs")
+
+
+def read_trace(path: Path) -> dict[str, float]:
+    """Median of each part over the frames of one trace."""
+    with path.open(newline="", encoding="utf-8") as trace:
+        frames = list(csv.DictReader(trace))
+    if not frames:
+        return {}
+    # A client from before the back end's parts were counted has only the two halves.
+    parts = [name for name in TRACE_PARTS if name in frames[0]]
+    values = {name: [int(frame[name]) for frame in frames] for name in (TRACE_FRONT, TRACE_BACK, *parts)}
+    values["otherUs"] = [back - sum(values[name][index] for name in parts) for index, back in enumerate(values[TRACE_BACK])]
+    return {name: statistics.median(samples) for name, samples in values.items()}
+
+
+def timing_script(views, weapon: str, rounds: int, frames: int, variants, shapes: int, guns) -> list[str]:
     # A variant's CVars go back to the values the modern run has.
     defaults = {name: None for _, values in variants for name in values}
     lines = ["wait 120", "god", "notarget", "noclip", "give all", "wait 10"]
     for view, place in views:
-        for gun in (1, 0):
+        for gun in guns:
             lines += ["g_stopTime 0", "r_rendererMetrics 0"]
             if place:
                 lines.append(place)
             lines += [f"ui_showGun {gun}", f"testWeaponScope {WEAPONS[weapon][0]}", "waitMsec 2500", "g_stopTime 1", "wait 20"]
             for index in range(rounds):
-                for path, values in (("arb2", {}), ("modern", {}), *variants):
+                # Every other round runs backwards, so a load that grows or fades hits all paths alike.
+                for path, values in (("arb2", {}), ("modern", {}), *variants)[:: -1 if index % 2 else 1]:
                     label = f"{view}_gun{gun}_{path}_{index}"
                     # gfxInfo also clears the pass totals the wait accumulated
                     lines += [f"reset {name}" for name in defaults] + path_commands(path != "arb2", shapes)
                     lines += [f"{name} {value}" for name, value in values.items()]
                     lines += ["wait 60", "r_rendererMetrics 1", "wait 8", "gfxInfo", f"wait {frames}",
-                              f"echo LITFRAME {label} BEGIN", "rendererBenchmarkCapture",
+                              f"echo LITFRAME {label} BEGIN", f"rendererBenchmarkCapture {label}.csv",
                               "gfxInfo", f"echo LITFRAME {label} END", "r_rendererMetrics 0", "wait 5"]
     return lines + path_commands(False, shapes) + ["g_stopTime 0", "wait 4", "quit"]
 
@@ -548,24 +599,26 @@ def run_timings(args, map_key: str, shadow: str) -> dict[str, object]:
     map_name, views = VIEWS[map_key]
     views = [view for view in views if not args.view or view[0] in args.view]
     weapon = (args.weapon or ("machinegun",))[0]
+    guns = (1,) if args.weapon_shown_only else (1, 0)
     cvars = {**SHADOW_MODES[shadow], "r_customWidth": args.width, "r_customHeight": args.height,
              "r_windowWidth": args.width, "r_windowHeight": args.height, "com_fixedTic": 0, "com_maxfps": 0,
              "com_hiddenWindowCap": 0, "developer": 0}
     cvars.update(dict(item.split("=", 1) for item in args.set))
     save = args.output / f"timing-{map_key}-{shadow}-{args.height}"
     code, log = run_client(args.binary, save, args.basepath, map_name, cvars,
-                           timing_script(views, weapon, args.rounds, args.frames, args.variant, args.shapes), args.timeout)
+                           timing_script(views, weapon, args.rounds, args.frames, args.variant, args.shapes, guns), args.timeout)
     failures = log_failures(log)
     if code != 0:
         failures.append(f"client exit {code}")
     rows = []
     for view, _ in views:
-        for gun in (1, 0):
+        for gun in guns:
             row: dict[str, object] = {"view": view, "gun": gun}
             for path in ("arb2", "modern", *(name for name, _ in args.variant)):
                 cpu, gpu, owned = [], [], []
                 parts: dict[str, list[int]] = {}
                 passes: dict[str, list[int]] = {}
+                spent: dict[str, list[float]] = {}
                 for index in range(args.rounds):
                     text = section(log, f"{view}_gun{gun}_{path}_{index}")
                     marker = re.search(r"OPENQ4_FRAME_TIMING_V1 ([^\n]*)", text)
@@ -575,6 +628,8 @@ def run_timings(args, map_key: str, shadow: str) -> dict[str, object]:
                     values = dict(re.findall(r"(\w+)=(\S+)", marker[1]))
                     cpu.append(int(values["cpuP50Us"]))
                     gpu.append(int(values["gpuP50Us"]))
+                    for name, value in read_trace(save / "baseoq4" / f"{view}_gun{gun}_{path}_{index}.csv").items():
+                        spent.setdefault(name, []).append(value)
                     state = ownership(text)
                     owned.append(state["executed"] == 1 and state["composed"] == 1)
                     for name, value in re.findall(r"(\w+)=(\d+)", str(state["gpuPasses"])):
@@ -585,9 +640,16 @@ def run_timings(args, map_key: str, shadow: str) -> dict[str, object]:
                 if cpu:
                     row[path] = {"cpuP50Us": round(statistics.median(cpu)), "gpuP50Us": round(statistics.median(gpu)),
                                  "cpuRounds": cpu, "gpuRounds": gpu, "owned": any(owned) if path == "arb2" else all(owned),
-                                 "decline": state["decline"],
+                                 "decline": state["decline"], "residual": state["residual"], "lights": state["lights"], "singlePass": state["singlePass"],
+                                 "cpuSpent": {name: round(statistics.median(values)) for name, values in spent.items()},
                                  "gpuPasses": {name: round(statistics.median(values)) for name, values in passes.items()},
                                  "cpuParts": {name: round(statistics.median(values)) for name, values in parts.items()}}
+            for path, sample in row.items():
+                if not isinstance(sample, dict) or path == "arb2" or not isinstance(row.get("arb2"), dict):
+                    continue
+                for unit in ("cpu", "gpu"):
+                    differences = [value - base for value, base in zip(sample[unit + "Rounds"], row["arb2"][unit + "Rounds"])]
+                    sample[unit + "Difference"] = {"median": round(statistics.median(differences)), "rounds": differences}
             if isinstance(row.get("modern"), dict) and not row["modern"]["owned"]:
                 failures.append(f"{view} gun={gun}: the modern samples were not owned: {row['modern']['decline']}")
             rows.append(row)
@@ -602,7 +664,8 @@ def print_case(result: dict[str, object]) -> None:
               f">2 {entry['shown']['over2']:.3f}% | gun {gun['mean']:.4f} max {gun['max']:3d} ({entry['gunPixels']} px) | "
               f"hidden {entry['hidden']['mean']:.4f} max {entry['hidden']['max']:3d} | "
               f"viewmodel={entry['owner']['viewmodel']} lights={entry['owner']['lights']} "
-              f"rollback={'same' if entry['rollbackIdentical'] else 'DIFFERS'} "
+              # the bit it clears declines view weapons, so without one there is no rollback to judge
+              f"rollback={'same' if entry['rollbackIdentical'] else 'DIFFERS' if entry['weapon'] else 'no weapon'} "
               f"after={'same' if entry['afterIdentical'] else 'DIFFERS'}")
     for entry in result.get("events", ()):
         print(f"  {entry['name']:10s} {entry['shown']['pixels']:8d} px  mean {entry['shown']['mean']:.4f} "
@@ -624,8 +687,12 @@ def print_case(result: dict[str, object]) -> None:
         for path, sample in row.items():
             if isinstance(sample, dict):
                 print(f"    {path:10s} CPU {sample['cpuP50Us']:6d} us {sample['cpuRounds']}  GPU {sample['gpuP50Us']:6d} us "
-                      f"{sample['gpuRounds']}  owned={sample['owned']} {sample['decline']}")
-                for label in ("gpuPasses", "cpuParts"):
+                      f"{sample['gpuRounds']}  owned={sample['owned']} {sample['decline']}"
+                      + (f" lights={sample['lights']} singlePass={sample['singlePass']} residual={sample['residual']}" if path != "arb2" else ""))
+                if path != "arb2":
+                    print("      against ARB2 in the same round: " + "  ".join(
+                        f"{unit.upper()} {sample[unit + 'Difference']['median']:+d} us {sample[unit + 'Difference']['rounds']}" for unit in ("cpu", "gpu")))
+                for label in ("cpuSpent", "cpuParts", "gpuPasses"):
                     spent = " ".join(f"{name}={value}" for name, value in sample[label].items() if value)
                     if spent:
                         print(f"      {label}: {spent}")
@@ -639,7 +706,7 @@ def main() -> int:
     parser.add_argument("--baseline", type=Path, help="unmodified client; compares frames without the modern path byte for byte")
     parser.add_argument("--basepath", type=Path, default=Path("E:/SteamLibrary/steamapps/common/Quake 4"))
     parser.add_argument("--output", type=Path, default=ROOT / ".tmp" / "modern-lit-frame")
-    parser.add_argument("--map", action="append", choices=sorted(VIEWS), help="default: all three")
+    parser.add_argument("--map", action="append", choices=sorted(VIEWS), help="default: all of them")
     parser.add_argument("--shadows", action="append", choices=sorted(SHADOW_MODES), help="default: unshadowed and shadowmap")
     parser.add_argument("--view", action="append")
     parser.add_argument("--weapon", action="append", choices=sorted(WEAPONS))
@@ -651,6 +718,7 @@ def main() -> int:
     parser.add_argument("--gl-debug", action="store_true")
     parser.add_argument("--lifetimes", action="store_true")
     parser.add_argument("--timings", action="store_true")
+    parser.add_argument("--weapon-shown-only", action="store_true", help="with --timings, leave out the views without the weapon")
     parser.add_argument("--variant", action="append", default=[], type=parse_variant, metavar="NAME:CVAR=VALUE[,...]")
     parser.add_argument("--runs", type=int, default=3, help="runs of each client for --baseline")
     parser.add_argument("--rounds", type=int, default=3)
@@ -660,6 +728,11 @@ def main() -> int:
     args.binary = args.binary.resolve()
     args.baseline = args.baseline.resolve() if args.baseline else None
     args.output = args.output.resolve()
+    images = not (args.timings or args.lifetimes or args.baseline)
+    for map_key in args.map or list(VIEWS):
+        views = dict(VIEWS[map_key][1]) | (dict(WEAPONLESS_VIEWS.get(map_key, ())) if images else {})
+        if args.view and not views.keys() & set(args.view):
+            parser.error(f"{map_key} has no such view here; it has {', '.join(views)}")
     args.output.mkdir(parents=True, exist_ok=True)
     results = []
     for map_key in args.map or list(VIEWS):

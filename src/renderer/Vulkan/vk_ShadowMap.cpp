@@ -5647,7 +5647,7 @@ static bool VK_ShadowMap_PerforatedCasterSupported( const drawSurf_t *surf,
 		}
 		if ( requireDescriptors
 				&& VK_Exec_ImageDescriptor(
-						pStage->texture.image->GetDeviceHandle(), true )
+						VK_Exec_ResidentImage( pStage->texture.image, globalImages->whiteImage )->GetDeviceHandle(), true )
 					== VK_NULL_HANDLE ) {
 			failureReason = "alpha-descriptor";
 			return false;
@@ -5854,7 +5854,8 @@ static bool VK_ShadowMap_DrawResolvedCaster( vkCasterPassCtx_t &ctx,
 			if ( alphaScale <= 0.0f ) {
 				continue;
 			}
-			VkDescriptorSet stageSet = VK_Exec_ImageDescriptor( pStage->texture.image->GetDeviceHandle(), true );
+			VkDescriptorSet stageSet = VK_Exec_ImageDescriptor(
+					VK_Exec_ResidentImage( pStage->texture.image, globalImages->whiteImage )->GetDeviceHandle(), true );
 			if ( stageSet == VK_NULL_HANDLE ) {
 				VK_ShadowMap_ReportUnsupportedCaster( ctx, surf,
 						"alpha-descriptor-lost" );
@@ -6204,7 +6205,8 @@ static bool VK_ShadowMap_PrepareCasterStages( vkCasterPassCtx_t &ctx,
 			if ( alphaScale <= 0.0f ) {
 				continue;
 			}
-			VkDescriptorSet stageSet = VK_Exec_ImageDescriptor( pStage->texture.image->GetDeviceHandle(), true );
+			VkDescriptorSet stageSet = VK_Exec_ImageDescriptor(
+					VK_Exec_ResidentImage( pStage->texture.image, globalImages->whiteImage )->GetDeviceHandle(), true );
 			if ( stageSet == VK_NULL_HANDLE ) {
 				VK_ShadowMap_ReportUnsupportedCaster( ctx, surf, "alpha-descriptor-lost" );
 				vkShadowParallelStages.SetNum( outStageFirst, false );

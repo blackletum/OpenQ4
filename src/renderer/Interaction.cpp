@@ -1563,13 +1563,17 @@ typedef struct surfacePrep_s {
 
 static int r_interactionPrepUsed;
 
-// Nanoseconds, by estimate, of the work the walk has had for the interactions
-// of the entity it is at, whoever did it. Measured on the stock maps, where most
-// surfaces near a light are found out of its reach by their bounds alone.
+// Nanoseconds, by estimate, that preparing the interactions of the entity it is
+// at has spared the walk, or would have. That is all of a shadow volume, but only
+// a third of a view test or of selecting light triangles, since the walk reads
+// what another core has just written. Measured on the stock maps and in Horde,
+// where most surfaces near a light are found out of its reach by their bounds
+// alone.
 static int r_interactionWork;
-static const int INTERACTION_WORK_VIEW_TEST = 600;
-static const int INTERACTION_WORK_LIGHT = 100;			// a surface, and an index of one that is lit
-static const int INTERACTION_WORK_LIGHT_INDEX = 1;
+static bool r_interactionBuilt;							// one of them had to be built
+static const int INTERACTION_WORK_VIEW_TEST = 200;
+static const int INTERACTION_WORK_LIGHT = 30;			// a surface
+static const int INTERACTION_LIGHT_INDEXES = 3;			// of one that is lit, for a nanosecond
 static const int INTERACTION_WORK_VOLUME_INDEX = 3;
 // An interaction nobody has built yet: a model of 1000 indexes, lit once.
 static const int INTERACTION_WORK_NEW = 2000;
@@ -1680,7 +1684,7 @@ static void R_CreateInteractionLightTris( const idRenderEntityLocal *ent,
 	sint->lightTris = R_CreateLightTris( ent, sint->ambientTris, light,
 		sint->shader, sint->cullInfo, false, needsPBR, prep != NULL ? &prep->light : NULL );
 	if ( sint->lightTris != NULL ) {
-		r_interactionWork += sint->ambientTris->numIndexes * INTERACTION_WORK_LIGHT_INDEX;
+		r_interactionWork += sint->ambientTris->numIndexes / INTERACTION_LIGHT_INDEXES;
 	}
 	if ( needsPBR && sint->lightTris != NULL
 			&& sint->lightTris->numIndexes != sint->ambientTris->numIndexes ) {
@@ -1910,7 +1914,8 @@ idInteraction *idInteraction::AllocAndLink( idRenderEntityLocal *edef, idRenderL
 	// an unbuilt interaction leaves the light's receivers unknown
 	R_ShadowMapReceiverScanChanged( ldef, interaction, false );
 
-	if ( edef->interactionWork < INTERACTION_WORK_NEW ) {
+	if ( edef->interactionWork == 0 ) {
+		// nothing is known of the entity yet
 		edef->interactionWork = INTERACTION_WORK_NEW;
 	}
 
@@ -2204,6 +2209,7 @@ typedef struct interactionPrepEntity_s {
 	const idRenderModel *	model;			// NULL = not known before the walk
 	bool					surfacesVisible;
 	bool					shadowLODPasses;
+	bool					posedNow;		// the overlays on it are still those of the last pose
 } interactionPrepEntity_t;
 
 // One interaction's work and its results. A result is taken by the walk only
@@ -2220,6 +2226,7 @@ typedef struct interactionPrep_s {
 	bool					built;				// only the deferred light triangles of its surfaces
 	bool					surfacesVisible;
 	bool					volumes;
+	bool					posedNow;
 
 	// inputs an entity callback may change
 	idBounds				referenceBounds;
@@ -2337,6 +2344,7 @@ bool idInteraction::WantsPreparation( const interactionPrepEntity_t &entity, int
 	prep.built = !create;
 	prep.surfacesVisible = entity.surfacesVisible;
 	prep.volumes = volumes;
+	prep.posedNow = entity.posedNow;
 	return true;
 }
 
@@ -2471,7 +2479,7 @@ void idInteraction::RunPreparation( interactionPrep_t &prep, interactionScratch_
 	for ( int i = 0; i < numModelSurfaces; i++ ) {
 		const modelSurface_t *surf = prep.model->Surface( i );
 		const srfTriangles_t *tri = surf->geometry;
-		if ( tri == NULL ) {
+		if ( tri == NULL || ( prep.posedNow && surf->id < 0 ) ) {
 			continue;
 		}
 		const idMaterial *shader;
@@ -2628,6 +2636,24 @@ static const idRenderModel *R_KnownInteractionModel( const idRenderEntityLocal *
 
 /*
 ===============
+R_InteractionsAreDue
+
+Whether the walk is likely to build interactions of an entity. A renderer that
+draws more often than the game moves things finds them built in most views. New
+interactions are linked at the head of the entity's list, and what the game moves
+gets new ones.
+===============
+*/
+static bool R_InteractionsAreDue( const idRenderEntityLocal *def ) {
+	if ( def->firstInteraction->IsDeferred() ) {
+		return true;
+	}
+	const dynamicModel_t kind = def->parms.hModel->IsDynamicModel();
+	return kind == DM_CONTINUOUS || ( kind != DM_STATIC && def->dynamicModel == NULL );
+}
+
+/*
+===============
 R_ExpectedInteractionWork
 ===============
 */
@@ -2635,10 +2661,11 @@ int R_ExpectedInteractionWork( const idRenderEntityLocal *def ) {
 	if ( def->firstInteraction == NULL || def->parms.hModel == NULL ) {
 		return 0;
 	}
+	const int work = R_InteractionsAreDue( def ) ? def->interactionWork : def->interactionKeptWork;
 	if ( r_parallelFrontEndMinCost.GetInteger() <= 0 ) {
-		return Max( def->interactionWork, 1 );
+		return Max( work, 1 );
 	}
-	return def->interactionWork >= INTERACTION_WORK_MIN ? def->interactionWork : 0;
+	return work >= INTERACTION_WORK_MIN ? work : 0;
 }
 
 /*
@@ -2646,7 +2673,7 @@ int R_ExpectedInteractionWork( const idRenderEntityLocal *def ) {
 R_PrepareEntityInteractions
 ===============
 */
-void R_PrepareEntityInteractions( const viewEntity_t *vEntity, int workerSlot ) {
+void R_PrepareEntityInteractions( const viewEntity_t *vEntity, bool posedNow, int workerSlot ) {
 	const idRenderEntityLocal *def = vEntity->entityDef;
 	interactionPrepEntity_t entity;
 	entity.vEntity = NULL;
@@ -2661,6 +2688,7 @@ void R_PrepareEntityInteractions( const viewEntity_t *vEntity, int workerSlot ) 
 			entity.surfacesVisible = !vEntity->scissorRect.IsEmpty();
 			entity.model = R_KnownInteractionModel( def, entity.surfacesVisible );
 			entity.shadowLODPasses = R_InteractionShadowLODPasses( def );
+			entity.posedNow = posedNow;
 		}
 		inter->Prepare( entity, r_workerInteractionScratch[workerSlot] );
 	}
@@ -2674,19 +2702,26 @@ R_BeginViewInteractions
 void R_BeginViewInteractions( void ) {
 	r_interactionPrepUsed = 0;
 	r_interactionWork = 0;
+	r_interactionBuilt = false;
 }
 
 /*
 ===============
 R_EndEntityInteractions
 
-Half of the last estimate stays, so that a view which finds everything built
-does not make the next one, which will not, look cheap.
+Half of the last estimate stays, so that a view which builds only some of the
+interactions does not make the next one look cheap. An entity whose interactions
+are still due had none of them asked for.
 ===============
 */
 void R_EndEntityInteractions( idRenderEntityLocal *def ) {
-	def->interactionWork = Max( r_interactionWork, def->interactionWork / 2 );
+	if ( r_interactionBuilt || ( def->firstInteraction != NULL && def->parms.hModel != NULL && R_InteractionsAreDue( def ) ) ) {
+		def->interactionWork = Max( 1, Max( r_interactionWork, def->interactionWork / 2 ) );
+	} else {
+		def->interactionKeptWork = r_interactionWork;
+	}
 	r_interactionWork = 0;
+	r_interactionBuilt = false;
 }
 
 /*
@@ -3435,6 +3470,7 @@ void idInteraction::AddActiveInteraction( void ) {
 	// actually create the interaction if needed, building light and shadow surfaces as needed
 	if ( IsDeferred() ) {
 		CreateInteraction( model );
+		r_interactionBuilt = true;
 	}
 
 	R_GlobalPointToLocal( vEntity->modelMatrix, lightDef->globalLightOrigin, localLightOrigin );

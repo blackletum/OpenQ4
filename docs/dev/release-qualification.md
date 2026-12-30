@@ -1,6 +1,6 @@
 # Release qualification
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../user/release-status.md).
 
 This is the technical reference for the release-qualification tasks REL-01 through
 REL-04 in the [roadmap](roadmap.md#release-qualification-and-completion-rules). It

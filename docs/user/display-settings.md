@@ -493,13 +493,15 @@ If you chose **Centered** in an older build, select it again once. Older configs
 | Setting | Default | What it does |
 |---|---:|---|
 | `cl_gunHand` | `0` | `0` right-handed, `1` centered, `2` left-handed. Both right-side presets use `0`. |
-| `cl_gunfov` | `0` | Weapon field of view. `0` follows your view's field of view. |
+| `cl_gunfov` | `0` | Weapon field of view. `0` follows your view's field of view. Lower values bring the weapon closer; anything from `1` to `49` counts as `50`, so the weapon stays on screen. |
 | `cl_gunfov_adjust` | `1` | `1` keeps the classic 4:3 weapon framing on any screen shape; `0` converts the field of view directly for your screen. |
 | `cl_gun_x` | `0` | Positive values move the weapon forward. |
 | `cl_gun_y` | `0` | Positive values move the weapon left. Set this to `0` for a centered barrel. |
 | `cl_gun_z` | `0` | Moves the weapon up. |
 
-Use the three `cl_gun_*` offsets for fine adjustments. They stay in place when you change **Gun Position**. Centered takes its starting position from the barrel and ignores the old `g_gunY` offset.
+To play without a weapon on screen, turn off **Show Gun** on the same page instead of moving the weapon out of view.
+
+Use the three `cl_gun_*` offsets for fine adjustments. They stay in place when you change **Gun Position**. An offset stops working where it would push the weapon off the screen; the number you set is kept. Centered takes its starting position from the barrel and ignores the old `g_gunY` offset.
 
 ```cfg
 // Classic framing, slightly lower

@@ -282,6 +282,10 @@ public:
 	// An image that replaces another takes over whether a level load may purge it.
 	void		SetLevelLoadLifetime( bool outsideLevelLoad ) { referencedOutsideLevelLoad = outsideLevelLoad; }
 	void		SetReferencedInsideLevelLoad() { levelLoadReferenced = true; }
+	// A draw loads an image that has no storage (VK_Exec_ResidentImage). A load
+	// that leaves it without storage is not tried again before this time.
+	bool		DemandLoadDue( int nowMsec ) const { return nowMsec >= demandLoadRetryMsec; }
+	void		DeferDemandLoad( int retryMsec ) { demandLoadRetryMsec = retryMsec; }
 	void		ClearUseCount() { useCount = 0; }
 	void		AddUseCount( int count ) { useCount += count; }
 	int			GetUseCount() const { return useCount; }
@@ -440,6 +444,7 @@ private:
 	unsigned int				dataFormat;
 	unsigned int				dataType;
 	uint64_t			storageGeneration;
+	int					demandLoadRetryMsec = 0;	// see DemandLoadDue
 	friend class imageConsumedLoad_t;
 	imageConsumedPolicy_t consumedPolicy{};
 	uint64_t consumedLoadRevision = 0;

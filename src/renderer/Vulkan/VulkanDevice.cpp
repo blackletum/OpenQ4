@@ -121,6 +121,7 @@ void VK_Device_BlockPresentation( renderDisplayOutcome_t outcome, VkResult error
 	vkCtx.presentationBlocked = true;
 	R_DisplayPresentationFailed( outcome, static_cast<int32_t>( error ) );
 	R_DisplayPresentationShutdown();
+	R_DisplayPresentationRequireRestart();
 	common->Warning( "Vulkan: %s failed (%d); presentation requires a full device restart", operation, (int)error );
 	if ( error == VK_ERROR_DEVICE_LOST ) {
 		VK_Checkpoint_DumpQueues( operation );
@@ -2083,6 +2084,9 @@ static bool VK_Device_CreateSwapchainOnce( void ) {
 	}
 	if ( extent.width == 0 || extent.height == 0 ) {
 		// minimized window; keep the old swapchain until a real size shows up
+		if ( !vkCtx.surfaceExtentZero ) {
+			common->Printf( "Vulkan: the window has no area (minimized); nothing is drawn until it is restored\n" );
+		}
 		vkCtx.surfaceExtentZero = true;
 		return false;
 	}
@@ -2600,7 +2604,7 @@ static vkRecreateReason_t vkPendingRecreateReason = VK_RECREATE_OTHER;
 
 void VK_Device_PrintSwapchainInfo( void ) {
 	const uint64_t total = VK_RecreateAccounting_LifetimeTotal( vkRecreateAccounting );
-	common->Printf( "Vulkan swapchain: extent=%ux%u recreates=%llu (poll=%llu acquire=%llu presentSuboptimal=%llu presentOutOfDate=%llu swapInterval=%llu hdr=%llu lowLatency=%llu other=%llu) surfaceRecoveries=%llu lastReason=%s\n",
+	common->Printf( "Vulkan swapchain: extent=%ux%u recreates=%llu (poll=%llu acquire=%llu presentSuboptimal=%llu presentOutOfDate=%llu swapInterval=%llu hdr=%llu lowLatency=%llu restored=%llu other=%llu) surfaceRecoveries=%llu lastReason=%s\n",
 		vkCtx.swapchainExtent.width, vkCtx.swapchainExtent.height,
 		static_cast<unsigned long long>( total ),
 		static_cast<unsigned long long>( vkRecreateAccounting.lifetimeCounts[ VK_RECREATE_POLL ] ),
@@ -2610,6 +2614,7 @@ void VK_Device_PrintSwapchainInfo( void ) {
 		static_cast<unsigned long long>( vkRecreateAccounting.lifetimeCounts[ VK_RECREATE_SWAP_INTERVAL ] ),
 		static_cast<unsigned long long>( vkRecreateAccounting.lifetimeCounts[ VK_RECREATE_HDR_OUTPUT ] ),
 		static_cast<unsigned long long>( vkRecreateAccounting.lifetimeCounts[ VK_RECREATE_LOW_LATENCY ] ),
+		static_cast<unsigned long long>( vkRecreateAccounting.lifetimeCounts[ VK_RECREATE_RESTORED ] ),
 		static_cast<unsigned long long>( vkRecreateAccounting.lifetimeCounts[ VK_RECREATE_OTHER ] ),
 		static_cast<unsigned long long>( vkRecreateAccounting.surfaceRecoveries ),
 		vkRecreateAccounting.hasLast ? VK_RecreateAccounting_ReasonName( vkRecreateAccounting.lastReason ) : "none" );
@@ -2687,7 +2692,9 @@ bool VK_Device_RecreateSwapchain( void ) {
 		vkThreadedRecreatePending = true;
 		return false;
 	}
-	const vkRecreateReason_t reason = vkPendingRecreateReason;
+	// Whatever asked for it, the rebuild that ends a minimized spell is the
+	// restore: its frames before this one were 16 ms sleeps, not slow frames.
+	const vkRecreateReason_t reason = vkCtx.surfaceExtentZero ? VK_RECREATE_RESTORED : vkPendingRecreateReason;
 	vkPendingRecreateReason = VK_RECREATE_OTHER;
 	if ( !vkCtx.initialized || vkCtx.presentationBlocked ) {
 		return false;

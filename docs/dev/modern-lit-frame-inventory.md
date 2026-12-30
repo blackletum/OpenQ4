@@ -642,7 +642,57 @@ overflows (`ClassicInteractionDomain.h`).
     interpolates them. That differs visibly from a per-pixel vector only when the
     light is much closer than the triangle is large, which is a muzzle flash
     beside a wall. The light nearest the eye therefore gets its own varying
-    (`nearLight`).
+    (`nearLight`). Every other light's highlight stays per pixel, so on long thin
+    triangles it is weaker than ARB2's: at the `airdefense2` start the bevels of
+    the corridor's struts are up to 20 levels darker, and the frame differs by
+    `0.56/255` on average (`0.25` with `r_skipSpecular 1`, `0.013` with the lights
+    in the corridor).
+  - **Lights end where their area references do.** ARB2 lights the surfaces in a
+    light's interaction chains, and with a prelight model those stop at the areas
+    portal flow does not reach (`r_useLightPortalFlow 1`). The single pass knew
+    only a light's volume and scissor and lit beyond them wherever no shadow hid
+    it. Each forward draw now carries the set of light records that do not light
+    it (`uLightsExcluded`, 256 bits), taken from the same chains, and the shader
+    skips those before it reads the record. A frame that can need more than 256
+    light records refuses the single pass with `light-count` and the corridor
+    draws it. Each active stage of a light takes one record, or two when the
+    light needs two shadow maps. PBR surfaces are not limited this way.
+  - **Several baked layers on one receiver.** The forward pass adds baked light
+    for one albedo layer. A view with a receiver that has more (a material with
+    two bump, diffuse and specular sets blended by vertex colour) now hands the
+    baked light of the whole view to ARB2's light-grid pass, which runs over the
+    composed frame before fog as it does for a surface on several grids. It needs
+    bit 256 and a display-referred frame without PBR surfaces; otherwise the view
+    still declines with `baked-light-stage:<material>`.
+  - **Lights with two shadow maps are in the single pass.** ARB2 lights the
+    surfaces of an entity that must not shadow itself from a map without that
+    entity's own casters, and everything else from a map with all casters. Such a
+    light now has a second shadow descriptor, map and light record, and each draw
+    reads the record of its interaction chain. The second maps are left out, and
+    the light stays residual, when they would make the shadow tiles of all lights
+    coarser. At most 16 point lights a view get maps; in the `hub2` `hallback` view
+    9 lights are over that budget, in the `q4dm1` view `lamps` 9 or 11 depending on
+    the moment. They stay residual (`policy` in the
+    `Modern classic residual lights:` line). The other captured views have none.
+  - **Importance alone picks the lights for those 16 maps.** The shadow planner has
+    two rules for owners in which a light without a map may have no shadow. A light
+    that missed out gains priority until it gets a map, and a light whose maps
+    classic GL still holds, as its selected cube or in its shadow atlas, needs no
+    budget. ARB2 draws the single pass's residual lights with their shadows, and the
+    last one it draws leaves its cube selected.
+    So there both rules only moved lights from one side to the other and back, and
+    a picture with more than 16 such lights changed while the scene stood still: up
+    to 6,883 of 518,400 pixels, by up to 53 levels, in three views of `mp/q4dm1`,
+    where the two sides draw a highlight differently. A frame of the single pass
+    now asks for steady lights (`R_ModernShadowPlanner_PrepareFrame`,
+    `steadyLights`; 29 December 2026). The planner's self test covers the first rule.
+    The live test covers both: it photographs every frozen modern frame four times
+    and demands lights over the budget in the view `lamps`.
+  - **Shadow caster packets are left out when nothing reads them.** The scene
+    packets of a modern frame listed every shadow-map caster, which the submit plan
+    then carried without drawing (57% of its commands on `mp/q4dm1`). They are still
+    built for the shared world domain, PBR frames, the lighting parity modes,
+    `r_rendererMetrics 2` and whenever `r_rendererModernVisible` is 0.
   - **Shadow receivers of residual lights reach the same depth.** The lights the
     single pass leaves to ARB2's shadow-mapped receivers tested a GLSL 1.10
     position for equality with depth from a GLSL 4.30 program. Far from the world
@@ -660,6 +710,11 @@ overflows (`ClassicInteractionDomain.h`).
     the record could be wrong: ARB2 drew such lights dark and the driver called
     the draw undefined. Both cases now drop the record. ARB2's frame after the
     modern path was used is the frame from before it.
+  - **Point shadow cubes freed in a batch.** ARB2 keeps depth-only cubes, the
+    modern path needs their colour. When the path was turned on, its shadow batch
+    could rebuild the cube ARB2 had selected and select the freed one again when
+    it ended, which crashed a client on a later map change. A freed cube is now
+    forgotten by both.
   - **Material records are reused** (`r_rendererMaterialRecordReuse`, default 1).
     A record is copied until something it was compiled from changes: the
     declarations' generation, a flag, sort, GUI or stage image set at run time
@@ -685,14 +740,22 @@ overflows (`ClassicInteractionDomain.h`).
 
     | Map | Lights | Views | Weapon shown | Weapon's pixels | Weapon hidden |
     | --- | --- | --- | --- | --- | --- |
-    | `game/airdefense1` | unshadowed | 10 | 0.17-0.51 | 0.14-0.39 | 0.16-0.50 |
-    | `game/airdefense1` | shadow maps | 10 | 0.04-0.43 | 0.01-0.27 | 0.03-0.35 |
-    | `game/hub2` | unshadowed | 8 | 0.18-0.45 | 0.04-0.50 | 0.18-0.45 |
-    | `game/hub2` | shadow maps | 8 | 0.05-0.33 | 0.01-0.21 | 0.05-0.32 |
-    | `mp/q4dm1` | unshadowed | 3 | 0.39-0.52 | 0.30-0.58 | 0.40-0.53 |
-    | `mp/q4dm1` | shadow maps | 3 | 0.16-0.33 | 0.19-0.40 | 0.16-0.34 |
+    | `game/airdefense1` | unshadowed | 10 | 0.16-0.52 | 0.14-0.40 | 0.15-0.50 |
+    | `game/airdefense1` | shadow maps | 10 | 0.14-0.51 | 0.11-0.38 | 0.13-0.46 |
+    | `game/hub2` | unshadowed | 8 | 0.18-0.45 | 0.04-0.48 | 0.18-0.44 |
+    | `game/hub2` | shadow maps | 8 | 0.15-0.42 | 0.05-0.45 | 0.14-0.42 |
+    | `mp/q4dm1` | unshadowed | 3 | 0.32-0.46 | 0.29-0.49 | 0.33-0.47 |
+    | `mp/q4dm1` | shadow maps | 3 | 0.31-0.43 | 0.28-0.45 | 0.32-0.44 |
+    | `game/airdefense2` | unshadowed | 1 | 0.56 | 0.21 | 0.59 |
+    | `game/airdefense2` | shadow maps | 1 | 0.55 | 0.15 | 0.58 |
 
-    The highest values are views with a firing weapon. The same harness keeps the
+    With shadow maps the means are higher than when ARB2's own code drew the lights
+    with two maps (`0.04-0.43` on `airdefense1`): those lights now have the single
+    pass's per-pixel highlight, described below.
+
+    The highest values are the start of `game/airdefense2` and, on the other maps,
+    views with a firing weapon. The view `lamps` came later and shows no weapon: 0.36
+    unshadowed and 0.31 with shadow maps. The same harness keeps the
     path on through image, declaration and shader reloads, two resizes, a
     `vid_restart` and two map changes (`--lifetimes`), and compares the client
     without the path with an unmodified one (`--baseline`).
@@ -701,17 +764,16 @@ overflows (`ClassicInteractionDomain.h`).
     `0.46`) and `hub2` (`0.01-0.04`), three other places on `q4dm1`
     (`0.02-0.48`), `mp/q4dm6` (`0.34`, hidden `0.57`) and `game/waste` (`0.03`),
     and bloom, SSAO and tone mapping on `hub2` (`0.07-0.08`). The start of
-    `game/airdefense2` declines with `baked-light-stage:<material>`, and
-    `r_useScissor 0` with `no-scissor`; both are then drawn as ARB2 draws them,
-    byte for byte.
-  - **Known differences.** Both are older than this work.
-    - With `r_shadows 0`, ARB2 still keeps a shadow-casting light with a prelight
-      model out of areas its portal flow does not reach
-      (`r_useLightPortalFlow 1`). The single pass knows a light's volume and
-      scissor but not its areas, so it lights such a surface: at the `q4dm1`
-      spawn, a strip above a door reads `69` instead of `29`. With shadow maps the
-      strip matches. Below it, the glow of a red light is up to about 20 levels
-      weaker; the cause of that is not known.
+    `game/airdefense2` is owned (`0.56`, hidden `0.59`). `r_useScissor 0`
+    declines with `no-scissor` and is drawn as ARB2 draws it, byte for byte.
+  - **Known differences.** All are older than this work.
+    - The single pass computes a highlight per pixel; ARB2 interpolates its half
+      vector between vertices. The red light at the `mp/q4dm1` door is therefore up
+      to about 20 levels weaker. With `r_skipSpecular 1`, or with bit 512 cleared,
+      the door agrees.
+    - With `r_useLightGrid 1`, the lamp faces in the `mp/q4dm1` start view and a few
+      seams of the view weapon differ by more than 16 levels (about 1,300 pixels at
+      1280x720), also with bit 512 cleared. Without the light grid 28 pixels do.
     - At `r_screenFraction 70` the modern frame is slightly softer than ARB2's
       (`0.41` in `airdefense1`).
   - **Laboratory.** Its references are ARB2 frames, and ARB2 draws the volumetric
@@ -725,36 +787,59 @@ overflows (`ClassicInteractionDomain.h`).
     while ARB2 now draws PBR materials itself. The engine also warns `Non-portable:
     path contains uppercase characters` about absolute paths at every start, which
     the laboratory reports as a diagnostic for every case.
-  - **Cost against ARB2.** CPU submit parity is not reached, and the GPU gain
-    depends on the view. Median CPU time from the start of a frame's front end to
-    the end of its submission, and median GPU time, in ms. Three alternating
-    rounds of 240 frames in one process, weapon shown, frozen scene, no other job
-    running (9-19% CPU load before and after), RTX 4060 Laptop GPU, driver 591.74,
-    29 December:
+  - **Cost against ARB2.** ARB2 is the faster path on the CPU in every measured
+    view and on the GPU at 1440p; at 720p the modern path uses less GPU time in
+    three of five views. Median time from the start of a frame's front end to the
+    end of its submission, and median GPU time, in ms; the differences are medians
+    of eight rounds, each of which times both paths for 120 frames in alternating
+    order in one process. Weapon shown, frozen scene, RTX 4060 Laptop GPU, driver
+    591.74, 29 December, CPU load of other programs 11-22%:
 
-    | View | Size | ARB2 CPU | Modern CPU | ARB2 GPU | Modern GPU |
+    | View | Size | ARB2 CPU / GPU | Modern CPU / GPU | CPU | GPU |
     | --- | --- | --- | --- | --- | --- |
-    | `airdefense1`, unshadowed | 720p | 2.58 | 3.44 | 1.66 | 1.18 |
-    | `airdefense1`, unshadowed | 1440p | 1.23 | 2.48 | 1.26 | 2.53 |
-    | `airdefense1`, shadow maps | 720p | 2.91 | 4.31 | 1.95 | 1.76 |
-    | `airdefense1`, shadow maps | 1440p | 2.90 | 4.22 | 2.85 | 3.35 |
-    | `hub2`, shadow maps, fog | 720p | 1.10 | 2.06 | 1.08 | 1.92 |
-    | `hub2`, shadow maps, fog | 1440p | 2.26 | 4.18 | 2.45 | 3.98 |
-    | `q4dm1`, shadow maps, light grid | 720p | 1.88 | 2.87 | 1.68 | 1.67 |
-    | `q4dm1`, shadow maps, light grid | 1440p | 2.56 | 4.35 | 2.86 | 4.43 |
+    | `airdefense1`, unshadowed | 720p | 2.54 / 1.64 | 3.37 / 1.16 | +0.77 | -0.48 |
+    | `airdefense1`, shadow maps | 720p | 3.11 / 2.08 | 4.03 / 1.90 | +0.88 | -0.19 |
+    | `hub2`, shadow maps, fog | 720p | 1.61 / 0.92 | 2.15 / 1.82 | +0.54 | +0.90 |
+    | `q4dm1`, shadow maps, light grid | 720p | 1.84 / 1.75 | 2.64 / 1.60 | +0.78 | -0.15 |
+    | `q4dm1`, unshadowed, light grid | 720p | 1.57 / 1.13 | 1.97 / 1.13 | +0.48 | 0.00 |
+    | `airdefense1`, unshadowed | 1440p | 2.56 / 1.84 | 3.25 / 2.30 | +0.75 | +0.46 |
+    | `airdefense1`, shadow maps | 1440p | 1.84 / 1.88 | 3.72 / 3.92 | +1.87 | +2.03 |
+    | `hub2`, shadow maps, fog | 1440p | 2.28 / 2.46 | 4.17 / 3.98 | +1.89 | +1.52 |
+    | `q4dm1`, shadow maps, light grid | 1440p | 3.13 / 2.87 | 4.18 / 4.01 | +1.05 | +1.14 |
+    | `q4dm1`, unshadowed, light grid | 1440p | 1.77 / 1.85 | 2.65 / 2.57 | +0.87 | +0.74 |
 
-    Compare within a row only. The driver answers the same calls three to four
-    times faster in some processes than in others, whatever the size, and a GPU
-    that waits for commands counts the wait. The 1440p rows are therefore the
-    better guide to GPU cost, and ARB2 is the faster path in all of them. With the
-    weapon hidden the figures differ by at most 0.52 ms and say the same.
-  - **Where the CPU time goes.** Reusing records cuts the material table from
-    0.07-0.28 to 0.03-0.09 ms a frame. That is within the noise of whole-frame
-    time, which moved between 0.11 ms worse and 0.24 ms better. The largest parts
-    ARB2 does not have are the scene packets (0.13-0.38 ms), the ownership, draw
-    and submit plans (0.1-0.35 ms) and, with shadow maps, the residual lights
-    (0.23-0.75 ms). Those lights are also the largest GPU item on `hub2`: 1.85 of
-    3.98 ms at 1440p.
+    Compare within a row only: a new process can answer the same calls at another
+    speed. Single rounds of `q4dm1` unshadowed spread by up to 0.9 ms.
+  - **Where the CPU time goes.** The timing trace (`rendererBenchmarkCapture`) and
+    the harness split a frame into building it (`frameBuildUs`, the front end) and,
+    in the back end, `modernPipelineUs`, `draw3dUs`, `draw2dUs`, `composeUs` and
+    `presentUs`. With shadow maps at 1440p the CPU and GPU times of a row are nearly
+    equal, so the frame is probably paced by the GPU and part of the CPU time is
+    waiting; it lands in the frame build, composition or presentation, depending on
+    the process. Pipeline plus 3D drawing exceeds ARB2's 3D drawing by 0.3 to
+    1.3 ms:
+
+    | ms at 1440p | `airdefense1` | `airdefense1` shadows | `hub2` shadows | `q4dm1` shadows |
+    | --- | --- | --- | --- | --- |
+    | Scene packets | 0.32 | 0.31 | 0.08 | 0.27 |
+    | Material table | 0.09 | 0.09 | 0.02 | 0.05 |
+    | Draw and submit plan, ownership | 0.30 | 0.30 | 0.07 | 0.27 |
+    | Shadow maps and light grid of clusters | 0.08 | 0.38 | 0.28 | 0.34 |
+    | Depth and forward submission | 0.47 | 0.13 | 0.04 | 0.29 |
+    | Composition | 0.04 | 0.46 | 0.00 | 0.05 |
+    | Rest of the modern frame's 3D drawing | 0.55 | 0.62 | 0.05 | 0.47 |
+    | ARB2's 3D drawing | 1.19 | 0.53 | 0.28 | 1.04 |
+
+    A map that holds an animated caster is drawn again in full every frame, which is
+    most of the shadow row (up to 0.56 ms at 720p) and about 0.4 ms of GPU time on
+    `airdefense1`. The largest GPU item is the single pass itself (0.86-2.25 ms at
+    1440p).
+
+    Keeping packets or submit plans between frames is not worth its bookkeeping. The
+    submit plan is 0.5-2.8% of the modern CPU frame. Of the packets, the parts that
+    depend on nothing but unchanged inputs, less the comparison that proves it, are
+    0.9-4.6%, in a frozen scene; view, registers, scissors and matrices are new in
+    every frame.
 
 ## Stock views (step 6)
 
@@ -1050,19 +1135,17 @@ translucent receivers.
    light-grid decals, bit 256 + live MP), and live **Horde mode** (`mp/q4dm1`,
    `ui_showGun 0`) are modern-owned through Clustered Forward+ single-pass
    lighting (bit 512, default `1023`) at `0.044–0.419/255` frozen MAE vs ARB2
-   (`0.0000` bit-exact rollback). With whole-frame GPU timing fixed in
+   (27 December build; the current one is at 0.14–0.56, see Progress) with
+   byte-identical rollback. With whole-frame GPU timing fixed in
    `tr_backend.cpp` (`R_RendererMetrics_BeginGpuBackendFrame` moved ahead of
    `R_ScenePackets_SidePipelineRequired` so modern passes are honestly timed),
    lean GLSL 430 classic single-pass shaders, zero-discard opaque depth prepass,
    persistent 16 MiB static IBO arena (>98% hit rate), zero-copy `sceneDepth`
    binding for deferred light-grid, display-referred `RGBA8` targets, and
-   hardware color-blit compositing beat ARB2 on GPU at `720p` on
-   `airdefense1` unshadowed (`2.071` vs `2.115 ms`), `airdefense1` shadowed
-   (`2.339` vs `2.784 ms`, 1.19×), and `q4dm1` shadowed (`2.109` vs `2.240 ms`,
-   1.06×), and cut `1440p` GPU/CPU up to 5.3× vs the initial Clustered Forward+
-   prototype (`hub2` GPU `27.59 -> 5.13 ms`, `q4dm1` CPU `28.93 -> 5.44 ms`).
+   hardware color-blit compositing use less GPU time than ARB2 at `720p` in three
+   of five views (see the paired table under Progress).
    View weapons and reused material records followed on 29 December (see
    Progress). Remaining before any promotion: the paired timings there put ARB2
-   ahead on the CPU in every view and on the GPU at `1440p`, so the scene packets,
-   the per-frame plans and the residual shadow-mapped lights have to get cheaper
-   first. Adding bit 1024 to the mask's default is a separate decision.
+   ahead on the CPU in every view and on the GPU at `1440p`. The single pass on
+   the GPU, and shadow maps drawn again because of one animated caster, are the
+   largest items. Adding bit 1024 to the mask's default is a separate decision.

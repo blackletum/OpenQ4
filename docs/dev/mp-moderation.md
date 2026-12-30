@@ -1,6 +1,6 @@
 # Server administration and moderation (MP-18)
 
-> **Development status:** This describes the current source tree, not the 0.15.0 package. See [release status](../user/release-status.md).
+> **Development status:** This describes the current source tree, not the 0.16.0 package. See [release status](../user/release-status.md).
 
 Roadmap item: [MP-18](roadmap.md#multiplayer-bots-arena-and-demos). The host's
 guide is [server and remote-console security](../user/server-security.md#bans-mutes-and-chat-limits).

@@ -123,22 +123,24 @@ nine taps, 1024 with thirteen).
 
 | Scene | OpenGL off / on / off | Vulkan off / on / off |
 |---|---|---|
-| Together, medium | 4.72 / 4.00 / 4.69 ms | 2.33 / 2.10 / 2.33 ms |
-| Together, ultra | 8.28 / 6.19 / 7.90 ms | 7.43 / 6.46 / 7.43 ms |
-| Apart, medium | 3.24 / 2.93 / 3.23 ms | 1.74 / 1.84 / 1.83 ms |
-| Apart, ultra | 4.70 / 4.26 / 4.71 ms | 4.47 / 3.59 / 4.47 ms |
+| Together, medium | 4.79 / 4.10 / 4.83 ms | 2.86 / 2.62 / 2.86 ms |
+| Together, ultra | 7.26 / 6.55 / 7.39 ms | 7.45 / 6.52 / 7.45 ms |
+| Apart, medium | 3.89 / 3.75 / 4.23 ms | 2.30 / 2.08 / 2.16 ms |
+| Apart, ultra | 6.53 / 4.83 / 6.69 ms | 4.50 / 3.60 / 4.50 ms |
 
 The saving is the copy, six faces read and written a pass; the receivers pay a
-part of it back. Medium cubes with the lamps apart show none on Vulkan beyond
-the difference between the two runs without it. A smaller movers cube
+part of it back. Medium cubes with the lamps apart show none beyond the
+difference between the two runs without it, on either renderer. A smaller movers cube
 (`r_shadowMapPointSplitTier`) saved memory but no further time here. A
 hand-set filter of five taps, which no preset gives point lights, cost OpenGL
 more than the copy where most receivers read both cubes (seen on a busy
 machine only).
 
-Per-face refreshes, eight lamps whose cubes change at once: the frame that
-refreshes them costs 1.4 ms more than its neighbours on OpenGL with all six
-faces and 0.37 ms with the changed ones, 0.23 and 0.16 ms on Vulkan.
+Per-face refreshes, eight lamps whose cubes change at once: on Vulkan the
+frame that refreshes them costs 0.23 ms more than its neighbours with all six
+faces and 0.15 ms with the changed ones. On OpenGL the same frame varies too
+much for a verdict: 0.71 and 1.56 ms in two runs with six faces, 0.87 ms with
+the changed ones.
 
 ## Platforms
 

@@ -1028,6 +1028,13 @@ static void R_ModernGLShaderLibrary_BuildFragmentBody( int glslVersion, modernGL
 		"#define MODERN_LIGHT(idx) uClusterLights.lights[idx]\n"
 		"#define MODERN_SHADOW_DESC(idx) uClusterShadowDescriptors.descriptors[idx]\n"
 		"#endif\n"
+		// One bit per light record: set, the record does not light the classic
+		// surface being drawn. A program that never gets the uniform excludes none.
+		"uniform uvec4 uLightsExcluded[2];\n"
+		"bool ModernClusterLightExcluded(int lIdx) {\n"
+		"    uint li = uint(lIdx);\n"
+		"    return li < 256u && ((uLightsExcluded[li >> 7u][(li >> 5u) & 3u] >> (li & 31u)) & 1u) != 0u;\n"
+		"}\n"
 		"int ModernClusterValidateLightIndex(uint lightIndex) {\n"
 		"    if (lightIndex == 0xffffffffu || lightIndex >= uint(max(uClusterGrid.counts.x, 0.0))) { return -1; }\n"
 		"#if MODERN_HAS_SHADER_STORAGE\n"
@@ -2422,7 +2429,7 @@ static void R_ModernGLShaderLibrary_BuildFragmentBody( int glslVersion, modernGL
 			"    int scannedLights = 0;\n"
 			"    for (int i = 0; i < clusterLightCount; ++i) {\n"
 			"        int lIdx = ModernClusterValidateLightIndex(ModernClusterFetchLightIndex(clusterRange.x + uint(i)));\n"
-			"        if (lIdx < 0) { continue; }\n"
+			"        if (lIdx < 0 || (classicSinglePass && ModernClusterLightExcluded(lIdx))) { continue; }\n"
 			"        vec4 sc = MODERN_LIGHT(lIdx).scissorDepth;\n"
 			"        float inX = step(sc.x, gl_FragCoord.x) * step(gl_FragCoord.x, sc.z + 1.0);\n"
 			"        float inY = step(sc.y, gl_FragCoord.y) * step(gl_FragCoord.y, sc.w + 1.0);\n"
@@ -2517,7 +2524,7 @@ static void R_ModernGLShaderLibrary_BuildFragmentBody( int glslVersion, modernGL
 			"    vec3 lightAccum = vec3(0.0);\n"
 			"    for (int i = 0; i < clusterLightCount; ++i) {\n"
 			"        int lIdx = ModernClusterValidateLightIndex(ModernClusterFetchLightIndex(clusterRange.x + uint(i)));\n"
-			"        if (lIdx < 0) { continue; }\n"
+			"        if (lIdx < 0 || (classicSinglePass && ModernClusterLightExcluded(lIdx))) { continue; }\n"
 			"        int type = int(floor(MODERN_LIGHT(lIdx).colorType.w + 0.5));\n"
 			"        if (!(type == 0 || type == 1 || type == 3)) { continue; }\n"
 			"        float attenuation = 0.0;\n"
@@ -2883,6 +2890,7 @@ static bool R_ModernGLShaderLibrary_ReflectProgram( modernGLShaderProgramInfo_t 
 	info.reflection.modelViewMatrixLocation = glGetUniformLocation( info.program, "uModelViewMatrix" );
 	info.reflection.projectionMatrixLocation = glGetUniformLocation( info.program, "uProjectionMatrix" );
 	info.reflection.classicStageLocation = glGetUniformLocation( info.program, "uClassicStage[0]" );
+	info.reflection.lightsExcludedLocation = glGetUniformLocation( info.program, "uLightsExcluded[0]" );
 	info.reflection.debugColorLocation = glGetUniformLocation( info.program, "uDebugColor" );
 	info.reflection.localParamsLocation = glGetUniformLocation( info.program, "uLocalParams" );
 	info.reflection.pbrIBLLocation = glGetUniformLocation( info.program, "uPBRIBL" );
@@ -3427,6 +3435,7 @@ static bool R_ModernGLShaderLibrary_ReflectProgram( modernGLShaderProgramInfo_t 
 	info.modelViewMatrixLocation = info.reflection.modelViewMatrixLocation;
 	info.projectionMatrixLocation = info.reflection.projectionMatrixLocation;
 	info.classicStageLocation = info.reflection.classicStageLocation;
+	info.lightsExcludedLocation = info.reflection.lightsExcludedLocation;
 	info.debugColorLocation = info.reflection.debugColorLocation;
 	info.localParamsLocation = info.reflection.localParamsLocation;
 	info.pbrIBLLocation = info.reflection.pbrIBLLocation;
@@ -3750,6 +3759,7 @@ static bool R_ModernGLShaderLibrary_CreateProgram( int glslVersion, modernGLShad
 	info.modelViewMatrixLocation = -1;
 	info.projectionMatrixLocation = -1;
 	info.classicStageLocation = -1;
+	info.lightsExcludedLocation = -1;
 	info.debugColorLocation = -1;
 	info.localParamsLocation = -1;
 	info.pbrIBLLocation = -1;

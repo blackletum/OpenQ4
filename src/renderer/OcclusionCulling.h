@@ -27,11 +27,14 @@ struct occlusionStats_t {
 	uint64_t	trisVisited;
 	uint64_t	entitiesTested;
 	uint64_t	entitiesCulled;
+	uint64_t	animatedCulled;
 	uint64_t	lightsTested;
 	uint64_t	lightsCulled;
 	uint64_t	worldSurfsTested;
 	uint64_t	worldSurfsCulled;
 	uint64_t	worldTrisCulled;
+	uint64_t	subviewsEvaluated;
+	uint64_t	subviewObjectsCulled;		// entities, lights and world surfaces
 	double		totalCpuUs;
 	float		maxCpuUs;
 	uint32_t	lastEntitiesCulled;
@@ -64,6 +67,8 @@ struct occlusionStats_t {
 // Takes hidden entities, lights and world surfaces out of a view. Runs in
 // R_RenderView after the portal flood and before R_AddLightSurfaces.
 void	R_Occlusion_CullViewFrontEnd( struct viewDef_s *viewDef );
+// Runs after R_AddModelSurfaces.
+void	R_Occlusion_ModelsBuilt( const struct viewDef_s *viewDef );
 void	R_Occlusion_WorldLoaded( const idRenderWorldLocal *world );
 void	R_Occlusion_WorldFreed( const idRenderWorldLocal *world );
 

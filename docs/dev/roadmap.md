@@ -1,6 +1,6 @@
 # openQ4 development roadmap
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../user/release-status.md).
 
 This is openQ4's single active development plan: where each area stands and what is still open. Each category's full checkpoints, acceptance conditions and evidence are in its own document under [`roadmap/`](roadmap/), linked from its section below.
 
@@ -19,7 +19,7 @@ Status reconciled on 29 November 2026 against the task checkboxes, the UI regist
 | UI requirements | 0 / 317 verified (120 partial, 197 pending); 0 / 358 migration variants and 0 / 7 final gates accepted |
 | Quality frame-time gate | Failing: p99 of 7.30-8.40 ms on Vulkan and 9.25-10.90 ms on OpenGL against 6.67 ms (28 November) |
 | Preset frame rates | Every tier meets its refresh class at 2560x1440 on GL and Vulkan; Ultra runs at 136-193 fps on GL and 123-198 fps on Vulkan on the reference laptop (29 November; [performance report](performance-report.md)) |
-| Release acceptance | 0 / 4 REL tasks closed; 0.15.0 is the available release |
+| Release acceptance | 0 / 4 REL tasks closed; 0.16.0 is the available release |
 | [1.0 gate](roadmap/version-1.md#the-10-gate) | 3 / 34 gate tasks closed (proposed, not yet approved) |
 
 Completion estimates are engineering judgments, accurate to about ±10 points, not measured effort; do not average them. See [completion estimates](roadmap/maintaining.md#completion-estimates).
@@ -254,7 +254,7 @@ Bot traversal, broader navigation and demo reliability are closed. Open: human p
 - **MP-23** Demo storage efficiency. *P2, partial.*
 - **MP-24** Demo robustness and platform breadth. *P1, partial.*
 - **MP-25** Multiplayer splitscreen for up to four local players. *P2, partial.*
-- **MP-26** Horde, a co-operative wave mode against Quake 4's Strogg. *P2, partial.*
+- **MP-26** Horde, a wave mode against Quake 4's Strogg. *P2, partial.*
 
 Closed: MP-02, MP-03, MP-05.
 

@@ -561,6 +561,14 @@ static bool rg_modernClassicPreFogAmbientPending = false;
 static bool rg_modernClassicPostFogAmbientPending = false;
 static bool rg_modernClassicHasPBR = false;
 static bool rg_modernClassicCollectTranslucent = false;
+// ARB2 lights a surface only with the lights that list it. Which ones do follows
+// from the areas a light reaches through the portals, so neither a light's volume
+// nor its scissor can stand in for the list.
+static const int MODERN_CLASSIC_MAX_LIGHTS = 256;
+struct modernClassicLightSet_t {
+	unsigned int	bits[MODERN_CLASSIC_MAX_LIGHTS / 32];
+	void			Add( int light ) { bits[light >> 5] |= 1u << ( light & 31 ); }
+};
 // REN-02: single-pass Clustered Forward+ classic shading, deferred fog/blend &
 // baked light-grid order handoffs, and sealed shared-domain stream consumers.
 struct modernClassicSinglePassStage_t {
@@ -579,6 +587,9 @@ struct modernClassicSinglePassStage_t {
 	float	diffuseColor[4];
 	float	specularColor[4];
 	float	rows[5][4];
+	modernClassicLightSet_t	lights;		// of rg_modernClassicSinglePassViewLights
+	modernClassicLightSet_t	localLights;	// those of them this is a local receiver of
+	modernClassicLightSet_t	excluded;	// light records that do not light the surface
 };
 struct modernClassicTranslucentSinglePass_t {
 	modernGLSubmitCommand_t			command;
@@ -627,6 +638,52 @@ static struct modernGLExecutorTimingUs_t {
 	int composeUs;
 	int totalPrepareUs;
 } rg_modernGLTimingUs = {};
+// Every frame's times since gfxInfo last reported them.
+static const int MODERN_GL_SIDE_TIMES = sizeof( rg_modernGLSideTimingUs ) / sizeof( int );
+static const int MODERN_GL_TIMES = MODERN_GL_SIDE_TIMES + sizeof( rg_modernGLTimingUs ) / sizeof( int );
+static long long rg_modernGLTimingTotals[MODERN_GL_TIMES];
+static int rg_modernGLTimingFrames = 0;
+
+// Why a light stays out of the single pass, and how many did in the last owned view.
+enum modernClassicResidualReason_t {
+	MODERN_CLASSIC_RESIDUAL_NONE = 0,
+	MODERN_CLASSIC_RESIDUAL_LIGHT_IMAGE,
+	MODERN_CLASSIC_RESIDUAL_ROLLBACK,
+	MODERN_CLASSIC_RESIDUAL_STENCIL,
+	MODERN_CLASSIC_RESIDUAL_POLICY,
+	MODERN_CLASSIC_RESIDUAL_TRANSLUCENT_CASTERS,
+	MODERN_CLASSIC_RESIDUAL_MAP_NOT_READY,
+	MODERN_CLASSIC_RESIDUAL_REASON_COUNT
+};
+static const char * const rg_modernClassicResidualNames[MODERN_CLASSIC_RESIDUAL_REASON_COUNT] = {
+	"none", "light-image", "rollback", "stencil", "policy", "translucent-casters", "map-not-ready"
+};
+static int rg_modernClassicResidualCounts[MODERN_CLASSIC_RESIDUAL_REASON_COUNT];
+
+static void R_ModernGLExecutor_SumTiming( void ) {
+	int times[MODERN_GL_TIMES];
+	memcpy( times, &rg_modernGLSideTimingUs, sizeof( rg_modernGLSideTimingUs ) );
+	memcpy( times + MODERN_GL_SIDE_TIMES, &rg_modernGLTimingUs, sizeof( rg_modernGLTimingUs ) );
+	for ( int i = 0; i < MODERN_GL_TIMES; ++i ) { rg_modernGLTimingTotals[i] += times[i]; }
+	rg_modernGLTimingFrames++;
+}
+
+// The mean of the frames since the last report.
+static void R_ModernGLExecutor_PrintTiming( void ) {
+	int times[MODERN_GL_TIMES];
+	const int frames = Max( 1, rg_modernGLTimingFrames );
+	for ( int i = 0; i < MODERN_GL_TIMES; ++i ) { times[i] = static_cast<int>( rg_modernGLTimingTotals[i] / frames ); }
+	modernGLExecutorSideTimingUs_t side;
+	modernGLExecutorTimingUs_t passes;
+	memcpy( &side, times, sizeof( side ) );
+	memcpy( &passes, times + MODERN_GL_SIDE_TIMES, sizeof( passes ) );
+	common->Printf( "Modern GL timing(us): frames=%d total=%d side(pkt=%d graph=%d res=%d mat=%d dom=%d) drawPlan=%d submitPlan=%d ownership=%d shadowPlan=%d shadowPrep=%d finalizeSp=%d clusterPrep=%d depthSub=%d classicSub=%d forwardSub=%d restore=%d compose=%d\n",
+		rg_modernGLTimingFrames, passes.totalPrepareUs, side.pktUs, side.graphUs, side.resUs, side.matUs, side.domUs,
+		passes.drawPlanUs, passes.submitPlanUs, passes.ownershipUs, passes.shadowPlanUs, passes.shadowPrepUs, passes.finalizeSpUs,
+		passes.clusterPrepUs, passes.depthSubUs, passes.classicSubUs, passes.forwardSubUs, passes.restoreUs, passes.composeUs );
+	memset( rg_modernGLTimingTotals, 0, sizeof( rg_modernGLTimingTotals ) );
+	rg_modernGLTimingFrames = 0;
+}
 
 // REN-02: Persistent static IBO arena. Stock Quake 4 defaults r_useIndexBuffers 0,
 // leaving tri->indexCache == NULL for static meshes. Uploading static client index
@@ -774,6 +831,13 @@ static idList<const viewLight_t *> rg_modernClassicResidualLights;
 static idList<modernClassicSinglePassStage_t> rg_modernClassicSinglePassStages;
 static idList<modernClassicSinglePassStage_t> rg_modernClassicSinglePassExtraLayers;
 static idList<modernClassicTranslucentSinglePass_t> rg_modernClassicTranslucentSinglePass;
+static idList<const viewLight_t *> rg_modernClassicSinglePassViewLights;
+struct modernClassicTranslucentLight_t {
+	const drawSurf_t *	surface;
+	int					light;
+	bool				operator<( const modernClassicTranslucentLight_t &other ) const { return surface < other.surface; }
+};
+static idList<modernClassicTranslucentLight_t> rg_modernClassicTranslucentLights;
 static int rg_modernMaterialProofMemoFrame = -1;
 static const viewDef_t *rg_modernMaterialProofMemoClassicView = NULL;
 static int rg_modernMaterialProofMemoPackets = -1;
@@ -827,6 +891,8 @@ static void R_ModernGLExecutor_ResetClassicCorridorState( const bool clearStorag
 		rg_modernClassicSinglePassStages.Clear();
 		rg_modernClassicSinglePassExtraLayers.Clear();
 		rg_modernClassicTranslucentSinglePass.Clear();
+		rg_modernClassicSinglePassViewLights.Clear();
+		rg_modernClassicTranslucentLights.Clear();
 	} else {
 		rg_modernClassicPrimitives.SetNum( 0, false );
 		rg_modernClassicLights.SetNum( 0, false );
@@ -837,6 +903,8 @@ static void R_ModernGLExecutor_ResetClassicCorridorState( const bool clearStorag
 		rg_modernClassicSinglePassStages.SetNum( 0, false );
 		rg_modernClassicSinglePassExtraLayers.SetNum( 0, false );
 		rg_modernClassicTranslucentSinglePass.SetNum( 0, false );
+		rg_modernClassicSinglePassViewLights.SetNum( 0, false );
+		rg_modernClassicTranslucentLights.SetNum( 0, false );
 	}
 	rg_modernClassicStencilLights = 0;
 	rg_modernClassicShadowMappedLights = 0;
@@ -918,6 +986,7 @@ struct modernClassicFwdProgram_t {
 	GLint	modelViewMatrixLocation;
 	GLint	projectionMatrixLocation;
 	GLint	classicStageLocation;
+	GLint	lightsExcludedLocation;
 	GLint	debugColorLocation;
 	GLint	localParamsLocation;
 	GLint	pbrIBLLocation;
@@ -940,6 +1009,7 @@ enum modernClassicFwdVariant_t {
 	MODERN_CLASSIC_FWD_VARIANT_COUNT = 7
 };
 static modernClassicFwdProgram_t rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_VARIANT_COUNT];
+static bool rg_modernClassicScaledTried = false;
 
 static bool R_ModernGLExecutor_IsLeanClassicShadowProgram( GLuint program ) {
 	if ( program == 0 ) { return false; }
@@ -983,6 +1053,7 @@ static void R_ModernGLExecutor_ApplyClassicFwdProgram( modernGLSubmitCommand_t &
 	cmd.modelViewMatrixLocation = prog.modelViewMatrixLocation;
 	cmd.projectionMatrixLocation = prog.projectionMatrixLocation;
 	cmd.classicStageLocation = prog.classicStageLocation;
+	cmd.lightsExcludedLocation = prog.lightsExcludedLocation;
 	cmd.debugColorLocation = prog.debugColorLocation;
 	cmd.localParamsLocation = prog.localParamsLocation;
 	cmd.pbrIBLLocation = prog.pbrIBLLocation;
@@ -1036,7 +1107,7 @@ static int R_ModernGLExecutor_UnownedShadowFallbackLights( const int clusterFall
 	return unowned;
 }
 
-static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame &packetFrame, const modernGLExecutorStats_t &stats );
+static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame &packetFrame, const modernGLExecutorStats_t &stats, const char *layeredGridMaterial = NULL );
 
 static idList<const LightGrid *> rg_modernGLBakedGridCommands;
 static idHashIndex rg_modernGLBakedGridCommandHash;
@@ -1099,6 +1170,7 @@ struct modernGLSubmitUniformMemo_t {
 	bool	bakedGridValid;
 	bool	classicStageValid;
 	bool	classicStageTransformed;
+	bool	lightsExcludedValid;
 	const LightGrid *bakedGrid;
 	float	debugColor[4];
 	float	localParams[4];
@@ -1106,6 +1178,7 @@ struct modernGLSubmitUniformMemo_t {
 	float	materialFlags[4];
 	float	materialEnhancement[4];
 	float	classicStageRows[5][4];
+	modernClassicLightSet_t	lightsExcluded;
 	float	bakedGridParams[7][4];
 	float	mvp[16];
 	float	mv[16];
@@ -6221,6 +6294,21 @@ static void R_ModernGLExecutor_SetClassicStage( const modernGLSubmitCommand_t &c
 	}
 }
 
+static void R_ModernGLExecutor_SetLightsExcluded( const modernGLSubmitCommand_t &command,
+		const modernClassicSinglePassStage_t *singlePassStage ) {
+	if ( command.lightsExcludedLocation < 0 || singlePassStage == NULL || !singlePassStage->valid ) {
+		return;
+	}
+	modernGLSubmitUniformMemo_t &memo = rg_modernGLSubmitUniformMemo;
+	if ( memo.valid && memo.lightsExcludedValid
+			&& memcmp( &memo.lightsExcluded, &singlePassStage->excluded, sizeof( memo.lightsExcluded ) ) == 0 ) {
+		return;
+	}
+	glUniform4uiv( command.lightsExcludedLocation, MODERN_CLASSIC_MAX_LIGHTS / 128, singlePassStage->excluded.bits );
+	memo.lightsExcluded = singlePassStage->excluded;
+	memo.lightsExcludedValid = memo.valid;
+}
+
 static void R_ModernGLExecutor_SetMaterialFlags( const modernGLSubmitCommand_t &command,
 		const modernClassicSinglePassStage_t *singlePassStage = NULL ) {
 	if ( command.materialFlagsLocation < 0 ) {
@@ -6674,6 +6762,7 @@ static bool R_ModernGLExecutor_SubmitCommand( const modernGLSubmitCommand_t &com
 		rg_modernGLSubmitUniformMemo.materialEnhancementValid = false;
 		rg_modernGLSubmitUniformMemo.bakedGridValid = false;
 		rg_modernGLSubmitUniformMemo.classicStageValid = false;
+		rg_modernGLSubmitUniformMemo.lightsExcludedValid = false;
 		rg_modernGLSubmitUniformMemo.mvpValid = false;
 		rg_modernGLSubmitUniformMemo.mvValid = false;
 		rg_modernGLSubmitUniformMemo.mvViewDef = NULL;
@@ -6766,6 +6855,7 @@ static bool R_ModernGLExecutor_SubmitCommand( const modernGLSubmitCommand_t &com
 	R_ModernGLExecutor_SetMaterialFlags( command, singlePassStage );
 	R_ModernGLExecutor_SetMaterialEnhancement( command, singlePassStage );
 	R_ModernGLExecutor_SetClassicStage( command, &classicStage, hasClassicStage );
+	R_ModernGLExecutor_SetLightsExcluded( command, singlePassStage );
 	const LightGrid *bakedGrid = singlePassOverride == NULL ? R_ModernGLExecutor_CommandBakedGrid( command ) : NULL;
 	R_ModernGLExecutor_BindMaterialTextures(
 		command, stats, clusteredDecalSurface != NULL,
@@ -8920,6 +9010,7 @@ static bool R_ModernGLExecutor_CompileClassicForwardProgram( bool shadowed, bool
 	memset( &out, 0, sizeof( out ) );
 	out.modelViewProjectionLocation = out.modelViewMatrixLocation = out.projectionMatrixLocation = -1;
 	out.classicStageLocation = out.debugColorLocation = out.localParamsLocation = out.pbrIBLLocation = -1;
+	out.lightsExcludedLocation = -1;
 	out.mainTextureLocation = out.normalTextureLocation = out.specularTextureLocation = -1;
 	out.materialFlagsLocation = out.materialEnhancementLocation = -1;
 	const bool gl43Ready = rg_modernGLExecutorCaps.hasSSBO
@@ -9068,6 +9159,7 @@ static bool R_ModernGLExecutor_CompileClassicForwardProgram( bool shadowed, bool
 		"#define LF_FALL_REPEAT 8192\n"
 		"#define LF_CORRIDOR_OWNED 16384\n"
 		"#define LF_BACKSIDES 32768\n"
+		"uniform uvec4 uLightsExcluded[2];\n"
 		"struct ModernClusterLightRecord {\n"
 		"    vec4 positionRadius;\n"
 		"    vec4 worldOriginRadius;\n"
@@ -9392,6 +9484,7 @@ static bool R_ModernGLExecutor_CompileClassicForwardProgram( bool shadowed, bool
 		"        uint lane = so & 3u;\n"
 		"        uint li = lane == 0u ? w.x : (lane == 1u ? w.y : (lane == 2u ? w.z : w.w));\n"
 		"        if (li >= totalLights) continue;\n"
+		"        if (li < 256u && ((uLightsExcluded[li >> 7u][(li >> 5u) & 3u] >> (li & 31u)) & 1u) != 0u) continue;\n"
 		"        int lIdx = int(li);\n"
 		"        vec4 sc = MLIGHT(lIdx).scissorDepth;\n"
 		"        if (gl_FragCoord.x < sc.x || gl_FragCoord.x > sc.z + 1.0 || gl_FragCoord.y < sc.y || gl_FragCoord.y > sc.w + 1.0) continue;\n"
@@ -9492,6 +9585,7 @@ static bool R_ModernGLExecutor_CompileClassicForwardProgram( bool shadowed, bool
 	out.modelViewMatrixLocation = glGetUniformLocation( program, "uModelViewMatrix" );
 	out.projectionMatrixLocation = glGetUniformLocation( program, "uProjectionMatrix" );
 	out.classicStageLocation = glGetUniformLocation( program, "uClassicStage[0]" );
+	out.lightsExcludedLocation = glGetUniformLocation( program, "uLightsExcluded[0]" );
 	out.debugColorLocation = glGetUniformLocation( program, "uDebugColor" );
 	out.localParamsLocation = glGetUniformLocation( program, "uLocalParams" );
 	out.pbrIBLLocation = glGetUniformLocation( program, "uPBRIBL" );
@@ -9513,6 +9607,25 @@ static bool R_ModernGLExecutor_CompileClassicForwardProgram( bool shadowed, bool
 	return true;
 }
 
+/*
+==================
+R_ModernGLExecutor_CompileClassicScaledPrograms
+
+Only views this path draws need them, so a renderer start with the path off
+does not wait for three more programs.
+==================
+*/
+static void R_ModernGLExecutor_CompileClassicScaledPrograms( void ) {
+	if ( rg_modernClassicScaledTried
+			|| ( !R_ModernGLExecutor_ModernVisibleRequested() && !r_rendererForwardPlus.GetBool() ) ) {
+		return;
+	}
+	rg_modernClassicScaledTried = true;
+	R_ModernGLExecutor_CompileClassicForwardProgram( true, false, false, true, "Modern classic fwd opaque scaled", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_OPAQUE_SCALED] );
+	R_ModernGLExecutor_CompileClassicForwardProgram( true, true, false, true, "Modern classic fwd alphaTest scaled", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_ALPHA_TEST_SCALED] );
+	R_ModernGLExecutor_CompileClassicForwardProgram( true, false, true, true, "Modern classic fwd transparent scaled", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_TRANSPARENT_SCALED] );
+}
+
 static void R_ModernGLExecutor_CompileClassicFastPrograms( void ) {
 	R_ModernGLExecutor_DeleteClassicFastPrograms();
 	rg_modernClassicDepthOpaqueProgram = R_ModernGLExecutor_CompileClassicDepthOpaqueProgram();
@@ -9520,12 +9633,11 @@ static void R_ModernGLExecutor_CompileClassicFastPrograms( void ) {
 	R_ModernGLExecutor_CompileClassicForwardProgram( true, false, false, false, "Modern classic fwd opaque shadowed", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_OPAQUE_SHADOWED] );
 	R_ModernGLExecutor_CompileClassicForwardProgram( true, true, false, false, "Modern classic fwd alphaTest", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_ALPHA_TEST] );
 	R_ModernGLExecutor_CompileClassicForwardProgram( true, false, true, false, "Modern classic fwd transparent", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_TRANSPARENT] );
-	R_ModernGLExecutor_CompileClassicForwardProgram( true, false, false, true, "Modern classic fwd opaque scaled", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_OPAQUE_SCALED] );
-	R_ModernGLExecutor_CompileClassicForwardProgram( true, true, false, true, "Modern classic fwd alphaTest scaled", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_ALPHA_TEST_SCALED] );
-	R_ModernGLExecutor_CompileClassicForwardProgram( true, false, true, true, "Modern classic fwd transparent scaled", rg_modernClassicFwdPrograms[MODERN_CLASSIC_FWD_TRANSPARENT_SCALED] );
+	R_ModernGLExecutor_CompileClassicScaledPrograms();
 }
 
 static void R_ModernGLExecutor_DeleteClassicFastPrograms( void ) {
+	rg_modernClassicScaledTried = false;
 	R_ModernGLExecutor_DeleteHelperProgram( rg_modernClassicDepthOpaqueProgram );
 	rg_modernClassicDepthOpaqueMVP = rg_modernClassicDepthOpaqueMV = rg_modernClassicDepthOpaqueProj = -1;
 	for ( int i = 0; i < MODERN_CLASSIC_FWD_VARIANT_COUNT; ++i ) {
@@ -9535,6 +9647,7 @@ static void R_ModernGLExecutor_DeleteClassicFastPrograms( void ) {
 		rg_modernClassicFwdPrograms[i].modelViewMatrixLocation = -1;
 		rg_modernClassicFwdPrograms[i].projectionMatrixLocation = -1;
 		rg_modernClassicFwdPrograms[i].classicStageLocation = -1;
+		rg_modernClassicFwdPrograms[i].lightsExcludedLocation = -1;
 		rg_modernClassicFwdPrograms[i].debugColorLocation = -1;
 		rg_modernClassicFwdPrograms[i].localParamsLocation = -1;
 		rg_modernClassicFwdPrograms[i].pbrIBLLocation = -1;
@@ -9766,7 +9879,17 @@ static void R_ModernGLExecutor_CollectClassicInteraction( const drawInteraction_
 	if ( primitive.translucent ) { ++rg_modernClassicTranslucentPrimitives; }
 }
 
-static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame &packetFrame, const modernGLExecutorStats_t &stats ) {
+/*
+==================
+R_ModernGLExecutor_PrepareClassicLighting
+
+Admits the view or declines it by name. The forward pass adds baked light for one
+albedo layer; a view with a receiver that has more (layeredGridMaterial) is
+prepared again without it, and RB_STD_LightGridIndirect adds the baked light of
+the whole view to the composed target, layer by layer.
+==================
+*/
+static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame &packetFrame, const modernGLExecutorStats_t &stats, const char *layeredGridMaterial ) {
 	R_ModernGLExecutor_ResetClassicCorridorState( false );
 	idStr::Copynz( rg_modernClassicDecline, "none", sizeof( rg_modernClassicDecline ) );
 	// REN-02 step 3: the corridor accumulates classic light exactly as ARB2
@@ -9804,7 +9927,8 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 	};
 	bool touchedImages = false;
 	const stateGuard_t stateGuard = { touchedImages };
-	const bool gridRequested = r_useLightGrid.GetBool() && !r_skipDiffuse.GetBool() && r_lightGridDebug.GetInteger() == 0;
+	const bool gridRequested = r_useLightGrid.GetBool() && !r_skipDiffuse.GetBool() && r_lightGridDebug.GetInteger() == 0
+		&& layeredGridMaterial == NULL;
 	for ( int i = 0; i < submitCommandCount; ++i ) {
 		const modernGLSubmitCommand_t &command = rg_modernGLSubmitPlan.Command( i );
 		if ( !R_ModernGLExecutor_ClassicCorridorShaderKind( command.shaderKind ) ) { continue; }
@@ -9894,6 +10018,10 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 				return;
 			}
 			if ( !R_ModernGLExecutor_ClassicStageForCommand( command, baked, classicStage ) ) {
+				if ( baked && bakedOrderDecalsAllowed && !R_ModernGLExecutor_PBRLinearSceneRequested() ) {
+					R_ModernGLExecutor_PrepareClassicLighting( packetFrame, stats, material->materialName );
+					return;
+				}
 				R_ModernGLExecutor_ClassicDecline( baked ? "baked-light-stage" : "cutout-stage", material->materialName );
 				R_ModernGLExecutor_ResetClassicCorridorState( false );
 				return;
@@ -10064,7 +10192,14 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 	// modulating pre-fog decal does not darken the baked term. When
 	// MODERN_CLASSIC_SHAPE_BAKED_ORDER_DECALS is active on a display-referred
 	// classic view, defer RB_STD_LightGridIndirect until after pre-fog decals.
-	if ( hasModulatingPreFogAmbient && gridRequested ) {
+	if ( layeredGridMaterial != NULL ) {
+		if ( rg_modernClassicHasPBR ) {
+			R_ModernGLExecutor_ClassicDecline( "baked-light-stage", layeredGridMaterial );
+			R_ModernGLExecutor_ResetClassicCorridorState( false );
+			return;
+		}
+		rg_modernClassicDeferBakedGrid = true;
+	} else if ( hasModulatingPreFogAmbient && gridRequested ) {
 		for ( int i = 0; i < packetFrame.NumDrawPackets(); ++i ) {
 			const drawPacket_t &draw = packetFrame.DrawPacket( i );
 			if ( draw.passCategory == RENDER_PASS_LIGHT_GRID && draw.viewDef == root ) {
@@ -10116,16 +10251,22 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 			rg_modernClassicCommandHash.Add( R_ModernGLExecutor_ClassicCommandKey( owner->geo->ambientCache ), i );
 		}
 	}
-	auto findForwardCommandForSurface = [&]( const drawSurf_t *surface ) -> const modernGLSubmitCommand_t * {
+	auto findForwardCommandForSurface = [&]( const drawSurf_t *surface, const int light = -1, const bool localReceiver = false ) -> const modernGLSubmitCommand_t * {
 		if ( surface == NULL || surface->geo == NULL || surface->geo->ambientCache == NULL ) { return NULL; }
+		const modernGLSubmitCommand_t *first = NULL;
 		const int surfaceKey = R_ModernGLExecutor_ClassicCommandKey( surface->geo->ambientCache );
 		for ( int i = surfaceKey >= 0 ? rg_modernClassicCommandHash.First( surfaceKey ) : -1; i != -1; i = rg_modernClassicCommandHash.Next( i ) ) {
 			const modernGLSubmitCommand_t &command = rg_modernGLSubmitPlan.Command( i );
 			const drawSurf_t *owner = R_ModernGLExecutor_CommandSurface( command );
 			if ( owner->space == surface->space && owner->material == surface->material
-					&& owner->geo->ambientCache == surface->geo->ambientCache ) { return &command; }
+					&& owner->geo->ambientCache == surface->geo->ambientCache ) {
+				if ( light < 0 ) { return &command; }
+				rg_modernClassicSinglePassStages[i].lights.Add( light );
+				if ( localReceiver ) { rg_modernClassicSinglePassStages[i].localLights.Add( light ); }
+				if ( first == NULL ) { first = &command; }
+			}
 		}
-		return NULL;
+		return first;
 	};
 	auto recordSealedCompositionStreams = [&]() {
 		if ( !r_rendererOwnershipCompose.GetBool() ) { return; }
@@ -10149,6 +10290,18 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 	// stages up front, deferring per-light shadow/residual classification to
 	// R_ModernGLExecutor_FinalizeClassicSinglePassLights after PrepareReceiverMaps.
 	if ( singlePassCandidate ) {
+		int lights = 0, records = 0;
+		const bool secondMaps = r_shadows.GetBool() && r_useShadowMap.GetBool();
+		for ( const viewLight_t *light = root->viewLights; light != NULL; light = light->next ) { lights++; }
+		for ( int i = 0; i < packetFrame.NumScenes(); ++i ) {
+			records += R_ModernClusteredLighting_CountViewLights( packetFrame.Scene( i ).viewDef, secondMaps );
+		}
+		if ( Max( lights, records ) > MODERN_CLASSIC_MAX_LIGHTS ) {
+			R_ModernGLExecutor_SinglePassRefuse( "light-count" );
+			singlePassCandidate = false;
+		}
+	}
+	if ( singlePassCandidate ) {
 		const modernGLShaderLibraryStats_t &shaderStats = R_ModernGLShaderLibrary_Stats();
 		const modernGLShaderProgramInfo_t *transparentProgram =
 			R_ModernGLShaderLibrary_FindProgram( MODERN_GL_SHADER_TRANSPARENT_FORWARD, shaderStats.highestGLSLVersion );
@@ -10156,11 +10309,12 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 		bool interactionsValid = true;
 		for ( const viewLight_t *light = root->viewLights; light != NULL && interactionsValid; light = light->next ) {
 			if ( light->lightShader == NULL || light->lightShader->IsFogLight() || light->lightShader->IsBlendLight() ) { continue; }
+			const int lightNumber = rg_modernClassicSinglePassViewLights.Append( light );
 			const drawSurf_t *opaqueChains[2] = { light->localInteractions, light->globalInteractions };
 			for ( int c = 0; c < 2 && interactionsValid; ++c ) {
 				for ( const drawSurf_t *surface = opaqueChains[c]; surface != NULL; surface = surface->nextOnLight ) {
 					if ( surface->material == NULL || surface->material->HasAuthoredPBR() ) { continue; }
-					if ( findForwardCommandForSurface( surface ) == NULL ) {
+					if ( findForwardCommandForSurface( surface, lightNumber, c == 0 ) == NULL ) {
 						const materialResourceTableRecord_t *record = R_MaterialResourceTable_FindRecordForMaterial( surface->material );
 						const char *refusal = record != NULL ? R_MaterialResourceTable_ClassicCorridorRefusal( *record ) : "no-record";
 						char detail[192];
@@ -10191,6 +10345,8 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 				}
 				rg_modernClassicHasTranslucentDraws = true;
 				rg_modernClassicTranslucentSurfaces.Append( surface );
+				const modernClassicTranslucentLight_t link = { surface, lightNumber };
+				rg_modernClassicTranslucentLights.Append( link );
 			}
 		}
 		if ( !interactionsValid ) {
@@ -10198,6 +10354,13 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 			return;
 		}
 		R_ModernGLExecutor_SortUniqueSurfaces( rg_modernClassicTranslucentSurfaces );
+		std::sort( rg_modernClassicTranslucentLights.Ptr(), rg_modernClassicTranslucentLights.Ptr() + rg_modernClassicTranslucentLights.Num() );
+		auto addTranslucentLight = []( const drawSurf_t *surface, modernClassicLightSet_t &lights ) {
+			const modernClassicTranslucentLight_t *end = rg_modernClassicTranslucentLights.Ptr() + rg_modernClassicTranslucentLights.Num();
+			const modernClassicTranslucentLight_t key = { surface, 0 };
+			for ( const modernClassicTranslucentLight_t *link = std::lower_bound( static_cast<const modernClassicTranslucentLight_t *>( rg_modernClassicTranslucentLights.Ptr() ), end, key );
+					link != end && link->surface == surface; ++link ) { lights.Add( link->light ); }
+		};
 		for ( int t = 0; t < rg_modernClassicTranslucentSurfaces.Num() && singlePassCandidate; ++t ) {
 			const drawSurf_t *surface = rg_modernClassicTranslucentSurfaces[t];
 			if ( !transparentProgramReady ) { R_ModernGLExecutor_SinglePassRefuse( "no-trans-prog" ); singlePassCandidate = false; break; }
@@ -10241,6 +10404,7 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 				existingCmd.scissorY1 = Min( existingCmd.scissorY1, static_cast<int>( surface->scissorRect.y1 ) );
 				existingCmd.scissorX2 = Max( existingCmd.scissorX2, static_cast<int>( surface->scissorRect.x2 ) );
 				existingCmd.scissorY2 = Max( existingCmd.scissorY2, static_cast<int>( surface->scissorRect.y2 ) );
+				addTranslucentLight( surface, rg_modernClassicTranslucentSinglePass[existingIdx].stage.lights );
 				continue;
 			}
 			modernClassicTranslucentSinglePass_t entry;
@@ -10267,6 +10431,7 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 			entry.command.modelViewMatrixLocation = transparentProgram->modelViewMatrixLocation;
 			entry.command.projectionMatrixLocation = transparentProgram->projectionMatrixLocation;
 			entry.command.classicStageLocation = transparentProgram->classicStageLocation;
+			entry.command.lightsExcludedLocation = transparentProgram->lightsExcludedLocation;
 			entry.command.debugColorLocation = transparentProgram->debugColorLocation;
 			entry.command.localParamsLocation = transparentProgram->localParamsLocation;
 			entry.command.pbrIBLLocation = transparentProgram->pbrIBLLocation;
@@ -10313,6 +10478,7 @@ static void R_ModernGLExecutor_PrepareClassicLighting( const idScenePacketFrame 
 			entry.command.materialTextureHandles[MODERN_GL_SUBMIT_MATERIAL_TEXTURE_SPECULAR] =
 				specImg != NULL ? specImg->GetDeviceHandle() : 0;
 			entry.surface = canonicalSurface;
+			addTranslucentLight( surface, entry.stage.lights );
 			if ( canonicalSurface->material->TestMaterialFlag( MF_POLYGONOFFSET ) ) {
 				entry.polygonOffset = true;
 				entry.polygonOffsetUnits = canonicalSurface->material->GetPolygonOffset();
@@ -10750,6 +10916,19 @@ static bool R_ModernGLExecutor_LightAtlasCompatibleForSinglePass( const viewLigh
 	return activeStages > 0;
 }
 
+static modernClassicResidualReason_t R_ModernGLExecutor_SinglePassResidualReason( const viewLight_t *light, const bool hasShadows, const bool shadowMappedAllowed ) {
+	if ( !R_ModernGLExecutor_LightAtlasCompatibleForSinglePass( light ) ) { return MODERN_CLASSIC_RESIDUAL_LIGHT_IMAGE; }
+	if ( !hasShadows ) { return MODERN_CLASSIC_RESIDUAL_NONE; }
+	if ( !shadowMappedAllowed ) { return MODERN_CLASSIC_RESIDUAL_ROLLBACK; }
+	if ( RB_ARB2_LightShadowsByStencilPolicy( light ) ) { return MODERN_CLASSIC_RESIDUAL_STENCIL; }
+	const modernShadowLightDescriptor_t *desc = R_ModernShadowPlanner_DescriptorForLight( light );
+	if ( desc == NULL || ( desc->policy != MODERN_SHADOW_POLICY_MAPPED && desc->policy != MODERN_SHADOW_POLICY_CACHE_REUSE ) ) {
+		return MODERN_CLASSIC_RESIDUAL_POLICY;
+	}
+	if ( desc->translucentCasterCount != 0 ) { return MODERN_CLASSIC_RESIDUAL_TRANSLUCENT_CASTERS; }
+	return R_ModernShadowPlanner_ReceiverMapsReady( light ) ? MODERN_CLASSIC_RESIDUAL_NONE : MODERN_CLASSIC_RESIDUAL_MAP_NOT_READY;
+}
+
 static void R_ModernGLExecutor_FinalizeClassicSinglePassLights( const idScenePacketFrame &packetFrame, modernGLExecutorStats_t &stats ) {
 	(void)packetFrame;
 	(void)stats;
@@ -10763,6 +10942,7 @@ static void R_ModernGLExecutor_FinalizeClassicSinglePassLights( const idScenePac
 	const bool skipTranslucent = r_skipTranslucent.GetBool();
 
 	rg_modernClassicResidualLights.SetNum( 0, false );
+	memset( rg_modernClassicResidualCounts, 0, sizeof( rg_modernClassicResidualCounts ) );
 	rg_modernClassicLights.SetNum( 0, false );
 	rg_modernClassicPrimitives.SetNum( 0, false );
 	rg_modernClassicSinglePassLights = 0;
@@ -10820,21 +11000,9 @@ static void R_ModernGLExecutor_FinalizeClassicSinglePassLights( const idScenePac
 			|| light->localShadowMapCasters != NULL || light->globalShadowMapDynamicCasters != NULL
 			|| light->localShadowMapDynamicCasters != NULL );
 
-		bool singlePassEligible = R_ModernGLExecutor_LightAtlasCompatibleForSinglePass( light );
-		if ( singlePassEligible && lightHasShadows ) {
-			const modernShadowLightDescriptor_t *desc = R_ModernShadowPlanner_DescriptorForLight( light );
-			singlePassEligible = shadowMappedAllowed
-				&& !RB_ARB2_LightShadowsByStencilPolicy( light )
-				&& desc != NULL
-				&& ( desc->policy == MODERN_SHADOW_POLICY_MAPPED || desc->policy == MODERN_SHADOW_POLICY_CACHE_REUSE )
-				&& desc->currentFrameMapReady
-				&& desc->modernReceiverSamplingReady
-				&& ( desc->pointLight ? desc->arb2PointCubeReady : desc->arb2AtlasSlotReady )
-				&& desc->translucentCasterCount == 0
-				&& R_ModernShadowPlanner_Arb2SingleResourceComplete( light );
-		}
-
-		if ( singlePassEligible ) {
+		const modernClassicResidualReason_t residual = R_ModernGLExecutor_SinglePassResidualReason( light, lightHasShadows, shadowMappedAllowed );
+		++rg_modernClassicResidualCounts[residual];
+		if ( residual == MODERN_CLASSIC_RESIDUAL_NONE ) {
 			++rg_modernClassicSinglePassLights;
 			continue;
 		}
@@ -10964,6 +11132,53 @@ static void R_ModernGLExecutor_FinalizeClassicSinglePassLights( const idScenePac
 		rg_modernClassicSinglePass = true;
 		rg_modernClassicResidualCorridor = false;
 		R_ModernClusteredLighting_SetCorridorOwnedLightFilter( NULL );
+	}
+}
+
+/*
+==================
+R_ModernGLExecutor_ResolveSinglePassLights
+
+Turns each single-pass surface's list of view lights into the light records the
+forward programs skip for it. The records exist only once the clusters are built.
+==================
+*/
+static void R_ModernGLExecutor_ResolveSinglePassLights( void ) {
+	if ( !rg_modernClassicSinglePass ) { return; }
+	// For a light's global receivers and for its local ones.
+	static modernClassicLightSet_t recordsOfLight[MODERN_CLASSIC_MAX_LIGHTS][2];
+	const int numLights = rg_modernClassicSinglePassViewLights.Num();
+	memset( recordsOfLight, 0, numLights * sizeof( recordsOfLight[0] ) );
+	const int numRecords = Min( R_ModernClusteredLighting_NumLightRecords(), MODERN_CLASSIC_MAX_LIGHTS );
+	for ( int i = 0; i < numRecords; ++i ) {
+		const viewLight_t *viewLight = R_ModernClusteredLighting_LightRecordViewLight( i );
+		const int light = rg_modernClassicSinglePassViewLights.FindIndex( viewLight );
+		if ( light < 0 || R_ModernGLExecutor_LightIsResidualCorridor( viewLight ) ) { continue; }
+		const modernLightRecordReceivers_t receivers = R_ModernClusteredLighting_LightRecordReceivers( i );
+		if ( receivers != MODERN_LIGHT_RECORD_LOCAL_RECEIVERS ) { recordsOfLight[light][0].Add( i ); }
+		if ( receivers != MODERN_LIGHT_RECORD_GLOBAL_RECEIVERS ) { recordsOfLight[light][1].Add( i ); }
+	}
+	auto resolve = [&]( modernClassicSinglePassStage_t &stage ) {
+		memset( &stage.excluded, 0xff, sizeof( stage.excluded ) );
+		for ( int light = 0; light < numLights; ++light ) {
+			const unsigned int bit = 1u << ( light & 31 );
+			if ( ( stage.lights.bits[light >> 5] & bit ) == 0 ) { continue; }
+			const modernClassicLightSet_t &records = recordsOfLight[light][( stage.localLights.bits[light >> 5] & bit ) != 0 ? 1 : 0];
+			for ( int word = 0; word < MODERN_CLASSIC_MAX_LIGHTS / 32; ++word ) {
+				stage.excluded.bits[word] &= ~records.bits[word];
+			}
+		}
+	};
+	for ( int i = 0; i < rg_modernClassicSinglePassStages.Num(); ++i ) {
+		modernClassicSinglePassStage_t &stage = rg_modernClassicSinglePassStages[i];
+		if ( !stage.valid ) { continue; }
+		resolve( stage );
+		if ( stage.extraLayerIndex >= 0 && stage.extraLayerIndex < rg_modernClassicSinglePassExtraLayers.Num() ) {
+			rg_modernClassicSinglePassExtraLayers[stage.extraLayerIndex].excluded = stage.excluded;
+		}
+	}
+	for ( int i = 0; i < rg_modernClassicTranslucentSinglePass.Num(); ++i ) {
+		resolve( rg_modernClassicTranslucentSinglePass[i].stage );
 	}
 }
 
@@ -13598,6 +13813,7 @@ static void R_ModernGLExecutor_SelectLightProfiles( const idScenePacketFrame &pa
 
 void R_ModernGLExecutor_PrepareFrame( const idScenePacketFrame &packetFrame, const idRenderGraph &graph ) {
 	const long long tPrepStart = R_ModernGLExecutor_NowUs();
+	R_ModernGLExecutor_SumTiming();
 	memset( &rg_modernGLTimingUs, 0, sizeof( rg_modernGLTimingUs ) );
 	rg_modernGLExecutorViewHasPortalSky = false;
 	for ( int si = 0; si < packetFrame.NumScenes(); ++si ) {
@@ -13640,6 +13856,9 @@ void R_ModernGLExecutor_PrepareFrame( const idScenePacketFrame &packetFrame, con
 		gpuDrivenValidationRequested ||
 		r_rendererClusterDebug.GetInteger() > 0;
 	const bool enabled = r_rendererModernExecutor.GetBool() || modernVisibleRequested || explicitSidecarRequested;
+	if ( rg_modernGLExecutorAvailable ) {
+		R_ModernGLExecutor_CompileClassicScaledPrograms();
+	}
 	R_ModernGLExecutor_AnalyzeFrame(
 		packetFrame,
 		graph,
@@ -13788,7 +14007,8 @@ void R_ModernGLExecutor_PrepareFrame( const idScenePacketFrame &packetFrame, con
 		&& R_MaterialResourceTable_Stats().pbrModernReadyRecords > 0;
 	R_ModernSpecularProbeAtlas_BeginFrame( pbrEnvironmentRequested );
 	const long long tSh0 = R_ModernGLExecutor_NowUs();
-	R_ModernShadowPlanner_PrepareFrame( packetFrame, shadowPlanningRequested );
+	// The single pass leaves lights without a map to ARB2, which draws them with their shadows.
+	R_ModernShadowPlanner_PrepareFrame( packetFrame, shadowPlanningRequested, rg_modernClassicSinglePassCandidate );
 	const long long tSh1 = R_ModernGLExecutor_NowUs();
 	rg_modernGLTimingUs.shadowPlanUs = static_cast<int>( tSh1 - tSh0 );
 	const bool pureClassicCorridorShadowOwned =
@@ -13796,7 +14016,10 @@ void R_ModernGLExecutor_PrepareFrame( const idScenePacketFrame &packetFrame, con
 	if ( modernVisibleRequested && shadowPlanningRequested && shadowCacheOwnerView != NULL
 			&& !pureClassicCorridorShadowOwned
 			&& ( rg_modernGLExecutorStats.forwardPlusRequested || rg_modernGLExecutorStats.deferredResolveRequested ) ) {
-		const bool shadowTouchedGL = R_ModernShadowPlanner_PrepareReceiverMaps( shadowCacheOwnerView );
+		// Only the classic single pass knows which receivers sample a light's second map.
+		const bool twoMapsAllowed = rg_modernClassicView == shadowCacheOwnerView && rg_modernClassicSinglePassCandidate && !rg_modernClassicHasPBR;
+		const bool shadowTouchedGL = R_ModernShadowPlanner_PrepareReceiverMaps( shadowCacheOwnerView,
+			twoMapsAllowed ? R_ModernClusteredLighting_ShadowDescriptorCapacity() : 0 );
 		if ( shadowTouchedGL ) {
 			R_GLStateCache_InvalidateAll( "modern shadow receiver maps" );
 		}
@@ -13819,6 +14042,7 @@ void R_ModernGLExecutor_PrepareFrame( const idScenePacketFrame &packetFrame, con
 	rg_modernGLExecutorStats.visibilityShadowCasterRejected += shadowStats.visibilityCasterRejected;
 	rg_modernGLExecutorStats.visibilityShadowCasterSavedDraws += shadowStats.visibilityCasterSavedDraws;
 	R_ModernClusteredLighting_PrepareFrame( packetFrame, clusteredLightingRequested );
+	R_ModernGLExecutor_ResolveSinglePassLights();
 	R_ModernGLExecutor_PrepareClusteredDecalTransaction(
 		packetFrame, clusteredDecalLeafRequested, rg_modernGLExecutorStats );
 	// the clustered build only reserved atlas cells; copy them in here, where
@@ -15069,14 +15293,13 @@ void R_ModernGLExecutor_PrintGfxInfo( void ) {
 		rg_modernClassicAmbientStreamConsumed ? 1 : 0,
 		rg_modernClassicDeformStreamConsumed ? 1 : 0,
 		rg_modernClassicGuiStreamConsumed ? 1 : 0, rg_modernClassicDirect ? 1 : 0, rg_modernClassicDirectSurfaces );
-	common->Printf( "Modern GL timing(us): total=%d side(pkt=%d graph=%d res=%d mat=%d dom=%d) drawPlan=%d submitPlan=%d ownership=%d shadowPlan=%d shadowPrep=%d finalizeSp=%d clusterPrep=%d depthSub=%d classicSub=%d forwardSub=%d restore=%d compose=%d staticIbo(hit=%d miss=%d)\n",
-		rg_modernGLTimingUs.totalPrepareUs, rg_modernGLSideTimingUs.pktUs, rg_modernGLSideTimingUs.graphUs,
-		rg_modernGLSideTimingUs.resUs, rg_modernGLSideTimingUs.matUs, rg_modernGLSideTimingUs.domUs,
-		rg_modernGLTimingUs.drawPlanUs, rg_modernGLTimingUs.submitPlanUs,
-		rg_modernGLTimingUs.ownershipUs, rg_modernGLTimingUs.shadowPlanUs, rg_modernGLTimingUs.shadowPrepUs,
-		rg_modernGLTimingUs.finalizeSpUs, rg_modernGLTimingUs.clusterPrepUs, rg_modernGLTimingUs.depthSubUs,
-		rg_modernGLTimingUs.classicSubUs, rg_modernGLTimingUs.forwardSubUs, rg_modernGLTimingUs.restoreUs,
-		rg_modernGLTimingUs.composeUs, rg_modernStaticIboHits, rg_modernStaticIboMisses );
+	idStr residual;
+	for ( int i = MODERN_CLASSIC_RESIDUAL_NONE + 1; i < MODERN_CLASSIC_RESIDUAL_REASON_COUNT; ++i ) {
+		residual += va( " %s=%d", rg_modernClassicResidualNames[i], rg_modernClassicResidualCounts[i] );
+	}
+	common->Printf( "Modern classic residual lights:%s\n", residual.c_str() );
+	R_ModernGLExecutor_PrintTiming();
+	common->Printf( "Modern static index buffers: hit=%d miss=%d\n", rg_modernStaticIboHits, rg_modernStaticIboMisses );
 	R_RendererMetrics_PrintGpuPassTotals();
 	common->Printf( "Modern material proof: proven=%d refusal=%s\n",
 		rg_modernGLExecutorStats.modernVisibleMaterialLightingProven ? 1 : 0, rg_modernMaterialProofRefusal );

@@ -60,8 +60,11 @@ TOUR = (
 )
 # Every setting the cases depend on is set here. The tour's lights are point
 # lights, and a host whose preset keeps point lights on stencil (Enhanced does
-# on OpenGL) would otherwise map nothing and qualify nothing.
+# on OpenGL) would otherwise map nothing and qualify nothing. A software driver
+# gets the Minimum preset, which has no shadow maps and allows one update per
+# view; every preset with shadow maps has no such limit.
 SHADOWS = {"r_shadows": "1", "r_useShadowMap": "1", "r_shadowMapPointLights": "1",
+           "r_shadowMapMaxUpdatesPerView": "0", "r_shadowMapAtlasSize": "4096",
            "r_shadowMapReport": "1",
            "r_shadowMapReportInterval": "15", "r_motionBlur": "0", "r_temporalAA": "0"}
 
@@ -300,20 +303,28 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--runtime-dir", type=Path, default=DEFAULT_RUNTIME)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--basepath", type=Path, help="Quake 4 folder, where the client cannot find it by itself")
     parser.add_argument("--backends", default="gl,vk")
     parser.add_argument("--cases", default="")
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--hidden", action="store_true", help="Hidden, silent window for unattended runs")
     args = parser.parse_args()
     wanted = {name for name in args.cases.split(",") if name}
+    backends = [name for name in args.backends.split(",") if name]
+    # A misspelt name must not run nothing and pass.
+    unknown = (wanted - {case.name for case in CASES}) | (set(backends) - {b for case in CASES for b in case.backends})
+    if unknown:
+        parser.error(f"unknown case or backend: {', '.join(sorted(unknown))}")
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     extra = {"r_hiddenWindow": 1, "com_hiddenWindowCap": 0, "s_noSound": 1, "in_mouse": 0} if args.hidden else {}
+    if args.basepath:
+        extra["fs_basepath"] = args.basepath.resolve()
     results = []
     for case in CASES:
         if wanted and case.name not in wanted:
             continue
-        for backend in [b for b in args.backends.split(",") if b]:
+        for backend in backends:
             if backend not in case.backends:
                 continue
             result = run(args.runtime_dir.resolve(), output, backend, case, args.timeout, extra)
@@ -321,6 +332,9 @@ def main() -> int:
             print(f"{'PASS' if result['pass'] else 'FAIL'} {backend} {case.name:12} reports={result['reports']} "
                   + "; ".join(result["problems"]), flush=True)
     (output / "report.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    if not results:
+        print("FAIL no case runs on the chosen backends")
+        return 1
     return 0 if all(r["pass"] for r in results) else 1
 
 

@@ -103,6 +103,8 @@ jobs:
             tools/tests/mp_mvd_quota_smoke.py \
             tools/tests/mp_mvd_seek_smoke.py \
             tools/tests/performance_presets_smoke.py \
+            tools/tests/renderer_declined_features.py \
+            tools/tests/renderer_render_thread_parity.py \
             tools/tests/renderer_transparency_batch.py \
             tools/tests/rendering_selection_smoke.py \
             tools/build/android_cross.py \
@@ -340,6 +342,7 @@ jobs:
             tools/tests/awakening_speeder_physics_contract.py \
             tools/tests/game_retail_parity_contract.py \
             tools/tests/awakening_gameplay_contract.py \
+            tools/tests/companion_protection_contract.py \
             tools/tests/awakening_content_repairs.py \
             tools/tests/voice_generation_lines.py \
             tools/tests/mp_buying_rules_contract.py \
@@ -375,6 +378,8 @@ jobs:
             tools/tests/interaction_cull_bits_test.py \
             tools/tests/awakening_status_behavior.py \
             tools/tests/clip_owner_behavior.py \
+            tools/tests/monster_pusher_landing.py \
+            tools/tests/dead_ragdoll_placement.py \
             tools/tests/clip_empty_model_behavior.py \
             tools/tests/medic_yield_behavior.py \
             tools/tests/awakening_m07_behavior.py \
@@ -809,6 +814,7 @@ jobs:
             tools/tests/openxr_vr_wall_clearance_smoke.py \
             tools/tests/openxr_vr_haptics_smoke.py \
             tools/tests/openxr_vr_detection_smoke.py \
+            tools/tests/openxr_vr_occlusion_smoke.py \
             tools/tests/openxr_vr_surface_buffer_smoke.py \
             tools/tests/openxr_vr_wrist_smoke.py \
             tools/tests/renderer_display_presentation.py \
@@ -1047,6 +1053,7 @@ jobs:
           python tools/tests/awakening_speeder_physics_contract.py
           python tools/tests/game_retail_parity_contract.py
           python tools/tests/awakening_gameplay_contract.py
+          python tools/tests/companion_protection_contract.py
           python tools/tests/awakening_content_repairs.py
           python tools/tests/voice_generation_lines.py
           python tools/tests/mp_buying_rules_contract.py
@@ -1074,6 +1081,8 @@ jobs:
           python tools/tests/interaction_cull_bits_test.py
           python tools/tests/awakening_status_behavior.py
           python tools/tests/clip_owner_behavior.py
+          python tools/tests/monster_pusher_landing.py
+          python tools/tests/dead_ragdoll_placement.py
           python tools/tests/clip_empty_model_behavior.py
           python tools/tests/medic_yield_behavior.py
           python tools/tests/awakening_m07_behavior.py

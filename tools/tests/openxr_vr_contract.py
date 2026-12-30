@@ -109,7 +109,7 @@ def check_build() -> None:
 
 def check_abi() -> None:
     api = read("src/renderer/RenderModuleAPI.h")
-    require(api, "#define RENDER_API_VERSION\t\t\t47", "renderer module ABI version")
+    require(api, "#define RENDER_API_VERSION\t\t\t48", "renderer module ABI version")
     require(api, "void			( *RendererDeviceEvent )( int event );	// renderDeviceEvent_t",
             "the device lifetime service retains its signature")
     services = api[api.index("typedef struct renderModuleServices_s {"):api.index("} renderModuleServices_t;")]
@@ -601,6 +601,10 @@ def check_engine() -> None:
             "Steam Frame controllers use their native OpenXR interaction profile")
     require(openxr, '"/interaction_profiles/valve/frame_controller_valve"',
             "Steam Frame controller bindings are suggested when supported")
+    require(openxr, "( ( weaponSqueezeHeld && weaponGripIsWheel ) || off.bumper )",
+            "bracing the gun does not change weapons on controllers with bumpers")
+    require(openxr, "( ( weaponSqueezeHeld && !weaponGripFromPlay ) || weapon.bumper )",
+            "a grip still holding the gun as a menu opens does not step its tabs")
     require(read("src/game/PlayerView.cpp"), 'cvarSystem->SetCVarBool( "vr_weaponPistolGrip", player->IsVRPistolGrip() );',
             "the game publishes whether the active weapon uses a two-handed pistol grip")
     require(read("src/game/PlayerView.cpp"), "VRWrist_PrepareBrackets( interactBrackets, zoomScale );",

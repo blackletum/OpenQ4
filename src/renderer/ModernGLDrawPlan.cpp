@@ -373,6 +373,7 @@ bool idModernGLDrawPlan::AddEntry( const drawPacket_t &draw, int drawPacketIndex
 	entry.modelViewMatrixLocation = program.modelViewMatrixLocation;
 	entry.projectionMatrixLocation = program.projectionMatrixLocation;
 	entry.classicStageLocation = program.classicStageLocation;
+	entry.lightsExcludedLocation = program.lightsExcludedLocation;
 	entry.debugColorLocation = program.debugColorLocation;
 	entry.localParamsLocation = program.localParamsLocation;
 	entry.pbrIBLLocation = program.pbrIBLLocation;

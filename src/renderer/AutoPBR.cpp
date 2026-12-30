@@ -14,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace openq4;
@@ -57,6 +58,7 @@ struct autoPBRRuntime_t {
 	std::unordered_map<std::string, unsigned char> sidecars;	// stem -> SidecarBit, 0 = none
 	bool					refresh = false;		// parsed materials may no longer match
 	bool					freeInteractions = false;
+	bool					rereadMaps = false;		// loaded maps may come from files that are no longer allowed
 	bool					warnedUnsupported = false;
 	// since the cache was last cleared
 	int						probedStems = 0;
@@ -194,6 +196,7 @@ static void R_AutoPBR_ApplyState( const autoPBRState_t &wanted, bool readFiles )
 		readFiles = readFiles || ( wanted.active && !runtime.state.active ) || wanted.locked != runtime.state.locked;
 		// a map placed while the sidecars were off counts once they are on
 		const bool lookAgain = readFiles || ( wanted.sidecars && !runtime.state.sidecars );
+		runtime.rereadMaps = runtime.rereadMaps || ( wanted.locked && !runtime.state.locked );
 		if ( wanted != runtime.state ) {
 			runtime.state = wanted;
 			runtime.refresh = true;
@@ -379,6 +382,38 @@ static bool R_AutoPBR_IsStale( const idMaterial &material ) {
 	return result.signature != material.AutoPBRSignature();
 }
 
+static void R_AutoPBR_CollectMap( const idMaterial &material, void *context ) {
+	const pbrMaterialInfo_t &info = material.GetPBRInfo();
+	if ( info.enabled && info.autoClassified && info.orm.present && info.orm.image->IsLoaded() ) {
+		static_cast<std::unordered_set<idImage *> *>( context )->insert( info.orm.image );
+	}
+}
+
+/*
+================
+R_AutoPBR_RereadMaps
+
+A host settles its pure list of paks only after its own level has loaded, and
+until then a loose file hides the map of the same name in a pak. The new
+look-up finds the map in the pak, but its image still has the loose file's
+pixels. The list is in force by now, so an image whose file is no longer the one
+it was read from takes the pak's. All others stay: the host of a large pack
+would otherwise load every map twice, the second time on the first frame.
+================
+*/
+static void R_AutoPBR_RereadMaps( void ) {
+	std::unordered_set<idImage *> maps;
+	R_ForEachParsedMaterial( R_AutoPBR_CollectMap, &maps );
+	if ( maps.empty() ) {
+		return;
+	}
+	R_RenderThread_Sync( "automatic PBR maps" );
+	for ( idImage *map : maps ) {
+		// tells a pak's file from a loose one by its content stamp
+		map->Reload( false );
+	}
+}
+
 /*
 ================
 R_CheckAutoPBR
@@ -392,7 +427,7 @@ materials of its own.
 void R_CheckAutoPBR( void ) {
 	autoPBRRuntime_t &runtime = R_AutoPBR_Runtime();
 	const autoPBRState_t wanted = R_AutoPBR_WantedState();
-	if ( !( wanted != runtime.state ) && !runtime.refresh && !runtime.freeInteractions ) {
+	if ( !( wanted != runtime.state ) && !runtime.refresh && !runtime.freeInteractions && !runtime.rereadMaps ) {
 		return;
 	}
 	if ( globalImages->insideLevelLoad || R_ImagePolicyActive() ) {
@@ -405,6 +440,10 @@ void R_CheckAutoPBR( void ) {
 	if ( runtime.refresh ) {
 		runtime.refresh = false;
 		reparsed = R_ReparseMaterialsWhere( R_AutoPBR_IsStale, "automatic PBR" );
+	}
+	if ( runtime.rereadMaps ) {
+		runtime.rereadMaps = false;
+		R_AutoPBR_RereadMaps();
 	}
 	// interactions keep light triangles chosen for the material they were built with
 	if ( ( reparsed > 0 || runtime.freeInteractions ) && tr.primaryWorld != NULL ) {

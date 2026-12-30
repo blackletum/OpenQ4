@@ -22,7 +22,7 @@ extern idCVar r_screenReflectionSteps;
 idCVar r_surfaceBuffer( "r_surfaceBuffer", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL,
 	"draw the bump normals, roughness and metalness of the main view into a surface buffer while an effect uses it: with r_ssao, r_ssaoMethod 2 (GTAO) and 3 (its reference) then follow real surface detail instead of normals rebuilt from depth" );
 idCVar r_surfaceBufferMerge( "r_surfaceBufferMerge", "1", CVAR_RENDERER | CVAR_BOOL,
-	"Vulkan: fill the surface buffer inside the depth prepass where the view allows it; 0 always draws it in a pass of its own" );
+	"join passes where the view and the driver allow it: Vulkan fills the surface buffer inside the depth prepass, OpenGL builds the depth levels in one compute dispatch; 0 keeps every pass on its own" );
 idCVar r_surfaceBufferDebug( "r_surfaceBufferDebug", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"show the surface buffer: 1 normals, 2 roughness, 3 metalness, 4 surface kind (green still, blue moving, red view weapon), 5 bent normals, 6 occlusion, 7 to 11 the depth levels GTAO marches, 12 the reflections alone",
 	0, 12, idCmdSystem::ArgCompletion_Integer<0,12> );
@@ -1046,8 +1046,8 @@ void R_SurfaceBuffer_Info_f( const idCmdArgs &args ) {
 		( s.consumers & SURFACE_CONSUMER_OCCLUSION ) != 0 ? " occlusion" : "",
 		( s.consumers & SURFACE_CONSUMER_REFLECTION ) != 0 ? " reflection" : "",
 		( s.consumers & SURFACE_CONSUMER_DEBUG ) != 0 ? " debug" : "" );
-	common->Printf( "  occlusion %s %dx%d, depth levels %d, bent normals %s, history %s\n", s.occlusion ? "drawn" : "not drawn",
-		s.occlusionWidth, s.occlusionHeight, s.depthLevels, s.bent ? "on" : "off", s.history != NULL ? s.history : "off" );
+	common->Printf( "  occlusion %s %dx%d, depth levels %d %s, bent normals %s, history %s\n", s.occlusion ? "drawn" : "not drawn",
+		s.occlusionWidth, s.occlusionHeight, s.depthLevels, s.levelsDispatched ? "in one dispatch" : "one by one", s.bent ? "on" : "off", s.history != NULL ? s.history : "off" );
 	common->Printf( "  reflection %s %dx%d, history %s, room cube %s\n", s.reflection ? "drawn" : "not drawn",
 		s.reflectionWidth, s.reflectionHeight, s.reflectionHistory != NULL ? s.reflectionHistory : "off", s.roomCube ? "yes" : "none" );
 #endif

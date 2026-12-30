@@ -24,7 +24,7 @@ it returns false.
 | CVar | Default | Meaning |
 | --- | --- | --- |
 | `r_surfaceBuffer` | `0` | allow the buffer; archived |
-| `r_surfaceBufferMerge` | `1` | Vulkan: fill it inside the depth prepass where the view allows it |
+| `r_surfaceBufferMerge` | `1` | join passes: Vulkan fills the buffer inside the depth prepass where the view allows it, OpenGL builds the depth levels in one compute dispatch where the driver has it; `0` keeps every pass on its own |
 | `r_gtaoDepthMips` | `1` | distant GTAO samples read prefiltered depth; `0` reads full-size depth for every sample |
 | `r_gtaoBentNormals` | `1` | how far ambient lookups follow the bent normal, 0 to 1; archived |
 | `r_gtaoTemporal` | `0` | accumulate GTAO over up to eight frames; archived |
@@ -106,15 +106,21 @@ image with four smaller levels. Each texel averages the reciprocal depth of the
 four below it, which is exact for a plane, over those that belong to the
 nearest surface: the weight falls to zero at the occlusion radius from it.
 Without that weight a silhouette turned into a slope that darkened both sides.
-Vulkan builds the levels in a compute pass, OpenGL by drawing.
+One compute dispatch builds all five images: `surface_depth.comp` on Vulkan, and
+on OpenGL 4.3 the program in `draw_surfacebuffer.cpp`. Below OpenGL 4.3, or with
+`r_surfaceBufferMerge 0`, OpenGL draws them one by one. Both ways store the same
+bytes there on the tested NVIDIA driver, also at sizes whose levels are odd.
+`surfaceBufferInfo` prints which one ran. At such sizes Vulkan fills the last
+texel of a level from the repeated last pixel, OpenGL from the repeated last
+texel of the finer level; that is one row or column at the edge of the view.
 
 A sample reads the level whose texels are a sixth to an eleventh of its
 distance wide. One level coarser doubled the silhouette darkening in storage2
 (1.8 levels against 0.8), which is more than GTAO over full-size depth has.
 
 OpenGL needs immutable texture storage (OpenGL 4.2 or `ARB_texture_storage`)
-to draw one level while sampling another. Without it there are no smaller
-levels and every sample reads full-size depth.
+for a dispatch into the levels, or to draw one while sampling another. Without
+it there are no smaller levels and every sample reads full-size depth.
 
 ## Occlusion
 
@@ -302,33 +308,75 @@ In storage2 the backends' pictures differ by 0.112 levels without reflections,
 0.135 with them and 0.168 with a room cube. In hub2 they differ by 3.7 with and
 without, because moving lights stop at another phase in each launch.
 
+### A running game
+
+`--case motion`, Air Defense 1 with 64 animated monsters, `r_smokeLighting` and
+`r_useShadowMap` on, both histories on. The game runs four steps a frame and
+stops, and the next frame is captured: the occlusion alone and the reflections
+alone, with every surface allowed to reflect. Mean distance in 8-bit levels from
+the settled frame, on still surfaces 3 to 12 pixels beside a monster, in the two
+views:
+
+| | OpenGL | Vulkan, `r_vkRenderThread 2` |
+| --- | ---: | ---: |
+| occlusion with history | 0.04, 0.05 | 0.04, 0.05 |
+| occlusion of one frame without | 0.16, 0.21 | 0.16, 0.21 |
+| reflections with history | 0.27, 0.35 | 0.41, 0.19 |
+| reflections of one frame without | 0.46, 0.64 | 0.52, 0.37 |
+
+So history leaves less behind the monsters than one frame has in noise. With its
+checks taken out of the shaders the case fails: the reflections then stand at
+0.62 against 0.32, and the occlusion on the monsters themselves moves by 2.7
+levels, not 1.5. Without the clamp to the frame's own range alone it is 0.77
+against 0.35. Taking out only the check for moving surfaces, or only those of
+depth and normal, stays below what the case can see.
+
+In the stopped scene joined and separate passes draw the same bytes, and so does
+the frame without the buffer before and after it was on. `--case levels` repeats
+that at 1366x790, where two levels have an odd size, for each depth level, the
+occlusion and the reflections.
+
 ### GPU cost
 
-`--case cost`, storage2, 2560x1440, RTX 4060 Laptop GPU, run alone on the
-machine; median GPU frame time in milliseconds, mean of two rounds that agree
-within 5% (OpenGL within 1%). Ultra samples at full resolution unless noted.
+`--case cost`, 2560x1440, RTX 4060 Laptop GPU, 29 December 2026, run alone on
+the machine with the client at full processor speed; median GPU frame time in
+milliseconds, median of three rounds. Rounds agree within 1%, except one round
+of half-resolution GTAO on OpenGL (2.4%). There the frames without the buffer
+and without occlusion wait for the processor, so the GPU clock moves them.
+Ultra samples at full resolution unless noted. The backends come from two runs.
 
-| | OpenGL | Vulkan |
-| --- | ---: | ---: |
-| no ambient occlusion, no reflections | 0.89 | 1.04 |
-| GTAO | 2.78 | 2.64 |
-| GTAO with the buffer | 3.69 | 3.58 |
-| the same, full-size depth only (`r_gtaoDepthMips 0`) | 3.67 | 3.79 |
-| the same, own pass (`r_surfaceBufferMerge 0`) | 3.70 | 3.53 |
-| the same, with history | 4.13 | 4.01 |
-| GTAO, Quality at half resolution | 1.65 | 1.50 |
-| with the buffer, Quality at half resolution | 2.32 | 2.20 |
-| reflections without the buffer | 0.78 | 1.68 |
-| with the buffer, one ray per 2x2 pixels | 3.33 | 3.29 |
-| with the buffer, one ray per pixel | 6.38 | 6.21 |
-| the buffer, half-resolution GTAO and reflections | 4.14 | 4.10 |
+| | storage2, OpenGL | storage2, Vulkan | hub2, OpenGL | hub2, Vulkan |
+| --- | ---: | ---: | ---: | ---: |
+| no ambient occlusion, no reflections | 0.91 | 1.04 | 0.94 | 1.37 |
+| GTAO | 2.74 | 2.66 | 2.67 | 2.31 |
+| GTAO with the buffer | 3.59 | 3.59 | 3.33 | 3.21 |
+| the same, full-size depth only (`r_gtaoDepthMips 0`) | 3.63 | 3.78 | 3.34 | 3.27 |
+| the same, separate passes (`r_surfaceBufferMerge 0`) | 3.67 | 3.54 | 3.40 | 3.22 |
+| the same, with history | 4.02 | 4.03 | 3.62 | 3.50 |
+| GTAO, Quality at half resolution | 1.63 | 1.53 | 1.92 | 1.65 |
+| with the buffer, Quality at half resolution | 2.24 | 2.23 | 2.45 | 2.35 |
+| reflections without the buffer | 0.77 | 1.69 | 1.15 | 2.06 |
+| with the buffer, one ray per 2x2 pixels | 3.23 | 3.30 | 3.53 | 3.49 |
+| with the buffer, one ray per pixel | 6.26 | 6.12 | 6.36 | 6.15 |
+| the buffer, half-resolution GTAO and reflections | 4.03 | 4.11 | 4.19 | 4.16 |
 
-On Vulkan the reflections take 1.75 ms, or 4.66 ms with a ray per pixel, the
-depth levels 0.14 ms and the buffer in a pass of its own 0.19 ms. The levels
-save 0.21 ms of the Ultra frame there. On OpenGL, which draws them one by one,
-they cost 0.02 ms; they are there for their picture. A pass of its own is as
-fast as filling the buffer inside the prepass, which shades hidden surfaces
-too; the merged pass stays the default because it submits the geometry once.
+Reading the levels saves 0.19 ms of the Ultra frame in storage2 and 0.05 ms in
+hub2 on Vulkan, 0.036 and 0.011 ms on OpenGL. That is what the horizon search
+gains less what the four smaller levels cost: 0.02 ms on Vulkan. The OpenGL
+gain is 1.0 and 0.3 % of the frame, as small as the spread of the rounds, but
+the levels were faster in every pair of rounds of both runs made.
+
+On OpenGL the one dispatch decides the sign. When all levels were drawn one by
+one, they made the frame 0.03 to 0.04 ms slower than drawn full-size depth. A
+pyramid that costs nothing, full size included, would save 0.20 ms of the drawn
+frame (3.69 to 3.49 ms in storage2, 3.41 to 3.21 ms in hub2); the dispatch saves
+0.08 ms of it.
+
+On Vulkan the reflections take 1.74 ms, or 4.56 ms with a ray per pixel, the
+depth levels 0.14 ms and the buffer in a pass of its own 0.19 ms. A pass of its
+own is as fast as filling the buffer inside the prepass, which shades hidden
+surfaces too; the joined pass stays the default because it submits the geometry
+once.
 
 With everything on at 1280x800 the images take 42 MB. The size grows with the
 target; stereo keeps a history per eye.

@@ -18,7 +18,11 @@ none of them acts on the game, the menu key included):
 - Windows Mixed Reality: the trackpad's upper half is the secondary button,
   the rest the primary; the thumbstick's click is still its own.
 - Oculus Touch, unchanged: A jumps, B crouches, X reloads, Y toggles the
-  flashlight.
+  flashlight, and the weapon hand's grip opens the weapon wheel, as on Index.
+- Steam Frame: the bumpers open the wheel and take the last weapon, so the
+  weapon hand's grip, which a bracing hand squeezes, does neither (issue #275).
+- Every profile with a grip, last: squeezed as a menu opens, the grip steps no
+  tab; let go and squeezed again in the menu, it steps to the next (JOY2).
 """
 from __future__ import annotations
 
@@ -53,12 +57,14 @@ STEPS = {
         ("right_b", ["button right b 1"], ["button right b 0"], {"JOY4"}, False),
         ("left_x", ["button left x 1"], ["button left x 0"], {"JOY6"}, False),
         ("left_y", ["button left y 1"], ["button left y 0"], {"JOY5"}, False),
+        ("right_grip_wheel", ["button right squeeze 1"], ["button right squeeze 0"], {"JOY1"}, False),
     ],
     "index": [
         ("left_pad_force", ["button left padforce 1"], ["button left padforce 0"], {"JOY5"}, False),
         ("right_a", ["button right a 1"], ["button right a 0"], {"JOY3"}, False),
         ("right_b", ["button right b 1"], ["button right b 0"], {"JOY4"}, False),
         ("left_a", ["button left a 1"], ["button left a 0"], {"JOY6"}, False),
+        ("right_grip_wheel", ["button right squeeze 1"], ["button right squeeze 0"], {"JOY1"}, False),
         ("left_b", ["button left b 1"], ["button left b 0"], {"JOY7"}, False),
     ],
     "frame": [
@@ -66,7 +72,7 @@ STEPS = {
         ("right_b", ["button right b 1"], ["button right b 0"], {"JOY4"}, False),
         ("right_x", ["button right x 1"], ["button right x 0"], {"JOY6"}, False),
         ("right_y", ["button right y 1"], ["button right y 0"], {"JOY5"}, False),
-        ("right_grip_wheel", ["button right squeeze 1"], ["button right squeeze 0"], {"JOY1"}, False),
+        ("right_grip_brace", ["button right squeeze 1"], ["button right squeeze 0"], set(), False),
         ("left_bumper_wheel", ["button left bumper 1"], ["button left bumper 0"], {"JOY1"}, False),
         ("right_bumper_last", ["button right bumper 1"], ["button right bumper 0"], {"JOY2"}, False),
         ("left_dpad_up", ["button left dpad_up 1"], ["button left dpad_up 0"], {"JOY9"}, False),
@@ -97,6 +103,9 @@ STEPS = {
     ],
 }
 
+# grips squeezed from play into a menu: the keys play may see, per profile
+GRIP_INTO_MENU = {"touch": {"JOY1"}, "index": {"JOY1"}, "frame": set(), "vive": {"JOY1"}, "wmr": {"JOY1"}}
+
 
 def run_profile(options, staged: Path, executable: str, manifest: Path, output: Path, name: str) -> list[str]:
     profile = output / name
@@ -119,6 +128,19 @@ def run_profile(options, staged: Path, executable: str, manifest: Path, output: 
                      f"condump vr_marker_{index}_release.txt", "waitMsec 400", f"echo VRSTEP_{step}_END", "getviewpos"]
         script += [f"when {marker(f'{index}_press')} {command}" for command in press]
         script += [f"when {marker(f'{index}_release')} {command}" for command in release]
+    # the menu key opened the pause menu: the same key leaves it, back to play
+    for _step, press, release, keys, _turns in STEPS[name]:
+        if "JOY7" in keys:
+            commands += ["condump vr_marker_menu_back_press.txt", "waitMsec 500",
+                         "condump vr_marker_menu_back_release.txt", "waitMsec 1000"]
+            script += [f"when {marker('menu_back_press')} {command}" for command in press]
+            script += [f"when {marker('menu_back_release')} {command}" for command in release]
+    commands += ["echo VRSTEP_grip_into_menu_BEGIN", "condump vr_marker_menu_hold.txt", "waitMsec 500",
+                 "openq4_assertMenuActivation 4000", "waitMsec 1000", "echo VRSTEP_grip_into_menu_END",
+                 "condump vr_marker_menu_release.txt", "waitMsec 400",
+                 "echo VRSTEP_grip_in_menu_BEGIN", "condump vr_marker_menu_press.txt", "waitMsec 500", "echo VRSTEP_grip_in_menu_END"]
+    script += [f"when {marker('menu_hold')} button right squeeze 1", f"when {marker('menu_release')} button right squeeze 0",
+               f"when {marker('menu_press')} button right squeeze 1"]
     commands += ["echo VR_PROFILES_COMPLETE", "quit"]
     (profile / "xr_script.txt").write_text("\n".join(script) + "\n", encoding="utf-8")
     (game / "openxr_vr_controller_profiles_smoke.cfg").write_text("\n".join(frame_guarded(commands)) + "\n", encoding="utf-8")
@@ -197,6 +219,11 @@ def run_profile(options, staged: Path, executable: str, manifest: Path, output: 
                 failures.append(f"{name}/{step}: the player turned {turned:.1f} degrees")
         else:
             failures.append(f"{name}/{step}: getviewpos printed no yaw around the step")
+    for step, keys in (("grip_into_menu", GRIP_INTO_MENU[name]), ("grip_in_menu", {"JOY2"})):
+        segment = text.partition(f"VRSTEP_{step}_BEGIN")[2].partition(f"VRSTEP_{step}_END")[0]
+        reached = set(re.findall(r"OpenXR: (JOY\d+) down", segment))
+        if not segment or reached != keys:
+            failures.append(f"{name}/{step}: reached {sorted(reached)}, expected {sorted(keys)}")
     return failures
 
 

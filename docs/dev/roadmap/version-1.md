@@ -1,6 +1,6 @@
 # The road to 1.0
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
 
 Part of the [openQ4 development roadmap](../roadmap.md). It defines what openQ4 1.0 is, which roadmap tasks must close before it ships, and how release versions are numbered before and after it. It adds no tasks of its own: every task below is defined, and its acceptance recorded, in its category document.
 

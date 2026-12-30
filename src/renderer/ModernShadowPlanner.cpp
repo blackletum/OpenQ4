@@ -371,12 +371,17 @@ static void R_ModernShadowPlanner_ApplyArb2CacheEstimate( modernShadowLightDescr
 		estimate.cacheMissPasses == 0;
 }
 
+bool R_ModernShadowPlanner_LightNeedsTwoMaps( const viewLight_t *vLight ) {
+	return vLight != NULL && vLight->localInteractions != NULL
+		&& ( vLight->localShadowMapCasters != NULL || vLight->localShadowMapDynamicCasters != NULL );
+}
+
 // Modern clustered lighting owns one shadow resource per light, not separate
 // LOCAL/GLOBAL receiver passes and not a stencil-composited hybrid. A cached
 // GLOBAL map is therefore consumable only when it represents every active
 // receiver exactly and contains every parity-relevant caster by itself.
-bool R_ModernShadowPlanner_Arb2SingleResourceComplete(
-		const viewLight_t *vLight ) {
+static bool R_ModernShadowPlanner_Arb2MapsComplete( const viewLight_t *vLight, bool &twoMaps ) {
+	twoMaps = false;
 	if ( vLight == NULL ) {
 		return false;
 	}
@@ -395,11 +400,11 @@ bool R_ModernShadowPlanner_Arb2SingleResourceComplete(
 	if ( ( incompleteMapMask & activeReceiverMask ) != 0 ) {
 		return false;
 	}
-	if ( ( activeReceiverMask & SHADOWMAP_RECEIVER_MASK_LOCAL ) != 0
-			&& ( vLight->localShadowMapCasters != NULL
-				|| vLight->localShadowMapDynamicCasters != NULL
-				|| vLight->localTranslucentShadowMapCasters != NULL ) ) {
-		return false;
+	if ( ( activeReceiverMask & SHADOWMAP_RECEIVER_MASK_LOCAL ) != 0 ) {
+		if ( vLight->localTranslucentShadowMapCasters != NULL ) {
+			return false;
+		}
+		twoMaps = R_ModernShadowPlanner_LightNeedsTwoMaps( vLight );
 	}
 	// Supplement chains should imply an incomplete-map bit. Keep this
 	// independent check fail-closed if frontend bookkeeping ever diverges.
@@ -413,6 +418,11 @@ bool R_ModernShadowPlanner_Arb2SingleResourceComplete(
 		return false;
 	}
 	return activeReceiverMask != 0;
+}
+
+bool R_ModernShadowPlanner_Arb2SingleResourceComplete( const viewLight_t *vLight ) {
+	bool twoMaps = false;
+	return R_ModernShadowPlanner_Arb2MapsComplete( vLight, twoMaps ) && !twoMaps;
 }
 
 // Resolves the physical ARB2 resource which a modern receiver can sample.
@@ -1236,14 +1246,14 @@ static bool R_ModernShadowPlanner_ReasonIsIntentionalSkip( modernShadowFallbackR
 		|| reason == MODERN_SHADOW_FALLBACK_NO_RECEIVERS;
 }
 
-static void R_ModernShadowPlanner_ApplyFairnessPriority( modernShadowLightDescriptor_t &descriptor ) {
+static void R_ModernShadowPlanner_ApplyFairnessPriority( modernShadowLightDescriptor_t &descriptor, const bool steadyLights ) {
 	descriptor.fairnessAge = 0;
 	descriptor.fairnessBoost = 0;
 	descriptor.fairnessPriority = descriptor.priority;
 
 	const modernShadowPlannerFairnessHistory_t *history = R_ModernShadowPlanner_FindFairnessHistoryConst( descriptor );
 	R_ModernShadowPlanner_CopyThrottleHistoryToDescriptor( descriptor, history );
-	if ( history == NULL || history->budgetMissAge <= 0 ) {
+	if ( steadyLights || history == NULL || history->budgetMissAge <= 0 ) {
 		return;
 	}
 
@@ -1252,11 +1262,12 @@ static void R_ModernShadowPlanner_ApplyFairnessPriority( modernShadowLightDescri
 	descriptor.fairnessPriority = Min( 0x3fffffff, descriptor.priority + descriptor.fairnessBoost );
 }
 
-static void R_ModernShadowPlanner_InitDescriptor( modernShadowLightDescriptor_t &descriptor, const viewLight_t *vLight, const viewDef_t *viewDef, int sceneIndex, int descriptorIndex, int shadowMapSize, bool translucentAvailable ) {
+static void R_ModernShadowPlanner_InitDescriptor( modernShadowLightDescriptor_t &descriptor, const viewLight_t *vLight, const viewDef_t *viewDef, int sceneIndex, int descriptorIndex, int shadowMapSize, bool translucentAvailable, bool steadyLights ) {
 	memset( &descriptor, 0, sizeof( descriptor ) );
 	const shadowMapLightClassification_t classification = R_ClassifyShadowMapLight( vLight );
 	descriptor.viewLight = vLight;
 	descriptor.descriptorIndex = descriptorIndex;
+	descriptor.localReceiverDescriptor = -1;
 	descriptor.sceneIndex = sceneIndex;
 	descriptor.lightDefIndex = vLight != NULL && vLight->lightDef != NULL ? vLight->lightDef->index : -1;
 	descriptor.pointLight = classification.pointLight;
@@ -1300,7 +1311,7 @@ static void R_ModernShadowPlanner_InitDescriptor( modernShadowLightDescriptor_t 
 		+ ( descriptor.viewLight != NULL && descriptor.viewLight->viewInsideLight ? 1024 : 0 )
 		+ ( descriptor.pointLight ? 256 : 0 )
 		+ ( descriptor.parallel ? 128 : 0 );
-	R_ModernShadowPlanner_ApplyFairnessPriority( descriptor );
+	R_ModernShadowPlanner_ApplyFairnessPriority( descriptor, steadyLights );
 	descriptor.fallbackReason = R_ModernShadowPlanner_SupportReason( vLight );
 	if ( descriptor.fallbackReason == MODERN_SHADOW_FALLBACK_NONE ) {
 		descriptor.policy = MODERN_SHADOW_POLICY_STENCIL_FALLBACK;
@@ -1386,7 +1397,7 @@ static void R_ModernShadowPlanner_SetBudgetMissPolicy( modernShadowLightDescript
 	descriptor.cacheReuseCandidate = false;
 }
 
-static void R_ModernShadowPlanner_SelectMappedLights( modernShadowPlannerStats_t &stats ) {
+static void R_ModernShadowPlanner_SelectMappedLights( modernShadowPlannerStats_t &stats, const bool steadyLights ) {
 	modernShadowPlannerBudgetUse_t budgetUse;
 	memset( &budgetUse, 0, sizeof( budgetUse ) );
 	int mappedLights = 0;
@@ -1415,7 +1426,7 @@ static void R_ModernShadowPlanner_SelectMappedLights( modernShadowPlannerStats_t
 		modernShadowLightDescriptor_t &candidate = rg_modernShadowPlannerDescriptors[candidateIndex];
 		const modernShadowBudgetClass_t budgetClass = R_ModernShadowPlanner_BudgetClassForDescriptor( candidate );
 		candidate.budgetClass = budgetClass;
-		if ( R_ModernShadowPlanner_CanIsolateArb2CacheOwnership( candidate ) ) {
+		if ( !steadyLights && R_ModernShadowPlanner_CanIsolateArb2CacheOwnership( candidate ) ) {
 			candidate.policy = MODERN_SHADOW_POLICY_CACHE_REUSE;
 			candidate.fallbackReason = MODERN_SHADOW_FALLBACK_NONE;
 			candidate.stencilFallback = false;
@@ -1862,7 +1873,7 @@ void R_ModernShadowPlanner_ForgetFrame( void ) {
 	rg_modernShadowPlannerStats.frameValid = false;
 }
 
-void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, bool requested ) {
+void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, bool requested, bool steadyLights ) {
 	const bool initialized = rg_modernShadowPlannerInitialized;
 	const bool available = initialized && rg_modernShadowPlannerFeatures.scenePackets;
 	rg_modernShadowPlannerDescriptors.SetNum( 0, false );
@@ -1932,7 +1943,8 @@ void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, 
 				sceneIndex,
 				descriptorIndex,
 				rg_modernShadowPlannerStats.shadowMapSize,
-				rg_modernShadowPlannerStats.translucentEnabled );
+				rg_modernShadowPlannerStats.translucentEnabled,
+				steadyLights );
 		}
 		if ( rg_modernShadowPlannerStats.overflow ) {
 			break;
@@ -1947,7 +1959,7 @@ void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, 
 			R_ModernShadowPlanner_DescriptorKey( rg_modernShadowPlannerDescriptors[i].viewLight ), i );
 	}
 
-	R_ModernShadowPlanner_SelectMappedLights( rg_modernShadowPlannerStats );
+	R_ModernShadowPlanner_SelectMappedLights( rg_modernShadowPlannerStats, steadyLights );
 	R_ModernShadowPlanner_ValidatePreparedDescriptors();
 	R_ModernShadowPlanner_UpdateFairnessHistory( rg_modernShadowPlannerStats );
 	rg_modernShadowPlannerStats.buildMsec = Sys_Milliseconds() - startMsec;
@@ -2062,45 +2074,74 @@ void R_ModernShadowPlanner_PrepareFrame( const idScenePacketFrame &packetFrame, 
 	}
 }
 
-bool R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef ) {
+bool R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef, const int descriptorLimit ) {
 	if ( viewDef == NULL ) {
 		return false;
 	}
 	int pointFaces = 0, projectedTiles = 0, pointSize = 128, projectedSize = 128;
-	static idList<modernShadowLightDescriptor_t *> viewDescriptors;
-	static idList<modernShadowLightDescriptor_t *> eligibleDescriptors;
+	// Indices: a second map's descriptor below may move the list.
+	static idList<int> viewDescriptors;
+	static idList<int> eligibleDescriptors;
+	static idList<int> twoMapDescriptors;
 	viewDescriptors.SetNum( 0, false );
 	eligibleDescriptors.SetNum( 0, false );
+	twoMapDescriptors.SetNum( 0, false );
+	auto addEligible = [&]( const modernShadowLightDescriptor_t &d ) {
+		eligibleDescriptors.Append( d.descriptorIndex );
+		if ( d.pointLight ) {
+			pointFaces += 6;
+			pointSize = Max( pointSize, d.resolution );
+		} else {
+			// Fixed 4-tile slot stride per projected light avoids pool fragmentation.
+			projectedTiles += 4;
+			projectedSize = Max( projectedSize, d.resolution );
+		}
+	};
 	for ( const viewLight_t *cursor = viewDef->viewLights; cursor != NULL; cursor = cursor->next ) {
 		const int key = R_ModernShadowPlanner_DescriptorKey( cursor );
 		for ( int i = rg_modernShadowPlannerDescriptorHash.First( key ); i != -1;
 				i = rg_modernShadowPlannerDescriptorHash.Next( i ) ) {
-			if ( i >= rg_modernShadowPlannerDescriptors.Num() ) {
+			if ( i >= rg_modernShadowPlannerDescriptors.Num() || rg_modernShadowPlannerDescriptors[i].viewLight != cursor ) {
 				continue;
 			}
-			modernShadowLightDescriptor_t &d = rg_modernShadowPlannerDescriptors[i];
-			if ( d.viewLight != cursor ) {
-				continue;
-			}
+			const modernShadowLightDescriptor_t &d = rg_modernShadowPlannerDescriptors[i];
 			if ( d.policy != MODERN_SHADOW_POLICY_MAPPED && d.policy != MODERN_SHADOW_POLICY_CACHE_REUSE ) {
 				continue;
 			}
-			viewDescriptors.Append( &d );
-			if ( !d.modernReceiverSamplingReady
-					|| !R_ModernShadowPlanner_Arb2SingleResourceComplete( d.viewLight )
-					|| d.translucentCasterCount != 0 ) {
+			viewDescriptors.Append( i );
+			bool twoMaps = false;
+			if ( !d.modernReceiverSamplingReady || d.translucentCasterCount != 0
+					|| !R_ModernShadowPlanner_Arb2MapsComplete( cursor, twoMaps ) ) {
 				continue;
 			}
-			eligibleDescriptors.Append( &d );
-			if ( d.pointLight ) {
-				pointFaces += 6;
-				pointSize = Max( pointSize, d.resolution );
+			if ( twoMaps ) {
+				twoMapDescriptors.Append( i );
 			} else {
-				// Fixed 4-tile slot stride per projected light avoids pool fragmentation.
-				projectedTiles += 4;
-				projectedSize = Max( projectedSize, d.resolution );
+				addEligible( d );
 			}
 		}
+	}
+	for ( int i = 0; i < twoMapDescriptors.Num(); ++i ) {
+		const int localIndex = rg_modernShadowPlannerDescriptors.Num();
+		if ( localIndex >= descriptorLimit ) {
+			break;
+		}
+		modernShadowLightDescriptor_t local = rg_modernShadowPlannerDescriptors[twoMapDescriptors[i]];
+		// The light keeps ARB2's own path rather than make every map coarser.
+		const int size = Max( local.pointLight ? pointSize : projectedSize, local.resolution );
+		const int tiles = local.pointLight ? pointFaces : projectedTiles;
+		if ( R_ModernShadowPlanner_ReceiverTileSize( size, tiles + ( local.pointLight ? 12 : 8 ) )
+				< Min( local.resolution, R_ModernShadowPlanner_ReceiverTileSize( size, tiles ) ) ) {
+			continue;
+		}
+		addEligible( local );
+		local.descriptorIndex = localIndex;
+		local.localReceivers = true;
+		rg_modernShadowPlannerDescriptors[twoMapDescriptors[i]].localReceiverDescriptor = localIndex;
+		// Not in the hash: a lookup by light finds the light's own descriptor.
+		rg_modernShadowPlannerDescriptors.Append( local );
+		viewDescriptors.Append( localIndex );
+		addEligible( local );
 	}
 	if ( eligibleDescriptors.Num() == 0 ) {
 		return false;
@@ -2110,14 +2151,25 @@ bool R_ModernShadowPlanner_PrepareReceiverMaps( const viewDef_t *viewDef ) {
 	}
 	// One binding must never mix old cache cells with current-frame cells.
 	for ( int i = 0; i < viewDescriptors.Num(); ++i ) {
-		modernShadowLightDescriptor_t &d = *viewDescriptors[i];
+		modernShadowLightDescriptor_t &d = rg_modernShadowPlannerDescriptors[viewDescriptors[i]];
 		d.arb2PointCubeReady = d.arb2AtlasSlotReady = d.currentFrameMapReady = false;
 	}
 	RB_ModernShadowMapBatchBegin( viewDef );
 	for ( int i = 0; i < eligibleDescriptors.Num(); ++i ) {
-		RB_ModernShadowMapRender( viewDef, *eligibleDescriptors[i] );
+		RB_ModernShadowMapRender( viewDef, rg_modernShadowPlannerDescriptors[eligibleDescriptors[i]] );
 	}
 	return RB_ModernShadowMapBatchEnd();
+}
+
+bool R_ModernShadowPlanner_ReceiverMapsReady( const viewLight_t *viewLight ) {
+	auto ready = []( const modernShadowLightDescriptor_t *d ) {
+		return d != NULL && d->currentFrameMapReady && d->modernReceiverSamplingReady
+			&& ( d->pointLight ? d->arb2PointCubeReady : d->arb2AtlasSlotReady );
+	};
+	const modernShadowLightDescriptor_t *descriptor = R_ModernShadowPlanner_DescriptorForLight( viewLight );
+	bool twoMaps = false;
+	return ready( descriptor ) && R_ModernShadowPlanner_Arb2MapsComplete( viewLight, twoMaps )
+		&& ( !twoMaps || ready( R_ModernShadowPlanner_DescriptorByIndex( descriptor->localReceiverDescriptor ) ) );
 }
 
 const modernShadowPlannerStats_t &R_ModernShadowPlanner_Stats( void ) {
@@ -2156,8 +2208,8 @@ void R_ModernShadowPlanner_PrintGfxInfo( void ) {
 	for ( int i = 0; i < rg_modernShadowPlannerDescriptors.Num(); ++i ) {
 		const modernShadowLightDescriptor_t &d = rg_modernShadowPlannerDescriptors[i];
 		if ( d.policy != MODERN_SHADOW_POLICY_MAPPED && d.policy != MODERN_SHADOW_POLICY_CACHE_REUSE ) { continue; }
-		common->Printf( "Modern current shadow map: light=%d point=%d ready=%d frame=%d dynamic=%d casters=%d complete=%d firstTile=%d columns=%d\n",
-			d.lightDefIndex, d.pointLight ? 1 : 0, d.currentFrameMapReady ? 1 : 0,
+		common->Printf( "Modern current shadow map: light=%d local=%d point=%d ready=%d frame=%d dynamic=%d casters=%d complete=%d firstTile=%d columns=%d\n",
+			d.lightDefIndex, d.localReceivers ? 1 : 0, d.pointLight ? 1 : 0, d.currentFrameMapReady ? 1 : 0,
 			d.pointLight ? d.arb2PointCubeContentFrame : d.arb2AtlasContentFrame,
 			d.viewLight != NULL ? d.viewLight->shadowMapDynamicCasterCount : 0,
 			d.viewLight != NULL ? d.viewLight->shadowMapCasterCount : 0,
@@ -3067,6 +3119,28 @@ bool RendererShadowPlanner_RunSelfTest( void ) {
 			fairnessBudgetMissDescriptor != NULL ? fairnessBudgetMissDescriptor->budgetThrottleReasonMask : 0,
 			fairnessBudgetMissDescriptor != NULL ? fairnessBudgetMissDescriptor->throttleHistoryMissStreak : -1 );
 		return false;
+	}
+
+	// Steady: every frame of the same scene maps the same lights, those of the first frame, before any light had aged.
+	for ( int frame = 0; frame < 2; ++frame ) {
+		R_ModernShadowPlanner_PrepareFrame( packetFrame, true, true );
+		const modernShadowPlannerStats_t steadyStats = R_ModernShadowPlanner_Stats();
+		const modernShadowLightDescriptor_t *steadyPoint = R_ModernShadowPlanner_DescriptorForLight( &lights[1] );
+		if ( !steadyStats.frameValid || steadyPoint == NULL || steadyPoint->policy == MODERN_SHADOW_POLICY_MAPPED
+				|| steadyPoint->fairnessPriority != steadyPoint->priority || steadyStats.fairnessBoostedLights != 0
+				|| steadyStats.mappedLights != budgetStressStats.mappedLights ) {
+			common->Printf(
+				"RendererShadowPlanner self-test failed: turns in a steady frame %d valid=%d point=%s priority=%d/%d boosted=%d mapped=%d/%d\n",
+				frame,
+				steadyStats.frameValid ? 1 : 0,
+				steadyPoint != NULL ? ModernShadowPolicy_Name( steadyPoint->policy ) : "<null>",
+				steadyPoint != NULL ? steadyPoint->priority : -1,
+				steadyPoint != NULL ? steadyPoint->fairnessPriority : -1,
+				steadyStats.fairnessBoostedLights,
+				steadyStats.mappedLights,
+				budgetStressStats.mappedLights );
+			return false;
+		}
 	}
 
 	common->Printf(

@@ -341,7 +341,7 @@ def prepare_fixture(runtime: Path, output: Path, timeout: int) -> dict:
     (game / "materials").mkdir(parents=True)
     (game / f"{FIXTURE_MAP}.map").write_text(fixture_map(), encoding="ascii")
     (game / "materials" / "ren01_validation.mtr").write_text(FIXTURE_MATERIALS, encoding="ascii")
-    command = [str(client_executable(runtime)), "+set", "win_allowMultipleInstances", "1",
+    command = [str(client_executable(runtime)), "+set", "win_allowMultipleInstances" if os.name == "nt" else "sys_allowMultipleInstances", "1",
                "+set", "r_fullscreen", "0", "+set", "in_mouse", "0", "+set", "developer", "1",
                "+set", "logFile", "2", "+set", "logFileName", "logs/dmap.log",
                "+set", "fs_savepath", str(root), "+set", "fs_devpath", str(root), "+set", "fs_game", "baseoq4",

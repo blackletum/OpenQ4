@@ -1332,13 +1332,16 @@ void R_GetDepthHackProjectionMatrix( const viewDef_t *viewDef, bool weaponDepthH
 	if ( weaponFovOverride > 0.0f && !viewDef->renderView.asymmetricFov ) {
 		const float viewportWidth = static_cast<float>( Max( 1, viewDef->viewport.x2 - viewDef->viewport.x1 + 1 ) );
 		const float viewportHeight = static_cast<float>( Max( 1, viewDef->viewport.y2 - viewDef->viewport.y1 + 1 ) );
-		float weaponFovX = idMath::ClampFloat( 30.0f, 160.0f, weaponFovOverride );
+		float weaponFovX = idMath::ClampFloat( WEAPON_FOV_MIN, 160.0f, weaponFovOverride );
 		float weaponFovY = 0.0f;
 		if ( cl_gunfov_adjust.GetBool() ) {
 			weaponFovY = VK_Debug_CalcFovForAspect( weaponFovX, 4.0f, 3.0f );
 			weaponFovX = VK_Debug_CalcFovForAspect( weaponFovY, viewportHeight, viewportWidth );
 		} else {
-			weaponFovY = VK_Debug_CalcFovForAspect( weaponFovX, viewportWidth, viewportHeight );
+			// a wider screen shows less of the height at the same angle: hold the
+			// 4:3 limit there too, or the gun drops below the screen
+			weaponFovY = Max( VK_Debug_CalcFovForAspect( weaponFovX, viewportWidth, viewportHeight ), VK_Debug_CalcFovForAspect( WEAPON_FOV_MIN, 4.0f, 3.0f ) );
+			weaponFovX = VK_Debug_CalcFovForAspect( weaponFovY, viewportHeight, viewportWidth );
 		}
 		weaponFovX = idMath::ClampFloat( 1.0f, 179.0f, weaponFovX );
 		weaponFovY = idMath::ClampFloat( 1.0f, 179.0f, weaponFovY );

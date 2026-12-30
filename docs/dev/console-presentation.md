@@ -1,7 +1,7 @@
 # The pull-down console's presentation
 
 > **Development status:** This document describes the current source tree, not
-> the contents of the latest available 0.15.0 package. See
+> the contents of the latest available 0.16.0 package. See
 > [release status](../user/release-status.md).
 
 The in-game console is drawn by the retained interface (RmlUi) as a panel that

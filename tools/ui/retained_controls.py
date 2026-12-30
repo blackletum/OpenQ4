@@ -96,13 +96,16 @@ SECTIONS = (
 BINDINGS = tuple(binding for _section, _heading, rows in SECTIONS for _label, binding in rows)
 # The device tabs: each its id, label and two columns of headings and the
 # rows that set CVars. The aim settings apply to every device's look but Free
-# Look is the mouse's, so they lead MOUSE.
+# Look is the mouse's, so they lead MOUSE. Toggle Crouch serves the key and the
+# controller's button, so it stands beside Toggle Zoom here (issue #324) as
+# well as with the buttons on CONTROLLER.
 DEVICES = (
     ("mouse", "#str_231777", (
         (heading("#str_232555"),
          toggle("controls_freelook", "#str_200133", "in_freeLook"),
          flag("controls_invertmouse", "#str_200139", "m_pitch", ("0.022", "-0.022")),
          toggle("controls_togglezoom", "#str_41108", "in_toggleZoom"),
+         toggle("controls_crouchkey", "#str_232745", "in_toggleCrouch"),
          slider("controls_scopesensitivity", "#str_229972", "pm_zoomedSlow", 1, 100, 1),
          heading("#str_229935"),
          slider("controls_msensitivity", "#str_200141", "sensitivity", 0.1, 30, 0.1, 2),

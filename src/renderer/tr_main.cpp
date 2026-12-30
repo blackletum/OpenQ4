@@ -1733,6 +1733,9 @@ void R_RenderView( viewDef_t *parms ) {
 	// adds ambient surfaces and create any necessary interaction surfaces to add to the light
 	// lists
 	R_AddModelSurfaces();
+	if ( r_occlusionCulling.GetInteger() > 0 ) {
+		R_Occlusion_ModelsBuilt( tr.viewDef );
+	}
 	if ( reportViewBuildTimes ) {
 		const int now = Sys_Milliseconds();
 		viewBuildModelMsec = now - viewBuildLastMark;

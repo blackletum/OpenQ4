@@ -195,7 +195,7 @@ static void TestDualStreamEmissiveAndAbsorbingSplit() {
 	BuildTransparencyBatches( prims.data(), static_cast<int>( prims.size() ), mv, mvp, DefaultConfig( true, false ), ws );
 	// Back-to-front runs:
 	//   [0] Abs 1 (600)
-	//   [1..2] Em 10 (550+510 coalesced!) & Em 11 (520) flushed BEFORE Abs 2 (400)!
+	//   [1..2] Em 10 (550+510 in one run) & Em 11 (520) BEFORE Abs 2 (400)
 	//   [3] Abs 2 (400)
 	//   [4] Em 10 (350) foreground spark AFTER Abs 2!
 	EXPECT_TRUE( ws.outRuns.size() == 5, "interleaved smoke/fire yields exact 5 depth-preserving runs" );
@@ -544,8 +544,7 @@ static void TestFinalFlushOrderingAndFadeModes() {
 	BuildSimpleCameraMatrices( mv, mvp, sqAspect );
 	TransparencyBatchWorkspace_t ws;
 
-	// 1) Final trailing flush MUST preserve back-to-front order even when
-	//    emissive fireball (220) and foreground absorbing smoke (200) are within flushDepthTol.
+	// 1) An emissive fireball (220) stays behind the smoke just in front of it (200).
 	{
 		std::vector<InputPrimitive_t> prims;
 		prims.push_back( MakeScreenAlignedQuad( -0.3f, 0.3f, -0.3f, 0.3f, 220.0f, sqAspect, 10, 0, 0, STREAM_EMISSIVE, 255 ) );
@@ -554,9 +553,9 @@ static void TestFinalFlushOrderingAndFadeModes() {
 		cfg.viewportWidth = 640;
 		cfg.viewportHeight = 640;
 		BuildTransparencyBatches( prims.data(), static_cast<int>( prims.size() ), mv, mvp, cfg, ws );
-		EXPECT_TRUE( ws.outRuns.size() == 2, "final flush produces 2 runs" );
+		EXPECT_TRUE( ws.outRuns.size() == 2, "overlapping fire and smoke stay apart" );
 		EXPECT_TRUE( ws.outRuns[0].stream == STREAM_EMISSIVE && ws.outRuns[1].stream == STREAM_ABSORBING,
-			"deeper emissive fireball flushes BEFORE nearer foreground absorbing smoke" );
+			"deeper emissive fireball draws BEFORE nearer foreground absorbing smoke" );
 	}
 
 	// 2) FADE_RGB (emissive ONE|ONE) feathers RGB to 0 while keeping alpha intact;
@@ -866,7 +865,8 @@ static CapEstimate_t EstimateSet( const std::vector<InputPrimitive_t> &prims, co
 	return estimate;
 }
 
-// "Nothing to drop" must really mean an unchanged image, also while a cap fades.
+// The estimate's layer count is an upper bound: where it stays within the cap,
+// capping must leave the image unchanged.
 static void TestEstimateIsSafe() {
 	float mv[16], mvp[16];
 	transparencySets::BuildCamera( mv, mvp );
@@ -888,11 +888,10 @@ static void TestEstimateIsSafe() {
 		const CapEstimate_t estimate = EstimateSet( prims, mv, mvp, cfg, capped );
 		PlanSet( prims, mv, mvp, cfg, -1, uncapped );
 		PlanSet( prims, mv, mvp, cfg, 0, capped );
-		if ( !estimate.canDrop ) {
+		if ( estimate.peakLayers <= cfg.maxLayersPerTile && !detail::OpacityCutoffCanFire( cfg ) ) {
 			++harmless;
-			EXPECT_TRUE( SameOutput( capped, uncapped ), "a view the estimate calls lossless is unchanged by capping" );
-			PlanSet( prims, mv, mvp, cfg, 1 + scene % ( CAP_FADE_STEPS - 1 ), capped );
-			EXPECT_TRUE( SameOutput( capped, uncapped ), "a lossless view is unchanged by a fading cap" );
+			EXPECT_TRUE( SameOutput( capped, uncapped ), "a view within the cap is unchanged by capping" );
+			EXPECT_TRUE( estimate.savedAreaPx == 0.0, "a view within the cap promises no saving" );
 		} else {
 			++busy;
 		}
@@ -907,75 +906,57 @@ static void TestEstimateIsSafe() {
 
 // The governor must not flicker, and changes a view that is on screen in steps.
 static void TestCapGovernorHysteresis() {
-	CapEstimate_t estimate;
-	estimate.Clear();
-	estimate.canDrop = true;
-	estimate.peakLayers = 200;
 	TransparencyCapGovernor_t gov;
 	gov.Clear();
 
 	// Below the upper threshold nothing starts, however long it lasts.
 	for ( int f = 0; f < 200; ++f ) {
-		EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 140.0, 100.0, false ) == -1, "capping needs a clear gain to start" );
+		EXPECT_TRUE( StepTransparencyCapGovernor( gov, 140.0, 100.0 ) == -1, "capping needs a clear gain to start" );
 	}
 	// Above it capping fades in and never turns back.
 	for ( int f = CAP_FADE_STEPS - 1; f >= 0; --f ) {
-		EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 160.0, 100.0, false ) == f, "the cap fades in one step a frame" );
+		EXPECT_TRUE( StepTransparencyCapGovernor( gov, 160.0, 100.0 ) == f, "the cap fades in one step a frame" );
 	}
 	// A saving that swings across both thresholds keeps capping steady.
 	for ( int f = 0; f < 1000; ++f ) {
 		const double savedNs = ( f % CAP_RELEASE_FRAMES ) == 0 ? 90.0 : 10.0;
-		EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, savedNs, 100.0, false ) == 0, "short drops do not release the cap" );
+		EXPECT_TRUE( StepTransparencyCapGovernor( gov, savedNs, 100.0 ) == 0, "short drops do not release the cap" );
 	}
-	// Frames in which nothing can be dropped skip the work but keep the state.
-	estimate.canDrop = false;
-	EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 200.0, 100.0, false ) == -1 && gov.capping, "a lossless frame is skipped" );
-	estimate.canDrop = true;
-	EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 200.0, 100.0, false ) == 0, "capping resumes at once after a lossless frame" );
+	StepTransparencyCapGovernor( gov, 90.0, 100.0 );
 	// A lasting drop lets go after the hold, in steps.
 	for ( int f = 0; f < CAP_RELEASE_FRAMES - 1; ++f ) {
-		EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 10.0, 100.0, false ) == 0, "the cap holds before it lets go" );
+		EXPECT_TRUE( StepTransparencyCapGovernor( gov, 10.0, 100.0 ) == 0, "the cap holds before it lets go" );
 	}
 	for ( int f = 1; f < CAP_FADE_STEPS; ++f ) {
-		EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 10.0, 100.0, false ) == f, "the cap fades out one step a frame" );
+		EXPECT_TRUE( StepTransparencyCapGovernor( gov, 10.0, 100.0 ) == f, "the cap fades out one step a frame" );
 	}
-	EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 10.0, 100.0, false ) == -1 && !gov.capping, "then the view is uncapped" );
-	EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 160.0, 100.0, false ) == CAP_FADE_STEPS - 1, "coming back takes a new fade" );
+	EXPECT_TRUE( StepTransparencyCapGovernor( gov, 10.0, 100.0 ) == -1 && !gov.capping, "then the view is uncapped" );
+	EXPECT_TRUE( StepTransparencyCapGovernor( gov, 160.0, 100.0 ) == CAP_FADE_STEPS - 1, "coming back takes a new fade" );
 	// A gain that returns during the fade out turns it around in place.
 	for ( int f = 0; f < CAP_RELEASE_FRAMES + 8; ++f ) {
-		StepTransparencyCapGovernor( gov, estimate, 10.0, 100.0, false );
+		StepTransparencyCapGovernor( gov, 10.0, 100.0 );
 	}
 	const int reached = gov.capFade;
-	EXPECT_TRUE( reached > 0 && StepTransparencyCapGovernor( gov, estimate, 160.0, 100.0, false ) == reached - 1,
+	EXPECT_TRUE( reached > 0 && StepTransparencyCapGovernor( gov, 160.0, 100.0 ) == reached - 1,
 		"a fade turns around without a jump" );
 
 	// There is no earlier frame to jump from in the first one.
 	gov.Clear();
-	EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 160.0, 100.0, false ) == 0, "a new view starts with the cap" );
-}
+	EXPECT_TRUE( StepTransparencyCapGovernor( gov, 160.0, 100.0 ) == 0, "a new view starts with the cap" );
 
-// When the uncapped view is the classic picture, its draw order differs from a
-// capped one, so every way there and back is a whole fade. With batching the same
-// holds for the state, which other views follow.
-static void TestGovernorMovesInSteps( bool idleIsClassic ) {
-	CapEstimate_t estimate;
-	estimate.Clear();
-	estimate.canDrop = true;
-	TransparencyCapGovernor_t gov;
+	// Whatever the savings do, the picture moves one step at a time.
 	gov.Clear();
-	EXPECT_TRUE( StepTransparencyCapGovernor( gov, estimate, 10.0, 100.0, idleIsClassic ) == -1, "an idle view is uncapped" );
+	StepTransparencyCapGovernor( gov, 0.0, 100.0 );
 	transparencySets::Random_t rnd( 0x7A11u );
 	int last = CAP_FADE_STEPS;
 	int engaged = 0;
 	int classic = 0;
 	for ( int f = 0; f < 20000; ++f ) {
 		const int phase = ( f / 300 ) % 4;
-		estimate.canDrop = phase != 2 && rnd.Below( 5 ) != 0;
-		const double savedNs = ( phase == 0 ) ? 200.0 : ( phase == 1 ? 90.0 : 5.0 );
-		const int step = StepTransparencyCapGovernor( gov, estimate, savedNs, 100.0, idleIsClassic );
+		const double savedNs = ( phase == 2 || rnd.Below( 5 ) == 0 ) ? 0.0 : ( phase == 0 ) ? 200.0 : ( phase == 1 ? 90.0 : 5.0 );
+		const int step = StepTransparencyCapGovernor( gov, savedNs, 100.0 );
 		const int now = gov.capping ? gov.capFade : CAP_FADE_STEPS;
-		const bool skipped = !idleIsClassic && !estimate.canDrop;
-		EXPECT_TRUE( step == ( ( gov.capping && !skipped ) ? gov.capFade : -1 ), "only a view with nothing to drop leaves the state" );
+		EXPECT_TRUE( step == ( gov.capping ? gov.capFade : -1 ), "the plan follows the state" );
 		EXPECT_TRUE( now - last <= 1 && last - now <= 1, "the picture never moves by more than one step" );
 		engaged += ( now == 0 ) ? 1 : 0;
 		classic += ( now == CAP_FADE_STEPS ) ? 1 : 0;
@@ -1092,34 +1073,29 @@ static void TestCapFadesWithoutAStep() {
 		PlanSet( prims, mv, mvp, cfg, 0, ws, batching );
 		const std::vector<float> capped = DrawPlan( ws, mvp );
 		const BatchStats_t cappedStats = ws.stats;
-		PlanSet( prims, mv, mvp, cfg, -1, ws );
-		// Without batching an uncapped view is left to the classic path.
-		std::vector<float> last = batching ? DrawPlan( ws, mvp ) : DrawClassic( prims, mvp );
+		std::vector<float> last = DrawClassic( prims, mvp );	// what an uncapped view shows
 		const std::vector<float> uncapped = last;
 		const double whole = MeanChange( uncapped, capped );
 		double largest = 0.0;
 		double outside = 0.0;
-		double lastFill = batching ? ws.stats.emittedScreenPixels : 1e30;
 		for ( int fade = CAP_FADE_STEPS - 1; fade >= 0; --fade ) {
 			PlanSet( prims, mv, mvp, cfg, fade, ws, batching );
 			EXPECT_TRUE( ws.stats.survivingPrims == cappedStats.survivingPrims && ws.stats.droppedPrims == cappedStats.droppedPrims,
 				"fading does not change what the cap keeps" );
-			EXPECT_TRUE( ws.stats.emittedScreenPixels <= lastFill * 1.001, "each step draws less" );
 			const std::vector<float> image = DrawPlan( ws, mvp );
 			largest = std::max( largest, MeanChange( last, image ) );
 			outside = std::max( outside, MeanOutside( image, uncapped, capped ) );
 			last = image;
-			lastFill = ws.stats.emittedScreenPixels;
 		}
 		std::printf( "  %s fade of %d sprites: whole change %.2f, largest step %.2f, outside %.2f\n",
-			batching ? "batched" : "classic", set.sprites, whole, largest, outside );
+			batching ? "batched" : "unbatched", set.sprites, whole, largest, outside );
 		EXPECT_TRUE( whole > 0.5 && largest < whole * 0.1, "no step of the fade stands out" );
 		EXPECT_TRUE( outside < whole * 0.25, "no picture of the fade strays from both ends" );
 		EXPECT_TRUE( MeanChange( last, capped ) == 0.0, "the fade ends on the ordinary capped image" );
 	}
 }
 
-// Without batching a fade draws what the cap keeps behind the classic picture.
+// A fade draws what the cap keeps behind the classic picture.
 // Surfaces that are not in the set stay where the classic order has them.
 static void TestFadeKeepsForeignSurfacesInPlace() {
 	float mv[16], mvp[16];
@@ -1182,8 +1158,158 @@ static void TestFadeKeepsForeignSurfacesInPlace() {
 			EXPECT_TRUE( !drawn || fade < CAP_FADE_STEPS - 1 || classic[i] >= 240, "a fade starts next to the classic picture" );
 			lastClassic[i] = classic[i];
 		}
-		EXPECT_TRUE( fade > 0 ? ( fade < 4 || lastPrim >= 0 ) : lastPrim < 0, "the last step leaves only what the cap keeps" );
+		EXPECT_TRUE( fade > 0 ? ( fade < CAP_FADE_STEPS / 16 || lastPrim >= 0 ) : lastPrim < 0, "the last step leaves only what the cap keeps" );
 	}
+}
+
+// The survivors one by one in the exact depth order, without any run.
+static std::vector<float> DrawInDepthOrder( const std::vector<InputPrimitive_t> &prims, const TransparencyBatchWorkspace_t &ws,
+		const float mvp[16] ) {
+	std::vector<float> image( static_cast<size_t>( IMAGE_W * IMAGE_H ), 60.0f );
+	for ( size_t i = ws.survivors.size(); i-- > 0u; ) {
+		const detail::Survivor_t &s = ws.survivors[i];
+		const InputPrimitive_t &p = prims[s.primIndex];
+		const bool absorbing = p.stream == STREAM_ABSORBING;
+		if ( s.clipSlice == detail::NOT_CLIPPED ) {
+			for ( int t = 0; t + 2 < static_cast<int>( p.vertCount ); ++t ) {
+				const BatchVertex_t *const corner[3] = { &p.verts[0], &p.verts[t + 1], &p.verts[t + 2] };
+				DrawTriangle( image, mvp, corner, absorbing );
+			}
+			continue;
+		}
+		const detail::ClipSlice_t &slice = ws.clipSlices[s.clipSlice];
+		const BatchVertex_t *verts = &ws.clipScratchVerts[slice.vertOffset];
+		const uint32_t *indexes = &ws.clipScratchIndexes[slice.indexOffset];
+		for ( uint32_t k = 0; k + 2u < slice.indexCount; k += 3u ) {
+			const BatchVertex_t *const corner[3] = { &verts[indexes[k]], &verts[indexes[k + 1u]], &verts[indexes[k + 2u]] };
+			DrawTriangle( image, mvp, corner, absorbing );
+		}
+	}
+	return FinishImage( image );
+}
+
+// Smoke and fire drift through each other while the camera moves in. In every
+// frame the merged runs must show the exact depth order's picture. Where they do
+// not, the error comes and goes as runs merge and split, which is a visible jump:
+// the change of that error between two frames, printed as "jump".
+static void TestMovingSceneHasNoOrderJump() {
+	float mv[16], mvp[16];
+	transparencySets::BuildCamera( mv, mvp );
+	const transparencySets::EmitterSet_t sets[] = {
+		{ 31u, 14, 420, 200.0f, 700.0f, 25.0f, 80.0f, 50.0f },
+		{ 32u, 24, 700, 300.0f, 1200.0f, 12.0f, 50.0f, 40.0f },
+		{ 33u, 8, 160, 150.0f, 400.0f, 30.0f, 70.0f, 40.0f },
+	};
+	for ( int test = 0; test < 6; ++test ) {
+		const transparencySets::EmitterSet_t &set = sets[test % 3];
+		const int capFade = test < 3 ? -1 : 0;
+		std::vector<InputPrimitive_t> prims = transparencySets::MakeEmitters( set );
+		transparencySets::Random_t rnd( set.seed * 7u );
+		std::vector<float> drift( prims.size() * 3u );
+		for ( float &d : drift ) {
+			d = rnd.Range( -0.6f, 0.6f );
+		}
+		TransparencyBatchWorkspace_t ws;
+		std::vector<float> lastMerged, lastExact, lastClassic;
+		double jump = 0.0, error = 0.0, step = 0.0, classicStep = 0.0;
+		size_t runs = 0u, fewest = ~static_cast<size_t>( 0u ), most = 0u;
+		const int frames = 60;
+		for ( int frame = 0; frame < frames; ++frame ) {
+			for ( size_t i = 0; i < prims.size(); ++i ) {
+				for ( int v = 0; v < 4; ++v ) {
+					prims[i].verts[v].xyz[0] += drift[i * 3u];
+					prims[i].verts[v].xyz[1] += drift[i * 3u + 1u];
+					prims[i].verts[v].xyz[2] += drift[i * 3u + 2u] + 0.5f;
+				}
+			}
+			PlanSet( prims, mv, mvp, DefaultConfig( true, true ), capFade, ws );
+			runs += ws.outRuns.size();
+			fewest = std::min( fewest, ws.outRuns.size() );
+			most = std::max( most, ws.outRuns.size() );
+			const std::vector<float> merged = DrawPlan( ws, mvp );
+			const std::vector<float> exact = DrawInDepthOrder( prims, ws, mvp );
+			const std::vector<float> classic = DrawClassic( prims, mvp );
+			error = std::max( error, MeanChange( merged, exact ) );
+			if ( frame > 0 ) {
+				double sum = 0.0;
+				for ( size_t i = 0; i < merged.size(); ++i ) {
+					sum += std::fabs( ( merged[i] - exact[i] ) - ( lastMerged[i] - lastExact[i] ) );
+				}
+				jump = std::max( jump, sum / static_cast<double>( merged.size() ) );
+				step = std::max( step, MeanChange( lastExact, exact ) );
+				classicStep = std::max( classicStep, MeanChange( lastClassic, classic ) );
+			}
+			lastMerged = merged;
+			lastExact = exact;
+			lastClassic = classic;
+		}
+		std::printf( "  %d moving sprites, %s: %.1f runs a frame (%d to %d), order error %.4f, jump %.4f, "
+			"largest step of the exact order %.2f and of the classic one %.2f\n",
+			set.sprites, capFade < 0 ? "uncapped" : "capped", static_cast<double>( runs ) / frames, static_cast<int>( fewest ),
+			static_cast<int>( most ), error, jump, step, classicStep );
+		EXPECT_TRUE( most > fewest, "runs merge and split in the moving scene" );
+		EXPECT_TRUE( error < 1e-3 && jump < 1e-3, "merging never changes the picture of the exact order" );
+	}
+}
+
+// No primitive may pass one that it overlaps, unless both are emissive. This
+// checks every pair by its bounds, also those that no pixel centre shows. And
+// what is drawn before the first one that reads the background must be what the
+// exact order draws before it.
+static void TestMergingKeepsDependentOrder() {
+	float mv[16], mvp[16];
+	transparencySets::BuildCamera( mv, mvp );
+	TransparencyBatchWorkspace_t ws;
+	transparencySets::Random_t rnd( 0x0D3Bu );
+	int64_t dependent = 0;
+	int readers = 0;
+	size_t runs = 0u;
+	size_t drawn = 0u;
+	for ( int scene = 0; scene < 200; ++scene ) {
+		std::vector<InputPrimitive_t> prims;
+		BatchConfig_t cfg;
+		RandomScene( rnd, scene % 4, prims, cfg );
+		for ( InputPrimitive_t &p : prims ) {
+			p.readsBackground = scene % 2 != 0 && p.stream == STREAM_ABSORBING && p.stateIndex % 3u == 0u;
+		}
+		PlanSet( prims, mv, mvp, cfg, scene % 3 == 0 ? -1 : 0, ws );
+		std::vector<int> place( prims.size(), -1 );
+		uint32_t next[2] = { 0u, 0u };
+		int drawnItems = 0;
+		for ( const detail::FlushedRun_t &run : ws.flushedRuns ) {
+			for ( uint32_t n = 0; n < run.itemCount; ++n ) {
+				place[ws.streamItems[run.stream][next[run.stream]++].primIndex] = drawnItems++;
+			}
+		}
+		EXPECT_TRUE( drawnItems == static_cast<int>( ws.survivors.size() ), "every survivor is drawn once" );
+		runs += ws.outRuns.size();
+		drawn += ws.survivors.size();
+		size_t farther = 0u;
+		for ( size_t i = ws.survivors.size(); i-- > 0u; ++farther ) {
+			if ( prims[ws.survivors[i].primIndex].readsBackground ) {
+				EXPECT_TRUE( place[ws.survivors[i].primIndex] == static_cast<int>( farther ),
+					"merging leaves the picture that the first reader of the background sees" );
+				readers += farther > 0u ? 1 : 0;
+				break;
+			}
+		}
+		for ( size_t near = 0; near < ws.survivors.size(); ++near ) {
+			const uint32_t a = ws.survivors[near].primIndex;
+			const detail::PreparedPrim_t &pa = ws.prepared[a];
+			for ( size_t far = near + 1u; far < ws.survivors.size(); ++far ) {
+				const uint32_t b = ws.survivors[far].primIndex;
+				const detail::PreparedPrim_t &pb = ws.prepared[b];
+				if ( ( pa.stream == STREAM_EMISSIVE && pb.stream == STREAM_EMISSIVE )
+						|| pa.ndcMinX > pb.ndcMaxX || pb.ndcMinX > pa.ndcMaxX || pa.ndcMinY > pb.ndcMaxY || pb.ndcMinY > pa.ndcMaxY ) {
+					continue;
+				}
+				++dependent;
+				EXPECT_TRUE( place[b] >= 0 && place[b] < place[a], "the farther one of two dependent primitives is drawn first" );
+			}
+		}
+	}
+	EXPECT_TRUE( readers > 20, "the scenes hold primitives behind one that reads the background" );
+	EXPECT_TRUE( dependent > 100000 && runs * 3u < drawn * 2u, "the scenes hold dependent primitives and merge many draws" );
 }
 
 // The staged calls an engine front end makes, with projection and vertex output
@@ -1264,10 +1390,10 @@ int main() {
 	TestCappingMatchesDirectModel();
 	TestEstimateIsSafe();
 	TestCapGovernorHysteresis();
-	TestGovernorMovesInSteps( true );
-	TestGovernorMovesInSteps( false );
 	TestCapFadesWithoutAStep();
 	TestFadeKeepsForeignSurfacesInPlace();
+	TestMovingSceneHasNoOrderJump();
+	TestMergingKeepsDependentOrder();
 	TestStagedBandsAcrossThreads();
 
 	if ( g_failures > 0 ) {

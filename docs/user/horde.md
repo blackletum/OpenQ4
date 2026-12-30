@@ -3,8 +3,7 @@
 In Horde, you fight waves of Strogg as a Marine, alone or alongside friends
 and bots. Clear every wave to win. The run ends if everyone runs out of lives.
 
-Horde is playable in builds from the current source. It arrived after
-[0.15.0](release-status.md).
+Horde arrived in [0.16.0](release-status.md), the Horde Edition.
 
 ## Play
 

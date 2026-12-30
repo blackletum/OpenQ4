@@ -688,6 +688,7 @@ extern idCVar	g_hitFeedback;
 extern idCVar	g_gamelog;
 extern idCVar	cl_showEntityInfo;
 extern idCVar	g_forceUndying;
+extern idCVar	g_protectCompanions;
 extern idCVar g_perfTest_weaponNoFX;
 extern idCVar g_perfTest_hitscanShort;
 extern idCVar g_perfTest_hitscanBBox;

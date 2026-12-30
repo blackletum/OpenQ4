@@ -3406,6 +3406,7 @@ void idRenderSystemLocal::GetPresentationState( renderPresentationState_t &state
 		: R_TemporalPresentation_TemporalAARequested();
 	state.captureFrozen = frame.captureFrozen;
 	state.captureForcedNative = frame.captureForcedNative;
+	state.advancedScreenSpaceSupported = R_TemporalPresentation_ScreenSpaceEffectsSupported();
 }
 
 /*

@@ -263,6 +263,44 @@ inline void UpdateGyroGravity(GyroGravity &gravity, const GyroVector &rate, cons
 }
 
 // ---------------------------------------------------------------------------
+// A phone or handheld lends its own gyro to a gamepad that has none (Android).
+// SDL turns the device's axes into the ones above for one way of holding it,
+// the device turned a quarter to the left from portrait: SDL's landscape. Held
+// the other way up, left and right and near and far have changed places, so
+// looking up would look down. Each further quarter turn to the left moves the
+// controller's right to where its far edge was.
+
+enum GyroScreen {
+	GYRO_SCREEN_LANDSCAPE = 0,
+	GYRO_SCREEN_PORTRAIT_FLIPPED = 1,
+	GYRO_SCREEN_LANDSCAPE_FLIPPED = 2,
+	GYRO_SCREEN_PORTRAIT = 3
+};
+
+// A rate or an acceleration as SDL gives it, in the axes of the player who
+// holds the screen this way up.
+inline GyroVector GyroForScreen(const GyroVector &v, int screen) {
+	GyroVector held = v;
+	switch (screen) {
+		case GYRO_SCREEN_PORTRAIT_FLIPPED:
+			held.x = v.z;
+			held.z = -v.x;
+			break;
+		case GYRO_SCREEN_LANDSCAPE_FLIPPED:
+			held.x = -v.x;
+			held.z = -v.z;
+			break;
+		case GYRO_SCREEN_PORTRAIT:
+			held.x = -v.z;
+			held.z = v.x;
+			break;
+		default:
+			break;
+	}
+	return held;
+}
+
+// ---------------------------------------------------------------------------
 // Turning space: which controller motion turns the view left and right.
 //   Yaw     turning the controller about the axis through its face, as when
 //           it lies flat on a table and spins.

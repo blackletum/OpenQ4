@@ -124,8 +124,8 @@ the match with the new setting straight away.
 
 ## Horde
 
-Horde (`si_gameType Horde`) is co-operative: the players fight waves of
-server-spawned Strogg together. One player is enough to start a run. The
+In Horde (`si_gameType Horde`), every player joins the Marine side to fight
+waves of server-spawned Strogg. One player is enough to start a run. The
 first load of a stock map builds the monsters' navigation and saves it, which
 takes about ten seconds once. `si_hordeWaves`, `si_hordeLives` and the
 `g_horde*` settings shape a run. `si_hordeAwakening 1` adds The Awakening's

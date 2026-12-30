@@ -1,6 +1,6 @@
 # Create Server audit (30 November 2026)
 
-> **Development status:** This describes the current source tree, not the 0.15.0 package. See [release status](../../user/release-status.md).
+> **Development status:** This describes the current source tree, not the 0.16.0 package. See [release status](../../user/release-status.md).
 
 The retained Create Server page (`tools/ui/retained_create_server.py`,
 generated into `guis/menu/createserver.rui`) was checked against every server

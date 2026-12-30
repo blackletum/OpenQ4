@@ -109,6 +109,9 @@ struct RuntimeStatistics {
 	double sourceMilliseconds = 0, motionMilliseconds = 0, applyMilliseconds = 0, hostDrawMilliseconds = 0;
 	std::uint64_t layoutUpdates = 0, interactionUpdates = 0;
 	std::uint64_t vectorElements = 0, vectorPathsCompiled = 0, vectorCacheHits = 0, vectorUploads = 0;
+	// Vectors whose scale was moving, drawn from a compilation at another
+	// scale. The frame is not settled while there are any.
+	std::uint64_t vectorScaleReuses = 0;
 	std::uint64_t vectorHitPathsCompiled = 0, vectorHitCacheHits = 0;
 	std::uint64_t geometryCompiles = 0, drawCalls = 0, submittedVertices = 0, submittedIndices = 0;
 	std::uint64_t residentGeometryCount = 0, residentGeometryBytes = 0;

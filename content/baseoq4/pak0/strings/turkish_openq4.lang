@@ -2888,6 +2888,10 @@
 	"#str_234445"	"Filtre gücü"
 	"#str_234446"	"Menüler ve HUD dahil tüm görüntüyü ayarlar. Kırmızı için Protan, yeşil için Deutan veya mavi için Tritan modunu dene."
 	"#str_234447"	"Filtrenin gücünü ayarlar. Sıfırda özgün renkleri görürsün."
+	"#str_234448"	"HİLELER"
+	"#str_234449"	"Yoldaşları Koru"
+	"#str_234450"	"Kapalı;Açık"
+	"#str_234451"	"Senin tarafındaki piyadeler ve kullandıkları araçlar sağlık kaybetmez. Senaryo gereği gerçekleşen ölümler yine olur."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Mutlu"

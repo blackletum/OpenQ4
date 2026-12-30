@@ -409,10 +409,10 @@ bool RendererBenchmarks_WriteTimingTrace( const char *path ) {
 	const int count = RendererBenchmarks_CopyOrderedSamples( samples, RENDERER_BENCHMARK_HISTORY );
 	// GPU results arrive asynchronously. Preserve their original frame and
 	// generation rather than attributing them to the CPU row that collected them.
-	file->Printf( "cpuFrame,cpuUs,frontEndMs,submitMs,backendMs,presentMs,gpuValid,gpuFrame,gpuGeneration,gpuUs,finishUs,finalPostUs,windowStateUs,contextUs,swapUs,uploadRetireUs,frameFenceWaitUs,acquireImageUs,frameBuildUs,frameSubmitUs,queueSubmitUs\n" );
+	file->Printf( "cpuFrame,cpuUs,frontEndMs,submitMs,backendMs,presentMs,gpuValid,gpuFrame,gpuGeneration,gpuUs,finishUs,finalPostUs,windowStateUs,contextUs,swapUs,uploadRetireUs,frameFenceWaitUs,acquireImageUs,frameBuildUs,frameSubmitUs,queueSubmitUs,modernPipelineUs,draw3dUs,draw2dUs,composeUs,presentUs\n" );
 	for ( int i = 0; i < count; ++i ) {
 		const rendererBenchmarkFrameSample_t &sample = samples[i];
-		file->Printf( "%d,%llu,%d,%d,%d,%d,%d,%d,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
+		file->Printf( "%d,%llu,%d,%d,%d,%d,%d,%d,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
 			sample.cpuFrameNumber, sample.cpuFrameMicroseconds,
 			sample.frontEndMsec, sample.submitMsec, sample.backEndMsec, sample.presentMsec,
 			sample.gpuFrameTimingValid ? 1 : 0, sample.gpuFrameNumber,
@@ -424,7 +424,12 @@ bool RendererBenchmarks_WriteTimingTrace( const char *path ) {
 			sample.presentPhaseMicroseconds[RENDERER_PRESENT_SWAP], sample.uploadRetireMicroseconds,
 			sample.waitPhaseMicroseconds[RENDERER_WAIT_FRAME_FENCE],
 			sample.waitPhaseMicroseconds[RENDERER_WAIT_SWAPCHAIN_IMAGE], sample.frameBuildMicroseconds, sample.frameSubmitMicroseconds,
-			sample.presentPhaseMicroseconds[RENDERER_PRESENT_SUBMIT] );
+			sample.presentPhaseMicroseconds[RENDERER_PRESENT_SUBMIT],
+			sample.backEndPhaseMicroseconds[RENDERER_BACKEND_MODERN_PIPELINE],
+			sample.backEndPhaseMicroseconds[RENDERER_BACKEND_DRAW3D],
+			sample.backEndPhaseMicroseconds[RENDERER_BACKEND_DRAW2D],
+			sample.backEndPhaseMicroseconds[RENDERER_BACKEND_COMPOSE],
+			sample.backEndPhaseMicroseconds[RENDERER_BACKEND_PRESENT] );
 	}
 	fileSystem->CloseFile( file );
 	common->Printf( "Renderer timing trace: %d samples written to %s\n", count, path );

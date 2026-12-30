@@ -950,6 +950,11 @@ if get_option('build_native_tests')
     include_directories: root_include_dir, install: false,
   )
   test('openq4-controller-look', controller_look_test, timeout: 30)
+  crouch_toggle_test = executable(
+    'openq4-crouch-toggle-test', files('tools/tests/native/CrouchToggleTest.cpp'),
+    include_directories: root_include_dir, install: false,
+  )
+  test('openq4-crouch-toggle', crouch_toggle_test, timeout: 30)
   on_screen_keyboard_test = executable(
     'openq4-on-screen-keyboard-test', files('tools/tests/native/OnScreenKeyboardTest.cpp'),
     include_directories: root_include_dir, install: false,
@@ -4028,6 +4033,10 @@ if build_engine
   if build_openxr
     openq4_engine_sources += files('src/sys/openxr/OpenXRSystem.cpp', 'src/sys/openxr/OpenXRRuntimeProbe.cpp')
     client_engine_cpp_args += ['-DOPENQ4_OPENXR=1']
+  endif
+  # The headset flavor keeps the device's motion for the player's head.
+  if host_system == 'android' and get_option('android_headset')
+    client_engine_cpp_args += ['-DOPENQ4_ANDROID_HEADSET=1']
   endif
 
   # The in-game updater (manifest, verification, staging and its HTTPS

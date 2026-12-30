@@ -16,7 +16,6 @@
 namespace {
 
 static constexpr int TRANSPARENCY_MAX_DIAG_MATERIALS = 16;
-static constexpr float TRANSPARENCY_SMOKE_CELL_SIZE = 256.0f;
 
 // Below this count waking the workers takes longer than they save.
 static constexpr int TRANSPARENCY_PARALLEL_PRIMS = 1536;
@@ -41,9 +40,6 @@ struct batchStateKey_t {
 	short										scissorY2;
 	int											dsFlags;
 	int											surfaceFlags;
-	int											smokeCellX;
-	int											smokeCellY;
-	int											smokeCellZ;
 	int											unbatchedSourceSurf;
 	openq4::transparency::TransparencyStream_t	stream;
 
@@ -60,9 +56,6 @@ struct batchStateKey_t {
 			&& scissorY2 == o.scissorY2
 			&& dsFlags == o.dsFlags
 			&& surfaceFlags == o.surfaceFlags
-			&& smokeCellX == o.smokeCellX
-			&& smokeCellY == o.smokeCellY
-			&& smokeCellZ == o.smokeCellZ
 			&& unbatchedSourceSurf == o.unbatchedSourceSurf
 			&& stream == o.stream;
 	}
@@ -75,6 +68,7 @@ struct batchStateRecord_t {
 	idScreenRect			scissorRect;
 	const portalArea_t *	area;
 	int						sourceSurfCount;
+	idBounds				lightBounds;		// cleared unless the state is lit as smoke
 };
 
 // How a stage turns vertex colour into opacity.
@@ -96,6 +90,7 @@ struct candidateSurfInfo_t {
 	bool										identityMatrix;
 	bool										foldStageColor;
 	bool										inverseVertexColor;
+	bool										smokeLit;
 	opacitySource_t								opacitySource;
 	float										opacityScale;
 	openq4::transparency::TransparencyStream_t	stream;
@@ -229,9 +224,6 @@ static uint64_t HashStateKey( const batchStateKey_t &k ) {
 		| static_cast<uint64_t>( static_cast<uint16_t>( k.scissorY2 ) ) );
 	mix( static_cast<uint64_t>( k.dsFlags ) );
 	mix( static_cast<uint64_t>( k.surfaceFlags ) );
-	mix( static_cast<uint64_t>( static_cast<uint32_t>( k.smokeCellX ) ) );
-	mix( static_cast<uint64_t>( static_cast<uint32_t>( k.smokeCellY ) ) );
-	mix( static_cast<uint64_t>( static_cast<uint32_t>( k.smokeCellZ ) ) );
 	mix( static_cast<uint64_t>( static_cast<uint32_t>( k.unbatchedSourceSurf ) ) );
 	mix( static_cast<uint64_t>( k.stream ) );
 	return h;
@@ -479,6 +471,7 @@ static uint32_t FindOrAddBatchState( const batchStateKey_t &key,
 	rec.scissorRect = surf->scissorRect;
 	rec.area = surf->area;
 	rec.sourceSurfCount = 1;
+	rec.lightBounds.Clear();
 
 	if ( foldStageColor && surf->shaderRegisters != NULL && surf->material != NULL ) {
 		const int numRegs = surf->material->GetNumRegisters();
@@ -682,6 +675,7 @@ static void AppendSurfacePrimitives( uint32_t candidateIndex ) {
 		a.stream = info.stream;
 		a.vertCount = isQuad ? 4u : 3u;
 		a.fadeMode = info.fadeMode;
+		a.readsBackground = info.smokeLit;
 		g_primAttributes.push_back( a );
 	}
 }
@@ -770,12 +764,12 @@ A main view without particles has nothing to cap, but its subviews may have. The
 follow its cap, so it must let go step by step here too.
 ====================
 */
-static void StepEmptyViewGovernor( viewGovernor_t &slot, bool idleIsClassic ) {
+static void StepEmptyViewGovernor( viewGovernor_t &slot ) {
 	openq4::transparency::CapEstimate_t nothing;
 	nothing.Clear();
 	slot.savedNs = 0.0;
-	slot.costNs = 0.0;
-	openq4::transparency::StepTransparencyCapGovernor( slot.governor, nothing, 0.0, 0.0, idleIsClassic );
+	slot.costNs = openq4::transparency::EstimateCapCostNs( nothing );
+	openq4::transparency::StepTransparencyCapGovernor( slot.governor, slot.savedNs, slot.costNs );
 }
 
 /*
@@ -874,6 +868,17 @@ static void GatherBandCandidates( const viewDef_t *viewDef, sortBand_t &band ) {
 	band.endCandidate = static_cast<int>( g_viewCandidates.size() );
 }
 
+// Whether the back ends light this surface as smoke. What
+// RB_SoftParticleStageContractSupported asks beyond that,
+// EvaluateSurfaceEligibility has checked.
+static bool IsSmokeLit( const drawSurf_t *ds, const shaderStage_t *pStage ) {
+	const int blendBits = pStage->drawStateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+	return ( ds->geo->surfaceFlags & STF_SOFT_PARTICLE_CANDIDATE ) != 0
+		&& ( blendBits == ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA )
+			|| blendBits == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) )
+		&& R_RasterSmoke_ClassifyMaterial( ds->material ) != openq4::PARTICLE_CLASS_EMISSIVE;
+}
+
 // Gives every surface of a band the state it is drawn with, shared between
 // surfaces that can be drawn together.
 static void AssignBandStates( bool batchingEnabled, bool smokeActive, const sortBand_t &band ) {
@@ -882,7 +887,13 @@ static void AssignBandStates( bool batchingEnabled, bool smokeActive, const sort
 		candidateSurfInfo_t &cand = g_viewCandidates[static_cast<size_t>( c )];
 		const drawSurf_t *ds = cand.surf;
 		const shaderStage_t *pStage = ds->material->GetStage( cand.stageIndex );
-		cand.foldStageColor = batchingEnabled
+
+		// Smoke lighting lights a draw from the centre and radius of its bounds. So
+		// lit smoke keeps those of its source surface and is not merged with others:
+		// its light would jump as draws merge and split.
+		cand.smokeLit = smokeActive && IsSmokeLit( ds, pStage );
+		const bool shareState = batchingEnabled && !cand.smokeLit;
+		cand.foldStageColor = shareState
 			&& CanFoldStageColorToVerts( ds->material, pStage, ds->shaderRegisters, cand.stageColor );
 
 		batchStateKey_t key;
@@ -909,27 +920,20 @@ static void AssignBandStates( bool batchingEnabled, bool smokeActive, const sort
 		key.dsFlags = ds->dsFlags & DSF_BSE_EFFECT;
 		key.surfaceFlags = ds->geo->surfaceFlags & STF_SOFT_PARTICLE_CANDIDATE;
 
-		// Cooperate with REN-24 raster smoke lighting: preserve local lighting accuracy
-		// across rooms by quantizing emitter world center into 256-unit cells when
-		// r_smokeLighting is active on a classified smoke/soot material.
-		if ( smokeActive && ( ds->dsFlags & DSF_BSE_EFFECT ) != 0
-				&& R_RasterSmoke_ClassifyMaterial( ds->material ) != openq4::PARTICLE_CLASS_EMISSIVE ) {
-			idVec3 localCenter = vec3_origin;
-			if ( !ds->geo->bounds.IsCleared() ) {
-				localCenter = ds->geo->bounds.GetCenter();
-			}
-			idVec3 worldCenter;
-			R_LocalPointToGlobal( ds->space->modelMatrix, localCenter, worldCenter );
-			key.smokeCellX = static_cast<int>( std::floor( worldCenter.x / TRANSPARENCY_SMOKE_CELL_SIZE ) );
-			key.smokeCellY = static_cast<int>( std::floor( worldCenter.y / TRANSPARENCY_SMOKE_CELL_SIZE ) );
-			key.smokeCellZ = static_cast<int>( std::floor( worldCenter.z / TRANSPARENCY_SMOKE_CELL_SIZE ) );
-		}
-
-		key.unbatchedSourceSurf = batchingEnabled ? -1 : cand.drawSurfIndex;
+		key.unbatchedSourceSurf = shareState ? -1 : cand.drawSurfIndex;
 		key.stream = cand.stream;
 
 		cand.stateHash = HashStateKey( key );
 		cand.stateIndex = FindOrAddBatchState( key, cand.stateHash, ds, pStage, cand.foldStageColor, firstBandState );
+		if ( cand.smokeLit && !ds->geo->bounds.IsCleared() ) {
+			idVec3 corners[8];
+			ds->geo->bounds.ToPoints( corners );
+			for ( int i = 0; i < 8; ++i ) {
+				idVec3 world;
+				TransformPosition( cand.modelMatrix, cand.identityMatrix, corners[i], world.ToFloatPtr() );
+				g_viewStates[cand.stateIndex].lightBounds.AddPoint( world );
+			}
+		}
 		FillCandidateShading( pStage, cand );
 	}
 }
@@ -1066,6 +1070,9 @@ static size_t EmitBandSurfaces( viewDef_t *viewDef, const bandGeometry_t &geo, f
 		srfTriangles_t *runTri = static_cast<srfTriangles_t *>( R_ClearedFrameAlloc( sizeof( *runTri ) ) );
 		runTri->bounds[0].Set( run.boundsMin[0], run.boundsMin[1], run.boundsMin[2] );
 		runTri->bounds[1].Set( run.boundsMax[0], run.boundsMax[1], run.boundsMax[2] );
+		if ( !state.lightBounds.IsCleared() ) {
+			runTri->bounds = state.lightBounds;
+		}
 		runTri->numVerts = geo.numVerts;
 		runTri->verts = geo.verts;
 		runTri->ambientCache = geo.vertCache;
@@ -1238,15 +1245,15 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 		--translucentBegin;
 	}
 
-	// Who decides about capping. The second eye and all subviews do what the
-	// first main view of the frame does: only a view that is drawn every frame
-	// can fade the cap.
+	// Who decides whether this view is worth the work. The second eye and all
+	// subviews do what the first main view of the frame does: only a view that is
+	// drawn every frame can fade the cap.
 	const int capSkip = r_transparencyCapSkip.GetInteger();
-	const bool governed = overdrawCapEnabled && capSkip != 0 && !showHeatmap;
+	const bool governed = capSkip != 0 && !showHeatmap;
 	viewGovernor_t *slot = NULL;
 	bool decides = false;
 	bool capping = false;
-	if ( governed ) {
+	if ( governed && overdrawCapEnabled ) {
 		slot = mainView ? &FindViewGovernor( viewDef ) : g_mainGovernor;
 		decides = mainView && slot->lastFrame != tr.frameCount;
 		capping = slot != NULL && ( decides || slot->lastFrame == tr.frameCount ) && slot->governor.capping;
@@ -1263,11 +1270,10 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 			viewStats.estimatedCostNs = slot->costNs;
 		}
 	}
-	const bool idleIsClassic = governed && !batchingEnabled;
 
 	if ( translucentBegin >= translucentEnd ) {
 		if ( decides ) {
-			StepEmptyViewGovernor( *slot, idleIsClassic );
+			StepEmptyViewGovernor( *slot );
 		}
 		if ( mainView ) {
 			g_lastStats = viewStats;
@@ -1289,9 +1295,10 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 		viewDef->transparencyOverdrawOverlay = overlay;
 	}
 
-	// Without batching an uncapped view is left to the classic path. It is still
+	// A view that is not capped is left to the classic path: a draw costs less than
+	// the primitives that have to be sorted and written to save it. It is still
 	// looked at from time to time, and at once when no earlier frame showed it.
-	if ( idleIsClassic && !capping
+	if ( governed && !capping
 			&& ( !decides || ( slot->governor.onScreen && ( tr.frameCount % TRANSPARENCY_PROBE_FRAMES ) != 0 ) ) ) {
 		viewStats.passthroughSurfs = viewStats.totalTranslucentSurfs;
 		if ( mainView ) {
@@ -1333,7 +1340,7 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 
 	if ( !anyBandToProcess ) {
 		if ( decides ) {
-			StepEmptyViewGovernor( *slot, idleIsClassic );
+			StepEmptyViewGovernor( *slot );
 		}
 		viewStats.passthroughSurfs = viewStats.totalTranslucentSurfs;
 		if ( mainView ) {
@@ -1362,7 +1369,7 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 		WriteCapture( viewDef, worldViewProj, cfg );
 	}
 
-	// Decide whether to cap. With batching an uncapped view is still sorted.
+	// Decide whether to cap.
 	int capFade = overdrawCapEnabled ? 0 : -1;
 	if ( governed ) {
 		if ( decides ) {
@@ -1374,15 +1381,15 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 				}
 			}
 			slot->savedNs = estimate.savedAreaPx * GpuNanosecondsPerPixel();
-			slot->costNs = idleIsClassic ? EstimateUnbatchedCapCostNs( estimate ) : EstimateCapCostNs( estimate );
+			slot->costNs = EstimateCapCostNs( estimate );
 			viewStats.estimatedPeakLayers = estimate.peakLayers;
 			viewStats.estimatedSavedNs = slot->savedNs;
 			viewStats.estimatedCostNs = slot->costNs;
-			capFade = StepTransparencyCapGovernor( slot->governor, estimate, slot->savedNs, slot->costNs, idleIsClassic );
+			capFade = StepTransparencyCapGovernor( slot->governor, slot->savedNs, slot->costNs );
 		} else {
 			capFade = capping ? slot->governor.capFade : -1;
 		}
-		if ( idleIsClassic && capFade < 0 ) {
+		if ( capFade < 0 ) {
 			viewStats.eligibleSurfs = 0;
 			viewStats.passthroughSurfs = viewStats.totalTranslucentSurfs;
 			if ( mainView ) {
@@ -1404,7 +1411,7 @@ void R_TransparencyBatch_ProcessView( viewDef_t *viewDef ) {
 		if ( band.process ) {
 			PrimitiveSet_t bandPrims = prims;
 			g_bandBreakSurfs.clear();
-			if ( !batchingEnabled && capFade > 0 ) {
+			if ( capFade > 0 ) {
 				ListBandBreaks( viewDef, band );
 				bandPrims.breaks = g_bandBreaks.data();
 				bandPrims.breakCount = static_cast<int>( g_bandBreaks.size() );

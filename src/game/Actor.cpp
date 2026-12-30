@@ -3057,7 +3057,10 @@ void idActor::Damage( idEntity *inflictor, idEntity *attacker, const idVec3 &dir
 
 	if ( damage > 0 ) {
 		int oldHealth = health;
-		AdjustHealthByDamage ( damage );
+		// a protected companion still feels the hit, as an undying one does
+		if ( !gameLocal.IsProtectedCompanion( this, damageDef ) ) {
+			AdjustHealthByDamage ( damage );
+		}
 		// openQ4 MP-26: hit feedback (hitmarkers, hit sounds, damage numbers)
 		// and Vampiric Damage when a fighter hits a living Horde monster
 		if ( hordeMonsterHit && oldHealth > 0 && health < oldHealth ) {
@@ -3162,7 +3165,9 @@ void idActor::ApplyDamage( idEntity *inflictor, idEntity *attacker, const idVec3
 		attacker = gameLocal.world;
 	}
 
-	AdjustHealthByDamage( damage );
+	if ( !gameLocal.IsProtectedCompanion( this, NULL ) ) {
+		AdjustHealthByDamage( damage );
+	}
 	if ( health <= 0 ) {
 		if ( health < -999 ) {
 			health = -999;

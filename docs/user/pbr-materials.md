@@ -272,6 +272,10 @@ Either works alone. With only `r_pbrSidecarMaps`, a material changes only if it
 has such a map. Expect some rooms to look brighter, since light that skims a
 wall counts for more than it does in the classic picture.
 
+The new lighting costs frame rate. In three test levels at 1920x1080 a frame took
+between a quarter longer and a little over twice as long, so leave it off if your
+frame rate is already tight.
+
 **What never changes.** A material with its own `pbr` block always keeps it.
 Screens and other GUIs, custom shader programs, skies, glass and other
 translucent surfaces, glowing (fullbright) surfaces, decals, and materials with
@@ -308,7 +312,8 @@ format the game reads works.
   level again.
 - **Multiplayer:** on a pure server only maps from packs the server accepts are
   used. Loose files and packs of your own are ignored there, as for every other
-  texture.
+  texture. If you host such a server, loose files are ignored as well, and a pack
+  of maps you use becomes one that joining players need.
 
 While the game is running, `reloadImages` or `pbrAuto reload` finds maps you
 added, changed or removed.

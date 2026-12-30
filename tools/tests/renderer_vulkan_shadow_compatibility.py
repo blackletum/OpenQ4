@@ -4898,13 +4898,13 @@ def validate_shadow_contact_and_gl_robustness_contract() -> None:
         "unsigned int\t\tarb2CacheKeyHitMask;",
         "modern descriptor canonical cache-key provenance",
     )
-    modern_single_resource = braced_body(
+    modern_maps_complete = braced_body(
         modern,
-        "bool R_ModernShadowPlanner_Arb2SingleResourceComplete(",
-        "modern single-resource ownership fail-closed gate",
+        "static bool R_ModernShadowPlanner_Arb2MapsComplete(",
+        "modern shadow resource ownership fail-closed gate",
     )
     require_order(
-        modern_single_resource,
+        modern_maps_complete,
         (
             "vLight->localInteractions != NULL",
             "activeReceiverMask |= SHADOWMAP_RECEIVER_MASK_LOCAL;",
@@ -4915,14 +4915,85 @@ def validate_shadow_contact_and_gl_robustness_contract() -> None:
             "vLight->shadowMapHybridIncompleteMask",
             "vLight->shadowMapPrelightMapMissingMask",
             "incompleteMapMask & activeReceiverMask",
-            "vLight->localShadowMapCasters != NULL",
-            "vLight->localShadowMapDynamicCasters != NULL",
             "vLight->localTranslucentShadowMapCasters != NULL",
+            "return false;",
+            "twoMaps = R_ModernShadowPlanner_LightNeedsTwoMaps( vLight );",
             "vLight->globalShadowMapStencilSupplements != NULL",
             "vLight->localShadowMapStencilSupplements != NULL",
             "return activeReceiverMask != 0;",
         ),
         "modern projected and point resources cannot collapse receiver ownership or stencil supplements",
+    )
+    require(
+        braced_body(
+            modern,
+            "bool R_ModernShadowPlanner_Arb2SingleResourceComplete(",
+            "modern single-resource ownership fail-closed gate",
+        ),
+        "return R_ModernShadowPlanner_Arb2MapsComplete( vLight, twoMaps ) && !twoMaps;",
+        "a light that needs two maps never counts as complete with one",
+    )
+    require_order(
+        braced_body(modern, "bool R_ModernShadowPlanner_PrepareReceiverMaps(", "modern receiver maps"),
+        (
+            "!R_ModernShadowPlanner_Arb2MapsComplete( cursor, twoMaps )",
+            "if ( twoMaps ) {",
+            "twoMapDescriptors.Append( i );",
+            "if ( localIndex >= descriptorLimit ) {",
+            "break;",
+            "R_ModernShadowPlanner_ReceiverTileSize( size, tiles )",
+            "continue;",
+            "addEligible( local );",
+            "local.localReceivers = true;",
+            "addEligible( local );",
+        ),
+        "a light that needs two maps gets both or neither",
+    )
+    require(
+        braced_body(modern, "bool R_ModernShadowPlanner_LightNeedsTwoMaps(", "modern two-map lights"),
+        "vLight->localInteractions != NULL\n\t\t&& ( vLight->localShadowMapCasters != NULL || vLight->localShadowMapDynamicCasters != NULL );",
+        "a light with local receivers and any kind of local caster needs two maps",
+    )
+    require_order(
+        braced_body(
+            read("src/renderer/ModernClusteredLighting.cpp"),
+            "int R_ModernClusteredLighting_CountViewLights(",
+            "modern light record bound",
+        ),
+        (
+            "secondMaps && R_ModernShadowPlanner_LightNeedsTwoMaps( vLight ) ? 2 : 1;",
+            "count += recordsPerStage;",
+            "count += recordsPerStage;",
+        ),
+        "the light limit counts a second record exactly for the lights that can have one",
+    )
+    require_order(
+        read("src/renderer/ModernGLExecutor.cpp"),
+        (
+            "const bool secondMaps = r_shadows.GetBool() && r_useShadowMap.GetBool();",
+            "records += R_ModernClusteredLighting_CountViewLights( packetFrame.Scene( i ).viewDef, secondMaps );",
+            "if ( Max( lights, records ) > MODERN_CLASSIC_MAX_LIGHTS ) {",
+        ),
+        "the single pass is refused only when its light records can exceed the per-draw set",
+    )
+    require_order(
+        braced_body(
+            read("src/renderer/draw_arb2.cpp"),
+            "bool RB_ModernShadowMapRender(",
+            "modern current shadow map",
+        ),
+        (
+            "localReceivers ? SHADOWMAP_PASS_LOCAL : SHADOWMAP_PASS_GLOBAL;",
+            "localReceivers ? NULL : light->localShadowMapCasters;",
+            "localReceivers ? NULL : light->localShadowMapDynamicCasters;",
+            "RB_ShadowMapBuildPassSignatureForView( light, view, passKind, descriptor.pointLight );",
+        ),
+        "local receivers never see the local casters, and their map has its own signature",
+    )
+    require(
+        braced_body(modern, "bool R_ModernShadowPlanner_ReceiverMapsReady(", "modern receiver map readiness"),
+        "( !twoMaps || ready( R_ModernShadowPlanner_DescriptorByIndex( descriptor->localReceiverDescriptor ) ) )",
+        "a light with two maps is ready only when both are",
     )
 
     modern_point_resource = braced_body(
@@ -5149,7 +5220,7 @@ def validate_shadow_contact_and_gl_robustness_contract() -> None:
             "R_ModernGLExecutor_ShadowCacheOwnerView( packetFrame )",
             "RB_ShadowMapPrepareCacheView( shadowCacheOwnerView )",
             "R_ModernGLExecutor_ResetPassOwnershipTable( \"frame-start\" )",
-            "R_ModernShadowPlanner_PrepareFrame( packetFrame, shadowPlanningRequested );",
+            "R_ModernShadowPlanner_PrepareFrame( packetFrame, shadowPlanningRequested, rg_modernClassicSinglePassCandidate );",
         ),
         "modern OpenGL cache transition precedes planning",
     )
@@ -10144,6 +10215,10 @@ def validate_depth_only_point_cube_contract() -> None:
     require_order(
         braced_body(gl, "static void RB_PointShadowMapReleaseCube(", "point cube release"),
         (
+            # nothing may keep the freed target, or the next view reads it
+            "if ( g_pointShadowMapRenderTexture == renderTexture ) {",
+            "g_pointShadowMapRenderTexture = NULL;",
+            "RB_ModernShadowMapBatchForgetPointCube( renderTexture );",
             "RB_ShadowMapDestroyRenderTexture( renderTexture );",
             "RB_ShadowMapPurgeImage( colorImage );",
             "colorImage = NULL;",
@@ -10151,6 +10226,19 @@ def validate_depth_only_point_cube_contract() -> None:
             "depthImage = NULL;",
         ),
         "a cube gives up both images and its target together",
+    )
+    # The modern path can be turned on while the classic path has a depth-only
+    # cube selected. Its shadow batch then rebuilds that cube with colour, and
+    # must not put the freed one back when it ends.
+    require_order(
+        braced_body(gl, "static void RB_ModernShadowMapBatchForgetPointCube( const idRenderTexture *renderTexture ) {", "batch cube release"),
+        (
+            "if ( b.active && b.savedPointTarget == renderTexture ) {",
+            "b.savedPointColor = NULL;",
+            "b.savedPointDepth = NULL;",
+            "b.savedPointTarget = NULL;",
+        ),
+        "a modern shadow batch forgets a cube that is freed while it runs",
     )
 
     # resources: no colour image, no colour attachment

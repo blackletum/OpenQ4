@@ -54,6 +54,12 @@ VectorCompileBatch* deferredCompilations = nullptr;
 // cache holds, so a steady drift compiles only as it crosses into another
 // cache region. A short move (a step, a settle) keeps quarter-pixel phases.
 constexpr int SlidingHalfPhaseRenders = 8;
+// A vector whose scale moves (a plate that pops to its size, a panel that
+// opens from a slit) draws its last compilation resized by at most this ratio
+// either way along each output axis, so its one-pixel soft edge stays within a
+// quarter of a pixel of a fresh compilation's. A longer zoom compiles again
+// each time it has moved that far.
+constexpr double ScaledReuseRatio = 1.25;
 // A vector of this many paths or more (a snow layer, a band's frost, a grid)
 // uploads consecutive meshes that draw alike as one geometry: one draw rather
 // than one per path. A smaller one (a plate of a few overlapping paths) keeps
@@ -273,6 +279,35 @@ bool VectorGeometry::ArtworkExtent(const VectorOptions& options, double extent[4
 	return std::isfinite(extent[0]) && std::isfinite(extent[1]) && std::isfinite(extent[2]) && std::isfinite(extent[3]) &&
 		extent[0] <= extent[2] && extent[1] <= extent[3];
 }
+bool VectorGeometry::ScaledCompilation(const std::array<double,12>& compiled, const VectorOptions& options, VectorTransform& scale) {
+	if (compiled[0] != options.widthDp || compiled[1] != options.heightDp) return false;
+	VectorOptions source = options;
+	source.transform = {compiled[2],compiled[3],compiled[4],compiled[5],compiled[6],compiled[7]};
+	const auto& to = options.transform;
+	VectorTransform inverse;
+	if (!source.transform.Inverse(inverse)) return false;
+	scale = {to.a*inverse.a+to.c*inverse.b,to.b*inverse.a+to.d*inverse.b,
+		to.a*inverse.c+to.c*inverse.d,to.b*inverse.c+to.d*inverse.d,0,0};
+	// Coverage lies in whole output pixels. Along the output's axes they stay
+	// rectangles that meet edge to edge; turned or sheared they would not.
+	constexpr double tolerance = 1e-4;
+	if (!(scale.a >= 1/ScaledReuseRatio && scale.a <= ScaledReuseRatio) || !(scale.d >= 1/ScaledReuseRatio && scale.d <= ScaledReuseRatio) ||
+		std::abs(scale.b) > tolerance || std::abs(scale.c) > tolerance) return false;
+	// A stroke is as wide as its artwork is scaled, but never thinner than its
+	// minimum in pixels: at that minimum, resizing would change its width.
+	const auto minimumScale = [](const VectorTransform& t) { return std::abs(t.a*t.d-t.b*t.c)/t.MaximumScale(); };
+	const double smallest = std::min(minimumScale(source.transform),minimumScale(to));
+	for (const auto& path : Paths())
+		if (path.stroke.paint.type != PaintType::None && path.stroke.widthDp*smallest < path.stroke.minimumPixels) return false;
+	// The compilation holds only what its region did. Resized artwork may show
+	// more, so it must have been whole.
+	double extent[4];
+	if (!ArtworkExtent(source,extent) || extent[0] < compiled[8] || extent[1] < compiled[9] ||
+		extent[2] > compiled[10] || extent[3] > compiled[11]) return false;
+	scale.tx = to.tx-(scale.a*compiled[6]+scale.c*compiled[7]);
+	scale.ty = to.ty-(scale.b*compiled[6]+scale.d*compiled[7]);
+	return true;
+}
 void VectorGeometry::Configure(const std::vector<VectorPath>& source, Host& owner, RuntimeStatistics& measurements) {
 	Configure(source.empty() ? std::shared_ptr<const std::vector<VectorPath>>{} : std::make_shared<const std::vector<VectorPath>>(source), owner, measurements);
 }
@@ -387,7 +422,7 @@ void VectorGeometry::Render(Rml::Element& element, bool inheritOpacity) {
 	const std::array<float,6> inputs{density,size.x,size.y,offset.x,offset.y,float(opacity)};
 	const auto drawCached=[&] {
 		const auto& entry=cache.front();
-		manager->SetTransform(cachedLocalMesh ? &cachedTransform : nullptr);
+		manager->SetTransform(cachedTransformed ? &cachedTransform : nullptr);
 		for (size_t i=0;i<entry.geometry.size();++i) {
 			if (entry.multiplied[i]) entry.geometry[i].Render(cachedTranslation,multiply);
 			else if (cachedPartition) entry.geometry[i].Render(cachedTranslation,coverage);
@@ -586,6 +621,16 @@ void VectorGeometry::Render(Rml::Element& element, bool inheritOpacity) {
 		moving = moving && sliding;
 		for (size_t i = 0; moving && i < 6; ++i) if (signature[i] != previous[i]) moving = false;
 	}
+	// Its scale moved since the last render, across or down, by more than the
+	// noise of composing transforms (as a local mesh's does above).
+	bool scaling = false;
+	if (valid && inheritOpacity && !localMesh && !cachedLocalMesh) {
+		const auto changed = [&](int across, int down) {
+			const double before = std::hypot(previous[across],previous[down]), needed = std::hypot(signature[across],signature[down]);
+			return std::abs(needed-before) > needed*1e-4;
+		};
+		scaling = changed(2,3) || changed(4,5);
+	}
 	previous = signature; valid = true;
 	slidingRenders = moving ? std::min(slidingRenders+1,SlidingHalfPhaseRenders) : 0;
 	double residualX = 0, residualY = 0;
@@ -596,6 +641,17 @@ void VectorGeometry::Render(Rml::Element& element, bool inheritOpacity) {
 		options.transform.tx = signature[6] = phaseX; options.transform.ty = signature[7] = phaseY;
 	}
 	auto entry = std::find_if(cache.begin(),cache.end(),[&](const Compilation& item) { return SameCompilation(signature,item.signature); });
+	// Compiling for every step of a moving scale cost a weapon wheel's opening
+	// most of its frames. While it moves, resize the last compilation; the
+	// first render at rest finds no such movement and compiles exactly.
+	VectorTransform resize;
+	const bool resized = scaling && entry == cache.end() && !cache.empty() && ScaledCompilation(cache.front().signature,options,resize);
+	if (resized) {
+		entry = cache.begin();
+		localTransform.SetColumns({float(resize.a),float(resize.b),0,0},{float(resize.c),float(resize.d),0,0},{0,0,1,0},
+			{float(resize.tx+offsetX),float(resize.ty+offsetY),0,1});
+		++statistics->vectorScaleReuses;
+	}
 	const bool rebuild = entry == cache.end();
 	if (rebuild) {
 		Compilation fresh; fresh.signature = signature;
@@ -735,8 +791,11 @@ void VectorGeometry::Render(Rml::Element& element, bool inheritOpacity) {
 	// to retain its clipping/lifetime/order contract without a second transform.
 	renderInputs=inputs; renderTransform=state.transform; renderScissor=state.scissor_region; renderViewport=viewport;
 	renderInheritOpacity=inheritOpacity; cachedLocalMesh=localMesh; cachedPartition=partition; cachedTransform=localTransform;
-	cachedTranslation={static_cast<float>(offsetX+residualX),static_cast<float>(offsetY+residualY)};
-	renderReady=true; drawCached();
+	cachedTransformed=localMesh || resized;
+	// A resized compilation is translated by its transform, and is not settled:
+	// the next render must reach the compilation above even if nothing changed.
+	cachedTranslation=resized ? Rml::Vector2f(0,0) : Rml::Vector2f(static_cast<float>(offsetX+residualX),static_cast<float>(offsetY+residualY));
+	renderReady=!resized; drawCached();
 }
 bool VectorGeometry::UpdateReplayProjection(Rml::Element& element, const Rml::Matrix4f& transform) {
 	const auto& paths = Paths();

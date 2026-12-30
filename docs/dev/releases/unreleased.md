@@ -10,6 +10,30 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Highlights
 
+- **Levels load completely on Vulkan when you switch away.** Minimizing the
+  game during a level change no longer leaves walls, models and weapons black
+  (#259).
+- **Toggle Crouch is easy to find.** It sits beside Toggle Zoom on
+  **Settings → Controls → Mouse**, and Jump ends the crouch (#324).
+- **Marines land on the Nexus Core lift.** They no longer hang in their
+  landing pose for several seconds while the lift goes down (#326).
+- **The Tower Guard stays down.** His body comes to rest in Network 2, also
+  with Corpse Time set to Never (#325).
+- **Keep your companions alive.** **Protect Companions** under
+  **Settings → Game Options → General** is a new single-player cheat that
+  covers the marines on your side and their vehicles. Scripted deaths still
+  happen (#270).
+- **Your gun can't slip off the screen.** A very low Weapon FOV or extreme
+  weapon offsets no longer hide it, and your saved numbers stay as they are.
+  Turn off Show Gun if you prefer to play without one (#328).
+- **The weapon wheel opens more smoothly.** Its longest frame is about a
+  quarter shorter. A short hitch can remain (#258).
+- **Aim by moving your Android handheld.** Gamepads without a gyro can use
+  the device's own. Turn on **Gyro** under **Settings → Controls → Aim**. It
+  is experimental, so tell us if a direction feels wrong (#330).
+- **Whole reflections instead of thin lines** with the experimental
+  Screen-Space Reflections (#323).
+- **The Steam Frame grip no longer opens the weapon wheel** during play (#275).
 - **Safer recovery when a save uses different scripts.** A failed load
   could leave the game in a state that caused a crash when leaving the map.
   You can keep your existing saves.
@@ -73,8 +97,8 @@ the [development roadmap](../roadmap.md) for current scope.
   brackets, hit arcs, pointers, and laser beams under a unified `ui_antialias`
   control (on by default).
 
-- **Co-op Horde Mode (`MP-26`).** Quake 4's Strogg army enters multiplayer in a
-  12-wave or endless co-operative survival mode (solo with bots or co-op with
+- **Horde mode (`MP-26`).** Quake 4's Strogg army enters multiplayer in a
+  12-wave or endless survival mode (play alone, with bots or with
   friends), featuring flanking swarm AI (`g_hordeSwarmCoord`), jump-pad and
   teleporter pathing, auto-built arena AAS navigation, an octagonal heading-up
   **Tactical Radar** (`hud_hordeRadar`), Quad-shelled **Champions**, 6 opt-in
@@ -838,7 +862,7 @@ the [development roadmap](../roadmap.md) for current scope.
   Enabled by default (`hud_scorePlums 1`) and toggleable under **Score Plums**
   on **Multiplayer → Player Setup → HUD** and in-match **Settings → HUD**.
 
-- **Horde co-op wave mode feels sharper, fairer, and more readable.**
+- **Horde mode feels sharper, fairer, and more readable.**
   Opening waves now start calm and relaxed—smaller squads arriving at an
   unhurried pace under a gently climbing simultaneous enemy cap—before
   building steady, unmistakable momentum wave by wave through wave 12 and into
@@ -874,7 +898,7 @@ the [development roadmap](../roadmap.md) for current scope.
   post-spawn protection, battle-scarred comeback health, and at most one modest
   backup weapon so dying never turns into a free weapon farm. Pacing adapts
   smoothly to live combat pressure, monsters coordinate flanks and spread out
-  intelligently across fighters, co-op bots spread across packs and focus
+  intelligently across fighters, bots spread across packs and focus
   bosses, warmup spawns practice monsters, stray split-monster fragments clean
   up across waves, deserted bot-only runs end cleanly once every human leaves,
   Horde stays unranked without PvP ratings or awards reels, built-in **Horde**

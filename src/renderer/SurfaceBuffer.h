@@ -10,7 +10,7 @@
 #include "SurfaceBufferCore.h"
 
 extern idCVar r_surfaceBuffer;			// allow the buffer; it exists only while a consumer asks
-extern idCVar r_surfaceBufferMerge;		// Vulkan: fill it inside the depth prepass where that is possible
+extern idCVar r_surfaceBufferMerge;		// Vulkan: fill it inside the depth prepass; OpenGL: build the depth levels in one dispatch
 extern idCVar r_surfaceBufferDebug;		// show one of its inputs
 extern idCVar r_gtaoDepthMips;			// march the prefiltered depth levels
 extern idCVar r_gtaoBentNormals;		// how far ambient lookups follow the bent normal, 0 off
@@ -174,6 +174,7 @@ typedef struct surfaceBufferStatus_s {
 	bool		bent;				// ambient lookups follow its bent normals
 	int			occlusionWidth, occlusionHeight;
 	int			depthLevels;
+	bool		levelsDispatched;	// built in one compute dispatch, not drawn one by one
 	const char *history;			// "on", "started", "off" or why not
 	bool		reflection;			// drawn over the lit view
 	int			reflectionWidth, reflectionHeight;

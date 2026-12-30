@@ -3142,8 +3142,7 @@ bool idRenderModelMD5::PrepareParallelSurfaces( const struct renderEntity_s *ent
 idRenderModelMD5::FinalizeParallelSurfaces
 ====================
 */
-void idRenderModelMD5::FinalizeParallelSurfaces( idRenderModelStatic *staticModel,
-		const md5MeshSkinWork_t *meshWork, int numMeshWork ) const {
+void idRenderModelMD5::FinalizeParallelSurfaces( const md5MeshSkinWork_t *meshWork, int numMeshWork ) const {
 	for ( int i = 0; i < numMeshWork; ++i ) {
 		const md5MeshSkinWork_t &work = meshWork[i];
 		if ( work.trackCpuSkinStats ) {
@@ -3152,7 +3151,14 @@ void idRenderModelMD5::FinalizeParallelSurfaces( idRenderModelStatic *staticMode
 		}
 		R_TemporalPresentation_MarkPositionsDrawn( work.tri );
 	}
+}
 
+/*
+====================
+idRenderModelMD5::BoundParallelSurfaces
+====================
+*/
+void idRenderModelMD5::BoundParallelSurfaces( idRenderModelStatic *staticModel ) const {
 	staticModel->bounds.Clear();
 	for ( int i = 0; i < staticModel->surfaces.Num(); ++i ) {
 		const modelSurface_t &surf = staticModel->surfaces[i];

@@ -315,6 +315,9 @@ void				VK_Exec_CmdBindDescriptorSetsStaticPrefix( VkCommandBuffer cmd, VkPipeli
 							bool layoutsCompatible, const VkDescriptorSet *sets, int staticSetCount,
 							int totalSetCount, uint32_t dynamicOffsetCount, const uint32_t *dynamicOffsets );
 VkDescriptorSet		VK_Exec_ImageDescriptorMemoized( int slot, unsigned int texnum, bool require2D );
+// The image a draw samples: loaded on demand when it has no storage, or the
+// stand-in (which may be NULL) when it cannot be loaded.
+idImage *			VK_Exec_ResidentImage( idImage *image, idImage *standIn );
 void				VK_Exec_CmdSetViewport( VkCommandBuffer cmd, const VkViewport &viewport );
 void				VK_Exec_CmdSetCullMode( VkCommandBuffer cmd, VkCullModeFlags cullMode );
 void				VK_Exec_CmdSetFrontFace( VkCommandBuffer cmd, VkFrontFace frontFace );

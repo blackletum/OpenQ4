@@ -1982,7 +1982,7 @@ extern idCVar r_transparencyMaxLayers;		// per-tile ring buffer capacity (layers
 extern idCVar r_transparencyTileSize;		// screen-space tile size in pixels (16..256)
 extern idCVar r_transparencyMinTileCoverage;	// minimum tile coverage for ring-slot eviction (exempts tiny sparks/tracers)
 extern idCVar r_transparencyOpacityCutoff;	// conservative cumulative absorbing opacity threshold per tile (0.5..1.0)
-extern idCVar r_transparencyCapSkip;			// 0 = always cap, 1 = skip capping while its estimated saving does not repay its cost, 2 = never cap
+extern idCVar r_transparencyCapSkip;			// where batching and capping run: 0 = every view, 1 = views where the cap repays the cost of both, 2 = none
 extern idCVar r_showTransparencyOverdraw;	// 0 = off, 1 = screen-tile heatmap overlay, 2 = periodic console telemetry
 extern idCVar r_enhancedMaterials;		// 1 = use enhanced GLSL interaction shading for stock materials when supported
 extern idCVar r_enhancedMaterialNormalScale;	// tangent-space normal XY scale when enhanced material shading is enabled
@@ -2712,6 +2712,12 @@ void RB_LeaveDepthHack();
 // view projection with the model/weapon depth-hack transforms applied
 // (modelDepthHack wins; the weapon hack honors the cl_gunfov override);
 // shared so the fixed-function and packed-MD5R env-param paths cannot diverge
+//
+// The gun sits low and to one side of the view, so a narrow cl_gunfov magnifies
+// it off the screen: at 30 degrees nothing is left of most of them. This is the
+// narrowest one that is honored, as the angle across a 4:3 screen (#328). The
+// game keeps the gun offsets inside the same picture (VIEW_WEAPON_FOV_MIN).
+const float WEAPON_FOV_MIN = 50.0f;
 void R_GetDepthHackProjectionMatrix( const viewDef_t *viewDef, bool weaponDepthHack, float modelDepthHack, float matrix[16] );
 void RB_DrawElementsImmediate( const srfTriangles_t *tri );
 void RB_RenderTriangleSurface( const srfTriangles_t *tri );

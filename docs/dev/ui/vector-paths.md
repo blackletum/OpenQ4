@@ -162,6 +162,16 @@ several views tall would otherwise cross a new 256-pixel block, and recompile,
 every few frames. The box may be at most four views in area; a fully
 transparent element is neither compiled nor submitted.
 
+While its scale moves, across, down or both, an element draws its last
+compilation resized, by at most 1.25 times either way along each output axis,
+and compiles again only past that. The weapon and quick-chat wheels pop each
+plate to its size, and compiled it for every step. Such a frame is not settled:
+the next one is drawn rather than replayed, and the first at rest compiles
+exactly, so a resting element never keeps a resized mesh. A mask, a stroke at
+its `minimumPixels`, artwork its compiled region cuts, and any turn or shear
+still compile exactly on every frame. `vectorScaleReuses` counts the resized
+elements of a frame.
+
 Video/font generation changes recreate vector elements with their document. The
 fixture contains no baked SVG image, copied retail texture or material script.
 Dedicated binaries do not link the vector library or tessellator.

@@ -98,7 +98,7 @@ idCVar gui_set_sys_scroll( "gui_set_sys_scroll", "0", CVAR_GUI | CVAR_INTEGER, "
 // r_ssao and r_ssaoMethod, which the presets and the console also change.
 idCVar gui_set_sys_ao( "gui_set_sys_ao", "0", CVAR_GUI | CVAR_INTEGER, "display menu ambient occlusion choice: 0 off, 1 SSAO, 2 HBAO, 3 GTAO", 0, 3 );
 idCVar gui_set_audio_scroll( "gui_set_audio_scroll", "0", CVAR_GUI | CVAR_INTEGER, "audio menu scroll step", 0, 8 );
-idCVar gui_set_game_scroll( "gui_set_game_scroll", "0", CVAR_GUI | CVAR_INTEGER, "game menu scroll step", 0, 106 );
+idCVar gui_set_game_scroll( "gui_set_game_scroll", "0", CVAR_GUI | CVAR_INTEGER, "game menu scroll step", 0, 109 );
 // The opt-ins are unarchived, so each lasts until the player quits, and
 // CVAR_NOCHEAT, because the engine counts any other unarchived CVar as a
 // cheat: joining or hosting a server without cheats resets it to its default,
@@ -3199,7 +3199,9 @@ void idSessionLocal::PublishRetainedGame( idUserInterface *gui ) {
 		gui->SetStateInt( "game.crosshair", place );
 		gui->SetStateString( "game.crosshairImage", current != NULL ? current->GetValue().c_str() : "" );
 	}
-	const char *corpseDelay = guiMainMenu != NULL && guiMainMenu->State().GetInt( "ingame" ) == 2 ? "g_corpseRemoveDelayMP" : "g_corpseRemoveDelaySP";
+	const bool multiplayer = guiMainMenu != NULL && guiMainMenu->State().GetInt( "ingame" ) == 2;
+	gui->SetStateBool( "game.multiplayer", multiplayer );	// Protect Companions rests
+	const char *corpseDelay = multiplayer ? "g_corpseRemoveDelayMP" : "g_corpseRemoveDelaySP";
 	const int corpseTimes = sizeof( MAINMENU_CORPSE_TIME_PRESET_VALUES ) / sizeof( MAINMENU_CORPSE_TIME_PRESET_VALUES[0] );
 	int corpseTime = corpseTimes;
 	for ( int i = 0; i < corpseTimes; i++ ) {
@@ -6131,10 +6133,10 @@ static const mainMenuSettingsScrollPage_t MAINMENU_SETTINGS_SCROLL_PAGES[] = {
 		"game_section_choice",
 		21,
 		0,
-		106,
+		109,
 		-24,
 		-41,
-		2858,
+		2930,
 		24.0f
 	}
 };
@@ -6158,34 +6160,34 @@ static bool MainMenuSetWindowVar( idUserInterface *gui, const char *stateName, c
 }
 
 static int MainMenuSettingsSectionChoiceForScroll( const mainMenuSettingsScrollPage_t &page, int scrollValue ) {
-	// Each section starts at its jump in game.gui's section selector (0, 12, 22,
-	// 42, 49, 61, 69, 76, 94, 99); the later sections switch a step or two early.
+	// Each section starts at its jump in game.gui's section selector (0, 13, 23,
+	// 43, 50, 62, 72, 79, 97, 102); the later sections switch a step or two early.
 	if ( idStr::Icmp( page.name, "game" ) == 0 ) {
-		if ( scrollValue < 12 ) {
+		if ( scrollValue < 13 ) {
 			return 0;
 		}
-		if ( scrollValue < 22 ) {
+		if ( scrollValue < 23 ) {
 			return 1;
 		}
-		if ( scrollValue < 42 ) {
+		if ( scrollValue < 43 ) {
 			return 2;
 		}
-		if ( scrollValue < 49 ) {
+		if ( scrollValue < 50 ) {
 			return 3;
 		}
-		if ( scrollValue < 61 ) {
+		if ( scrollValue < 62 ) {
 			return 4;
 		}
-		if ( scrollValue < 68 ) {
+		if ( scrollValue < 71 ) {
 			return 5;
 		}
-		if ( scrollValue < 75 ) {
+		if ( scrollValue < 78 ) {
 			return 6;
 		}
-		if ( scrollValue < 92 ) {
+		if ( scrollValue < 95 ) {
 			return 7;
 		}
-		if ( scrollValue < 97 ) {
+		if ( scrollValue < 100 ) {
 			return 8;
 		}
 		return 9;

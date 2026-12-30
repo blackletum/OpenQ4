@@ -2437,9 +2437,10 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 					handle0 = screenAO->GetDeviceHandle();
 					set0 = VK_Exec_ImageDescriptorMemoized( 0, handle0, true );
 				}
-				const unsigned int handle1 = ( usePBR ? pbr.normalImage : bumpImg )->GetDeviceHandle();
-				const unsigned int handle2 = ( usePBR ? pbr.albedoImage : diffImg )->GetDeviceHandle();
-				const unsigned int handle3 = ( usePBR ? pbrDataImg : specImg )->GetDeviceHandle();
+				const unsigned int handle1 = VK_Exec_ResidentImage( usePBR ? pbr.normalImage : bumpImg, globalImages->flatNormalMap )->GetDeviceHandle();
+				const unsigned int handle2 = VK_Exec_ResidentImage( usePBR ? pbr.albedoImage : diffImg, globalImages->whiteImage )->GetDeviceHandle();
+				const unsigned int handle3 = VK_Exec_ResidentImage( usePBR ? pbrDataImg : specImg,
+						usePBR ? pbrDataImg : globalImages->blackImage )->GetDeviceHandle();
 				VkDescriptorSet set1 = VK_Exec_ImageDescriptorMemoized( 1, handle1, true );
 				VkDescriptorSet set2 = VK_Exec_ImageDescriptorMemoized( 2, handle2, true );
 				VkDescriptorSet set3 = VK_Exec_ImageDescriptorMemoized( 3, handle3, true );

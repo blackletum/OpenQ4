@@ -43,8 +43,10 @@ colour and real images. Everything else is declined with a reason that
 `pbrAuto show` and `pbrAuto status` print: custom programs, GUIs, skies,
 translucency, scene captures, deforms, decals, cinematics and render maps,
 opaque ambient (fullbright) stages, layered blends, texgens. Additive glow
-stages stay and draw as before. Eligibility is recorded even while the feature
-is off, so switching it on does not parse every material again.
+stages stay and draw as before. Most Strogg are among the declined: the guide
+`corpseBurnEffect` adds an opaque ambient stage to their materials, which counts
+although it draws only once they are dead. Eligibility is recorded even while
+the feature is off, so switching it on does not parse every material again.
 
 A forced solid model colour and a cel-shaded surface keep their classic look per
 surface (`R_PBRNative_AutomaticSurfaceAllowed`), since those are chosen per
@@ -88,7 +90,14 @@ parses materials on the same thread.
 server answers only from packs on the server's list, for sidecars and the rules
 file alike. Entering or leaving that state (`locked` in the status line: the
 pure list has a pak on it, or `fs_restrict` is set) drops the cache, so an
-answer from one state never serves the other. The two switches
+answer from one state never serves the other. A listen server settles its list
+only after its own level has loaded (`idAsyncServer::ExecuteMapChange`), so its
+materials are parsed while any file still counts. At the next frame start the
+lock drops the loose rules and maps, and `R_AutoPBR_RereadMaps` compares the
+source stamps of the maps that remain and reads those again for which a loose
+file stood in. The others are not loaded a second time.
+A pak whose maps the host used is on its list like any other pak it read from,
+so the players who join need it too. The two switches
 are the player's own display setting and are not restricted by the server: they
 change shading, not visibility.
 
@@ -138,6 +147,21 @@ does. The mean of the qualified views moves by between -3% and +59%, most where
 a baked light grid covers large walls; no lit surface turns black and the share
 of clipped pixels stays within 0.12 points.
 
+## Frame time
+
+Whole frames at 1920x1080 on a GeForce RTX 4060 Laptop GPU with the `enhanced`
+preset, uncapped and with the game clock running, 29 December 2026 (milliseconds,
+off to on, from the `timing` case):
+
+| View | OpenGL mean | OpenGL p99 | Vulkan mean | Vulkan p99 |
+| --- | --- | --- | --- | --- |
+| `game/hangar1` | 2.14 to 2.70 (+26%) | 3.36 to 3.69 | 1.56 to 1.96 (+25%) | 2.10 to 3.13 |
+| `game/waste` | 3.19 to 5.58 (+75%) | 4.50 to 6.99 | 2.26 to 4.04 (+79%) | 3.09 to 6.25 |
+| `mp/q4dm1`, listen server | 2.51 to 5.35 (+113%) | 4.03 to 7.40 | 2.00 to 3.44 (+72%) | 2.54 to 5.26 |
+
+With `r_pbrSidecarMaps`, looking for the maps of the 169 to 270 diffuse maps of
+these levels takes 239 to 386 ms, once per level.
+
 ## Where it does not apply
 
 | Path | What happens |
@@ -162,7 +186,8 @@ show` explains one material.
   eligibility, resolution order, names, parser bounds and 40,000 mutated rule
   files, the built-in table, the shading terms' limits.
 - `tools/tests/renderer_auto_pbr.py`: the live qualification on both backends.
-  Its cases are `off`, `scenes`, `sidecars`, `reload`, `rules` and `pure`.
+  Its cases are `off`, `scenes`, `modern`, `sidecars`, `reload`, `rules`,
+  `views`, `live`, `pure` and `host`, and on request `timing`.
   `off` compares bytes with an unmodified build (`--baseline-binary`) with
   effects switched off, since they are rate-limited by the wall clock and one
   build does not draw them alike twice. A few views still have a thin edge that

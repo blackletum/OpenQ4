@@ -5685,6 +5685,51 @@ static VkDescriptorSet VK_GuiExecutor_GetImageDescriptor( unsigned int texnum, b
 
 /*
 ====================
+VK_Exec_ResidentImage
+
+OpenGL loads a purged image when a draw binds it. This keeps that contract for
+the Vulkan draws that look their descriptors up by handle: lit surfaces, light
+images, alpha-tested depth and shadows, decals and blend lights. They used to
+skip the draw when an image had no storage, and nothing loaded it later, so
+everything drawn with it stayed black until the next level (#259).
+
+The stand-in keeps the surface on screen when the load fails. The engine's
+default image is no use for that: outside developer mode it is black.
+====================
+*/
+static const int VK_DEMAND_LOAD_RETRY_MSEC = 5000;
+
+idImage *VK_Exec_ResidentImage( idImage *image, idImage *standIn ) {
+	if ( image == NULL ) {
+		return standIn;
+	}
+	if ( image->IsLoaded() ) {
+		return image;
+	}
+	// Files are read on the main thread only (idImage::ActuallyLoadImage).
+	if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
+		return standIn;
+	}
+	const int now = Sys_Milliseconds();
+	if ( VK_Image_TableExhausted() || !image->DemandLoadDue( now ) ) {
+		return standIn;
+	}
+	image->ActuallyLoadImage( true );
+	if ( image->IsLoaded() ) {
+		return image;
+	}
+	// Every attempt reads and decodes the file; a draw asks again each frame.
+	image->DeferDemandLoad( now + VK_DEMAND_LOAD_RETRY_MSEC );
+	static int nextWarningMsec = 0;
+	if ( now >= nextWarningMsec ) {
+		nextWarningMsec = now + VK_DEMAND_LOAD_RETRY_MSEC;
+		common->Warning( "Vulkan: could not load '%s' for a draw; it uses a plain texture instead", image->GetName() );
+	}
+	return standIn;
+}
+
+/*
+====================
 VK_GuiExecutor_GetResidentImageDescriptor
 
 The OpenGL backend's idImage::Bind path loads purged images on demand. Vulkan
@@ -13802,7 +13847,10 @@ static bool VK_GuiExecutor_SubmitFrame( bool present ) {
 		toPresent.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
 		toPresent.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 		toPresent.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-		toPresent.dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+		// The semaphore the present waits on signals after this stage. A later
+		// destination leaves the layout change unordered with that signal, and the
+		// image could be presented while it is still being transitioned.
+		toPresent.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 		toPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 		toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 		toPresent.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -17872,7 +17920,7 @@ static bool VK_Exec_DrawRefractiveGlassStage( const viewDef_t *viewDef,
 	VkDescriptorSet textureSets[ 3 ];
 	for ( int i = 0; i < 3; i++ ) {
 		idImage *image = newStage->fragmentProgramImages[ i ];
-		if ( image == NULL ) {
+		if ( VK_Exec_ResidentImage( image, NULL ) == NULL ) {
 			return false;
 		}
 		const vkImageEntry_t *entry =
@@ -18637,7 +18685,7 @@ static bool VK_Exec_DrawGLSLProgramStage( const viewDef_t *viewDef,
 			continue;
 		}
 		idImage *image = RB_ResolveGLSLShaderTextureImage( newStage, i, NULL );
-		if ( image == NULL ) {
+		if ( VK_Exec_ResidentImage( image, NULL ) == NULL ) {
 			return false;
 		}
 		image->SetSamplerState( newStage->shaderTextureFilters[ i ],
@@ -22797,7 +22845,8 @@ static bool VK_Exec_FillDepthSurface( VkCommandBuffer cmd, int slot, const viewD
 			// or upload/storage rules, so it cannot supply the PBR depth mask.
 			idImage *depthImage = nativePBRCoverage
 				? shader->GetPBRInfo().albedo.image : pStage->texture.image;
-			VkDescriptorSet stageDescriptor = VK_GuiExecutor_GetImageDescriptor( depthImage->GetDeviceHandle() );
+			VkDescriptorSet stageDescriptor = VK_GuiExecutor_GetImageDescriptor(
+				VK_Exec_ResidentImage( depthImage, globalImages->whiteImage )->GetDeviceHandle() );
 			if ( stageDescriptor == VK_NULL_HANDLE ) {
 				continue;
 			}
@@ -23008,7 +23057,8 @@ static bool VK_Exec_FillDepthPhaseParallel( int slot, const viewDef_t *viewDef,
 				}
 				idImage *depthImage = nativePBRCoverage
 					? shader->GetPBRInfo().albedo.image : pStage->texture.image;
-				VkDescriptorSet stageDescriptor = VK_GuiExecutor_GetImageDescriptor( depthImage->GetDeviceHandle() );
+				VkDescriptorSet stageDescriptor = VK_GuiExecutor_GetImageDescriptor(
+					VK_Exec_ResidentImage( depthImage, globalImages->whiteImage )->GetDeviceHandle() );
 				if ( stageDescriptor == VK_NULL_HANDLE ) {
 					continue;
 				}
@@ -23807,7 +23857,7 @@ static bool VK_DecalSurface_RenderMask( const viewDef_t *viewDef, drawSurf_t **d
 			if ( covMode < 0 ) {
 				continue;
 			}
-			idImage *stageImage = pStage->texture.image;
+			idImage *stageImage = VK_Exec_ResidentImage( pStage->texture.image, NULL );
 			if ( stageImage == NULL ) {
 				continue;
 			}
@@ -24010,7 +24060,7 @@ static bool VK_DecalSurface_DrawWetClearcoat( const viewDef_t *viewDef, drawSurf
 			if ( covMode < 0 ) {
 				continue;
 			}
-			idImage *stageImage = pStage->texture.image;
+			idImage *stageImage = VK_Exec_ResidentImage( pStage->texture.image, NULL );
 			if ( stageImage == NULL ) {
 				continue;
 			}

@@ -148,7 +148,11 @@
 //      SetCurrentThreadTimelineName, and RunFrameParallelForNamed;
 //      idRenderSystem appends GetProfilerSnapshot (CPU/GPU passes, VK-09
 //      parallel/async-compute telemetry, and CORE-13 asset/VRAM residency).
-#define RENDER_API_VERSION			47
+// 48 - renderPresentationState_t gains advancedScreenSpaceSupported at its end:
+//      whether this renderer has the passes behind screen-space reflections,
+//      screen-space GI and volumetric lighting. Without them the game must not
+//      leave its direct route for one of those settings.
+#define RENDER_API_VERSION			48
 #define RENDER_API_ENTRY_POINT		"GetRenderAPI"
 
 class idSys;

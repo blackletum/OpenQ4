@@ -61,13 +61,24 @@ def main() -> int:
 
     require(
         read(RENDERER / "RenderModuleAPI.h"),
-        "#define RENDER_API_VERSION\t\t\t47",
+        "#define RENDER_API_VERSION\t\t\t48",
         "renderer ABI version",
     )
     require(
         read(GAME_ROOT / "src" / "game" / "Game.h"),
         "const int GAME_API_VERSION\t\t= 71;",
         "game ABI version",
+    )
+
+    require(
+        public_header,
+        "advancedScreenSpaceSupported;",
+        "whether the renderer has the advanced screen-space passes",
+    )
+    require(
+        read(GAME_ROOT / "src" / "game" / "Game_render.cpp"),
+        "return presentation.advancedScreenSpaceSupported\n\t\t&& cvarSystem->GetCVarBool( \"r_rendererModernQuality\" )",
+        "effects this renderer cannot draw leave the game on its direct route",
     )
 
     render_init = read(RENDERER / "RenderSystem_init.cpp")

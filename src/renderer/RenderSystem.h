@@ -501,6 +501,7 @@ typedef struct renderPresentationState_s {
 	bool				temporalAARequested;
 	bool				captureFrozen;
 	bool				captureForcedNative;
+	bool				advancedScreenSpaceSupported;	// render API 48: reflections, GI and volumetric light can draw
 } renderPresentationState_t;
 
 /*

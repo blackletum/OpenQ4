@@ -874,6 +874,8 @@ def validate_validation_wiring() -> None:
         "light_profile_reference.py",
         "renderer_parallax_occlusion.py",
         "renderer_pbr_showcase.py",
+        "renderer_declined_features.py",
+        "renderer_render_thread_parity.py",
         "renderer_transparency_batch.py",
         # The update core's committed fixtures, and the helper test the
         # openq4-updater-helper-apply Meson test runs against the built helper.
@@ -1147,6 +1149,7 @@ def validate_validation_wiring() -> None:
         "openxr_vr_detection_smoke.py",
         "openxr_vr_haptics_smoke.py",
         "openxr_vr_hold_closeup.py",
+        "openxr_vr_occlusion_smoke.py",
         "openxr_vr_playspace_smoke.py",
         "openxr_vr_stereo_cost.py",
         "openxr_vr_stereo_share_smoke.py",
