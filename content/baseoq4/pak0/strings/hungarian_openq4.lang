@@ -1617,6 +1617,8 @@
 	"#str_231313"	"Átirat nélküli beszéd"
 	"#str_231314"	"[átirat nélküli beszéd]"
 	"#str_231315"	"[beszéd]"
+	"#str_231316"	"Hangeffektek (CC)"
+	"#str_231317"	"Feliratok megjelenítése hangeffektekhez, szörnyekhez és a környezethez."
 	"#str_231400"	"Android-beállítás"
 	"#str_231762"	"Érintéses elrendezés"
 	"#str_231420"	"KÉZI"
@@ -2890,4 +2892,14 @@
 	"#str_234449"	"Társak védelme"
 	"#str_234450"	"Ki;Be"
 	"#str_234451"	"A veled harcoló tengerészgyalogosok és az általuk vezetett járművek nem veszítenek életerőt. A történet szerinti halálesetek így is bekövetkeznek."
+
+	// Facial-animation cues (stage directions)
+	"#str_cue_happy"	"Vidáman"
+	"#str_cue_furrow"	"Komoran"
+	"#str_cue_scared"	"Ijedten"
+	"#str_cue_puzzled"	"Értetlenül"
+	"#str_cue_confused"	"Zavarodottan"
+	"#str_cue_concerned"	"Aggódva"
+	"#str_cue_pain"	"Fájdalmasan"
+	"#str_cue_wry_smile"	"Fanyar mosoly"
 }

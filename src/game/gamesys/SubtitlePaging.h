@@ -51,28 +51,37 @@ inline float SpeakerIndent(float label, float width) {
 // and collapses the runs of spaces the stock lines carry (#225). Only a
 // brace pair around 1-24 ASCII letters or underscores is a cue; any other
 // brace text is kept as written, and so are line breaks.
-inline std::string FormatCues(const char* text) {
+template<class Translate>
+inline std::string FormatCues(const char* text, Translate translate) {
 	std::string out;
 	if (!text) return out;
 	const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
 	const auto closing = [](char c) { return c == '.' || c == ',' || c == '!' || c == '?' || c == ';' || c == ':' || c == ')'; };
-	// Whether the text so far ends a word, rather than at its start, a space or a line break.
 	const auto afterWord = [&out]() { return !out.empty() && out.back() != ' ' && out.back() != '\n' && out.back() != '\r'; };
-	bool spaceBefore = false; // the next word after a cue keeps its distance from it
+	bool spaceBefore = false;
 	for (std::size_t i = 0; i < 4096 && text[i];) {
 		const char c = text[i];
 		if (c == '{') {
 			std::size_t letters = 0;
 			while (letters < 25 && letter(text[i + 1 + letters])) ++letters;
 			if (letters >= 1 && letters <= 24 && text[i + 1 + letters] == '}') {
-				std::string cue(text + i + 1, letters);
-				for (char& ch : cue) ch = ch == '_' ? ' ' : (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
+				std::string rawCue(text + i + 1, letters);
+				for (char& ch : rawCue) {
+					if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+				}
 				i += letters + 2;
-				if (cue == "idle") { spaceBefore = spaceBefore || afterWord(); continue; }
+				if (rawCue == "idle") { spaceBefore = spaceBefore || afterWord(); continue; }
 				if (afterWord()) out += ' ';
 				out += '(';
-				out += static_cast<char>(cue[0] >= 'a' && cue[0] <= 'z' ? cue[0] - 'a' + 'A' : cue[0]);
-				out.append(cue, 1, std::string::npos);
+				std::string key = "#str_cue_" + rawCue;
+				const char* localized = translate(key.c_str());
+				if (localized && localized[0] && localized[0] != '#') {
+					out += localized;
+				} else {
+					for (char& ch : rawCue) if (ch == '_') ch = ' ';
+					out += static_cast<char>(rawCue[0] >= 'a' && rawCue[0] <= 'z' ? rawCue[0] - 'a' + 'A' : rawCue[0]);
+					out.append(rawCue, 1, std::string::npos);
+				}
 				out += ')';
 				spaceBefore = true;
 				continue;
@@ -97,6 +106,11 @@ inline std::string FormatCues(const char* text) {
 	while (!out.empty() && out.back() == ' ') out.pop_back();
 	return out;
 }
+
+inline std::string FormatCues(const char* text) {
+	return FormatCues(text, [](const char*) -> const char* { return nullptr; });
+}
+
 struct Page { std::string lines[2]; int end = 0; };
 template<class Glyph> std::vector<Page> Paginate(const char* text, float width, int rows, Glyph glyph) {
 	std::vector<Page> pages;

@@ -1,0 +1,6488 @@
+// openQ4's captions for voice lines the installed game has no transcript for.
+// caption/<sample path or shader> is read only after a caption pack's subtitle/
+// entries and the game's own text, so it can never replace a translated line.
+
+lipSync caption/sentient_amplified
+{
+	text		"#str_239514"
+}
+
+lipSync caption/sentient_detected
+{
+	text		"#str_239512"
+}
+
+lipSync caption/sentient_flesh_entity_process
+{
+	text		"#str_239515"
+}
+
+lipSync caption/sentient_flesh_entity_storage
+{
+	text		"#str_239516"
+}
+
+lipSync caption/sentient_full_alert
+{
+	text		"#str_239517"
+}
+
+lipSync caption/sentient_hybrid_entity
+{
+	text		"#str_239518"
+}
+
+lipSync caption/sentient_processing
+{
+	text		"#str_239513"
+}
+
+lipSync caption/sentient_severed
+{
+	text		"#str_239519"
+}
+
+lipSync caption/sentient_tracking_hybrid
+{
+	text		"#str_239520"
+}
+
+lipSync caption/sentient_unknown_entity
+{
+	text		"#str_239521"
+}
+
+lipSync caption/sound/ambience/core/sentient/amplified
+{
+	text		"#str_239514"
+}
+
+lipSync caption/sound/ambience/core/sentient/flesh_entity_process
+{
+	text		"#str_239515"
+}
+
+lipSync caption/sound/ambience/core/sentient/flesh_entity_storage
+{
+	text		"#str_239516"
+}
+
+lipSync caption/sound/ambience/core/sentient/full_alert
+{
+	text		"#str_239517"
+}
+
+lipSync caption/sound/ambience/core/sentient/hybrid_entity
+{
+	text		"#str_239518"
+}
+
+lipSync caption/sound/ambience/core/sentient/severed
+{
+	text		"#str_239519"
+}
+
+lipSync caption/sound/ambience/core/sentient/tracking_hybrid
+{
+	text		"#str_239520"
+}
+
+lipSync caption/sound/ambience/core/sentient/unknown_entity
+{
+	text		"#str_239521"
+}
+
+lipSync caption/sound/ambience/storage/voice/evac
+{
+	text		"#str_239528"
+}
+
+lipSync caption/sound/ambience/storage/voice/floor_damage
+{
+	text		"#str_239529"
+}
+
+lipSync caption/sound/ambience/storage/voice/repair_droid
+{
+	text		"#str_239530"
+}
+
+lipSync caption/sound/ambience/storage/voice/shutdown
+{
+	text		"#str_239531"
+}
+
+lipSync caption/sound/ambience/storage/voice/tactical
+{
+	text		"#str_239532"
+}
+
+lipSync caption/sound/strogg/sentient/detected
+{
+	text		"#str_239512"
+}
+
+lipSync caption/sound/strogg/sentient/processing
+{
+	text		"#str_239513"
+}
+
+lipSync caption/sound/vo/ai/marine_3/helmet/9_12_270_2
+{
+	text		"#str_301956"
+}
+
+lipSync caption/sound/vo/ai/marine_6/9_15_270_3
+{
+	text		"#str_301956"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_140_1
+{
+	text		"#str_239000"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_150_1
+{
+	text		"#str_300005"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_150_2
+{
+	text		"#str_300006"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_150_3
+{
+	text		"#str_300007"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_15_1
+{
+	text		"#str_300011"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_15_3
+{
+	text		"#str_300013"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_170_1
+{
+	text		"#str_300015"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_170_4
+{
+	text		"#str_300018"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_28_1
+{
+	text		"#str_300050"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_28_3
+{
+	text		"#str_300052"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_43_1
+{
+	text		"#str_300028"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_44_1
+{
+	text		"#str_239010"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_45_1
+{
+	text		"#str_239011"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_68_1
+{
+	text		"#str_239013"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_70_1
+{
+	text		"#str_300071"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_72_1
+{
+	text		"#str_239014"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_80_1
+{
+	text		"#str_300074"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_1_80_2
+{
+	text		"#str_300075"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_2_02_1
+{
+	text		"#str_300077"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_2_04_1
+{
+	text		"#str_300078"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_2_06_1
+{
+	text		"#str_300079"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_2_09_1
+{
+	text		"#str_303861"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_2_50_2
+{
+	text		"#str_300090"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_2_50_6
+{
+	text		"#str_303540"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_01_1
+{
+	text		"#str_239019"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_04_1
+{
+	text		"#str_300098"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_04_2
+{
+	text		"#str_239020"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_04_3
+{
+	text		"#str_300100"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_30_1
+{
+	text		"#str_300112"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_40_1
+{
+	text		"#str_300113"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_51_1
+{
+	text		"#str_300146"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_56_2
+{
+	text		"#str_300161"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_58_1
+{
+	text		"#str_303948"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_63_2
+{
+	text		"#str_300170"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_65_5
+{
+	text		"#str_300177"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_80_4
+{
+	text		"#str_239025"
+}
+
+lipSync caption/sound/vo/airdefense/1_1_3_80_6
+{
+	text		"#str_300136"
+}
+
+lipSync caption/sound/vo/building_b/002_bravoteam
+{
+	text		"#str_303730"
+}
+
+lipSync caption/sound/vo/building_b/002_headsup
+{
+	text		"#str_303727"
+}
+
+lipSync caption/sound/vo/building_b/1_1_12_0001
+{
+	text		"#str_300217"
+}
+
+lipSync caption/sound/vo/building_b/1_1_12_0003
+{
+	text		"#str_300219"
+}
+
+lipSync caption/sound/vo/building_b/1_1_12_0005
+{
+	text		"#str_300208"
+}
+
+lipSync caption/sound/vo/building_b/1_1_12_0006
+{
+	text		"#str_300222"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_20_1
+{
+	text		"#str_239055"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_2_0001
+{
+	text		"#str_239047"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_2_0002
+{
+	text		"#str_300224"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_2_0003
+{
+	text		"#str_300225"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_4_0001
+{
+	text		"#str_300226"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_5_0001
+{
+	text		"#str_239049"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_5_0002
+{
+	text		"#str_300228"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_5_0003
+{
+	text		"#str_300229"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_5_0004
+{
+	text		"#str_300230"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_6_0001
+{
+	text		"#str_239050"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0000
+{
+	text		"#str_300232"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0001
+{
+	text		"#str_239052"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0002
+{
+	text		"#str_300234"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0003
+{
+	text		"#str_300235"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0004
+{
+	text		"#str_300236"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0005
+{
+	text		"#str_300237"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0006
+{
+	text		"#str_300238"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0007
+{
+	text		"#str_239054"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0008
+{
+	text		"#str_300240"
+}
+
+lipSync caption/sound/vo/building_b/1_1_13_7_0009
+{
+	text		"#str_300241"
+}
+
+lipSync caption/sound/vo/building_b/1_1_2_0001
+{
+	text		"#str_300248"
+}
+
+lipSync caption/sound/vo/building_b/1_1_3_0002
+{
+	text		"#str_300195"
+}
+
+lipSync caption/sound/vo/building_b/1_1_3_0003
+{
+	text		"#str_300196"
+}
+
+lipSync caption/sound/vo/building_b/1_1_3_0004
+{
+	text		"#str_300253"
+}
+
+lipSync caption/sound/vo/building_b/1_1_4_0001
+{
+	text		"#str_300254"
+}
+
+lipSync caption/sound/vo/building_b/1_1_4_0006
+{
+	text		"#str_300258"
+}
+
+lipSync caption/sound/vo/building_b/1_1_7_0001
+{
+	text		"#str_300261"
+}
+
+lipSync caption/sound/vo/building_b/1_1_7_0002
+{
+	text		"#str_300262"
+}
+
+lipSync caption/sound/vo/building_b/1_1_7_0003
+{
+	text		"#str_300263"
+}
+
+lipSync caption/sound/vo/building_b/1_1_7_0004
+{
+	text		"#str_300264"
+}
+
+lipSync caption/sound/vo/building_b/1_1_7_0005
+{
+	text		"#str_300265"
+}
+
+lipSync caption/sound/vo/building_b/1_1_7_0006
+{
+	text		"#str_300266"
+}
+
+lipSync caption/sound/vo/building_b/1_1_8_0005
+{
+	text		"#str_300267"
+}
+
+lipSync caption/sound/vo/building_b/1_1_8_5_0002
+{
+	text		"#str_300269"
+}
+
+lipSync caption/sound/vo/building_b/1_1_8_5_0003
+{
+	text		"#str_300270"
+}
+
+lipSync caption/sound/vo/building_b/1_1_8_5_0004
+{
+	text		"#str_300271"
+}
+
+lipSync caption/sound/vo/building_b/1_1_8_5_0005
+{
+	text		"#str_300272"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_100_1
+{
+	text		"#str_300279"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_100_2
+{
+	text		"#str_300280"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_100_3
+{
+	text		"#str_300281"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_100_4
+{
+	text		"#str_300282"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_100_5
+{
+	text		"#str_300283"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_100_6
+{
+	text		"#str_239057"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_102_1
+{
+	text		"#str_300288"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_102_2
+{
+	text		"#str_300289"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_102_3
+{
+	text		"#str_300290"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_15_1
+{
+	text		"#str_300298"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_15_2
+{
+	text		"#str_300299"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_20_2
+{
+	text		"#str_300301"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_30_1
+{
+	text		"#str_239064"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_30_2
+{
+	text		"#str_300316"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_30_5
+{
+	text		"#str_300317"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_30_6
+{
+	text		"#str_300318"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_31_1
+{
+	text		"#str_300319"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_31_2
+{
+	text		"#str_239065"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_31_3
+{
+	text		"#str_239066"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_32_1
+{
+	text		"#str_300322"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_32_2
+{
+	text		"#str_239067"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_32_3
+{
+	text		"#str_239068"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_40_1
+{
+	text		"#str_300325"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_50_1
+{
+	text		"#str_300326"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_50_2
+{
+	text		"#str_300327"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_51_1
+{
+	text		"#str_300328"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_61_1
+{
+	text		"#str_239069"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_70_1
+{
+	text		"#str_239070"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_70_2
+{
+	text		"#str_300331"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_80_1
+{
+	text		"#str_300332"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_90_1
+{
+	text		"#str_300333"
+}
+
+lipSync caption/sound/vo/building_b/1_2_8_90_2
+{
+	text		"#str_300334"
+}
+
+lipSync caption/sound/vo/building_b/1_2_9_42_1
+{
+	text		"#str_300347"
+}
+
+lipSync caption/sound/vo/building_b/1_2_9_42_2
+{
+	text		"#str_300348"
+}
+
+lipSync caption/sound/vo/building_b/1_2_9_42_3
+{
+	text		"#str_300349"
+}
+
+lipSync caption/sound/vo/building_b/1_2_9_53_1
+{
+	text		"#str_300353"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_10_1
+{
+	text		"#str_300359"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_11_1
+{
+	text		"#str_239080"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_16_1
+{
+	text		"#str_300365"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_20_1
+{
+	text		"#str_300366"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_30_1
+{
+	text		"#str_300367"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_40_1
+{
+	text		"#str_300368"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_40_2
+{
+	text		"#str_300369"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_42_1
+{
+	text		"#str_300370"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_42_2
+{
+	text		"#str_300371"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_42_3
+{
+	text		"#str_239082"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_42_4
+{
+	text		"#str_300373"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_43_1
+{
+	text		"#str_300374"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_43_2
+{
+	text		"#str_239083"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_44_1
+{
+	text		"#str_300376"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_44_2
+{
+	text		"#str_300377"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_44_3
+{
+	text		"#str_300378"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_45_1
+{
+	text		"#str_300380"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_46_1
+{
+	text		"#str_300381"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_46_2
+{
+	text		"#str_300382"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_46_3
+{
+	text		"#str_300383"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_46_4
+{
+	text		"#str_300384"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_49_1
+{
+	text		"#str_303740"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_64_1
+{
+	text		"#str_239085"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_65_1
+{
+	text		"#str_300412"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_66_1
+{
+	text		"#str_300413"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_67_1
+{
+	text		"#str_300414"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_70_10
+{
+	text		"#str_300415"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_80_10
+{
+	text		"#str_300416"
+}
+
+lipSync caption/sound/vo/convoy/1_2_0_90_1
+{
+	text		"#str_303743"
+}
+
+lipSync caption/sound/vo/convoy/1_2_12_30_1
+{
+	text		"#str_303750"
+}
+
+lipSync caption/sound/vo/convoy/1_2_12_30_2
+{
+	text		"#str_303751"
+}
+
+lipSync caption/sound/vo/convoy/1_2_12_30_3
+{
+	text		"#str_303752"
+}
+
+lipSync caption/sound/vo/convoy/1_2_12_30_4
+{
+	text		"#str_303753"
+}
+
+lipSync caption/sound/vo/convoy/1_2_12_30_5
+{
+	text		"#str_303754"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_100_1
+{
+	text		"#str_300423"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_102_1
+{
+	text		"#str_300424"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_105_1
+{
+	text		"#str_239086"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_105_2
+{
+	text		"#str_300426"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_108_1
+{
+	text		"#str_303551"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_109_1
+{
+	text		"#str_303747"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_109_2
+{
+	text		"#str_303554"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_115_1
+{
+	text		"#str_300429"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_115_2
+{
+	text		"#str_300430"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_115_3
+{
+	text		"#str_300431"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_120_1
+{
+	text		"#str_239089"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_125_1
+{
+	text		"#str_239090"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_130_1
+{
+	text		"#str_300436"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_135_1
+{
+	text		"#str_300437"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_140_1
+{
+	text		"#str_300438"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_145_1
+{
+	text		"#str_300439"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_145_2
+{
+	text		"#str_300440"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_147_1
+{
+	text		"#str_239093"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_147_2
+{
+	text		"#str_239094"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_147_3
+{
+	text		"#str_300443"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_147_4
+{
+	text		"#str_300444"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_150_1
+{
+	text		"#str_300445"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_170_1
+{
+	text		"#str_300446"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_170_2
+{
+	text		"#str_300447"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_170_3
+{
+	text		"#str_300448"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_180_1
+{
+	text		"#str_300449"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_190_1
+{
+	text		"#str_300450"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_200_1
+{
+	text		"#str_300451"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_200_2
+{
+	text		"#str_300452"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_200_3
+{
+	text		"#str_300453"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_200_4
+{
+	text		"#str_300454"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_200_5
+{
+	text		"#str_300455"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_40_2
+{
+	text		"#str_300470"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_80_1
+{
+	text		"#str_300482"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_90_1
+{
+	text		"#str_300483"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_90_2
+{
+	text		"#str_300484"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_90_3
+{
+	text		"#str_300485"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_90_4
+{
+	text		"#str_300486"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_90_5
+{
+	text		"#str_300487"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_92_1
+{
+	text		"#str_300488"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_92_2
+{
+	text		"#str_300489"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_92_3
+{
+	text		"#str_300490"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_92_4
+{
+	text		"#str_300491"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_92_5
+{
+	text		"#str_300492"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_94_1
+{
+	text		"#str_300493"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_94_2
+{
+	text		"#str_300494"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_94_3
+{
+	text		"#str_300495"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_94_4
+{
+	text		"#str_300496"
+}
+
+lipSync caption/sound/vo/convoy/1_2_1_94_5
+{
+	text		"#str_300497"
+}
+
+lipSync caption/sound/vo/convoy/1_2_3_20_1
+{
+	text		"#str_300498"
+}
+
+lipSync caption/sound/vo/convoy/1_2_3_22_1
+{
+	text		"#str_300499"
+}
+
+lipSync caption/sound/vo/convoy/1_2_3_30_1
+{
+	text		"#str_300500"
+}
+
+lipSync caption/sound/vo/core/3_2_1_10_1
+{
+	text		"#str_300519"
+}
+
+lipSync caption/sound/vo/core/3_2_1_10_6
+{
+	text		"#str_303762"
+}
+
+lipSync caption/sound/vo/core/3_2_1_40_1
+{
+	text		"#str_300521"
+}
+
+lipSync caption/sound/vo/core/3_2_9_10_1
+{
+	text		"#str_303763"
+}
+
+lipSync caption/sound/vo/core/3_2_9_20_1
+{
+	text		"#str_300529"
+}
+
+lipSync caption/sound/vo/core/3_2_9_30_1
+{
+	text		"#str_239112"
+}
+
+lipSync caption/sound/vo/core/3_2_9_30_2
+{
+	text		"#str_239113"
+}
+
+lipSync caption/sound/vo/core/3_2_9_30_3
+{
+	text		"#str_239114"
+}
+
+lipSync caption/sound/vo/core/3_2_9_30_4
+{
+	text		"#str_239115"
+}
+
+lipSync caption/sound/vo/core/3_2_9_30_5
+{
+	text		"#str_239116"
+}
+
+lipSync caption/sound/vo/core/3_2_9_30_6
+{
+	text		"#str_239117"
+}
+
+lipSync caption/sound/vo/dispersal_1/2_2_3_130_1
+{
+	text		"#str_303764"
+}
+
+lipSync caption/sound/vo/dispersal_1/2_2_3_25_1
+{
+	text		"#str_300536"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_10
+{
+	text		"#str_239118"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_100
+{
+	text		"#str_239127"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_20
+{
+	text		"#str_239119"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_30
+{
+	text		"#str_239120"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_40
+{
+	text		"#str_239121"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_50
+{
+	text		"#str_239122"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_60
+{
+	text		"#str_239123"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_70
+{
+	text		"#str_239124"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_80
+{
+	text		"#str_239125"
+}
+
+lipSync caption/sound/vo/dispersal_1/pa_dispersal_90
+{
+	text		"#str_239126"
+}
+
+lipSync caption/sound/vo/hangar_1/1_1_5_100_1
+{
+	text		"#str_303765"
+}
+
+lipSync caption/sound/vo/hangar_2/1_1_5_120_1
+{
+	text		"#str_239211"
+}
+
+lipSync caption/sound/vo/hangar_2/1_1_5_140_1
+{
+	text		"#str_303594"
+}
+
+lipSync caption/sound/vo/hangar_2/1_1_5_150_4
+{
+	text		"#str_300604"
+}
+
+lipSync caption/sound/vo/hangar_2/1_1_6_70_2
+{
+	text		"#str_300622"
+}
+
+lipSync caption/sound/vo/hangar_2/1_1_6_80_1
+{
+	text		"#str_300624"
+}
+
+lipSync caption/sound/vo/hangar_2/1_1_6_80_3
+{
+	text		"#str_300626"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_14_10_1
+{
+	text		"#str_300640"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_14_40_3
+{
+	text		"#str_239228"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_14_72_5
+{
+	text		"#str_239233"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_14_80_1
+{
+	text		"#str_239234"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_15_10_1
+{
+	text		"#str_239235"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_15_10_2
+{
+	text		"#str_239236"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_15_10_3
+{
+	text		"#str_239237"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_15_20_1
+{
+	text		"#str_239238"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_15_20_2
+{
+	text		"#str_239239"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_15_20_3
+{
+	text		"#str_239240"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_15_20_4
+{
+	text		"#str_239241"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_15_20_5
+{
+	text		"#str_239242"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_100_2
+{
+	text		"#str_239243"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_100_3
+{
+	text		"#str_239244"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_100_4
+{
+	text		"#str_300191"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_10_1
+{
+	text		"#str_239245"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_120_1
+{
+	text		"#str_239246"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_20_1
+{
+	text		"#str_239247"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_30_1
+{
+	text		"#str_239248"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_40_1
+{
+	text		"#str_239249"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_40_2
+{
+	text		"#str_239250"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_40_3
+{
+	text		"#str_239251"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_40_4
+{
+	text		"#str_239252"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_60_1
+{
+	text		"#str_239253"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_16_80_1
+{
+	text		"#str_239254"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_17_10_10
+{
+	text		"#str_239255"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_17_10_13
+{
+	text		"#str_300191"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_17_10_7
+{
+	text		"#str_303776"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_17_10_8
+{
+	text		"#str_239256"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_18_10_3
+{
+	text		"#str_303922"
+}
+
+lipSync caption/sound/vo/hub_1/1_2_18_10_5
+{
+	text		"#str_239258"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_18_20_1
+{
+	text		"#str_300684"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_20_30_1
+{
+	text		"#str_303783"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_20_40_1
+{
+	text		"#str_303631"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_22_20_1
+{
+	text		"#str_300716"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_22_30_1
+{
+	text		"#str_300717"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_22_40_1
+{
+	text		"#str_300719"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_22_40_2
+{
+	text		"#str_239259"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_22_40_3
+{
+	text		"#str_239260"
+}
+
+lipSync caption/sound/vo/hub_2/1_2_22_40_4
+{
+	text		"#str_300722"
+}
+
+lipSync caption/sound/vo/intro/1_1_0_01_2
+{
+	text		"#str_239261"
+}
+
+lipSync caption/sound/vo/intro/1_1_0_01_21
+{
+	text		"#str_300743"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_100_2
+{
+	text		"#str_239301"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_100_3
+{
+	text		"#str_300748"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_100_4
+{
+	text		"#str_300749"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_100_5
+{
+	text		"#str_300750"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_120_1
+{
+	text		"#str_300764"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_120_2
+{
+	text		"#str_300765"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_130_1
+{
+	text		"#str_300766"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_130_2
+{
+	text		"#str_300767"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_130_3
+{
+	text		"#str_300768"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_220_2
+{
+	text		"#str_300823"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_230_2
+{
+	text		"#str_300826"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_230_4
+{
+	text		"#str_300828"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_230_6
+{
+	text		"#str_239312"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_230_8
+{
+	text		"#str_300832"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_250_4
+{
+	text		"#str_300844"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_260_2
+{
+	text		"#str_239313"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_260_4
+{
+	text		"#str_239314"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_260_6
+{
+	text		"#str_239315"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_300_1
+{
+	text		"#str_300868"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_310_1
+{
+	text		"#str_300871"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_320_1
+{
+	text		"#str_300872"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_330_1
+{
+	text		"#str_300873"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_332_1
+{
+	text		"#str_300874"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_340_2
+{
+	text		"#str_300876"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_350_2
+{
+	text		"#str_300879"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_350_4
+{
+	text		"#str_300881"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_350_6
+{
+	text		"#str_300883"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_35_1
+{
+	text		"#str_239324"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_35_2
+{
+	text		"#str_300885"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_35_3
+{
+	text		"#str_300886"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_35_4
+{
+	text		"#str_300887"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_35_5
+{
+	text		"#str_239325"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_35_6
+{
+	text		"#str_239326"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_360_2
+{
+	text		"#str_300891"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_360_4
+{
+	text		"#str_300893"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_380_1
+{
+	text		"#str_300894"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_380_3
+{
+	text		"#str_239329"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_395_1
+{
+	text		"#str_300902"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_395_3
+{
+	text		"#str_300904"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_40_4
+{
+	text		"#str_300917"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_40_6
+{
+	text		"#str_300919"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_40_8
+{
+	text		"#str_300921"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_430_1
+{
+	text		"#str_300936"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_565_1
+{
+	text		"#str_300974"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_70_2
+{
+	text		"#str_300977"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_70_5
+{
+	text		"#str_300980"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_70_7
+{
+	text		"#str_300980"
+}
+
+lipSync caption/sound/vo/mcc_1/1_1_11_70_9
+{
+	text		"#str_300980"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_195_1
+{
+	text		"#str_239337"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_195_2
+{
+	text		"#str_239338"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_195_3
+{
+	text		"#str_239339"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_1
+{
+	text		"#str_239346"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_10
+{
+	text		"#str_239355"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_2
+{
+	text		"#str_239347"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_3
+{
+	text		"#str_239348"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_4
+{
+	text		"#str_239349"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_5
+{
+	text		"#str_239350"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_6
+{
+	text		"#str_239351"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_7
+{
+	text		"#str_239352"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_8
+{
+	text		"#str_239353"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_251_9
+{
+	text		"#str_239354"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_252_1
+{
+	text		"#str_301063"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_253_0
+{
+	text		"#str_301064"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_253_1
+{
+	text		"#str_301065"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_254_1
+{
+	text		"#str_239356"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_255_1
+{
+	text		"#str_239357"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_256_1
+{
+	text		"#str_239358"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_257_1
+{
+	text		"#str_239359"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_258_1
+{
+	text		"#str_239360"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_258_2
+{
+	text		"#str_239361"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_259_1
+{
+	text		"#str_239362"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_259_2
+{
+	text		"#str_239363"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_259_3
+{
+	text		"#str_239364"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_260_1
+{
+	text		"#str_239365"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_261_1
+{
+	text		"#str_239366"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_261_2
+{
+	text		"#str_239367"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_262_1
+{
+	text		"#str_239368"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_262_2
+{
+	text		"#str_239369"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_262_3
+{
+	text		"#str_239370"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_262_4
+{
+	text		"#str_239371"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_262_5
+{
+	text		"#str_239372"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_263_1
+{
+	text		"#str_239373"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_263_2
+{
+	text		"#str_239374"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_265_1
+{
+	text		"#str_301066"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_270_1
+{
+	text		"#str_239375"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_280_1
+{
+	text		"#str_239376"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_290_1
+{
+	text		"#str_239377"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_10_326_2
+{
+	text		"#str_301093"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_19_120_1
+{
+	text		"#str_239383"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_19_140_1
+{
+	text		"#str_239384"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_10_1
+{
+	text		"#str_301149"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_20_2
+{
+	text		"#str_301129"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_310_1
+{
+	text		"#str_301150"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_310_2
+{
+	text		"#str_301151"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_310_3
+{
+	text		"#str_301152"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_310_4
+{
+	text		"#str_239385"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_40_2
+{
+	text		"#str_301134"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_50_4
+{
+	text		"#str_301138"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_60_1
+{
+	text		"#str_301139"
+}
+
+lipSync caption/sound/vo/mcc_2/2_2_20_60_2
+{
+	text		"#str_301140"
+}
+
+lipSync caption/sound/vo/mcc_2/3_1_0_10_1
+{
+	text		"#str_301153"
+}
+
+lipSync caption/sound/vo/mcc_2/3_1_0_20_1
+{
+	text		"#str_301154"
+}
+
+lipSync caption/sound/vo/mcc_2/3_1_0_30_1
+{
+	text		"#str_301155"
+}
+
+lipSync caption/sound/vo/mcc_2/3_1_0_40_1
+{
+	text		"#str_301156"
+}
+
+lipSync caption/sound/vo/mcc_2/3_1_0_50_1
+{
+	text		"#str_301157"
+}
+
+lipSync caption/sound/vo/mcc_2/3_1_0_60_1
+{
+	text		"#str_301158"
+}
+
+lipSync caption/sound/vo/mcc_2/3_1_0_70_1
+{
+	text		"#str_301159"
+}
+
+lipSync caption/sound/vo/mcc_2/3_1_0_80_1
+{
+	text		"#str_301160"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_100_1
+{
+	text		"#str_301161"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_10_1
+{
+	text		"#str_239386"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_110_2
+{
+	text		"#str_301164"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_110_4
+{
+	text		"#str_301166"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_110_6
+{
+	text		"#str_301168"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_120_1
+{
+	text		"#str_301172"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_140_2
+{
+	text		"#str_301184"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_140_4
+{
+	text		"#str_301186"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_20_1
+{
+	text		"#str_301195"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_50_1
+{
+	text		"#str_301196"
+}
+
+lipSync caption/sound/vo/mcclanding/1_1_7_60_1
+{
+	text		"#str_239389"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_01_1
+{
+	text		"#str_239390"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_03_3
+{
+	text		"#str_301213"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_20_1
+{
+	text		"#str_301223"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_30_1
+{
+	text		"#str_301224"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_40_1
+{
+	text		"#str_301225"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_45_1
+{
+	text		"#str_301226"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_45_2
+{
+	text		"#str_239393"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_45_3
+{
+	text		"#str_301228"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_45_4
+{
+	text		"#str_301229"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_45_5
+{
+	text		"#str_301230"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_10_60_1
+{
+	text		"#str_301232"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_20_3
+{
+	text		"#str_301255"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_40_3
+{
+	text		"#str_300191"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_66_1
+{
+	text		"#str_301275"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_68_2
+{
+	text		"#str_239399"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_70_2
+{
+	text		"#str_239400"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_80_1
+{
+	text		"#str_301281"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_82_1
+{
+	text		"#str_301282"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_82_2
+{
+	text		"#str_301283"
+}
+
+lipSync caption/sound/vo/mcclanding/1_2_9_82_3
+{
+	text		"#str_301284"
+}
+
+lipSync caption/sound/vo/medlabs_1/2_1_1_67_3
+{
+	text		"#str_301346"
+}
+
+lipSync caption/sound/vo/medlabs_1/pa_med_10
+{
+	text		"#str_239417"
+}
+
+lipSync caption/sound/vo/medlabs_1/pa_med_20
+{
+	text		"#str_239418"
+}
+
+lipSync caption/sound/vo/medlabs_1/pa_med_30
+{
+	text		"#str_239419"
+}
+
+lipSync caption/sound/vo/medlabs_1/pa_med_40
+{
+	text		"#str_239420"
+}
+
+lipSync caption/sound/vo/medlabs_1/pa_med_50
+{
+	text		"#str_239421"
+}
+
+lipSync caption/sound/vo/medlabs_1/pa_med_60
+{
+	text		"#str_239422"
+}
+
+lipSync caption/sound/vo/medlabs_1/pa_med_70
+{
+	text		"#str_239423"
+}
+
+lipSync caption/sound/vo/medlabs_1/pa_med_80
+{
+	text		"#str_239424"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_100_1
+{
+	text		"#str_301354"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_100_2
+{
+	text		"#str_301355"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_100_3
+{
+	text		"#str_301356"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_10_1
+{
+	text		"#str_301360"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_20_1
+{
+	text		"#str_301380"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_20_2
+{
+	text		"#str_301381"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_20_3
+{
+	text		"#str_301382"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_30_1
+{
+	text		"#str_301383"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_30_2
+{
+	text		"#str_301384"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_30_3
+{
+	text		"#str_301385"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_30_4
+{
+	text		"#str_301386"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_30_5
+{
+	text		"#str_239428"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_35_1
+{
+	text		"#str_301388"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_35_2
+{
+	text		"#str_301389"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_60_1
+{
+	text		"#str_239429"
+}
+
+lipSync caption/sound/vo/network_1/3_1_20_60_2
+{
+	text		"#str_301398"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_10_1
+{
+	text		"#str_239430"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_10_2
+{
+	text		"#str_301407"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_40_1
+{
+	text		"#str_301411"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_40_2
+{
+	text		"#str_301412"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_40_3
+{
+	text		"#str_301413"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_50_1
+{
+	text		"#str_301414"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_50_2
+{
+	text		"#str_301415"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_50_3
+{
+	text		"#str_301416"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_50_4
+{
+	text		"#str_301417"
+}
+
+lipSync caption/sound/vo/network_1/3_1_22_70_1
+{
+	text		"#str_301419"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_10_1
+{
+	text		"#str_301425"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_20_1
+{
+	text		"#str_301426"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_30_1
+{
+	text		"#str_301427"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_30_2
+{
+	text		"#str_301428"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_30_3
+{
+	text		"#str_301429"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_30_4
+{
+	text		"#str_239431"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_40_1
+{
+	text		"#str_301431"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_42_1
+{
+	text		"#str_301432"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_44_1
+{
+	text		"#str_301433"
+}
+
+lipSync caption/sound/vo/network_1/3_1_24_50_1
+{
+	text		"#str_301434"
+}
+
+lipSync caption/sound/vo/network_1/pa_network1_10
+{
+	text		"#str_239432"
+}
+
+lipSync caption/sound/vo/network_1/pa_network1_20
+{
+	text		"#str_239433"
+}
+
+lipSync caption/sound/vo/network_1/pa_network1_30
+{
+	text		"#str_239434"
+}
+
+lipSync caption/sound/vo/network_2/3_1_32_30_1
+{
+	text		"#str_301436"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_10_1
+{
+	text		"#str_301437"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_20_1
+{
+	text		"#str_301439"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_20_2
+{
+	text		"#str_301440"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_20_3
+{
+	text		"#str_301441"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_20_4
+{
+	text		"#str_301442"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_20_5
+{
+	text		"#str_301443"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_20_6
+{
+	text		"#str_301444"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_20_7
+{
+	text		"#str_301445"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_30_1
+{
+	text		"#str_301446"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_30_2
+{
+	text		"#str_301447"
+}
+
+lipSync caption/sound/vo/network_2/3_1_34_30_3
+{
+	text		"#str_301448"
+}
+
+lipSync caption/sound/vo/network_2/pa_network2_10
+{
+	text		"#str_239437"
+}
+
+lipSync caption/sound/vo/network_2/pa_network2_20
+{
+	text		"#str_239438"
+}
+
+lipSync caption/sound/vo/network_2/pa_network2_30
+{
+	text		"#str_239439"
+}
+
+lipSync caption/sound/vo/network_2/pa_network2_40
+{
+	text		"#str_239440"
+}
+
+lipSync caption/sound/vo/network_2/pa_network2_50
+{
+	text		"#str_239441"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_10_1
+{
+	text		"#str_301489"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_20_1
+{
+	text		"#str_301490"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_30_1
+{
+	text		"#str_301491"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_60_1
+{
+	text		"#str_239456"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_6_1
+{
+	text		"#str_301498"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_6_3
+{
+	text		"#str_239457"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_6_5
+{
+	text		"#str_301502"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_70_1
+{
+	text		"#str_239458"
+}
+
+lipSync caption/sound/vo/process_1/3_1_14_80_1
+{
+	text		"#str_301505"
+}
+
+lipSync caption/sound/vo/process_1/pa_process1_10
+{
+	text		"#str_239460"
+}
+
+lipSync caption/sound/vo/process_1/pa_process1_20
+{
+	text		"#str_239461"
+}
+
+lipSync caption/sound/vo/process_1/pa_process1_30
+{
+	text		"#str_239462"
+}
+
+lipSync caption/sound/vo/process_1/pa_process1_40
+{
+	text		"#str_239463"
+}
+
+lipSync caption/sound/vo/process_1/pa_process1_50
+{
+	text		"#str_239464"
+}
+
+lipSync caption/sound/vo/process_2/3_1_14_110_2
+{
+	text		"#str_301511"
+}
+
+lipSync caption/sound/vo/process_2/3_1_14_110_3
+{
+	text		"#str_303670"
+}
+
+lipSync caption/sound/vo/process_2/3_1_14_135_3
+{
+	text		"#str_303675"
+}
+
+lipSync caption/sound/vo/process_2/3_1_14_140_1
+{
+	text		"#str_239466"
+}
+
+lipSync caption/sound/vo/process_2/3_1_14_140_6
+{
+	text		"#str_303681"
+}
+
+lipSync caption/sound/vo/process_2/3_1_14_175_2
+{
+	text		"#str_303684"
+}
+
+lipSync caption/sound/vo/process_2/pa_process2_10
+{
+	text		"#str_239467"
+}
+
+lipSync caption/sound/vo/process_2/pa_process2_20
+{
+	text		"#str_239468"
+}
+
+lipSync caption/sound/vo/process_2/pa_process2_30
+{
+	text		"#str_239469"
+}
+
+lipSync caption/sound/vo/process_2/pa_process2_40
+{
+	text		"#str_239470"
+}
+
+lipSync caption/sound/vo/process_2/pa_process2_50
+{
+	text		"#str_239471"
+}
+
+lipSync caption/sound/vo/process_2/pa_process2_60
+{
+	text		"#str_239472"
+}
+
+lipSync caption/sound/vo/process_3/3_1_15_50_1
+{
+	text		"#str_239473"
+}
+
+lipSync caption/sound/vo/process_3/3_1_15_50_3
+{
+	text		"#str_239474"
+}
+
+lipSync caption/sound/vo/putra/2_2_4_152_1
+{
+	text		"#str_301531"
+}
+
+lipSync caption/sound/vo/putra/pa_putra_10
+{
+	text		"#str_239479"
+}
+
+lipSync caption/sound/vo/putra/pa_putra_20
+{
+	text		"#str_239480"
+}
+
+lipSync caption/sound/vo/putra/pa_putra_30
+{
+	text		"#str_239481"
+}
+
+lipSync caption/sound/vo/putra/pa_putra_40
+{
+	text		"#str_239482"
+}
+
+lipSync caption/sound/vo/putra/pa_putra_50
+{
+	text		"#str_239483"
+}
+
+lipSync caption/sound/vo/putra/pa_putra_60
+{
+	text		"#str_239484"
+}
+
+lipSync caption/sound/vo/putra/pa_putra_70
+{
+	text		"#str_239485"
+}
+
+lipSync caption/sound/vo/recomp/2_2_4_120_1
+{
+	text		"#str_303799"
+}
+
+lipSync caption/sound/vo/recomp/2_2_4_125_1
+{
+	text		"#str_239486"
+}
+
+lipSync caption/sound/vo/recomp/2_2_4_74_1
+{
+	text		"#str_239488"
+}
+
+lipSync caption/sound/vo/recomp/2_2_4_74_2
+{
+	text		"#str_239489"
+}
+
+lipSync caption/sound/vo/recomp/2_2_4_74_3
+{
+	text		"#str_239490"
+}
+
+lipSync caption/sound/vo/recomp/2_2_4_90_1
+{
+	text		"#str_303803"
+}
+
+lipSync caption/sound/vo/recomp/pa_recomp_10
+{
+	text		"#str_239492"
+}
+
+lipSync caption/sound/vo/recomp/pa_recomp_20
+{
+	text		"#str_400385"
+}
+
+lipSync caption/sound/vo/recomp/pa_recomp_30
+{
+	text		"#str_239493"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_10_1
+{
+	text		"#str_301575"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_120_1
+{
+	text		"#str_301579"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_135_1
+{
+	text		"#str_301580"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_135_2
+{
+	text		"#str_301581"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_140_1
+{
+	text		"#str_301582"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_145_1
+{
+	text		"#str_301583"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_20_1
+{
+	text		"#str_301586"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_20_2
+{
+	text		"#str_301587"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_20_3
+{
+	text		"#str_301588"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_30_1
+{
+	text		"#str_301589"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_35_1
+{
+	text		"#str_301590"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_50_1
+{
+	text		"#str_301591"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_55_1
+{
+	text		"#str_301592"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_70_1
+{
+	text		"#str_301593"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_70_2
+{
+	text		"#str_301594"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_80_1
+{
+	text		"#str_301595"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_1_85_1
+{
+	text		"#str_301596"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_100_1
+{
+	text		"#str_301597"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_10_2
+{
+	text		"#str_301599"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_35_1
+{
+	text		"#str_239538"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_50_1
+{
+	text		"#str_301606"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_50_2
+{
+	text		"#str_301607"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_55_1
+{
+	text		"#str_301608"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_70_1
+{
+	text		"#str_301609"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_70_2
+{
+	text		"#str_301610"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_80_1
+{
+	text		"#str_301611"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_80_2
+{
+	text		"#str_239539"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_90_1
+{
+	text		"#str_239540"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_90_2
+{
+	text		"#str_301616"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_2_90_3
+{
+	text		"#str_301617"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_140_1
+{
+	text		"#str_301626"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_140_2
+{
+	text		"#str_301627"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_140_3
+{
+	text		"#str_301628"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_150_2
+{
+	text		"#str_301630"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_160_1
+{
+	text		"#str_239544"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_170_1
+{
+	text		"#str_301633"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_170_2
+{
+	text		"#str_301634"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_170_3
+{
+	text		"#str_301635"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_180_2
+{
+	text		"#str_303804"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_25_1
+{
+	text		"#str_239546"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_50_1
+{
+	text		"#str_239547"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_50_2
+{
+	text		"#str_239548"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_50_3
+{
+	text		"#str_239549"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_55_1
+{
+	text		"#str_239550"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_57_1
+{
+	text		"#str_239551"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_60_1
+{
+	text		"#str_239552"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_60_2
+{
+	text		"#str_301652"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_70_1
+{
+	text		"#str_239553"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_80_1
+{
+	text		"#str_239554"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_3_90_1
+{
+	text		"#str_301655"
+}
+
+lipSync caption/sound/vo/storage_1/3_1_4_80_1
+{
+	text		"#str_301665"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_10
+{
+	text		"#str_239559"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_100
+{
+	text		"#str_239568"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_110
+{
+	text		"#str_239569"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_120
+{
+	text		"#str_239570"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_130
+{
+	text		"#str_239571"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_20
+{
+	text		"#str_239560"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_30
+{
+	text		"#str_239561"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_40
+{
+	text		"#str_239562"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_50
+{
+	text		"#str_239563"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_60
+{
+	text		"#str_239564"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_70
+{
+	text		"#str_239565"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_80
+{
+	text		"#str_239566"
+}
+
+lipSync caption/sound/vo/storage_1/pa_storage1_90
+{
+	text		"#str_239567"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_110_1
+{
+	text		"#str_301676"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_120_1
+{
+	text		"#str_301677"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_125_1
+{
+	text		"#str_301678"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_145_1
+{
+	text		"#str_301680"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_160_2
+{
+	text		"#str_301682"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_180_1
+{
+	text		"#str_239575"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_190_1
+{
+	text		"#str_301684"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_200_1
+{
+	text		"#str_301686"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_85_1
+{
+	text		"#str_301613"
+}
+
+lipSync caption/sound/vo/storage_2/3_1_2_85_2
+{
+	text		"#str_239572"
+}
+
+lipSync caption/sound/vo/storage_2/pa_storage2_10
+{
+	text		"#str_239577"
+}
+
+lipSync caption/sound/vo/tram_1/3_1_5_1_1
+{
+	text		"#str_239612"
+}
+
+lipSync caption/sound/vo/tram_1/3_1_5_1_2
+{
+	text		"#str_301689"
+}
+
+lipSync caption/sound/vo/tram_1/3_1_5_1_3
+{
+	text		"#str_239613"
+}
+
+lipSync caption/sound/vo/tram_1/3_1_5_1_4
+{
+	text		"#str_301690"
+}
+
+lipSync caption/sound/vo/tram_1/3_1_5_2_2
+{
+	text		"#str_303808"
+}
+
+lipSync caption/sound/vo/tram_1/pa_tram1_10
+{
+	text		"#str_239617"
+}
+
+lipSync caption/sound/vo/tram_1/pa_tram1_20
+{
+	text		"#str_239618"
+}
+
+lipSync caption/sound/vo/tram_1/pa_tram1_30
+{
+	text		"#str_239619"
+}
+
+lipSync caption/sound/vo/tram_1/pa_tram1_40
+{
+	text		"#str_239620"
+}
+
+lipSync caption/sound/vo/tram_1/pa_tram1_50
+{
+	text		"#str_239621"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_220_1
+{
+	text		"#str_239628"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_230_1
+{
+	text		"#str_301787"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_230_2
+{
+	text		"#str_301788"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_230_3
+{
+	text		"#str_239629"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_240_1
+{
+	text		"#str_239630"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_300_1
+{
+	text		"#str_303821"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_320_1
+{
+	text		"#str_301801"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_330_1
+{
+	text		"#str_301802"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_330_2
+{
+	text		"#str_239632"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_330_4
+{
+	text		"#str_239634"
+}
+
+lipSync caption/sound/vo/walker/2_1_2_340_1
+{
+	text		"#str_239635"
+}
+
+lipSync caption/sound/vo/walker/pa_walker_10
+{
+	text		"#str_239636"
+}
+
+lipSync caption/sound/vo/walker/pa_walker_20
+{
+	text		"#str_239637"
+}
+
+lipSync caption/sound/vo/walker/pa_walker_30
+{
+	text		"#str_239638"
+}
+
+lipSync caption/sound/vo/walker/pa_walker_40
+{
+	text		"#str_239639"
+}
+
+lipSync caption/sound/vo/walker/pa_walker_50
+{
+	text		"#str_239640"
+}
+
+lipSync caption/sound/vo/waste/2_2_7_50_1
+{
+	text		"#str_301849"
+}
+
+lipSync caption/sound/vo/waste/2_2_7_60_1
+{
+	text		"#str_301850"
+}
+
+lipSync caption/sound/vo/waste/pa_waste_10
+{
+	text		"#str_239648"
+}
+
+lipSync caption/sound/vo/waste/pa_waste_20
+{
+	text		"#str_239649"
+}
+
+lipSync caption/sound/vo/waste/pa_waste_30
+{
+	text		"#str_239650"
+}
+
+lipSync caption/sound/vo/waste/pa_waste_40
+{
+	text		"#str_239651"
+}
+
+lipSync caption/sound/vo/waste/pa_waste_50
+{
+	text		"#str_239652"
+}
+
+lipSync caption/sound/vo/waste/pa_waste_60
+{
+	text		"#str_239653"
+}
+
+lipSync caption/storage_voice_evac
+{
+	text		"#str_239528"
+}
+
+lipSync caption/storage_voice_floor
+{
+	text		"#str_239529"
+}
+
+lipSync caption/storage_voice_repairdroid
+{
+	text		"#str_239530"
+}
+
+lipSync caption/storage_voice_shutdown
+{
+	text		"#str_239531"
+}
+
+lipSync caption/storage_voice_tactical
+{
+	text		"#str_239532"
+}
+
+lipSync caption/vo_002_bravoteam
+{
+	text		"#str_303730"
+}
+
+lipSync caption/vo_002_headsup
+{
+	text		"#str_303727"
+}
+
+lipSync caption/vo_1_1_0_01_2
+{
+	text		"#str_239261"
+}
+
+lipSync caption/vo_1_1_0_01_21
+{
+	text		"#str_300743"
+}
+
+lipSync caption/vo_1_1_11_100_2
+{
+	text		"#str_239301"
+}
+
+lipSync caption/vo_1_1_11_100_3
+{
+	text		"#str_300748"
+}
+
+lipSync caption/vo_1_1_11_100_4
+{
+	text		"#str_300749"
+}
+
+lipSync caption/vo_1_1_11_100_5
+{
+	text		"#str_300750"
+}
+
+lipSync caption/vo_1_1_11_120_1
+{
+	text		"#str_300764"
+}
+
+lipSync caption/vo_1_1_11_120_2
+{
+	text		"#str_300765"
+}
+
+lipSync caption/vo_1_1_11_130_1
+{
+	text		"#str_300766"
+}
+
+lipSync caption/vo_1_1_11_130_2
+{
+	text		"#str_300767"
+}
+
+lipSync caption/vo_1_1_11_130_3
+{
+	text		"#str_300768"
+}
+
+lipSync caption/vo_1_1_11_220_2
+{
+	text		"#str_300823"
+}
+
+lipSync caption/vo_1_1_11_230_2
+{
+	text		"#str_300826"
+}
+
+lipSync caption/vo_1_1_11_230_4
+{
+	text		"#str_300828"
+}
+
+lipSync caption/vo_1_1_11_230_6
+{
+	text		"#str_239312"
+}
+
+lipSync caption/vo_1_1_11_230_8
+{
+	text		"#str_300832"
+}
+
+lipSync caption/vo_1_1_11_250_4
+{
+	text		"#str_300844"
+}
+
+lipSync caption/vo_1_1_11_260_2
+{
+	text		"#str_239313"
+}
+
+lipSync caption/vo_1_1_11_260_4
+{
+	text		"#str_239314"
+}
+
+lipSync caption/vo_1_1_11_260_6
+{
+	text		"#str_239315"
+}
+
+lipSync caption/vo_1_1_11_300_1
+{
+	text		"#str_300868"
+}
+
+lipSync caption/vo_1_1_11_310_1
+{
+	text		"#str_300871"
+}
+
+lipSync caption/vo_1_1_11_320_1
+{
+	text		"#str_300872"
+}
+
+lipSync caption/vo_1_1_11_330_1
+{
+	text		"#str_300873"
+}
+
+lipSync caption/vo_1_1_11_332_1
+{
+	text		"#str_300874"
+}
+
+lipSync caption/vo_1_1_11_340_2
+{
+	text		"#str_300876"
+}
+
+lipSync caption/vo_1_1_11_350_2
+{
+	text		"#str_300879"
+}
+
+lipSync caption/vo_1_1_11_350_4
+{
+	text		"#str_300881"
+}
+
+lipSync caption/vo_1_1_11_350_6
+{
+	text		"#str_300883"
+}
+
+lipSync caption/vo_1_1_11_35_1
+{
+	text		"#str_239324"
+}
+
+lipSync caption/vo_1_1_11_35_2
+{
+	text		"#str_300885"
+}
+
+lipSync caption/vo_1_1_11_35_3
+{
+	text		"#str_300886"
+}
+
+lipSync caption/vo_1_1_11_35_4
+{
+	text		"#str_300887"
+}
+
+lipSync caption/vo_1_1_11_35_5
+{
+	text		"#str_239325"
+}
+
+lipSync caption/vo_1_1_11_35_6
+{
+	text		"#str_239326"
+}
+
+lipSync caption/vo_1_1_11_360_2
+{
+	text		"#str_300891"
+}
+
+lipSync caption/vo_1_1_11_360_4
+{
+	text		"#str_300893"
+}
+
+lipSync caption/vo_1_1_11_380_1
+{
+	text		"#str_300894"
+}
+
+lipSync caption/vo_1_1_11_380_3
+{
+	text		"#str_239329"
+}
+
+lipSync caption/vo_1_1_11_395_1
+{
+	text		"#str_300902"
+}
+
+lipSync caption/vo_1_1_11_395_3
+{
+	text		"#str_300904"
+}
+
+lipSync caption/vo_1_1_11_40_4
+{
+	text		"#str_300917"
+}
+
+lipSync caption/vo_1_1_11_40_6
+{
+	text		"#str_300919"
+}
+
+lipSync caption/vo_1_1_11_40_8
+{
+	text		"#str_300921"
+}
+
+lipSync caption/vo_1_1_11_430_1
+{
+	text		"#str_300936"
+}
+
+lipSync caption/vo_1_1_11_565_1
+{
+	text		"#str_300974"
+}
+
+lipSync caption/vo_1_1_11_70_2
+{
+	text		"#str_300977"
+}
+
+lipSync caption/vo_1_1_11_70_5
+{
+	text		"#str_300980"
+}
+
+lipSync caption/vo_1_1_11_70_7
+{
+	text		"#str_300980"
+}
+
+lipSync caption/vo_1_1_11_70_9
+{
+	text		"#str_300980"
+}
+
+lipSync caption/vo_1_1_12_0001
+{
+	text		"#str_300217"
+}
+
+lipSync caption/vo_1_1_12_0003
+{
+	text		"#str_300219"
+}
+
+lipSync caption/vo_1_1_12_0005
+{
+	text		"#str_300208"
+}
+
+lipSync caption/vo_1_1_12_0006
+{
+	text		"#str_300222"
+}
+
+lipSync caption/vo_1_1_13_20_1
+{
+	text		"#str_239055"
+}
+
+lipSync caption/vo_1_1_13_2_0001
+{
+	text		"#str_239047"
+}
+
+lipSync caption/vo_1_1_13_2_0002
+{
+	text		"#str_300224"
+}
+
+lipSync caption/vo_1_1_13_2_0003
+{
+	text		"#str_300225"
+}
+
+lipSync caption/vo_1_1_13_4_0001
+{
+	text		"#str_300226"
+}
+
+lipSync caption/vo_1_1_13_5_0001
+{
+	text		"#str_239049"
+}
+
+lipSync caption/vo_1_1_13_5_0002
+{
+	text		"#str_300228"
+}
+
+lipSync caption/vo_1_1_13_5_0003
+{
+	text		"#str_300229"
+}
+
+lipSync caption/vo_1_1_13_5_0004
+{
+	text		"#str_300230"
+}
+
+lipSync caption/vo_1_1_13_6_0001
+{
+	text		"#str_239050"
+}
+
+lipSync caption/vo_1_1_13_7_0000
+{
+	text		"#str_300232"
+}
+
+lipSync caption/vo_1_1_13_7_0001
+{
+	text		"#str_239052"
+}
+
+lipSync caption/vo_1_1_13_7_0002
+{
+	text		"#str_300234"
+}
+
+lipSync caption/vo_1_1_13_7_0003
+{
+	text		"#str_300235"
+}
+
+lipSync caption/vo_1_1_13_7_0004
+{
+	text		"#str_300236"
+}
+
+lipSync caption/vo_1_1_13_7_0005
+{
+	text		"#str_300237"
+}
+
+lipSync caption/vo_1_1_13_7_0006
+{
+	text		"#str_300238"
+}
+
+lipSync caption/vo_1_1_13_7_0007
+{
+	text		"#str_239054"
+}
+
+lipSync caption/vo_1_1_13_7_0008
+{
+	text		"#str_300240"
+}
+
+lipSync caption/vo_1_1_13_7_0009
+{
+	text		"#str_300241"
+}
+
+lipSync caption/vo_1_1_1_140_1
+{
+	text		"#str_239000"
+}
+
+lipSync caption/vo_1_1_1_150_1
+{
+	text		"#str_300005"
+}
+
+lipSync caption/vo_1_1_1_150_2
+{
+	text		"#str_300006"
+}
+
+lipSync caption/vo_1_1_1_150_3
+{
+	text		"#str_300007"
+}
+
+lipSync caption/vo_1_1_1_15_1
+{
+	text		"#str_300011"
+}
+
+lipSync caption/vo_1_1_1_15_3
+{
+	text		"#str_300013"
+}
+
+lipSync caption/vo_1_1_1_170_1
+{
+	text		"#str_300015"
+}
+
+lipSync caption/vo_1_1_1_170_4
+{
+	text		"#str_300018"
+}
+
+lipSync caption/vo_1_1_1_28_1
+{
+	text		"#str_300050"
+}
+
+lipSync caption/vo_1_1_1_28_3
+{
+	text		"#str_300052"
+}
+
+lipSync caption/vo_1_1_1_43_1
+{
+	text		"#str_300028"
+}
+
+lipSync caption/vo_1_1_1_44_1
+{
+	text		"#str_239010"
+}
+
+lipSync caption/vo_1_1_1_45_1
+{
+	text		"#str_239011"
+}
+
+lipSync caption/vo_1_1_1_68_1
+{
+	text		"#str_239013"
+}
+
+lipSync caption/vo_1_1_1_70_1
+{
+	text		"#str_300071"
+}
+
+lipSync caption/vo_1_1_1_72_1
+{
+	text		"#str_239014"
+}
+
+lipSync caption/vo_1_1_1_80_1
+{
+	text		"#str_300074"
+}
+
+lipSync caption/vo_1_1_1_80_2
+{
+	text		"#str_300075"
+}
+
+lipSync caption/vo_1_1_2_0001
+{
+	text		"#str_300248"
+}
+
+lipSync caption/vo_1_1_2_02_1
+{
+	text		"#str_300077"
+}
+
+lipSync caption/vo_1_1_2_04_1
+{
+	text		"#str_300078"
+}
+
+lipSync caption/vo_1_1_2_06_1
+{
+	text		"#str_300079"
+}
+
+lipSync caption/vo_1_1_2_09_1
+{
+	text		"#str_303861"
+}
+
+lipSync caption/vo_1_1_2_09_1_global
+{
+	text		"#str_303861"
+}
+
+lipSync caption/vo_1_1_2_50_2
+{
+	text		"#str_300090"
+}
+
+lipSync caption/vo_1_1_2_50_6
+{
+	text		"#str_303540"
+}
+
+lipSync caption/vo_1_1_3_0002
+{
+	text		"#str_300195"
+}
+
+lipSync caption/vo_1_1_3_0003
+{
+	text		"#str_300196"
+}
+
+lipSync caption/vo_1_1_3_0004
+{
+	text		"#str_300253"
+}
+
+lipSync caption/vo_1_1_3_01_1
+{
+	text		"#str_239019"
+}
+
+lipSync caption/vo_1_1_3_04_1
+{
+	text		"#str_300098"
+}
+
+lipSync caption/vo_1_1_3_04_2
+{
+	text		"#str_239020"
+}
+
+lipSync caption/vo_1_1_3_04_3
+{
+	text		"#str_300100"
+}
+
+lipSync caption/vo_1_1_3_30_1
+{
+	text		"#str_300112"
+}
+
+lipSync caption/vo_1_1_3_40_1
+{
+	text		"#str_300113"
+}
+
+lipSync caption/vo_1_1_3_51_1
+{
+	text		"#str_300146"
+}
+
+lipSync caption/vo_1_1_3_56_2
+{
+	text		"#str_300161"
+}
+
+lipSync caption/vo_1_1_3_58_1
+{
+	text		"#str_303948"
+}
+
+lipSync caption/vo_1_1_3_63_2
+{
+	text		"#str_300170"
+}
+
+lipSync caption/vo_1_1_3_65_5
+{
+	text		"#str_300177"
+}
+
+lipSync caption/vo_1_1_3_80_4
+{
+	text		"#str_239025"
+}
+
+lipSync caption/vo_1_1_3_80_6
+{
+	text		"#str_300136"
+}
+
+lipSync caption/vo_1_1_4_0001
+{
+	text		"#str_300254"
+}
+
+lipSync caption/vo_1_1_4_0006
+{
+	text		"#str_300258"
+}
+
+lipSync caption/vo_1_1_5_100_1
+{
+	text		"#str_303765"
+}
+
+lipSync caption/vo_1_1_5_120_1
+{
+	text		"#str_239211"
+}
+
+lipSync caption/vo_1_1_5_140_1
+{
+	text		"#str_303594"
+}
+
+lipSync caption/vo_1_1_5_150_4
+{
+	text		"#str_300604"
+}
+
+lipSync caption/vo_1_1_6_70_2
+{
+	text		"#str_300622"
+}
+
+lipSync caption/vo_1_1_6_80_1
+{
+	text		"#str_300624"
+}
+
+lipSync caption/vo_1_1_6_80_3
+{
+	text		"#str_300626"
+}
+
+lipSync caption/vo_1_1_7_0001
+{
+	text		"#str_300261"
+}
+
+lipSync caption/vo_1_1_7_0002
+{
+	text		"#str_300262"
+}
+
+lipSync caption/vo_1_1_7_0003
+{
+	text		"#str_300263"
+}
+
+lipSync caption/vo_1_1_7_0004
+{
+	text		"#str_300264"
+}
+
+lipSync caption/vo_1_1_7_0005
+{
+	text		"#str_300265"
+}
+
+lipSync caption/vo_1_1_7_0006
+{
+	text		"#str_300266"
+}
+
+lipSync caption/vo_1_1_7_100_1
+{
+	text		"#str_301161"
+}
+
+lipSync caption/vo_1_1_7_10_1
+{
+	text		"#str_239386"
+}
+
+lipSync caption/vo_1_1_7_110_2
+{
+	text		"#str_301164"
+}
+
+lipSync caption/vo_1_1_7_110_4
+{
+	text		"#str_301166"
+}
+
+lipSync caption/vo_1_1_7_110_6
+{
+	text		"#str_301168"
+}
+
+lipSync caption/vo_1_1_7_120_1
+{
+	text		"#str_301172"
+}
+
+lipSync caption/vo_1_1_7_140_2
+{
+	text		"#str_301184"
+}
+
+lipSync caption/vo_1_1_7_140_4
+{
+	text		"#str_301186"
+}
+
+lipSync caption/vo_1_1_7_20_1
+{
+	text		"#str_301195"
+}
+
+lipSync caption/vo_1_1_7_50_1
+{
+	text		"#str_301196"
+}
+
+lipSync caption/vo_1_1_7_60_1
+{
+	text		"#str_239389"
+}
+
+lipSync caption/vo_1_1_8_0005
+{
+	text		"#str_300267"
+}
+
+lipSync caption/vo_1_1_8_5_0002
+{
+	text		"#str_300269"
+}
+
+lipSync caption/vo_1_1_8_5_0003
+{
+	text		"#str_300270"
+}
+
+lipSync caption/vo_1_1_8_5_0004
+{
+	text		"#str_300271"
+}
+
+lipSync caption/vo_1_1_8_5_0005
+{
+	text		"#str_300272"
+}
+
+lipSync caption/vo_1_2_0_10_1
+{
+	text		"#str_300359"
+}
+
+lipSync caption/vo_1_2_0_11_1
+{
+	text		"#str_239080"
+}
+
+lipSync caption/vo_1_2_0_16_1
+{
+	text		"#str_300365"
+}
+
+lipSync caption/vo_1_2_0_20_1
+{
+	text		"#str_300366"
+}
+
+lipSync caption/vo_1_2_0_30_1
+{
+	text		"#str_300367"
+}
+
+lipSync caption/vo_1_2_0_40_1
+{
+	text		"#str_300368"
+}
+
+lipSync caption/vo_1_2_0_40_2
+{
+	text		"#str_300369"
+}
+
+lipSync caption/vo_1_2_0_42_1
+{
+	text		"#str_300370"
+}
+
+lipSync caption/vo_1_2_0_42_2
+{
+	text		"#str_300371"
+}
+
+lipSync caption/vo_1_2_0_42_3
+{
+	text		"#str_239082"
+}
+
+lipSync caption/vo_1_2_0_42_4
+{
+	text		"#str_300373"
+}
+
+lipSync caption/vo_1_2_0_43_1
+{
+	text		"#str_300374"
+}
+
+lipSync caption/vo_1_2_0_43_2
+{
+	text		"#str_239083"
+}
+
+lipSync caption/vo_1_2_0_44_1
+{
+	text		"#str_300376"
+}
+
+lipSync caption/vo_1_2_0_44_2
+{
+	text		"#str_300377"
+}
+
+lipSync caption/vo_1_2_0_44_3
+{
+	text		"#str_300378"
+}
+
+lipSync caption/vo_1_2_0_45_1
+{
+	text		"#str_300380"
+}
+
+lipSync caption/vo_1_2_0_46_1
+{
+	text		"#str_300381"
+}
+
+lipSync caption/vo_1_2_0_46_2
+{
+	text		"#str_300382"
+}
+
+lipSync caption/vo_1_2_0_46_3
+{
+	text		"#str_300383"
+}
+
+lipSync caption/vo_1_2_0_46_4
+{
+	text		"#str_300384"
+}
+
+lipSync caption/vo_1_2_0_49_1
+{
+	text		"#str_303740"
+}
+
+lipSync caption/vo_1_2_0_64_1
+{
+	text		"#str_239085"
+}
+
+lipSync caption/vo_1_2_0_65_1
+{
+	text		"#str_300412"
+}
+
+lipSync caption/vo_1_2_0_66_1
+{
+	text		"#str_300413"
+}
+
+lipSync caption/vo_1_2_0_67_1
+{
+	text		"#str_300414"
+}
+
+lipSync caption/vo_1_2_0_70_10
+{
+	text		"#str_300415"
+}
+
+lipSync caption/vo_1_2_0_80_10
+{
+	text		"#str_300416"
+}
+
+lipSync caption/vo_1_2_0_90_1
+{
+	text		"#str_303743"
+}
+
+lipSync caption/vo_1_2_10_01_1
+{
+	text		"#str_239390"
+}
+
+lipSync caption/vo_1_2_10_03_3
+{
+	text		"#str_301213"
+}
+
+lipSync caption/vo_1_2_10_20_1
+{
+	text		"#str_301223"
+}
+
+lipSync caption/vo_1_2_10_30_1
+{
+	text		"#str_301224"
+}
+
+lipSync caption/vo_1_2_10_40_1
+{
+	text		"#str_301225"
+}
+
+lipSync caption/vo_1_2_10_45_1
+{
+	text		"#str_301226"
+}
+
+lipSync caption/vo_1_2_10_45_2
+{
+	text		"#str_239393"
+}
+
+lipSync caption/vo_1_2_10_45_3
+{
+	text		"#str_301228"
+}
+
+lipSync caption/vo_1_2_10_45_4
+{
+	text		"#str_301229"
+}
+
+lipSync caption/vo_1_2_10_45_5
+{
+	text		"#str_301230"
+}
+
+lipSync caption/vo_1_2_10_60_1
+{
+	text		"#str_301232"
+}
+
+lipSync caption/vo_1_2_12_30_1
+{
+	text		"#str_303750"
+}
+
+lipSync caption/vo_1_2_12_30_2
+{
+	text		"#str_303751"
+}
+
+lipSync caption/vo_1_2_12_30_3
+{
+	text		"#str_303752"
+}
+
+lipSync caption/vo_1_2_12_30_4
+{
+	text		"#str_303753"
+}
+
+lipSync caption/vo_1_2_12_30_5
+{
+	text		"#str_303754"
+}
+
+lipSync caption/vo_1_2_14_10_1
+{
+	text		"#str_300640"
+}
+
+lipSync caption/vo_1_2_14_40_3
+{
+	text		"#str_239228"
+}
+
+lipSync caption/vo_1_2_14_72_5
+{
+	text		"#str_239233"
+}
+
+lipSync caption/vo_1_2_14_80_1
+{
+	text		"#str_239234"
+}
+
+lipSync caption/vo_1_2_15_10_1
+{
+	text		"#str_239235"
+}
+
+lipSync caption/vo_1_2_15_10_2
+{
+	text		"#str_239236"
+}
+
+lipSync caption/vo_1_2_15_10_3
+{
+	text		"#str_239237"
+}
+
+lipSync caption/vo_1_2_15_20_1
+{
+	text		"#str_239238"
+}
+
+lipSync caption/vo_1_2_15_20_2
+{
+	text		"#str_239239"
+}
+
+lipSync caption/vo_1_2_15_20_3
+{
+	text		"#str_239240"
+}
+
+lipSync caption/vo_1_2_15_20_4
+{
+	text		"#str_239241"
+}
+
+lipSync caption/vo_1_2_15_20_5
+{
+	text		"#str_239242"
+}
+
+lipSync caption/vo_1_2_16_100_2
+{
+	text		"#str_239243"
+}
+
+lipSync caption/vo_1_2_16_100_3
+{
+	text		"#str_239244"
+}
+
+lipSync caption/vo_1_2_16_100_4
+{
+	text		"#str_300191"
+}
+
+lipSync caption/vo_1_2_16_10_1
+{
+	text		"#str_239245"
+}
+
+lipSync caption/vo_1_2_16_120_1
+{
+	text		"#str_239246"
+}
+
+lipSync caption/vo_1_2_16_20_1
+{
+	text		"#str_239247"
+}
+
+lipSync caption/vo_1_2_16_30_1
+{
+	text		"#str_239248"
+}
+
+lipSync caption/vo_1_2_16_40_1
+{
+	text		"#str_239249"
+}
+
+lipSync caption/vo_1_2_16_40_2
+{
+	text		"#str_239250"
+}
+
+lipSync caption/vo_1_2_16_40_3
+{
+	text		"#str_239251"
+}
+
+lipSync caption/vo_1_2_16_40_4
+{
+	text		"#str_239252"
+}
+
+lipSync caption/vo_1_2_16_60_1
+{
+	text		"#str_239253"
+}
+
+lipSync caption/vo_1_2_16_80_1
+{
+	text		"#str_239254"
+}
+
+lipSync caption/vo_1_2_17_10_10
+{
+	text		"#str_239255"
+}
+
+lipSync caption/vo_1_2_17_10_13
+{
+	text		"#str_300191"
+}
+
+lipSync caption/vo_1_2_17_10_7
+{
+	text		"#str_303776"
+}
+
+lipSync caption/vo_1_2_17_10_8
+{
+	text		"#str_239256"
+}
+
+lipSync caption/vo_1_2_18_10_3
+{
+	text		"#str_303922"
+}
+
+lipSync caption/vo_1_2_18_10_5
+{
+	text		"#str_239258"
+}
+
+lipSync caption/vo_1_2_18_20_1
+{
+	text		"#str_300684"
+}
+
+lipSync caption/vo_1_2_1_100_1
+{
+	text		"#str_300423"
+}
+
+lipSync caption/vo_1_2_1_102_1
+{
+	text		"#str_300424"
+}
+
+lipSync caption/vo_1_2_1_105_1
+{
+	text		"#str_239086"
+}
+
+lipSync caption/vo_1_2_1_105_2
+{
+	text		"#str_300426"
+}
+
+lipSync caption/vo_1_2_1_108_1
+{
+	text		"#str_303551"
+}
+
+lipSync caption/vo_1_2_1_109_1
+{
+	text		"#str_303747"
+}
+
+lipSync caption/vo_1_2_1_109_2
+{
+	text		"#str_303554"
+}
+
+lipSync caption/vo_1_2_1_115_1
+{
+	text		"#str_300429"
+}
+
+lipSync caption/vo_1_2_1_115_2
+{
+	text		"#str_300430"
+}
+
+lipSync caption/vo_1_2_1_115_3
+{
+	text		"#str_300431"
+}
+
+lipSync caption/vo_1_2_1_120_1
+{
+	text		"#str_239089"
+}
+
+lipSync caption/vo_1_2_1_125_1
+{
+	text		"#str_239090"
+}
+
+lipSync caption/vo_1_2_1_130_1
+{
+	text		"#str_300436"
+}
+
+lipSync caption/vo_1_2_1_135_1
+{
+	text		"#str_300437"
+}
+
+lipSync caption/vo_1_2_1_140_1
+{
+	text		"#str_300438"
+}
+
+lipSync caption/vo_1_2_1_145_1
+{
+	text		"#str_300439"
+}
+
+lipSync caption/vo_1_2_1_145_2
+{
+	text		"#str_300440"
+}
+
+lipSync caption/vo_1_2_1_147_1
+{
+	text		"#str_239093"
+}
+
+lipSync caption/vo_1_2_1_147_2
+{
+	text		"#str_239094"
+}
+
+lipSync caption/vo_1_2_1_147_3
+{
+	text		"#str_300443"
+}
+
+lipSync caption/vo_1_2_1_147_4
+{
+	text		"#str_300444"
+}
+
+lipSync caption/vo_1_2_1_150_1
+{
+	text		"#str_300445"
+}
+
+lipSync caption/vo_1_2_1_170_1
+{
+	text		"#str_300446"
+}
+
+lipSync caption/vo_1_2_1_170_2
+{
+	text		"#str_300447"
+}
+
+lipSync caption/vo_1_2_1_170_3
+{
+	text		"#str_300448"
+}
+
+lipSync caption/vo_1_2_1_180_1
+{
+	text		"#str_300449"
+}
+
+lipSync caption/vo_1_2_1_190_1
+{
+	text		"#str_300450"
+}
+
+lipSync caption/vo_1_2_1_200_1
+{
+	text		"#str_300451"
+}
+
+lipSync caption/vo_1_2_1_200_2
+{
+	text		"#str_300452"
+}
+
+lipSync caption/vo_1_2_1_200_3
+{
+	text		"#str_300453"
+}
+
+lipSync caption/vo_1_2_1_200_4
+{
+	text		"#str_300454"
+}
+
+lipSync caption/vo_1_2_1_200_5
+{
+	text		"#str_300455"
+}
+
+lipSync caption/vo_1_2_1_40_2
+{
+	text		"#str_300470"
+}
+
+lipSync caption/vo_1_2_1_80_1
+{
+	text		"#str_300482"
+}
+
+lipSync caption/vo_1_2_1_90_1
+{
+	text		"#str_300483"
+}
+
+lipSync caption/vo_1_2_1_90_2
+{
+	text		"#str_300484"
+}
+
+lipSync caption/vo_1_2_1_90_3
+{
+	text		"#str_300485"
+}
+
+lipSync caption/vo_1_2_1_90_4
+{
+	text		"#str_300486"
+}
+
+lipSync caption/vo_1_2_1_90_5
+{
+	text		"#str_300487"
+}
+
+lipSync caption/vo_1_2_1_92_1
+{
+	text		"#str_300488"
+}
+
+lipSync caption/vo_1_2_1_92_2
+{
+	text		"#str_300489"
+}
+
+lipSync caption/vo_1_2_1_92_3
+{
+	text		"#str_300490"
+}
+
+lipSync caption/vo_1_2_1_92_4
+{
+	text		"#str_300491"
+}
+
+lipSync caption/vo_1_2_1_92_5
+{
+	text		"#str_300492"
+}
+
+lipSync caption/vo_1_2_1_94_1
+{
+	text		"#str_300493"
+}
+
+lipSync caption/vo_1_2_1_94_2
+{
+	text		"#str_300494"
+}
+
+lipSync caption/vo_1_2_1_94_3
+{
+	text		"#str_300495"
+}
+
+lipSync caption/vo_1_2_1_94_4
+{
+	text		"#str_300496"
+}
+
+lipSync caption/vo_1_2_1_94_5
+{
+	text		"#str_300497"
+}
+
+lipSync caption/vo_1_2_20_30_1
+{
+	text		"#str_303783"
+}
+
+lipSync caption/vo_1_2_20_40_1
+{
+	text		"#str_303631"
+}
+
+lipSync caption/vo_1_2_22_20_1
+{
+	text		"#str_300716"
+}
+
+lipSync caption/vo_1_2_22_30_1
+{
+	text		"#str_300717"
+}
+
+lipSync caption/vo_1_2_22_40_1
+{
+	text		"#str_300719"
+}
+
+lipSync caption/vo_1_2_22_40_2
+{
+	text		"#str_239259"
+}
+
+lipSync caption/vo_1_2_22_40_3
+{
+	text		"#str_239260"
+}
+
+lipSync caption/vo_1_2_22_40_4
+{
+	text		"#str_300722"
+}
+
+lipSync caption/vo_1_2_3_20_1
+{
+	text		"#str_300498"
+}
+
+lipSync caption/vo_1_2_3_22_1
+{
+	text		"#str_300499"
+}
+
+lipSync caption/vo_1_2_3_30_1
+{
+	text		"#str_300500"
+}
+
+lipSync caption/vo_1_2_8_100_1
+{
+	text		"#str_300279"
+}
+
+lipSync caption/vo_1_2_8_100_2
+{
+	text		"#str_300280"
+}
+
+lipSync caption/vo_1_2_8_100_3
+{
+	text		"#str_300281"
+}
+
+lipSync caption/vo_1_2_8_100_4
+{
+	text		"#str_300282"
+}
+
+lipSync caption/vo_1_2_8_100_5
+{
+	text		"#str_300283"
+}
+
+lipSync caption/vo_1_2_8_100_6
+{
+	text		"#str_239057"
+}
+
+lipSync caption/vo_1_2_8_102_1
+{
+	text		"#str_300288"
+}
+
+lipSync caption/vo_1_2_8_102_2
+{
+	text		"#str_300289"
+}
+
+lipSync caption/vo_1_2_8_102_3
+{
+	text		"#str_300290"
+}
+
+lipSync caption/vo_1_2_8_15_1
+{
+	text		"#str_300298"
+}
+
+lipSync caption/vo_1_2_8_15_2
+{
+	text		"#str_300299"
+}
+
+lipSync caption/vo_1_2_8_20_2
+{
+	text		"#str_300301"
+}
+
+lipSync caption/vo_1_2_8_30_1
+{
+	text		"#str_239064"
+}
+
+lipSync caption/vo_1_2_8_30_2
+{
+	text		"#str_300316"
+}
+
+lipSync caption/vo_1_2_8_30_5
+{
+	text		"#str_300317"
+}
+
+lipSync caption/vo_1_2_8_30_6
+{
+	text		"#str_300318"
+}
+
+lipSync caption/vo_1_2_8_31_1
+{
+	text		"#str_300319"
+}
+
+lipSync caption/vo_1_2_8_31_2
+{
+	text		"#str_239065"
+}
+
+lipSync caption/vo_1_2_8_31_3
+{
+	text		"#str_239066"
+}
+
+lipSync caption/vo_1_2_8_32_1
+{
+	text		"#str_300322"
+}
+
+lipSync caption/vo_1_2_8_32_2
+{
+	text		"#str_239067"
+}
+
+lipSync caption/vo_1_2_8_32_3
+{
+	text		"#str_239068"
+}
+
+lipSync caption/vo_1_2_8_40_1
+{
+	text		"#str_300325"
+}
+
+lipSync caption/vo_1_2_8_50_1
+{
+	text		"#str_300326"
+}
+
+lipSync caption/vo_1_2_8_50_2
+{
+	text		"#str_300327"
+}
+
+lipSync caption/vo_1_2_8_51_1
+{
+	text		"#str_300328"
+}
+
+lipSync caption/vo_1_2_8_61_1
+{
+	text		"#str_239069"
+}
+
+lipSync caption/vo_1_2_8_70_1
+{
+	text		"#str_239070"
+}
+
+lipSync caption/vo_1_2_8_70_2
+{
+	text		"#str_300331"
+}
+
+lipSync caption/vo_1_2_8_80_1
+{
+	text		"#str_300332"
+}
+
+lipSync caption/vo_1_2_8_90_1
+{
+	text		"#str_300333"
+}
+
+lipSync caption/vo_1_2_8_90_2
+{
+	text		"#str_300334"
+}
+
+lipSync caption/vo_1_2_9_20_3
+{
+	text		"#str_301255"
+}
+
+lipSync caption/vo_1_2_9_40_3
+{
+	text		"#str_300191"
+}
+
+lipSync caption/vo_1_2_9_42_1
+{
+	text		"#str_300347"
+}
+
+lipSync caption/vo_1_2_9_42_2
+{
+	text		"#str_300348"
+}
+
+lipSync caption/vo_1_2_9_42_3
+{
+	text		"#str_300349"
+}
+
+lipSync caption/vo_1_2_9_53_1
+{
+	text		"#str_300353"
+}
+
+lipSync caption/vo_1_2_9_66_1
+{
+	text		"#str_301275"
+}
+
+lipSync caption/vo_1_2_9_68_2
+{
+	text		"#str_239399"
+}
+
+lipSync caption/vo_1_2_9_70_2
+{
+	text		"#str_239400"
+}
+
+lipSync caption/vo_1_2_9_80_1
+{
+	text		"#str_301281"
+}
+
+lipSync caption/vo_1_2_9_82_1
+{
+	text		"#str_301282"
+}
+
+lipSync caption/vo_1_2_9_82_2
+{
+	text		"#str_301283"
+}
+
+lipSync caption/vo_1_2_9_82_3
+{
+	text		"#str_301284"
+}
+
+lipSync caption/vo_2_1_1_67_3
+{
+	text		"#str_301346"
+}
+
+lipSync caption/vo_2_1_2_220_1
+{
+	text		"#str_239628"
+}
+
+lipSync caption/vo_2_1_2_230_1
+{
+	text		"#str_301787"
+}
+
+lipSync caption/vo_2_1_2_230_2
+{
+	text		"#str_301788"
+}
+
+lipSync caption/vo_2_1_2_230_3
+{
+	text		"#str_239629"
+}
+
+lipSync caption/vo_2_1_2_240_1
+{
+	text		"#str_239630"
+}
+
+lipSync caption/vo_2_1_2_300_1
+{
+	text		"#str_303821"
+}
+
+lipSync caption/vo_2_1_2_320_1
+{
+	text		"#str_301801"
+}
+
+lipSync caption/vo_2_1_2_330_1
+{
+	text		"#str_301802"
+}
+
+lipSync caption/vo_2_1_2_330_2
+{
+	text		"#str_239632"
+}
+
+lipSync caption/vo_2_1_2_330_4
+{
+	text		"#str_239634"
+}
+
+lipSync caption/vo_2_1_2_340_1
+{
+	text		"#str_239635"
+}
+
+lipSync caption/vo_2_2_10_195_1
+{
+	text		"#str_239337"
+}
+
+lipSync caption/vo_2_2_10_195_2
+{
+	text		"#str_239338"
+}
+
+lipSync caption/vo_2_2_10_195_3
+{
+	text		"#str_239339"
+}
+
+lipSync caption/vo_2_2_10_251_1
+{
+	text		"#str_239346"
+}
+
+lipSync caption/vo_2_2_10_251_10
+{
+	text		"#str_239355"
+}
+
+lipSync caption/vo_2_2_10_251_2
+{
+	text		"#str_239347"
+}
+
+lipSync caption/vo_2_2_10_251_3
+{
+	text		"#str_239348"
+}
+
+lipSync caption/vo_2_2_10_251_4
+{
+	text		"#str_239349"
+}
+
+lipSync caption/vo_2_2_10_251_5
+{
+	text		"#str_239350"
+}
+
+lipSync caption/vo_2_2_10_251_6
+{
+	text		"#str_239351"
+}
+
+lipSync caption/vo_2_2_10_251_7
+{
+	text		"#str_239352"
+}
+
+lipSync caption/vo_2_2_10_251_8
+{
+	text		"#str_239353"
+}
+
+lipSync caption/vo_2_2_10_251_9
+{
+	text		"#str_239354"
+}
+
+lipSync caption/vo_2_2_10_252_1
+{
+	text		"#str_301063"
+}
+
+lipSync caption/vo_2_2_10_253_0
+{
+	text		"#str_301064"
+}
+
+lipSync caption/vo_2_2_10_253_1
+{
+	text		"#str_301065"
+}
+
+lipSync caption/vo_2_2_10_254_1
+{
+	text		"#str_239356"
+}
+
+lipSync caption/vo_2_2_10_255_1
+{
+	text		"#str_239357"
+}
+
+lipSync caption/vo_2_2_10_256_1
+{
+	text		"#str_239358"
+}
+
+lipSync caption/vo_2_2_10_257_1
+{
+	text		"#str_239359"
+}
+
+lipSync caption/vo_2_2_10_258_1
+{
+	text		"#str_239360"
+}
+
+lipSync caption/vo_2_2_10_258_2
+{
+	text		"#str_239361"
+}
+
+lipSync caption/vo_2_2_10_259_1
+{
+	text		"#str_239362"
+}
+
+lipSync caption/vo_2_2_10_259_2
+{
+	text		"#str_239363"
+}
+
+lipSync caption/vo_2_2_10_259_3
+{
+	text		"#str_239364"
+}
+
+lipSync caption/vo_2_2_10_260_1
+{
+	text		"#str_239365"
+}
+
+lipSync caption/vo_2_2_10_261_1
+{
+	text		"#str_239366"
+}
+
+lipSync caption/vo_2_2_10_261_2
+{
+	text		"#str_239367"
+}
+
+lipSync caption/vo_2_2_10_262_1
+{
+	text		"#str_239368"
+}
+
+lipSync caption/vo_2_2_10_262_2
+{
+	text		"#str_239369"
+}
+
+lipSync caption/vo_2_2_10_262_3
+{
+	text		"#str_239370"
+}
+
+lipSync caption/vo_2_2_10_262_4
+{
+	text		"#str_239371"
+}
+
+lipSync caption/vo_2_2_10_262_5
+{
+	text		"#str_239372"
+}
+
+lipSync caption/vo_2_2_10_263_1
+{
+	text		"#str_239373"
+}
+
+lipSync caption/vo_2_2_10_263_2
+{
+	text		"#str_239374"
+}
+
+lipSync caption/vo_2_2_10_265_1
+{
+	text		"#str_301066"
+}
+
+lipSync caption/vo_2_2_10_270_1
+{
+	text		"#str_239375"
+}
+
+lipSync caption/vo_2_2_10_280_1
+{
+	text		"#str_239376"
+}
+
+lipSync caption/vo_2_2_10_290_1
+{
+	text		"#str_239377"
+}
+
+lipSync caption/vo_2_2_10_326_2
+{
+	text		"#str_301093"
+}
+
+lipSync caption/vo_2_2_19_120_1
+{
+	text		"#str_239383"
+}
+
+lipSync caption/vo_2_2_19_140_1
+{
+	text		"#str_239384"
+}
+
+lipSync caption/vo_2_2_20_10_1
+{
+	text		"#str_301149"
+}
+
+lipSync caption/vo_2_2_20_20_2
+{
+	text		"#str_301129"
+}
+
+lipSync caption/vo_2_2_20_310_1
+{
+	text		"#str_301150"
+}
+
+lipSync caption/vo_2_2_20_310_2
+{
+	text		"#str_301151"
+}
+
+lipSync caption/vo_2_2_20_310_3
+{
+	text		"#str_301152"
+}
+
+lipSync caption/vo_2_2_20_310_4
+{
+	text		"#str_239385"
+}
+
+lipSync caption/vo_2_2_20_40_2
+{
+	text		"#str_301134"
+}
+
+lipSync caption/vo_2_2_20_50_4
+{
+	text		"#str_301138"
+}
+
+lipSync caption/vo_2_2_20_60_1
+{
+	text		"#str_301139"
+}
+
+lipSync caption/vo_2_2_20_60_2
+{
+	text		"#str_301140"
+}
+
+lipSync caption/vo_2_2_3_130_1
+{
+	text		"#str_303764"
+}
+
+lipSync caption/vo_2_2_3_25_1
+{
+	text		"#str_300536"
+}
+
+lipSync caption/vo_2_2_4_120_1
+{
+	text		"#str_303799"
+}
+
+lipSync caption/vo_2_2_4_125_1
+{
+	text		"#str_239486"
+}
+
+lipSync caption/vo_2_2_4_152_1
+{
+	text		"#str_301531"
+}
+
+lipSync caption/vo_2_2_4_74_1
+{
+	text		"#str_239488"
+}
+
+lipSync caption/vo_2_2_4_74_2
+{
+	text		"#str_239489"
+}
+
+lipSync caption/vo_2_2_4_74_3
+{
+	text		"#str_239490"
+}
+
+lipSync caption/vo_2_2_4_90_1
+{
+	text		"#str_303803"
+}
+
+lipSync caption/vo_2_2_7_50_1
+{
+	text		"#str_301849"
+}
+
+lipSync caption/vo_2_2_7_60_1
+{
+	text		"#str_301850"
+}
+
+lipSync caption/vo_3_1_0_10_1
+{
+	text		"#str_301153"
+}
+
+lipSync caption/vo_3_1_0_20_1
+{
+	text		"#str_301154"
+}
+
+lipSync caption/vo_3_1_0_30_1
+{
+	text		"#str_301155"
+}
+
+lipSync caption/vo_3_1_0_40_1
+{
+	text		"#str_301156"
+}
+
+lipSync caption/vo_3_1_0_50_1
+{
+	text		"#str_301157"
+}
+
+lipSync caption/vo_3_1_0_60_1
+{
+	text		"#str_301158"
+}
+
+lipSync caption/vo_3_1_0_70_1
+{
+	text		"#str_301159"
+}
+
+lipSync caption/vo_3_1_0_80_1
+{
+	text		"#str_301160"
+}
+
+lipSync caption/vo_3_1_14_10_1
+{
+	text		"#str_301489"
+}
+
+lipSync caption/vo_3_1_14_110_2
+{
+	text		"#str_301511"
+}
+
+lipSync caption/vo_3_1_14_110_3
+{
+	text		"#str_303670"
+}
+
+lipSync caption/vo_3_1_14_135_3
+{
+	text		"#str_303675"
+}
+
+lipSync caption/vo_3_1_14_140_1
+{
+	text		"#str_239466"
+}
+
+lipSync caption/vo_3_1_14_140_6
+{
+	text		"#str_303681"
+}
+
+lipSync caption/vo_3_1_14_175_2
+{
+	text		"#str_303684"
+}
+
+lipSync caption/vo_3_1_14_20_1
+{
+	text		"#str_301490"
+}
+
+lipSync caption/vo_3_1_14_30_1
+{
+	text		"#str_301491"
+}
+
+lipSync caption/vo_3_1_14_60_1
+{
+	text		"#str_239456"
+}
+
+lipSync caption/vo_3_1_14_6_1
+{
+	text		"#str_301498"
+}
+
+lipSync caption/vo_3_1_14_6_3
+{
+	text		"#str_239457"
+}
+
+lipSync caption/vo_3_1_14_6_5
+{
+	text		"#str_301502"
+}
+
+lipSync caption/vo_3_1_14_70_1
+{
+	text		"#str_239458"
+}
+
+lipSync caption/vo_3_1_14_80_1
+{
+	text		"#str_301505"
+}
+
+lipSync caption/vo_3_1_15_50_1
+{
+	text		"#str_239473"
+}
+
+lipSync caption/vo_3_1_15_50_3
+{
+	text		"#str_239474"
+}
+
+lipSync caption/vo_3_1_1_10_1
+{
+	text		"#str_301575"
+}
+
+lipSync caption/vo_3_1_1_120_1
+{
+	text		"#str_301579"
+}
+
+lipSync caption/vo_3_1_1_135_1
+{
+	text		"#str_301580"
+}
+
+lipSync caption/vo_3_1_1_135_2
+{
+	text		"#str_301581"
+}
+
+lipSync caption/vo_3_1_1_140_1
+{
+	text		"#str_301582"
+}
+
+lipSync caption/vo_3_1_1_145_1
+{
+	text		"#str_301583"
+}
+
+lipSync caption/vo_3_1_1_20_1
+{
+	text		"#str_301586"
+}
+
+lipSync caption/vo_3_1_1_20_2
+{
+	text		"#str_301587"
+}
+
+lipSync caption/vo_3_1_1_20_3
+{
+	text		"#str_301588"
+}
+
+lipSync caption/vo_3_1_1_30_1
+{
+	text		"#str_301589"
+}
+
+lipSync caption/vo_3_1_1_35_1
+{
+	text		"#str_301590"
+}
+
+lipSync caption/vo_3_1_1_50_1
+{
+	text		"#str_301591"
+}
+
+lipSync caption/vo_3_1_1_55_1
+{
+	text		"#str_301592"
+}
+
+lipSync caption/vo_3_1_1_70_1
+{
+	text		"#str_301593"
+}
+
+lipSync caption/vo_3_1_1_70_2
+{
+	text		"#str_301594"
+}
+
+lipSync caption/vo_3_1_1_80_1
+{
+	text		"#str_301595"
+}
+
+lipSync caption/vo_3_1_1_85_1
+{
+	text		"#str_301596"
+}
+
+lipSync caption/vo_3_1_20_100_1
+{
+	text		"#str_301354"
+}
+
+lipSync caption/vo_3_1_20_100_2
+{
+	text		"#str_301355"
+}
+
+lipSync caption/vo_3_1_20_100_3
+{
+	text		"#str_301356"
+}
+
+lipSync caption/vo_3_1_20_10_1
+{
+	text		"#str_301360"
+}
+
+lipSync caption/vo_3_1_20_20_1
+{
+	text		"#str_301380"
+}
+
+lipSync caption/vo_3_1_20_20_2
+{
+	text		"#str_301381"
+}
+
+lipSync caption/vo_3_1_20_20_3
+{
+	text		"#str_301382"
+}
+
+lipSync caption/vo_3_1_20_30_1
+{
+	text		"#str_301383"
+}
+
+lipSync caption/vo_3_1_20_30_2
+{
+	text		"#str_301384"
+}
+
+lipSync caption/vo_3_1_20_30_3
+{
+	text		"#str_301385"
+}
+
+lipSync caption/vo_3_1_20_30_4
+{
+	text		"#str_301386"
+}
+
+lipSync caption/vo_3_1_20_30_5
+{
+	text		"#str_239428"
+}
+
+lipSync caption/vo_3_1_20_35_1
+{
+	text		"#str_301388"
+}
+
+lipSync caption/vo_3_1_20_35_2
+{
+	text		"#str_301389"
+}
+
+lipSync caption/vo_3_1_20_60_1
+{
+	text		"#str_239429"
+}
+
+lipSync caption/vo_3_1_20_60_2
+{
+	text		"#str_301398"
+}
+
+lipSync caption/vo_3_1_22_10_1
+{
+	text		"#str_239430"
+}
+
+lipSync caption/vo_3_1_22_10_2
+{
+	text		"#str_301407"
+}
+
+lipSync caption/vo_3_1_22_40_1
+{
+	text		"#str_301411"
+}
+
+lipSync caption/vo_3_1_22_40_2
+{
+	text		"#str_301412"
+}
+
+lipSync caption/vo_3_1_22_40_3
+{
+	text		"#str_301413"
+}
+
+lipSync caption/vo_3_1_22_50_1
+{
+	text		"#str_301414"
+}
+
+lipSync caption/vo_3_1_22_50_2
+{
+	text		"#str_301415"
+}
+
+lipSync caption/vo_3_1_22_50_3
+{
+	text		"#str_301416"
+}
+
+lipSync caption/vo_3_1_22_50_4
+{
+	text		"#str_301417"
+}
+
+lipSync caption/vo_3_1_22_70_1
+{
+	text		"#str_301419"
+}
+
+lipSync caption/vo_3_1_24_10_1
+{
+	text		"#str_301425"
+}
+
+lipSync caption/vo_3_1_24_20_1
+{
+	text		"#str_301426"
+}
+
+lipSync caption/vo_3_1_24_30_1
+{
+	text		"#str_301427"
+}
+
+lipSync caption/vo_3_1_24_30_2
+{
+	text		"#str_301428"
+}
+
+lipSync caption/vo_3_1_24_30_3
+{
+	text		"#str_301429"
+}
+
+lipSync caption/vo_3_1_24_30_4
+{
+	text		"#str_239431"
+}
+
+lipSync caption/vo_3_1_24_40_1
+{
+	text		"#str_301431"
+}
+
+lipSync caption/vo_3_1_24_42_1
+{
+	text		"#str_301432"
+}
+
+lipSync caption/vo_3_1_24_44_1
+{
+	text		"#str_301433"
+}
+
+lipSync caption/vo_3_1_24_50_1
+{
+	text		"#str_301434"
+}
+
+lipSync caption/vo_3_1_2_100_1
+{
+	text		"#str_301597"
+}
+
+lipSync caption/vo_3_1_2_10_2
+{
+	text		"#str_301599"
+}
+
+lipSync caption/vo_3_1_2_110_1
+{
+	text		"#str_301676"
+}
+
+lipSync caption/vo_3_1_2_120_1
+{
+	text		"#str_301677"
+}
+
+lipSync caption/vo_3_1_2_125_1
+{
+	text		"#str_301678"
+}
+
+lipSync caption/vo_3_1_2_145_1
+{
+	text		"#str_301680"
+}
+
+lipSync caption/vo_3_1_2_160_2
+{
+	text		"#str_301682"
+}
+
+lipSync caption/vo_3_1_2_180_1
+{
+	text		"#str_239575"
+}
+
+lipSync caption/vo_3_1_2_190_1
+{
+	text		"#str_301684"
+}
+
+lipSync caption/vo_3_1_2_200_1
+{
+	text		"#str_301686"
+}
+
+lipSync caption/vo_3_1_2_35_1
+{
+	text		"#str_239538"
+}
+
+lipSync caption/vo_3_1_2_50_1
+{
+	text		"#str_301606"
+}
+
+lipSync caption/vo_3_1_2_50_2
+{
+	text		"#str_301607"
+}
+
+lipSync caption/vo_3_1_2_55_1
+{
+	text		"#str_301608"
+}
+
+lipSync caption/vo_3_1_2_70_1
+{
+	text		"#str_301609"
+}
+
+lipSync caption/vo_3_1_2_70_2
+{
+	text		"#str_301610"
+}
+
+lipSync caption/vo_3_1_2_80_1
+{
+	text		"#str_301611"
+}
+
+lipSync caption/vo_3_1_2_80_2
+{
+	text		"#str_239539"
+}
+
+lipSync caption/vo_3_1_2_85_1
+{
+	text		"#str_301613"
+}
+
+lipSync caption/vo_3_1_2_85_2
+{
+	text		"#str_239572"
+}
+
+lipSync caption/vo_3_1_2_90_1
+{
+	text		"#str_239540"
+}
+
+lipSync caption/vo_3_1_2_90_2
+{
+	text		"#str_301616"
+}
+
+lipSync caption/vo_3_1_2_90_3
+{
+	text		"#str_301617"
+}
+
+lipSync caption/vo_3_1_32_30_1
+{
+	text		"#str_301436"
+}
+
+lipSync caption/vo_3_1_34_10_1
+{
+	text		"#str_301437"
+}
+
+lipSync caption/vo_3_1_34_20_1
+{
+	text		"#str_301439"
+}
+
+lipSync caption/vo_3_1_34_20_2
+{
+	text		"#str_301440"
+}
+
+lipSync caption/vo_3_1_34_20_3
+{
+	text		"#str_301441"
+}
+
+lipSync caption/vo_3_1_34_20_4
+{
+	text		"#str_301442"
+}
+
+lipSync caption/vo_3_1_34_20_5
+{
+	text		"#str_301443"
+}
+
+lipSync caption/vo_3_1_34_20_6
+{
+	text		"#str_301444"
+}
+
+lipSync caption/vo_3_1_34_20_7
+{
+	text		"#str_301445"
+}
+
+lipSync caption/vo_3_1_34_30_1
+{
+	text		"#str_301446"
+}
+
+lipSync caption/vo_3_1_34_30_2
+{
+	text		"#str_301447"
+}
+
+lipSync caption/vo_3_1_34_30_3
+{
+	text		"#str_301448"
+}
+
+lipSync caption/vo_3_1_3_140_1
+{
+	text		"#str_301626"
+}
+
+lipSync caption/vo_3_1_3_140_2
+{
+	text		"#str_301627"
+}
+
+lipSync caption/vo_3_1_3_140_3
+{
+	text		"#str_301628"
+}
+
+lipSync caption/vo_3_1_3_150_2
+{
+	text		"#str_301630"
+}
+
+lipSync caption/vo_3_1_3_160_1
+{
+	text		"#str_239544"
+}
+
+lipSync caption/vo_3_1_3_170_1
+{
+	text		"#str_301633"
+}
+
+lipSync caption/vo_3_1_3_170_2
+{
+	text		"#str_301634"
+}
+
+lipSync caption/vo_3_1_3_170_3
+{
+	text		"#str_301635"
+}
+
+lipSync caption/vo_3_1_3_180_2
+{
+	text		"#str_303804"
+}
+
+lipSync caption/vo_3_1_3_25_1
+{
+	text		"#str_239546"
+}
+
+lipSync caption/vo_3_1_3_50_1
+{
+	text		"#str_239547"
+}
+
+lipSync caption/vo_3_1_3_50_2
+{
+	text		"#str_239548"
+}
+
+lipSync caption/vo_3_1_3_50_3
+{
+	text		"#str_239549"
+}
+
+lipSync caption/vo_3_1_3_55_1
+{
+	text		"#str_239550"
+}
+
+lipSync caption/vo_3_1_3_57_1
+{
+	text		"#str_239551"
+}
+
+lipSync caption/vo_3_1_3_60_1
+{
+	text		"#str_239552"
+}
+
+lipSync caption/vo_3_1_3_60_2
+{
+	text		"#str_301652"
+}
+
+lipSync caption/vo_3_1_3_70_1
+{
+	text		"#str_239553"
+}
+
+lipSync caption/vo_3_1_3_80_1
+{
+	text		"#str_239554"
+}
+
+lipSync caption/vo_3_1_3_90_1
+{
+	text		"#str_301655"
+}
+
+lipSync caption/vo_3_1_4_80_1
+{
+	text		"#str_301665"
+}
+
+lipSync caption/vo_3_1_5_1_1
+{
+	text		"#str_239612"
+}
+
+lipSync caption/vo_3_1_5_1_2
+{
+	text		"#str_301689"
+}
+
+lipSync caption/vo_3_1_5_1_3
+{
+	text		"#str_239613"
+}
+
+lipSync caption/vo_3_1_5_1_4
+{
+	text		"#str_301690"
+}
+
+lipSync caption/vo_3_1_5_2_2
+{
+	text		"#str_303808"
+}
+
+lipSync caption/vo_3_2_1_10_1
+{
+	text		"#str_300519"
+}
+
+lipSync caption/vo_3_2_1_10_6
+{
+	text		"#str_303762"
+}
+
+lipSync caption/vo_3_2_1_40_1
+{
+	text		"#str_300521"
+}
+
+lipSync caption/vo_3_2_9_10_1
+{
+	text		"#str_303763"
+}
+
+lipSync caption/vo_3_2_9_20_1
+{
+	text		"#str_300529"
+}
+
+lipSync caption/vo_3_2_9_30_1
+{
+	text		"#str_239112"
+}
+
+lipSync caption/vo_3_2_9_30_2
+{
+	text		"#str_239113"
+}
+
+lipSync caption/vo_3_2_9_30_3
+{
+	text		"#str_239114"
+}
+
+lipSync caption/vo_3_2_9_30_4
+{
+	text		"#str_239115"
+}
+
+lipSync caption/vo_3_2_9_30_5
+{
+	text		"#str_239116"
+}
+
+lipSync caption/vo_3_2_9_30_6
+{
+	text		"#str_239117"
+}
+
+lipSync caption/vo_pa_dispersal_10
+{
+	text		"#str_239118"
+}
+
+lipSync caption/vo_pa_dispersal_100
+{
+	text		"#str_239127"
+}
+
+lipSync caption/vo_pa_dispersal_20
+{
+	text		"#str_239119"
+}
+
+lipSync caption/vo_pa_dispersal_30
+{
+	text		"#str_239120"
+}
+
+lipSync caption/vo_pa_dispersal_40
+{
+	text		"#str_239121"
+}
+
+lipSync caption/vo_pa_dispersal_50
+{
+	text		"#str_239122"
+}
+
+lipSync caption/vo_pa_dispersal_60
+{
+	text		"#str_239123"
+}
+
+lipSync caption/vo_pa_dispersal_70
+{
+	text		"#str_239124"
+}
+
+lipSync caption/vo_pa_dispersal_80
+{
+	text		"#str_239125"
+}
+
+lipSync caption/vo_pa_dispersal_90
+{
+	text		"#str_239126"
+}
+
+lipSync caption/vo_pa_med_10
+{
+	text		"#str_239417"
+}
+
+lipSync caption/vo_pa_med_20
+{
+	text		"#str_239418"
+}
+
+lipSync caption/vo_pa_med_30
+{
+	text		"#str_239419"
+}
+
+lipSync caption/vo_pa_med_40
+{
+	text		"#str_239420"
+}
+
+lipSync caption/vo_pa_med_50
+{
+	text		"#str_239421"
+}
+
+lipSync caption/vo_pa_med_60
+{
+	text		"#str_239422"
+}
+
+lipSync caption/vo_pa_med_70
+{
+	text		"#str_239423"
+}
+
+lipSync caption/vo_pa_med_80
+{
+	text		"#str_239424"
+}
+
+lipSync caption/vo_pa_network1_10
+{
+	text		"#str_239432"
+}
+
+lipSync caption/vo_pa_network1_20
+{
+	text		"#str_239433"
+}
+
+lipSync caption/vo_pa_network1_30
+{
+	text		"#str_239434"
+}
+
+lipSync caption/vo_pa_network2_10
+{
+	text		"#str_239437"
+}
+
+lipSync caption/vo_pa_network2_20
+{
+	text		"#str_239438"
+}
+
+lipSync caption/vo_pa_network2_30
+{
+	text		"#str_239439"
+}
+
+lipSync caption/vo_pa_network2_40
+{
+	text		"#str_239440"
+}
+
+lipSync caption/vo_pa_network2_50
+{
+	text		"#str_239441"
+}
+
+lipSync caption/vo_pa_process1_10
+{
+	text		"#str_239460"
+}
+
+lipSync caption/vo_pa_process1_20
+{
+	text		"#str_239461"
+}
+
+lipSync caption/vo_pa_process1_30
+{
+	text		"#str_239462"
+}
+
+lipSync caption/vo_pa_process1_40
+{
+	text		"#str_239463"
+}
+
+lipSync caption/vo_pa_process1_50
+{
+	text		"#str_239464"
+}
+
+lipSync caption/vo_pa_process2_10
+{
+	text		"#str_239467"
+}
+
+lipSync caption/vo_pa_process2_20
+{
+	text		"#str_239468"
+}
+
+lipSync caption/vo_pa_process2_30
+{
+	text		"#str_239469"
+}
+
+lipSync caption/vo_pa_process2_40
+{
+	text		"#str_239470"
+}
+
+lipSync caption/vo_pa_process2_50
+{
+	text		"#str_239471"
+}
+
+lipSync caption/vo_pa_process2_60
+{
+	text		"#str_239472"
+}
+
+lipSync caption/vo_pa_putra_10
+{
+	text		"#str_239479"
+}
+
+lipSync caption/vo_pa_putra_20
+{
+	text		"#str_239480"
+}
+
+lipSync caption/vo_pa_putra_30
+{
+	text		"#str_239481"
+}
+
+lipSync caption/vo_pa_putra_40
+{
+	text		"#str_239482"
+}
+
+lipSync caption/vo_pa_putra_50
+{
+	text		"#str_239483"
+}
+
+lipSync caption/vo_pa_putra_60
+{
+	text		"#str_239484"
+}
+
+lipSync caption/vo_pa_putra_70
+{
+	text		"#str_239485"
+}
+
+lipSync caption/vo_pa_recomp_10
+{
+	text		"#str_239492"
+}
+
+lipSync caption/vo_pa_recomp_20
+{
+	text		"#str_400385"
+}
+
+lipSync caption/vo_pa_recomp_30
+{
+	text		"#str_239493"
+}
+
+lipSync caption/vo_pa_storage1_10
+{
+	text		"#str_239559"
+}
+
+lipSync caption/vo_pa_storage1_100
+{
+	text		"#str_239568"
+}
+
+lipSync caption/vo_pa_storage1_110
+{
+	text		"#str_239569"
+}
+
+lipSync caption/vo_pa_storage1_120
+{
+	text		"#str_239570"
+}
+
+lipSync caption/vo_pa_storage1_130
+{
+	text		"#str_239571"
+}
+
+lipSync caption/vo_pa_storage1_20
+{
+	text		"#str_239560"
+}
+
+lipSync caption/vo_pa_storage1_30
+{
+	text		"#str_239561"
+}
+
+lipSync caption/vo_pa_storage1_40
+{
+	text		"#str_239562"
+}
+
+lipSync caption/vo_pa_storage1_50
+{
+	text		"#str_239563"
+}
+
+lipSync caption/vo_pa_storage1_60
+{
+	text		"#str_239564"
+}
+
+lipSync caption/vo_pa_storage1_70
+{
+	text		"#str_239565"
+}
+
+lipSync caption/vo_pa_storage1_80
+{
+	text		"#str_239566"
+}
+
+lipSync caption/vo_pa_storage1_90
+{
+	text		"#str_239567"
+}
+
+lipSync caption/vo_pa_storage2_10
+{
+	text		"#str_239577"
+}
+
+lipSync caption/vo_pa_tram1_10
+{
+	text		"#str_239617"
+}
+
+lipSync caption/vo_pa_tram1_20
+{
+	text		"#str_239618"
+}
+
+lipSync caption/vo_pa_tram1_30
+{
+	text		"#str_239619"
+}
+
+lipSync caption/vo_pa_tram1_40
+{
+	text		"#str_239620"
+}
+
+lipSync caption/vo_pa_tram1_50
+{
+	text		"#str_239621"
+}
+
+lipSync caption/vo_pa_walker_10
+{
+	text		"#str_239636"
+}
+
+lipSync caption/vo_pa_walker_20
+{
+	text		"#str_239637"
+}
+
+lipSync caption/vo_pa_walker_30
+{
+	text		"#str_239638"
+}
+
+lipSync caption/vo_pa_walker_40
+{
+	text		"#str_239639"
+}
+
+lipSync caption/vo_pa_walker_50
+{
+	text		"#str_239640"
+}
+
+lipSync caption/vo_pa_waste_10
+{
+	text		"#str_239648"
+}
+
+lipSync caption/vo_pa_waste_20
+{
+	text		"#str_239649"
+}
+
+lipSync caption/vo_pa_waste_30
+{
+	text		"#str_239650"
+}
+
+lipSync caption/vo_pa_waste_40
+{
+	text		"#str_239651"
+}
+
+lipSync caption/vo_pa_waste_50
+{
+	text		"#str_239652"
+}
+
+lipSync caption/vo_pa_waste_60
+{
+	text		"#str_239653"
+}
