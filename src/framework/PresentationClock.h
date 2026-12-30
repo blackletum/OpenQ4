@@ -16,12 +16,16 @@ public:
 	// Half a second: longer than the 0.4 s beat between 60 Hz and 62.5 tics.
 	static constexpr double LAG_WINDOW_TICKS = 32.0;
 
-	void Reset() { valid = false; }
+	void Reset() {
+		valid = false;
+		lastRead = (std::numeric_limits<int>::min)();
+	}
 	double SampleTimeMilliseconds() const { return lastObserved; }
 
-	// hz: how often a new tic arrives, which is 62.5 in the campaign. lagWindow: the
-	// tics whose least lag counts as a boundary that moved. 0 makes up to 1 ms of
-	// any lag on every tic, which network games still do until their own change.
+	// For the drawing, and for every request of a network game. hz: how often a new
+	// tic arrives, which is 62.5 in the campaign. lagWindow: the tics whose least lag
+	// counts as a boundary that moved. 0 makes up to 1 ms of any lag on every tic,
+	// which network games still do until their own change.
 	float Phase(int gameTime, int gameStep, double hz, double now, bool frozen, double lagWindow = LAG_WINDOW_TICKS) {
 		if (!(hz > 0.0) || gameStep <= 0 || !std::isfinite(now)) {
 			Reset();
@@ -31,9 +35,10 @@ public:
 		// Widen before subtracting: a map reset or signed game-clock wrap must
 		// reseed transient presentation without overflowing authoritative time.
 		const std::int64_t delta = std::int64_t(gameTime) - anchorGame;
-		if (!valid || frozen || hz != rate || gameStep != step || delta < 0 ||
-			delta > std::int64_t(gameStep) * 4 || now < lastObserved ||
-			(delta > 0 && now - anchorReal > period * 4)) {
+		if (frozen || StartsOver(delta, gameStep, hz, now)) {
+			if (delta < 0 || hz != rate) {	// a load, or a match after the campaign
+				lastRead = (std::numeric_limits<int>::min)();
+			}
 			anchorReal = now;
 			lastMaterial = gameTime;
 			valid = true;
@@ -75,15 +80,57 @@ public:
 		return frozen ? 1.0f : float((std::max)(0.0, (std::min)(1.0, (now - anchorReal) / period)));
 	}
 
+	// The phase at a moment that is not the drawing's, which must not teach the clock
+	// anything: the first observation of a tic is what it believes. The campaign asks
+	// inside a tic too, and where a driver waits for V-Sync before the scene is
+	// sampled, that is 13 ms before the drawing sees the tic. Every tic then seemed to
+	// be that much earlier than it was drawn, and the picture stood at the newest one.
+	float Read(int gameTime, int gameStep, double hz, double now, bool frozen) const {
+		if (frozen || !(hz > 0.0) || gameStep <= 0 || !std::isfinite(now)) {
+			return 1.0f;
+		}
+		const std::int64_t delta = std::int64_t(gameTime) - anchorGame;
+		if (StartsOver(delta, gameStep, hz, now)) {
+			return 0.0f;	// as the next drawing will
+		}
+		const double period = 1000.0 / hz;
+		const double boundary = anchorReal + double(delta) / gameStep * period;
+		return float((std::max)(0.0, (std::min)(1.0, (now - boundary) / period)));
+	}
+
 	int MaterialTime(int gameTime, int gameStep, float phase) {
-		const int offset = int((std::max)(0.0, (std::min)(double(gameStep), double(phase) * gameStep)));
-		const std::int64_t candidate = std::int64_t(gameTime) + offset;
-		const int bounded = int((std::min)(candidate, std::int64_t((std::numeric_limits<int>::max)())));
-		lastMaterial = (std::max)(lastMaterial, bounded);
+		lastMaterial = (std::max)((std::max)(lastMaterial, lastRead), MaterialAt(gameTime, gameStep, phase));
 		return lastMaterial;
 	}
 
+	// The same for a phase that was only read. Neither runs behind a time the other
+	// has given. One more than a tic ahead is from before a load, which only the next
+	// drawing notices.
+	int ReadMaterialTime(int gameTime, int gameStep, float phase) {
+		const std::int64_t newest = std::int64_t(gameTime) + gameStep;
+		int material = MaterialAt(gameTime, gameStep, phase);
+		if (lastMaterial <= newest) {
+			material = (std::max)(material, lastMaterial);
+		}
+		if (lastRead <= newest) {
+			material = (std::max)(material, lastRead);
+		}
+		return lastRead = material;
+	}
+
 private:
+	bool StartsOver(std::int64_t delta, int gameStep, double hz, double now) const {
+		return !valid || hz != rate || gameStep != step || delta < 0 ||
+			delta > std::int64_t(gameStep) * 4 || now < lastObserved ||
+			(delta > 0 && now - anchorReal > 1000.0 / hz * 4);
+	}
+
+	static int MaterialAt(int gameTime, int gameStep, float phase) {
+		const int offset = int((std::max)(0.0, (std::min)(double(gameStep), double(phase) * gameStep)));
+		const std::int64_t candidate = std::int64_t(gameTime) + offset;
+		return int((std::min)(candidate, std::int64_t((std::numeric_limits<int>::max)())));
+	}
+
 	void RestartLagWindow() {
 		leastLate = (std::numeric_limits<double>::max)();
 		lagTicks = owedLag = 0.0;
@@ -91,6 +138,7 @@ private:
 
 	bool valid = false;
 	int anchorGame = 0, lastMaterial = 0, step = 0;
+	int lastRead = (std::numeric_limits<int>::min)();
 	double anchorReal = 0.0, lastObserved = 0.0, rate = 0.0;
 	double leastLate = 0.0, lagTicks = 0.0, owedLag = 0.0;
 };

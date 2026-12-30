@@ -72,8 +72,22 @@ as a step. The sample never runs backwards and the phase still cannot pass the
 newest tick. In VR the clock is read, as the headset releases a frame after it
 began.
 
-The game asks inside a tick as well, because the player's think calculates the
-render view. No answer may therefore be kept for the rest of the frame: without
+In the campaign only the drawing teaches the phase clock when a tick began:
+`PreparePlayerSceneForRender` takes the one sample that moves the anchor, the lag
+window and the last observed time. The game asks inside a tick as well, because the
+player's think calculates the render view, and there are requests from outside a
+prepared scene. All of those only read (`PresentationClock::Read`). They get the
+phase from the anchor carried forward by the ticks since, 0 where the next drawing
+will start over (no drawing yet, a load, more than four ticks without one, as in a
+skipped cutscene) and 1 while the menu holds the scene. The first observation of a
+tick is what the clock believes, so a request inside it must not count: where a
+driver waits for V-Sync before the scene is sampled, it comes 13 ms before the
+drawing at 60 fps. Every tick then seemed that much too early, the picture stood at
+the newest one for much of the 0.4 s beat and jumped at its end. Material time read
+that way and drawn never runs behind the other. In a network game every request
+still teaches the clock.
+
+No answer for the sample time may be kept for the rest of the frame either: without
 V-Sync the drawing would get the time at which the tick asked. Every request gets
 the clock instead or, under V-Sync, the frame's one planned time, and the usual
 distance is measured to the frame's last request, which is the drawing's.
@@ -90,8 +104,9 @@ there (median of ten runs), against 26% with 60 ticks a second and the clock, an
 old rhythm would lower that further.
 
 Network games keep both former rules, the clock and the lag made up on every tick.
-Their own change has to drop the two `isMultiplayer` cases in
-`GetPresentationTicFraction` and the `lagWindow` argument, besides the pace itself.
+Their own change has to drop the `isMultiplayer` cases in
+`GetPresentationTicFraction` and `GetPresentationTimeMsec` and the `lagWindow`
+argument, besides the pace itself.
 
 `PreparePlayerSceneForRender` freezes `presentationClockSample` before camera,
 entity, weapon and material consumers run. `EndPresentationSceneForRender`
@@ -111,13 +126,15 @@ paced by a cap, by a V-Sync wait in the swap and by one on either side of the
 sample, compares the drawn position with the time each frame is shown, and runs
 stalls, loads, rate changes and V-Sync being switched. Frames with no tick, one or
 more ask before, inside and after them; without V-Sync the answers have to equal
-the clock exactly. Network games are held to a
-copy of their former rule. A synthetic authoritative event
+the clock exactly, and the phase clock has to be the one that only the drawing ever
+asked. Network games are held to a copy of their former rule, also right after a
+campaign. A synthetic authoritative event
 ledger is identical across presentation caps; it is a policy test, not a claim
 to replay the entire game.
 
 `ui_retained_pause.py` compiles the actual SP clock methods against a deterministic
-clock and renderer recorder, including repeated reads of a frozen scene.
+clock and renderer recorder, including repeated reads of a frozen scene and a
+request inside a tick long before the drawing.
 The recovered `presentation_interpolation_contract.py` protects both in-tree
 games' presentation-only ownership, restoration and admission paths. Its old
 Python copies of clock algorithms were removed in favor of the native policy

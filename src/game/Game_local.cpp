@@ -6454,7 +6454,7 @@ void idGameLocal::PreparePlayerSceneForRender( idPlayer *player, bool menuPaused
 	// fraction.  Animation lives on the previous-to-current interval, whereas
 	// renderView.time is the current tic plus the same elapsed offset.
 	const int authoritativeInterval = Max( 0, time - previousTime );
-	presentationClockSample = GetPresentationTicFraction();
+	presentationClockSample = GetPresentationTicFraction( true );
 	presentationSceneFraction = GetPresentationInterpolationFraction();
 	const int maxSequentialInterval = static_cast<int>( idMath::Ceil( common->GetUserCmdMsecFloat() ) );
 	const bool sequentialInterval = authoritativeInterval > 0 && authoritativeInterval <= maxSequentialInterval &&
@@ -11057,9 +11057,14 @@ by scheduling noise but never early, so an observation earlier than the predicte
 boundary is real information about a faster clock and is followed at once, while
 lateness is corrected at a strict crawl.  The anchor settles on the minimum
 observed lag, which is the boundary itself.
+
+Only the drawing may teach the clock that. In the campaign the player's think asks
+for the time inside a tic, long before the drawing where a driver waits for V-Sync
+before the scene is sampled, and would make every tic seem that much too early. So
+every request but the one that prepares the scene only reads.
 ================
 */
-float idGameLocal::GetPresentationTicFraction( void ) const {
+float idGameLocal::GetPresentationTicFraction( bool drawing ) const {
 	if ( presentationClockSample >= 0.0f ) {
 		return presentationClockSample;
 	}
@@ -11074,8 +11079,11 @@ float idGameLocal::GetPresentationTicFraction( void ) const {
 	const double realTime = isMultiplayer
 		? idLib::sys->GetClockTicks() * 1000.0 / idLib::sys->ClockTicksPerSecond()
 		: common->GetPresentationSampleTime();
-	return presentationClock.Phase( time, Max( 1, GetMSec() ), GetTicRate(), realTime,
-		!isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused ),
+	const bool frozen = !isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused );
+	if ( !isMultiplayer && !drawing ) {
+		return presentationClock.Read( time, Max( 1, GetMSec() ), GetTicRate(), realTime, frozen );
+	}
+	return presentationClock.Phase( time, Max( 1, GetMSec() ), GetTicRate(), realTime, frozen,
 		isMultiplayer ? 0.0 : openq4::PresentationClock::LAG_WINDOW_TICKS );
 }
 
@@ -11091,7 +11099,11 @@ int idGameLocal::GetPresentationTimeMsec( void ) const {
 		return time;
 	}
 
-	return presentationClock.MaterialTime( time, Max( 0, GetMSec() ), GetPresentationTicFraction() );
+	const float fraction = GetPresentationTicFraction();
+	if ( !isMultiplayer && presentationClockSample < 0.0f ) {
+		return presentationClock.ReadMaterialTime( time, Max( 0, GetMSec() ), fraction );
+	}
+	return presentationClock.MaterialTime( time, Max( 0, GetMSec() ), fraction );
 }
 
 /*

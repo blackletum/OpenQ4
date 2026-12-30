@@ -134,13 +134,20 @@ def check_source_root(source_root: str) -> dict[str, str]:
     require(game_local_h, "presentationClockSample", context)
     clear = function(game_local_cpp, "void idGameLocal::Clear( void )", context)
     require(clear, "presentationClock.Reset();", context)
-    tic_fraction = function(game_local_cpp, "float idGameLocal::GetPresentationTicFraction( void ) const", context)
+    tic_fraction = function(game_local_cpp, "float idGameLocal::GetPresentationTicFraction( bool drawing ) const", context)
     require(tic_fraction, "presentationClock.Phase", context)
+    # Only the drawing may teach the campaign's clock when a tic began (#315).
+    require_before(tic_fraction, "if ( !isMultiplayer && !drawing ) {", "return presentationClock.Read(", context)
+    require_before(tic_fraction, "return presentationClock.Read(", "return presentationClock.Phase(", context)
+    require(game_local_h, "GetPresentationTicFraction( bool drawing = false ) const;", context)
+    if game_local_cpp.count("GetPresentationTicFraction( true )") != 1:
+        raise AssertionError(f"{context}: only PreparePlayerSceneForRender may teach the presentation clock")
     require(tic_fraction, "idLib::sys->GetClockTicks()", context)
     require(tic_fraction, "return presentationClockSample;", context)
     reject(tic_fraction, "Sys_Milliseconds", context)
     clock = function(game_local_cpp, "int idGameLocal::GetPresentationTimeMsec( void ) const", context)
     require(clock, "GetPresentationTicFraction()", context)
+    require_before(clock, "return presentationClock.ReadMaterialTime(", "return presentationClock.MaterialTime(", context)
     fraction = function(game_local_cpp, "float idGameLocal::GetPresentationInterpolationFraction( void ) const", context)
     require_before(fraction, "return presentationSceneFraction;", "return GetPresentationTicFraction();", context)
 
@@ -162,6 +169,8 @@ def check_source_root(source_root: str) -> dict[str, str]:
     require(prepare, "player->IsPresentationViewInterpolated()", f"{context} one-clock scene gate")
     require(prepare, "UpdatePresentationEntityPoses();", f"{context} movers follow the camera clock")
     require(prepare, "ClearPresentationEntityPoses();", f"{context} authoritative-camera fallback")
+    require_before(prepare, "presentationClockSample = GetPresentationTicFraction( true );",
+                   "presentationSceneFraction = GetPresentationInterpolationFraction();", f"{context} the drawing's own sample")
     require(prepare, "presentationSceneFraction = GetPresentationInterpolationFraction();", f"{context} freezes one draw fraction")
     require(prepare, "const int authoritativeInterval = Max( 0, time - previousTime );", f"{context} previous-to-current interval")
     require(prepare, "idMath::Ceil( common->GetUserCmdMsecFloat() )", f"{context} sequential animation interval")

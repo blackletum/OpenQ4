@@ -231,7 +231,7 @@ static Motion Drawn(Pacing pacing, double hz, int swapInterval, double refreshHz
 		for (int tic = frames.before + 1; tic <= frames.seen; ++tic) {
 			const double asked = sample.Sample(frames.start + 0.2 * (tic - frames.before));
 			CHECK(asked >= last);
-			clock.Phase(tic * 16, 16, 62.5, asked, false);
+			clock.Read(tic * 16, 16, 62.5, asked, false);
 			last = asked;
 		}
 		const double at = sample.Sample(frames.now);
@@ -390,15 +390,17 @@ static void RequestsAroundTics() {
 				const int swap = mode == ChangingOver ? i / second % 2 : mode;
 				sample.BeginFrame(frames.start, swap, hz);
 				double first = 0;
-				const auto ask = [&](double now, int tic) {
+				const auto ask = [&](double now, int tic, bool drawing = false) {
 					const double at = sample.Sample(now);
 					CHECK(at >= last);
 					if (mode == WithoutVSync || (swap == 0 && calm > 40)) CHECK(at == now);
 					if (swap == 1 && calm > 150 && hz < 200 && first > 0) CHECK(at == first);
 					if (first == 0) first = at;
 					last = at;
+					if (!drawing) return clock.Read(tic * 16, 16, 62.5, at, false);
+					// The clock is the one that nobody but the drawing ever asked.
 					const float phase = clock.Phase(tic * 16, 16, 62.5, at, false);
-					if (mode == WithoutVSync) CHECK(phase == plain.Phase(tic * 16, 16, 62.5, now, false));
+					CHECK(phase == plain.Phase(tic * 16, 16, 62.5, at, false));
 					return phase;
 				};
 				const int tics = frames.seen - frames.before;
@@ -407,13 +409,106 @@ static void RequestsAroundTics() {
 				ask(frames.start + work * 0.01, frames.before);
 				for (int tic = 1; tic <= tics; ++tic) ask(frames.start + work * tic / (tics + 1.5), frames.before + tic);
 				const double game = frames.seen * 16.0;
-				const double drawn = game - 16 + 16.0 * ask(frames.now, frames.seen);
+				const double drawn = game - 16 + 16.0 * ask(frames.now, frames.seen, true);
 				CHECK(drawn <= game && drawn >= previous);
 				previous = drawn;
 			}
 		}
 	}
 	CHECK(ticsInAFrame[0] > 1000 && ticsInAFrame[1] > 1000 && ticsInAFrame[2] > 1000);
+}
+
+// Only the drawing teaches the clock. Sixty images a second under V-Sync, and a
+// driver that waits 13 ms before the scene is sampled: the player's think asks right
+// after the tic, long before the drawing sees it. A clock that believes that request
+// takes every tic for 13 ms too early, stands at the newest one and then jumps.
+static void OnlyTheDrawingTeaches() {
+	const double frame = 1000.0 / 60;
+	const auto worst = [&](bool taught) {
+		openq4::PresentationClock clock;
+		double previous = 0, furthest = 0;
+		int seen = 0;
+		for (int i = 0; i < 60 * 20; ++i) {
+			const double start = i * frame;
+			const int newest = int(start / 16.0);
+			for (int tic = seen + 1; tic <= newest; ++tic) {
+				if (taught) clock.Phase(tic * 16, 16, 62.5, start + 0.5, false);
+				else clock.Read(tic * 16, 16, 62.5, start + 0.5, false);
+			}
+			seen = newest;
+			const double drawn = newest * 16 - 16 + 16.0 * clock.Phase(newest * 16, 16, 62.5, start + 13.5, false);
+			CHECK(drawn <= newest * 16);
+			if (i > 120) furthest = (std::max)(furthest, std::abs(drawn - previous - frame));
+			previous = drawn;
+		}
+		return furthest;
+	};
+	CHECK(worst(false) < 0.05);
+	CHECK(worst(true) > 8.0);	// the test sees the fault
+
+	openq4::PresentationClock clock, fresh;
+	// Before the first drawing a request gets the tic itself and starts nothing.
+	CHECK(clock.Read(160, 16, 62.5, 1000, false) == 0.0f && clock.ReadMaterialTime(160, 16, 0.0f) == 160);
+	CHECK(clock.Read(160, 16, 62.5, 1010, false) == 0.0f);
+	CHECK(clock.Phase(160, 16, 62.5, 1012, false) == 0.0f && clock.SampleTimeMilliseconds() == 1012);
+	// Then it gets what the drawing would, for its own tic and for those since.
+	CHECK(Near(clock.Read(160, 16, 62.5, 1020, false), 0.5) && Near(clock.Read(176, 16, 62.5, 1032, false), 0.25));
+	CHECK(Near(clock.Read(208, 16, 62.5, 1068, false), 0.5) && clock.Read(208, 16, 62.5, 1200, false) == 0.0f);
+	CHECK(clock.Read(160, 16, 62.5, 1500, false) == 1.0f);	// an unchanged tic saturates
+	CHECK(clock.SampleTimeMilliseconds() == 1012 && Near(clock.Phase(160, 16, 62.5, 1016, false), 0.25));
+	// A skipped cutscene runs many tics without a drawing.
+	for (int tic = 1; tic <= 50; ++tic) {
+		const float phase = clock.Read(160 + tic * 16, 16, 62.5, 1016 + tic * 0.2, false);
+		CHECK(tic <= 4 || phase == 0.0f);
+		const int material = clock.ReadMaterialTime(160 + tic * 16, 16, phase);
+		CHECK(material >= 160 + tic * 16 && material <= 176 + tic * 16 && (tic <= 5 || material == 160 + tic * 16));
+	}
+	CHECK(clock.Phase(960, 16, 62.5, 1027, false) == 0.0f && Near(clock.Phase(960, 16, 62.5, 1031, false), 0.25));
+	// The menu holds the tic, and asking there does not hold the clock.
+	CHECK(clock.Read(960, 16, 62.5, 1033, true) == 1.0f && Near(clock.Read(960, 16, 62.5, 1035, false), 0.5));
+	// Another rate or step, or a clock that runs backwards, starts over at the drawing.
+	CHECK(clock.Read(960, 16, 60, 1035, false) == 0.0f && clock.Read(960, 8, 62.5, 1035, false) == 0.0f);
+	CHECK(clock.Read(960, 16, 62.5, 1000, false) == 0.0f && clock.Read(960, 16, 0, 1035, false) == 1.0f);
+	CHECK(clock.Read(960, 0, 62.5, 1035, false) == 1.0f);
+	CHECK(clock.Read(960, 16, 62.5, std::numeric_limits<double>::quiet_NaN(), false) == 1.0f);
+	CHECK(Near(clock.Phase(960, 16, 62.5, 1035, false), 0.5));
+	CHECK(clock.Read(960, 16, 62.5, 1034, false) == 0.0f);
+	// Whichever asks second, it does not get an earlier time than the first.
+	CHECK(clock.MaterialTime(960, 16, 0.5f) == 968 && clock.ReadMaterialTime(960, 16, 0.25f) == 968);
+	CHECK(clock.ReadMaterialTime(960, 16, 0.75f) == 972 && clock.MaterialTime(960, 16, 0.5f) == 972);
+	// A load, with and without a reset: the time from before it is gone.
+	CHECK(clock.MaterialTime(960, 16, 1.0f) == 976);
+	CHECK(clock.Read(96, 16, 62.5, 1036, false) == 0.0f && clock.ReadMaterialTime(96, 16, 0.0f) == 96);
+	CHECK(clock.Phase(96, 16, 62.5, 1037, false) == 0.0f && clock.MaterialTime(96, 16, 0.0f) == 96);
+	CHECK(clock.ReadMaterialTime(96, 16, 1.0f) == 112);
+	CHECK(clock.Phase(32, 16, 62.5, 1038, false) == 0.0f && clock.MaterialTime(32, 16, 0.0f) == 32);
+	CHECK(clock.Phase(96, 16, 62.5, 1039, false) == 0.0f && clock.ReadMaterialTime(96, 16, 1.0f) == 112);
+	clock.Reset();
+	CHECK(clock.Read(96, 16, 62.5, 1040, false) == 0.0f);
+	CHECK(clock.Phase(96, 16, 62.5, 1041, false) == 0.0f && clock.MaterialTime(96, 16, 0.0f) == 96);
+
+	// Reads and drawings in any order: effects and lights never run backwards, never
+	// ahead of the newest tic's interval, and the clock is as if nobody had read it.
+	Frames chance(Cap, 60);
+	clock.Reset();
+	double now = 5000;
+	int game = 0, last = 0;
+	for (int i = 0; i < 200000; ++i) {
+		const double kind = chance.Unit();
+		now += kind < 0.001 ? 200 * chance.Unit() : 9 * chance.Unit();
+		if (kind < 0.0005) { game = 0; clock.Reset(); fresh.Reset(); last = 0; }
+		else if (chance.Unit() < 0.5) game += 16 * (1 + int(6 * chance.Unit() * chance.Unit() * chance.Unit()));
+		int material;
+		if (chance.Unit() < 0.4) {
+			const float phase = clock.Phase(game, 16, 62.5, now, false);
+			CHECK(phase == fresh.Phase(game, 16, 62.5, now, false));
+			material = clock.MaterialTime(game, 16, phase);
+		} else {
+			material = clock.ReadMaterialTime(game, 16, clock.Read(game, 16, 62.5, now, false));
+		}
+		CHECK(material >= last && material >= game && material <= game + 16);
+		last = material;
+	}
 }
 
 // Network games draw as they did before #315: any lag of a tic is followed by up
@@ -456,6 +551,19 @@ static void NetworkGamesDrawAsBefore() {
 		}
 		CHECK(differs || hz <= 60);
 	}
+	// A match after the campaign, at any time next to the last one the campaign read.
+	for (int game = 800; game < 1100; game += 16) {
+		openq4::PresentationClock after, fresh;
+		after.Phase(960, 16, 62.5, 100, false);
+		CHECK(after.ReadMaterialTime(960, 16, 1.0f) == 976);
+		for (int i = 0; i < 12; ++i) {
+			const double now = 101 + i * 7.0;
+			const int tic = game + i / 3 * 16;
+			const float phase = after.Phase(tic, 16, 60, now, false, 0);
+			CHECK(phase == fresh.Phase(tic, 16, 60, now, false, 0));
+			CHECK(after.MaterialTime(tic, 16, phase) == fresh.MaterialTime(tic, 16, phase));
+		}
+	}
 }
 
 static void XRDelta() {
@@ -472,6 +580,6 @@ static void XRDelta() {
 }
 
 int main() {
-	Boundaries(); WrapAndMapping(); LongRunAndCaps(); SteadyMotion(); Discontinuities(); SampleTimeFitsTheScreen(); SampleTimeFollows(); RequestsAroundTics(); NetworkGamesDrawAsBefore(); XRDelta();
-	std::puts("presentation clock: fractional phase, clocks, caps, steady motion, sample time, network games, breaks, jitter, catch-up, pause, reset, wrap and XR deltas passed");
+	Boundaries(); WrapAndMapping(); LongRunAndCaps(); SteadyMotion(); Discontinuities(); SampleTimeFitsTheScreen(); SampleTimeFollows(); RequestsAroundTics(); OnlyTheDrawingTeaches(); NetworkGamesDrawAsBefore(); XRDelta();
+	std::puts("presentation clock: fractional phase, clocks, caps, steady motion, sample time, reads, network games, breaks, jitter, catch-up, pause, reset, wrap and XR deltas passed");
 }

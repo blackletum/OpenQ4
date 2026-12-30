@@ -51,7 +51,7 @@ struct idGameLocal {
     int GetDemoState()const{return demo?DEMO_PLAYING:0;}
     bool IsTimeDemo()const{return timedemo;}
     double GetTicRate()const;
-    float GetPresentationTicFraction()const;
+    float GetPresentationTicFraction(bool drawing=false)const;
     float GetPresentationInterpolationFraction()const;
     int GetPresentationTimeMsec()const;
     void EndPresentationSceneForRender();
@@ -63,20 +63,23 @@ struct idGameLocal {
     return declarations + constants + '\n' + bodies + r'''
 int main(){
     idGameLocal game;
-    assert(game.GetPresentationTicFraction()==0);
-    realTime+=8;assert(game.GetPresentationTicFraction()==.5f);
+    // Asked before the first drawing, the campaign shows the tic itself.
+    assert(game.GetPresentationTicFraction()==0 && game.GetPresentationTimeMsec()==100);
+    realTime+=5;assert(game.GetPresentationTicFraction(true)==0);
+    realTime+=8;assert(game.GetPresentationTicFraction()==.5f && game.GetPresentationTicFraction(true)==.5f);
     game.presentationMenuPaused=true;
     // A long ordinary pause must never periodically re-anchor at fraction zero,
     // move the camera backwards or invalidate an otherwise unchanged scene.
     for(int i=0;i<1000;++i){
         realTime+=13;
+        assert(game.GetPresentationTicFraction(true)==1);
         assert(game.GetPresentationTicFraction()==1 && game.GetPresentationInterpolationFraction()==1);
         assert(game.GetPresentationTimeMsec()==game.time);
     }
     game.EndPresentationSceneForRender();assert(!game.presentationMenuPaused);
-    assert(game.GetPresentationTicFraction()==0);
+    assert(game.GetPresentationTicFraction(true)==0);
     realTime+=8;assert(game.GetPresentationTicFraction()==.5f && game.GetPresentationTimeMsec()==108);
-    game.time+=16;realTime+=8;assert(game.GetPresentationTicFraction()<.00001f);
+    game.time+=16;realTime+=8;assert(game.GetPresentationTicFraction()<.00001f && game.GetPresentationTicFraction(true)<.00001f);
     g_stopTime.value=true;assert(game.GetPresentationTicFraction()==1 && game.GetPresentationTimeMsec()==116);
     // Multiplayer keeps its running simulation/presentation clock even if a
     // caller supplies the pause hint or the single-player diagnostic stop flag.
@@ -106,13 +109,24 @@ int main(){
     // clock itself, and follows any lag of a tic by up to 1 ms. The campaign takes
     // its frame's sample time and leaves an ordinary lag alone.
     idGameLocal campaign,network;network.isMultiplayer=true;
-    assert(campaign.GetPresentationTicFraction()==0 && network.GetPresentationTicFraction()==0);
+    assert(campaign.GetPresentationTicFraction(true)==0 && network.GetPresentationTicFraction()==0);
     const double began=realTime;
     campaign.time+=16;network.time+=16;
     realTime=began+16+5;frameOffset=2;
-    assert(std::fabs(campaign.GetPresentationTicFraction()-(5+2)/16.0)<1e-5);
+    assert(std::fabs(campaign.GetPresentationTicFraction(true)-(5+2)/16.0)<1e-5);
     realTime=began+1000.0/60+5;
     assert(std::fabs(network.GetPresentationTicFraction()-(5-1)/(1000.0/60))<1e-5);
+    // Under V-Sync a driver may wait 13 ms before the scene is sampled. The player's
+    // think asks as soon as the tic runs, long before the drawing sees it; that must
+    // not move the clock, or the drawing would stand at the newest tic.
+    frameOffset=0;
+    idGameLocal waiting;
+    const double drawn=realTime;
+    assert(waiting.GetPresentationTicFraction(true)==0);
+    waiting.time+=16;realTime=drawn+3.5;
+    assert(waiting.GetPresentationTicFraction()==0 && waiting.GetPresentationInterpolationFraction()==0 && waiting.GetPresentationTimeMsec()==116);
+    realTime=drawn+1000.0/60;
+    assert(std::fabs(waiting.GetPresentationTicFraction(true)-(1000.0/60-16)/16)<1e-5);
     std::puts("retained pause: long menu pause holds the authoritative scene clock; resume, stop-time, multiplayer, demo and fixed-step capture contracts passed");
 }
 '''

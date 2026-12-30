@@ -1084,7 +1084,7 @@ public:
 // RAVEN END
 	int						GetSpawnId( const idEntity *ent ) const;
 	double					GetTicRate( void ) const;
-	float					GetPresentationTicFraction( void ) const;
+	float					GetPresentationTicFraction( bool drawing = false ) const;
 	void					RecordPresentationClockSample( void );
 	int						GetPresentationTimeMsec( void ) const;
 	int						GetPresentationAnimationTimeMsec( void ) const { return presentationAnimationTime; }
