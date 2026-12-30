@@ -1506,6 +1506,7 @@ def main() -> None:
         "\t\t29,\n\t\t-24,\n\t\t-88,\n\t\t980,\n\t\t22.0f",
         # AUDIO's last row ends at 543: 9 steps of 24 bring it into the 250 high canvas.
         "\t\t9,\n\t\t-24,\n\t\t-84,\n\t\t546,\n\t\t24.0f",
+        '"audio menu scroll step", 0, 9 )',
         "contentHeight = 924;",
         "24.0f",
     ):

@@ -244,7 +244,7 @@ def main():
                   cue('TAIL_HELD', 'short').get('time') == cue('TAIL_HELD', 'short').get('duration', 0) - 1 and
                   not cue('TAIL_GONE', 'short'),
               'audio_settings_reached': 'GUI_ACTION set_b_audio ' in log and
-                  'HUD_STATE source=guis/mainmenu.gui key=gui_set_audio_scroll value=9' in log,
+                  re.findall(r'^HUD_STATE source=guis/mainmenu\.gui key=gui_set_audio_scroll value=(\d+)', log, re.M)[-1:] == ['9'],
               'no_document_error': not re.search(r'(?:WARNING|ERROR).*subtitles\.rui', log)}
     saved = root / 'save/baseoq4/subtitle-settings.cfg'
     settings = saved.read_text() if saved.exists() else ''
