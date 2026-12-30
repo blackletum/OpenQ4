@@ -76,6 +76,7 @@ jobs:
   metadata:
     name: Release Metadata
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       current_version: ${{ steps.version.outputs.current_version }}
       latest_release_tag: ${{ steps.version.outputs.latest_release_tag }}
@@ -2322,6 +2323,7 @@ jobs:
     needs: [metadata, content_packs, builds, android, apple_mobile]
     if: ${{ needs.builds.result == 'success' && inputs.generate_linux_arm64_evidence_candidate == false && needs.android.result == 'success' && needs.content_packs.result == 'success' && (needs.apple_mobile.result == 'success' || (inputs.include_apple_mobile_sideload == false && needs.apple_mobile.result == 'skipped')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: write
 
@@ -2988,6 +2990,7 @@ jobs:
     needs: [metadata, release]
     if: ${{ needs.release.result == 'success' && inputs.draft == false && inputs.rehearsal == false }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
