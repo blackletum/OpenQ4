@@ -649,9 +649,11 @@ static const rvDeclLipSync* SoundHelmetLipSync( const char* shaderName, const ch
 // transcript, for its leadin; variants need an explicit full sample-path
 // lipSync declaration. When the installed lip-sync data has no usable text for
 // a single-sample shader's leadin, a helmet-radio copy takes its dry line's
-// transcript, and failing that the shader's own script line (its description,
-// cleaned by SoundScriptCaption) is the last resort: most radio chatter has no
-// other text. Filenames and missing localization keys are never transcripts.
+// transcript, failing that openQ4's own caption ("caption/<sample path>" or
+// "caption/<shader>", openq4_script_captions.lipsync), which languages can
+// translate, and failing that the shader's own script line (its description,
+// cleaned by SoundScriptCaption) is the last resort. Filenames and missing
+// localization keys are never transcripts.
 // status, when asked for, says why there is no text.
 static const char* SoundTranscriptText( const idSoundShader* shader, const idSoundSample* sample, bool leadin, SoundTranscript* status ) {
 	const bool single = shader->GetNumEntries() == 1 && leadin;
@@ -670,14 +672,25 @@ static const char* SoundTranscriptText( const idSoundShader* shader, const idSou
 			return text;
 		}
 	}
-	// No installed text: say why, unless the dry line's transcript or the shader's
-	// script line can stand in.
+	// No installed text: say why, unless the dry line's transcript, openQ4's own
+	// caption or the shader's script line can stand in.
 	const auto untranscribed = [&]( SoundTranscript why ) -> const char* {
 		const rvDeclLipSync* dry = single ? SoundHelmetLipSync( shader->GetName(), key.c_str() ) : NULL;
 		const char* text = dry != NULL && dry->GetRawTranscribeText()[0] ? dry->GetSubtitleText() : NULL;
 		if( SoundSubtitleTextUsable( text ) ) {
 			if( status != NULL ) *status = SoundTranscript::Helmet;
 			return text;
+		}
+		idStr captionSample( "caption/" ); captionSample += key;
+		idStr captionShader( "caption/" ); captionShader += shader->GetName();
+		const char* captionNames[2] = { captionSample.c_str(), single ? captionShader.c_str() : NULL };
+		for( const char* name : captionNames ) {
+			const rvDeclLipSync* caption = name != NULL ? SoundDeclaredLipSync( name ) : NULL;
+			text = caption != NULL && caption->GetRawTranscribeText()[0] ? caption->GetSubtitleText() : NULL;
+			if( SoundSubtitleTextUsable( text ) ) {
+				if( status != NULL ) *status = SoundTranscript::Authored;
+				return text;
+			}
 		}
 		const char* script = single ? shader->GetScriptCaption() : NULL;
 		if( script != NULL && script[0] ) why = SoundTranscript::Script;
@@ -733,7 +746,7 @@ static bool SoundChannelSubtitle( idSoundWorldLocal* world, idSoundEmitterLocal*
 	if( !( flags & SSF_GLOBAL ) && !self ) {
 		const bool direct = ( flags & SSF_NO_OCCLUSION ) || !s_useOcclusion.GetBool();
 		SoundWorldApplyDistanceFalloff( audible, direct ? ( emitter->origin - world->listener.pos ).Length() : emitter->spatializedDistance,
-				channel->parms.minDistance, channel->parms.maxDistance );
+			channel->parms.minDistance, channel->parms.maxDistance );
 	}
 	if( !std::isfinite( audible ) || audible <= SOUND_WORLD_VOLUME_EPSILON ) return false;
 	SoundTranscript transcript = SoundTranscript::Undeclared;

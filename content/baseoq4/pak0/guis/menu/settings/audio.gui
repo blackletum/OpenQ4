@@ -18,7 +18,7 @@
 					noclip	0
 					windowDef set_audio_content
 					{
-						rect	-24,-84,640,522
+						rect	-24,-84,640,546
 						visible	1
 				windowDef set_audio_cat_levels
 				{
@@ -643,7 +643,7 @@
 					forecolor	1,1,1,0.8
 					matcolor	1,1,1,0.4
 					low	0
-					high	8
+					high	9
 					step	1
 					vertical	1
 					scrollbar	1

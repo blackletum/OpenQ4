@@ -6116,10 +6116,10 @@ static const mainMenuSettingsScrollPage_t MAINMENU_SETTINGS_SCROLL_PAGES[] = {
 		NULL,
 		36,
 		0,
-		8,
+		9,
 		-24,
 		-84,
-		522,
+		546,
 		24.0f
 	},
 	{

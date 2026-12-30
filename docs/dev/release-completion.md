@@ -16,6 +16,20 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Russian subtitles and sound effect captions (#307, #299)
+
+- **Russian subtitles.** With the language set to Russian, the original
+  campaign's dialogue and radio chatter have Russian subtitles.
+- **Translated stage directions.** Cues such as *(Furrow)* follow the menu
+  language.
+- **Sound Effects (CC)** is a new subtitle setting, off by default, under
+  **Settings → Game Options → Accessibility** (**Settings → Audio** in the
+  classic menus). It captions a few Strogg computer announcements so far, and
+  any effects a caption pack describes. A fuller set of effect captions is still
+  to come.
+- **What to do.** Nothing. Caption packs still take priority, and French, Italian
+  and Spanish dialogue keeps its translations.
+
 ## Unreleased — Black walls after a level change on Vulkan (#259)
 
 Switching away from the game while a level loads no longer leaves walls, models

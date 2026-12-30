@@ -22,9 +22,9 @@ PACK = 'This caption comes from an authored pack.'
 GAP = 'An authored pack can caption a line the game has no text for.'
 # An installed single-sample line without a lip-sync transcript, in each campaign.
 GAP_SHADERS = {False: 'vo_1_1_1_140_1', True: 'vo_7_6_2'}
-# Installed radio lines without a lip-sync transcript whose shader's script line
-# captions them: the stock one is written in Windows-1252, the Awakening one opens
-# with a speaker tag.
+# Installed radio lines without a lip-sync transcript: openQ4's own caption covers
+# the stock one, and its shader's script line the Awakening one, which opens with a
+# speaker tag.
 SCRIPT_SHADERS = {False: 'vo_1_1_5_100_1', True: 'vo_7_6_4'}
 # A marine's helmet-radio copy of a line whose dry recording has a transcript.
 HELMET_SHADER = 'vo_9_10_150_11_h'
@@ -233,8 +233,8 @@ def main():
               'authored_pack_line': cue('PACK', 'pack').get('source') == 'authored' and cue('PACK', 'pack').get('bytes') == len(PACK.encode()),
               'authored_pack_fills_installed_gap': phases.get('GAP', {}).get(gap, {}).get('source') == 'authored' and
                   phases.get('GAP', {}).get(gap, {}).get('bytes') == len(GAP.encode()),
-              # A radio line with no lip-sync text shows its shader's script line.
-              'script_line_fills_radio_gap': phases.get('SCRIPT', {}).get(script, {}).get('source') == 'script' and
+              # A radio line with no lip-sync text shows openQ4's caption or its script line.
+              'script_line_fills_radio_gap': phases.get('SCRIPT', {}).get(script, {}).get('source') == ('script' if args.awakening else 'authored') and
                   phases.get('SCRIPT', {}).get(script, {}).get('bytes', 0) > 0,
               # A helmet-radio copy shows its dry line's installed transcript.
               'helmet_line_shares_transcript': phases.get('HELMET', {}).get(HELMET_SHADER, {}).get('source') == 'installed' and

@@ -132,6 +132,23 @@ int main(){
 		// The implicit default the game makes up is not an authored declaration either.
 		manager.decls["subtitle/vo_line"]={"","",true};assert(!SoundTranscriptText(&spoken,&line,true,&status));
 		manager.decls["subtitle/vo_line"]={"raw","shader pack"};
+		manager.decls.erase("subtitle/vo_line");
+		// openQ4's own caption/ entries come after packs and installed text, whichever
+		// name either uses, so they never hide a translated line; they beat the script line.
+		spoken.script="Script line.";
+		manager.decls["caption/sound/vo/line"]={"raw","own caption"};
+		assert(std::string(SoundTranscriptText(&spoken,&line,true,&status))=="own caption"&&status==SoundTranscript::Authored);
+		manager.decls["vo_line"]={"raw","installed line"};
+		assert(std::string(SoundTranscriptText(&spoken,&line,true,&status))=="installed line"&&status==SoundTranscript::Text);
+		manager.decls.erase("vo_line");manager.decls["subtitle/vo_line"]={"raw","shader pack"};
+		assert(std::string(SoundTranscriptText(&spoken,&line,true,&status))=="shader pack"&&status==SoundTranscript::Authored);
+		manager.decls.erase("subtitle/vo_line");manager.decls["caption/sound/vo/line"]={"raw","#str_missing"};
+		assert(std::string(SoundTranscriptText(&spoken,&line,true,&status))=="Script line."&&status==SoundTranscript::Script);
+		manager.decls.erase("caption/sound/vo/line");manager.decls["caption/vo_line"]={"raw","own shader caption"};
+		assert(std::string(SoundTranscriptText(&spoken,&line,true,&status))=="own shader caption");
+		spoken.entries=2;assert(!SoundTranscriptText(&spoken,&line,true,&status));spoken.entries=1;
+		manager.decls.erase("caption/vo_line");spoken.script="";
+		manager.decls["subtitle/vo_line"]={"raw","shader pack"};
 		// Transcribed lines take the slots first; markers only fill what is left.
 		Shader other;other.name="vo_other";idSoundSample otherLine;otherLine.name="sound/vo/other.wav";
 		idSoundChannel bark=voice,third=voice;bark.soundShader=&other;bark.leadinSample=&otherLine;bark.startTime=90;
@@ -270,7 +287,7 @@ int main(){
 		speech.hardwareVoice=nullptr;fx.hardwareVoice=nullptr;report();assert(diagnostic=="SOUND_DIALOGUE_END channels=0\n");
 		soundSystemLocal.world=nullptr;report();assert(diagnostic=="SOUND_DIALOGUE_END channels=0\n");
 	}
-	 // Closed captions: dialogue stays visible in both modes; explicitly captioned
+	// Closed captions: dialogue stays visible in both modes; explicitly captioned
 	// effects show only when CC is on; uncaptioned effects never get a missing marker.
 	{
 		ui_subtitleUntranscribed.value = true;
