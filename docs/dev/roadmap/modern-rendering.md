@@ -1,6 +1,6 @@
 # Modern rendering engine
 
-> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.15.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
+> **Development status:** This document describes the current source tree and its evidence, not the contents of the latest available 0.16.0 package. The 0.14.0 release was withdrawn. See [release status](../../user/release-status.md).
 
 Part of the [openQ4 development roadmap](../roadmap.md), which carries the summary and the open-task list. This document holds the full checkpoints, acceptance conditions and evidence; update both together, as [maintaining the roadmap](maintaining.md) describes.
 
@@ -34,6 +34,14 @@ emissive-surface fill lights, physically reactive decals, selectable filmic
 tone mappers with scotopic adaptation and 3D color-grading LUTs, stock-asset
 auto-PBR / drop-in sidecar texture maps, screen-tile transparency overdraw
 capping with cross-emitter batching, and IES photometric light profiles.
+
+Native test runs of the 29 December 2026 round (REN-02, 16, 23, 28, 29 and 31):
+366 of 366 pass on Windows x64 (MSVC), 403 of 403 on WSL2 Linux with GCC under
+ASan+UBSan, as CI runs them, and 348 of 348 on FreeBSD 14.5. The 16
+multithreading tests pass under TSan. With Clang under ASan+UBSan 400 of 403
+pass: UBSan reports undefined behaviour in `openq4-idlist` and
+`openq4-advanced-lighting-core`, in code this round did not change, and the
+updater was not built there.
 
 | Task / state | Completed points and evidence | Remaining completion subpoints |
 | --- | --- | --- |
@@ -1856,10 +1864,10 @@ capping with cross-emitter batching, and IES photometric light profiles.
   player outlines, GUIs, films and refraction let a hidden object change the
   picture. Those objects now stay, or are asked about where they are drawn.
   All 42 live runs pass on OpenGL and Vulkan, and pictures of one moment are
-  byte-identical with culling on and off. Auto mode takes about 36% off the heavy
-  q4dm1 view at 1280×720 on both (paired rounds at full speed, on a noisy machine)
-  and stays within about 3% of off on light views. Forced mode is for tests and
-  slower than off on cheap views.
+  byte-identical with culling on and off. Auto mode takes 33% (OpenGL) and 25%
+  (Vulkan) off the median frame of the heavy q4dm1 view at 1280×720, timed again
+  with nothing else running, and stays within about 3% of off on light views.
+  Forced mode is for tests and slower than off on cheap views.
   `r_occlusionCulling` stays `0`.
   Progress, 29 December 2026 (final round): a camera subview, a camera sweep with 16
   animated characters and both off-axis eyes of the OpenXR test runtime are
