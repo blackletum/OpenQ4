@@ -23,6 +23,49 @@ def reject(haystack: str, needle: str, context: str) -> None:
         raise AssertionError(f"Unexpected {needle!r} in {context}")
 
 
+# Pull requests read the compiler cache; only other events write it.
+SAVE_CACHE_CONDITION = (
+    "        if: always() && steps.changes.outputs.docs_only != 'true'"
+    " && steps.compiler-cache.outcome == 'success' && github.event_name != 'pull_request'"
+)
+
+
+def validate_compiler_cache(source: str) -> None:
+    order = [
+        source.index(token)
+        for token in (
+            "              ccache \\\n",
+            "      - name: Restore sanitizer compiler cache\n",
+            "      - name: Run sanitizer build\n",
+            "      - name: Save sanitizer compiler cache\n" + SAVE_CACHE_CONDITION + "\n",
+        )
+    ]
+    if order != sorted(order):
+        raise AssertionError("the sanitizer job must restore its compiler cache before the build and save it after")
+    require(source, "CCACHE_DIR: ${{ github.workspace }}/.tmp/ccache", "sanitizer compiler cache location")
+    require(source, "CCACHE_COMPILERCHECK: content", "sanitizer compiler cache compiler identity")
+    require(source, "        id: compiler-cache\n", "sanitizer compiler cache restore step")
+    require(source, "CCACHE_MAXSIZE: ", "sanitizer compiler cache size limit")
+    if source.count("path: .tmp/ccache\n") != 2:
+        raise AssertionError("the sanitizer job must restore and save the same compiler cache path")
+    # actions/cache itself would also save from pull requests.
+    reject(source, "uses: actions/cache@", "sanitizer compiler cache, which pull requests must only read")
+
+
+def validate_main_workflow() -> None:
+    # Pull requests can only read caches made on their base branch, so without
+    # this run on main every pull request would compile from nothing.
+    source = read(".github/workflows/main-sanitizer.yml")
+    require(source, "on:\n  push:\n    branches:\n      - main\n", "main sanitizer trigger")
+    require(source, "    uses: ./.github/workflows/commit-validation.yml\n", "main sanitizer job reuse")
+    require(source, "      only_jobs: linux-sanitizer\n", "main sanitizer job selection")
+    require(source, "cancel-in-progress: false", "main sanitizer cache refresh")
+    commit = read(".github/workflows/commit-validation.yml")
+    require(commit, "  workflow_call:\n    inputs:\n      only_jobs:\n", "commit validation reuse")
+    # The caller's event is a push, so a condition on the event would run every job.
+    reject(commit, "github.event_name != 'workflow_dispatch' ||", "commit validation job selection")
+
+
 def validate_commit_workflow() -> None:
     workflow = read(".github/workflows/commit-validation.yml")
     start = workflow.index("  linux-sanitizer:")
@@ -43,8 +86,10 @@ def validate_commit_workflow() -> None:
         if condition not in (
             "        if: steps.changes.outputs.docs_only != 'true'",
             "        if: always() && steps.changes.outputs.docs_only != 'true'",
+            SAVE_CACHE_CONDITION,
         ):
             raise AssertionError(f"Sanitizer step {name!r} must run unless only Markdown changed")
+    validate_compiler_cache(source)
     require(source, "Linux x64 ASan+UBSan Commit Validation", "commit validation sanitizer job")
     require(source, "runs-on: ubuntu-24.04", "commit validation sanitizer runner")
     require(source, "ASAN_OPTIONS: halt_on_error=1:detect_leaks=0", "commit validation ASan options")
@@ -221,6 +266,7 @@ def validate_sanitizer_test_linkage() -> None:
 
 def main() -> None:
     validate_commit_workflow()
+    validate_main_workflow()
     validate_push_workflow()
     validate_validation_runner()
     validate_documentation()

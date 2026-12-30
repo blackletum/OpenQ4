@@ -38,6 +38,7 @@ jobs:
     if: inputs.smoke_run_id == ''
     name: Resolve Universal2 Candidate Sources
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       source_sha: ${{ steps.resolve.outputs.source_sha }}
       game_sha: ${{ steps.resolve.outputs.game_sha }}
