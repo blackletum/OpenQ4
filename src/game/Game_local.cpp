@@ -11054,7 +11054,8 @@ float idGameLocal::GetPresentationTicFraction( void ) const {
 	}
 	const double realTime = idLib::sys->GetClockTicks() * 1000.0 / idLib::sys->ClockTicksPerSecond();
 	return presentationClock.Phase( time, Max( 1, GetMSec() ), common->GetUserCmdHz(), realTime,
-		!isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused ) );
+		!isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused ),
+		isMultiplayer ? 0.0 : openq4::PresentationClock::LAG_WINDOW_TICKS );
 }
 
 /*

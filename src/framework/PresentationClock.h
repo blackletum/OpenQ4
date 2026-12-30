@@ -13,10 +13,15 @@ namespace openq4 {
 // with fractional precision, NOT Sys_Milliseconds or an OpenXR XrTime.
 class PresentationClock {
 public:
+	// Half a second, which outlasts the beat of the usual display rates.
+	static constexpr double LAG_WINDOW_TICKS = 32.0;
+
 	void Reset() { valid = false; }
 	double SampleTimeMilliseconds() const { return lastObserved; }
 
-	float Phase(int gameTime, int gameStep, int hz, double now, bool frozen) {
+	// lagWindow: the tics whose least lag counts as a boundary that moved. 0 makes
+	// up to 1 ms of any lag on every tic, which network games still do.
+	float Phase(int gameTime, int gameStep, int hz, double now, bool frozen, double lagWindow = LAG_WINDOW_TICKS) {
 		if (hz <= 0 || gameStep <= 0 || !std::isfinite(now)) {
 			Reset();
 			return 1.0f;
@@ -31,11 +36,33 @@ public:
 			anchorReal = now;
 			lastMaterial = gameTime;
 			valid = true;
+			RestartLagWindow();
 		} else if (delta > 0) {
 			// Predict the boundary, rather than stamping the late draw time onto
-			// every tick. Early observations correct immediately; late ones creep.
-			anchorReal += (double(delta) / gameStep) * period;
-			anchorReal += (std::min)(now - anchorReal, 1.0);
+			// every tick. An early observation corrects immediately. A late one
+			// is normal: a draw sees a tic up to a frame after it ran, and that
+			// lag sweeps through its range whenever the display's rate is not a
+			// multiple of the tics'. Following it bent every motion. Only the
+			// least lag of a whole window can be a boundary that really moved,
+			// so only that much is made up, at most 1 ms a tick.
+			const double ticks = double(delta) / gameStep;
+			anchorReal += ticks * period;
+			const double late = now - anchorReal;
+			if (late <= 0.0) {
+				anchorReal = now;
+				RestartLagWindow();
+			} else {
+				leastLate = (std::min)(leastLate, late);
+				lagTicks += ticks;
+				if (lagTicks >= lagWindow) {
+					owedLag = leastLate;
+					leastLate = (std::numeric_limits<double>::max)();
+					lagTicks = 0.0;
+				}
+				const double creep = (std::min)(owedLag, 1.0);
+				anchorReal += creep;
+				owedLag -= creep;
+			}
 		}
 		anchorGame = gameTime;
 		lastObserved = now;
@@ -55,9 +82,15 @@ public:
 	}
 
 private:
+	void RestartLagWindow() {
+		leastLate = (std::numeric_limits<double>::max)();
+		lagTicks = owedLag = 0.0;
+	}
+
 	bool valid = false;
 	int anchorGame = 0, lastMaterial = 0, rate = 0, step = 0;
 	double anchorReal = 0.0, lastObserved = 0.0;
+	double leastLate = 0.0, lagTicks = 0.0, owedLag = 0.0;
 };
 
 // Host-clock frame delta for smooth turning. Predicted XR display time stays

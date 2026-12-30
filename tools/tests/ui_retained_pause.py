@@ -72,7 +72,7 @@ int main(){
     game.EndPresentationSceneForRender();assert(!game.presentationMenuPaused);
     assert(game.GetPresentationTicFraction()==0);
     realTime+=1000.0/120;assert(game.GetPresentationTicFraction()==.5f && game.GetPresentationTimeMsec()==108);
-    game.time+=16;realTime+=1000.0/120;assert(game.GetPresentationTicFraction()==0);
+    game.time+=16;realTime+=1000.0/120;assert(game.GetPresentationTicFraction()<.00001f);
     g_stopTime.value=true;assert(game.GetPresentationTicFraction()==1 && game.GetPresentationTimeMsec()==116);
     // Multiplayer keeps its running simulation/presentation clock even if a
     // caller supplies the pause hint or the single-player diagnostic stop flag.

@@ -37,7 +37,12 @@ owners remain authoritative; audio pause parity belongs to AUD-02/MP-04.
 
 The shared `PresentationClock` predicts a real tick boundary from each game
 delta rather than reanchoring to every late draw. Early observations correct
-immediately; late correction remains capped at 1 ms per tick. Long stalls with
+immediately. A late one is expected, since a draw sees a tick up to a frame after
+it ran and that lag sweeps through its range whenever the display rate is not a
+multiple of the tick rate. So only the least lag of each 32-tick window is made
+up, at most 1 ms per tick; following every lag pulled the phase back and forth
+several times a second. A reseed also empties the window. Network games keep
+the former rule until their own change. Long stalls with
 an unchanged game sample saturate at phase 1 instead of periodically cycling
 back to phase 0. More than four catch-up ticks, map/restore time reversal,
 backwards host time or a changed rate/step reset the transient epoch. All game
