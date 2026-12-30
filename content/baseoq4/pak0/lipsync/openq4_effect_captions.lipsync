@@ -1,0 +1,292 @@
+// What openQ4's closed captions say about sounds that are not speech (#299).
+// effect/<sound shader> covers every sample the shader may choose. Read only while
+// Sound Effects (CC) is on, and only for a sound no caption pack describes. Several
+// sounds share one description, so a firefight is one caption, not twenty.
+
+lipSync effect/berserker_growl { text "#str_231327" }
+lipSync effect/berserker_grunt { text "#str_231327" }
+lipSync effect/grunt_growl { text "#str_231327" }
+lipSync effect/grunt_anger { text "#str_231327" }
+lipSync effect/grunt_anger_noshakes { text "#str_231327" }
+lipSync effect/gunner_growl { text "#str_231327" }
+lipSync effect/smarine_growl { text "#str_231327" }
+lipSync effect/smarine_grunt { text "#str_231327" }
+lipSync effect/lt_tank_growl { text "#str_231327" }
+lipSync effect/network_guardian_growl { text "#str_231327" }
+lipSync effect/s_protector_growl { text "#str_231327" }
+lipSync effect/scientist_growl { text "#str_231327" }
+lipSync effect/sentry_growl { text "#str_231327" }
+lipSync effect/teleportdropper_growl { text "#str_231327" }
+lipSync effect/htank_grunt { text "#str_231327" }
+
+lipSync effect/berserker_alert { text "#str_231328" }
+lipSync effect/berserker_rush { text "#str_231328" }
+lipSync effect/berserker_range_attack { text "#str_231328" }
+lipSync effect/berserker_watchit { text "#str_231328" }
+lipSync effect/berserker_victory { text "#str_231328" }
+lipSync effect/berserker_moveup { text "#str_231328" }
+lipSync effect/berserker_mandown { text "#str_231328" }
+lipSync effect/grunt_sight { text "#str_231328" }
+lipSync effect/grunt_rush { text "#str_231328" }
+lipSync effect/grunt_adrenaline { text "#str_231328" }
+lipSync effect/gladiator_alert { text "#str_231328" }
+lipSync effect/gunner_alert { text "#str_231328" }
+lipSync effect/gunner_rush { text "#str_231328" }
+lipSync effect/gunner_checkfire { text "#str_231328" }
+lipSync effect/gunner_intro_yell { text "#str_231328" }
+lipSync effect/gunner_grenade_yell { text "#str_231328" }
+lipSync effect/gunner_mandown { text "#str_231328" }
+lipSync effect/gunner_moveup { text "#str_231328" }
+lipSync effect/smarine_alert { text "#str_231328" }
+lipSync effect/smarine_charge { text "#str_231328" }
+lipSync effect/lt_tank_alert { text "#str_231328" }
+lipSync effect/lt_tank_rush { text "#str_231328" }
+lipSync effect/lt_tank_victory { text "#str_231328" }
+lipSync effect/iron_maiden_alert { text "#str_231328" }
+lipSync effect/iron_maiden_attack { text "#str_231328" }
+lipSync effect/htank_alert { text "#str_231328" }
+lipSync effect/harvester_alert { text "#str_231328" }
+lipSync effect/harvester_alert_e3 { text "#str_231328" }
+lipSync effect/network_guardian_alert { text "#str_231328" }
+lipSync effect/s_protector_alert { text "#str_231328" }
+lipSync effect/scientist_alert { text "#str_231328" }
+lipSync effect/sentry_sight { text "#str_231328" }
+lipSync effect/strogg_hover_alert { text "#str_231328" }
+lipSync effect/teleportdropper_alert { text "#str_231328" }
+lipSync effect/roller_alert { text "#str_231328" }
+lipSync effect/brain_scream { text "#str_231328" }
+lipSync effect/brain_scream2 { text "#str_231328" }
+lipSync effect/brain_bellow { text "#str_231328" }
+
+lipSync effect/berserker_pain { text "#str_231329" }
+lipSync effect/grunt_pain { text "#str_231329" }
+lipSync effect/gladiator_pain { text "#str_231329" }
+lipSync effect/gunner_pain { text "#str_231329" }
+lipSync effect/makron_pain { text "#str_231329" }
+lipSync effect/smarine_pain { text "#str_231329" }
+lipSync effect/lt_tank_pain { text "#str_231329" }
+lipSync effect/htank_pain { text "#str_231329" }
+lipSync effect/harvester_pain { text "#str_231329" }
+lipSync effect/harvester_pain_e3 { text "#str_231329" }
+lipSync effect/network_guardian_pain { text "#str_231329" }
+lipSync effect/s_protector_pain { text "#str_231329" }
+lipSync effect/sentry_pain { text "#str_231329" }
+lipSync effect/teleportdropper_pain { text "#str_231329" }
+
+lipSync effect/berserker_death { text "#str_231330" }
+lipSync effect/grunt_death { text "#str_231330" }
+lipSync effect/gladiator_die { text "#str_231330" }
+lipSync effect/gunner_die { text "#str_231330" }
+lipSync effect/makron_death { text "#str_231330" }
+lipSync effect/smarine_die { text "#str_231330" }
+lipSync effect/lt_tank_die { text "#str_231330" }
+lipSync effect/iron_maiden_death { text "#str_231330" }
+lipSync effect/harvester_death { text "#str_231330" }
+lipSync effect/network_guardian_death { text "#str_231330" }
+lipSync effect/s_protector_death { text "#str_231330" }
+lipSync effect/sentry_die { text "#str_231330" }
+lipSync effect/teleportdropper_death { text "#str_231330" }
+
+lipSync effect/grunt_chatter_idle { text "#str_231331" }
+lipSync effect/grunt_chatter_combat { text "#str_231331" }
+lipSync effect/smarine_chatter { text "#str_231331" }
+lipSync effect/smarine_chatter_combat { text "#str_231331" }
+lipSync effect/htank_chatter { text "#str_231331" }
+lipSync effect/htank_chatter_combat { text "#str_231331" }
+lipSync effect/s_protector_chatter { text "#str_231331" }
+lipSync effect/s_protector_chatter_combat { text "#str_231331" }
+lipSync effect/sentry_chatter { text "#str_231331" }
+lipSync effect/sentry_chatter_combat { text "#str_231331" }
+
+lipSync effect/berserker_stomps { text "#str_231332" }
+lipSync effect/lt_tank_stomp { text "#str_231332" }
+lipSync effect/makron_steps { text "#str_231332" }
+lipSync effect/makron_stomp { text "#str_231332" }
+lipSync effect/harvester_steps { text "#str_231332" }
+lipSync effect/harvester_steps2 { text "#str_231332" }
+lipSync effect/harvester_steps_e3 { text "#str_231332" }
+lipSync effect/harvester_steps_cinematic { text "#str_231332" }
+lipSync effect/network_guardian_stomp { text "#str_231332" }
+lipSync effect/network_guardian_stomp_dirt { text "#str_231332" }
+lipSync effect/network_guardian_stomp_hollow_metal { text "#str_231332" }
+lipSync effect/network_guardian_stomp_water { text "#str_231332" }
+lipSync effect/network_guardian_stomp_attack { text "#str_231332" }
+lipSync effect/s_protector_step { text "#str_231332" }
+lipSync effect/gladiator_footsteps { text "#str_231332" }
+lipSync effect/gladiator_footsteps_dirt { text "#str_231332" }
+lipSync effect/gladiator_footsteps_hollow_metal { text "#str_231332" }
+lipSync effect/gladiator_footsteps_water { text "#str_231332" }
+
+lipSync effect/grunt_blaster { text "#str_231333" }
+lipSync effect/grunt_gatling { text "#str_231333" }
+lipSync effect/gladiator_blaster { text "#str_231333" }
+lipSync effect/gladiator_railgun { text "#str_231333" }
+lipSync effect/gunner_nailgun_fire { text "#str_231333" }
+lipSync effect/gunner_machinegun_fire { text "#str_231333" }
+lipSync effect/smarine_machinegun { text "#str_231333" }
+lipSync effect/smarine_shotgun_fire { text "#str_231333" }
+lipSync effect/sentry_fire { text "#str_231333" }
+lipSync effect/turret_generic_fire { text "#str_231333" }
+lipSync effect/turret_network_fire { text "#str_231333" }
+lipSync effect/turret_convoy_fire { text "#str_231333" }
+lipSync effect/makron_blaster { text "#str_231333" }
+lipSync effect/makron_dmg_fire { text "#str_231333" }
+lipSync effect/harvester_nailgun { text "#str_231333" }
+lipSync effect/harvester_rocket_launcher { text "#str_231333" }
+lipSync effect/network_guardian_rocket_fire { text "#str_231333" }
+lipSync effect/roller_gun { text "#str_231333" }
+lipSync effect/hover_gun { text "#str_231333" }
+lipSync effect/strogg_flyer_fire { text "#str_231333" }
+lipSync effect/smarine_gun { text "#str_231333" }
+
+lipSync effect/gladiator_chargerailgun { text "#str_231334" }
+
+lipSync effect/lt_tank_flame_start { text "#str_231335" }
+lipSync effect/lt_tank_flame_loop { text "#str_231335" }
+
+lipSync effect/gladiator_shield_up { text "#str_231336" }
+
+lipSync effect/gunner_grenade_launch { text "#str_231337" }
+lipSync effect/harvester_grenade_launcher { text "#str_231337" }
+
+lipSync effect/grenade_bounce { text "#str_231338" }
+
+lipSync effect/strogg_flyer_bomb_whistle { text "#str_231339" }
+lipSync effect/strogg_hover_bomb_whistle { text "#str_231339" }
+
+lipSync effect/effects_explosion_muffled { text "#str_231340" }
+lipSync effect/effects_explosion_metal { text "#str_231340" }
+lipSync effect/effects_explosion_fiery { text "#str_231340" }
+lipSync effect/effects_explosion_nodebris { text "#str_231340" }
+lipSync effect/effects_explosion_small { text "#str_231340" }
+lipSync effect/effects_explosion_rock { text "#str_231340" }
+lipSync effect/effects_explosion_wood { text "#str_231340" }
+lipSync effect/player_rocketlauncher_explode { text "#str_231340" }
+lipSync effect/player_rocketlauncher_explode2 { text "#str_231340" }
+lipSync effect/player_grenadelauncher_explode { text "#str_231340" }
+lipSync effect/weapon_napalmgun_explode { text "#str_231340" }
+lipSync effect/weapon_napalmgun_subexplode { text "#str_231340" }
+lipSync effect/effects_barrel_explode { text "#str_231340" }
+lipSync effect/strogg_flyer_explosion { text "#str_231340" }
+lipSync effect/strogg_flyer_explosion2 { text "#str_231340" }
+lipSync effect/effects_hornet_explosion { text "#str_231340" }
+lipSync effect/effects_hornet_napalm_explosion { text "#str_231340" }
+lipSync effect/brain_explode_big { text "#str_231340" }
+lipSync effect/core_brain_explosion { text "#str_231340" }
+lipSync effect/harvester_explosion_dying { text "#str_231340" }
+lipSync effect/harvester_explosion_death_a { text "#str_231340" }
+lipSync effect/harvester_explosion_death_b { text "#str_231340" }
+lipSync effect/harvester_explosion_death_c { text "#str_231340" }
+lipSync effect/harvester_explosion_death_d { text "#str_231340" }
+lipSync effect/harvester_truck_explosion_e3 { text "#str_231340" }
+lipSync effect/vehicle_buggy_explode { text "#str_231340" }
+lipSync effect/medlabs_dropship_explosion { text "#str_231340" }
+lipSync effect/medlabs_dropship_explosion2 { text "#str_231340" }
+lipSync effect/tram_tramcar_explode1 { text "#str_231340" }
+lipSync effect/tram_tramcar_explode2 { text "#str_231340" }
+lipSync effect/teleporter_explode { text "#str_231340" }
+
+lipSync effect/weapon_machinegun_clipin { text "#str_231341" }
+lipSync effect/weapon_machinegun_clipout { text "#str_231341" }
+lipSync effect/weapon_shotgun_shell { text "#str_231341" }
+lipSync effect/weapon_shotgun_clipin { text "#str_231341" }
+lipSync effect/weapon_shotgun_clipout { text "#str_231341" }
+lipSync effect/weapon_hyperblaster_cell_out { text "#str_231341" }
+lipSync effect/weapon_hyperblaster_cell_in { text "#str_231341" }
+lipSync effect/weapon_nailgun_clipin { text "#str_231341" }
+lipSync effect/weapon_nailgun_clipout { text "#str_231341" }
+lipSync effect/player_rocketlauncher_load { text "#str_231341" }
+lipSync effect/player_grenadelauncher_clipin { text "#str_231341" }
+lipSync effect/player_grenadelauncher_clipout { text "#str_231341" }
+lipSync effect/weapon_railgun_clipin { text "#str_231341" }
+lipSync effect/weapon_railgun_clipout { text "#str_231341" }
+lipSync effect/weapon_lightninggun_tube { text "#str_231341" }
+lipSync effect/weapon_napalmgun_reload { text "#str_231341" }
+lipSync effect/vehicle_gev_rocket_reload { text "#str_231341" }
+lipSync effect/vehicle_walker_rocket_reload { text "#str_231341" }
+
+lipSync effect/weapon_machinegun_dryfire { text "#str_231342" }
+lipSync effect/weapon_shotgun_dryfire { text "#str_231342" }
+lipSync effect/weapon_nailgun_dryfire { text "#str_231342" }
+lipSync effect/weapon_rocketlauncher_dryfire { text "#str_231342" }
+lipSync effect/weapon_grenadelauncher_dryfire { text "#str_231342" }
+lipSync effect/weapon_railgun_dryfire { text "#str_231342" }
+lipSync effect/weapon_lightninggun_dryfire { text "#str_231342" }
+lipSync effect/weapon_darkmatter_dryfire { text "#str_231342" }
+lipSync effect/weapon_hyperblaster_dryfire { text "#str_231342" }
+
+lipSync effect/door_default_open { text "#str_231343" }
+lipSync effect/network_blastdoor_open { text "#str_231343" }
+lipSync effect/network_ventdoor_open { text "#str_231343" }
+lipSync effect/big_metal_open { text "#str_231343" }
+lipSync effect/hangar1_latchdoor_open { text "#str_231343" }
+lipSync effect/hangar_bay_door_open { text "#str_231343" }
+lipSync effect/hangar_bay_door_open_special { text "#str_231343" }
+lipSync effect/hangar_flyer_room_door_open { text "#str_231343" }
+lipSync effect/mcc_door_open { text "#str_231343" }
+lipSync effect/storage_firedoor_open { text "#str_231343" }
+lipSync effect/floor_hatch_open { text "#str_231343" }
+lipSync effect/big_hatch_open { text "#str_231343" }
+lipSync effect/tram_gate_open { text "#str_231343" }
+lipSync effect/mover_core_elevator_door_open { text "#str_231343" }
+lipSync effect/tower_large_door { text "#str_231343" }
+lipSync effect/tower_small_door { text "#str_231343" }
+
+lipSync effect/door_default_close { text "#str_231344" }
+lipSync effect/network_blastdoor_close { text "#str_231344" }
+lipSync effect/network_ventdoor_close { text "#str_231344" }
+lipSync effect/big_metal_close { text "#str_231344" }
+lipSync effect/hangar1_latchdoor_close { text "#str_231344" }
+lipSync effect/hangar_bay_door_close { text "#str_231344" }
+lipSync effect/hangar_bay_door_close_special { text "#str_231344" }
+lipSync effect/hangar_flyer_room_door_close { text "#str_231344" }
+lipSync effect/mcc_door_close { text "#str_231344" }
+lipSync effect/storage_firedoor_close { text "#str_231344" }
+
+lipSync effect/door_default_locked { text "#str_231345" }
+lipSync effect/mcc_door_locked { text "#str_231345" }
+
+lipSync effect/lift_01_start { text "#str_231346" }
+lipSync effect/elevator_small_start { text "#str_231346" }
+lipSync effect/elevator_medium_start { text "#str_231346" }
+lipSync effect/elevator_large_start { text "#str_231346" }
+lipSync effect/elevator_medium_start_hangar1 { text "#str_231346" }
+lipSync effect/elevator_large_start_hangar1 { text "#str_231346" }
+lipSync effect/elevator_tech_start { text "#str_231346" }
+lipSync effect/mover_core_elevator_start { text "#str_231346" }
+lipSync effect/mover_core_platform_start { text "#str_231346" }
+lipSync effect/waste_plat_start { text "#str_231346" }
+
+lipSync effect/generic_battle_klaxon { text "#str_231347" }
+lipSync effect/hangar_bridge_klaxon { text "#str_231347" }
+lipSync effect/hangar_engine_klaxon { text "#str_231347" }
+lipSync effect/core_klaxon { text "#str_231347" }
+lipSync effect/strogg_dropship_alarm { text "#str_231347" }
+lipSync effect/tram_air_raid { text "#str_231347" }
+lipSync effect/tram_malfunction_alarm { text "#str_231347" }
+lipSync effect/vehicle_walker_shield_warning { text "#str_231347" }
+
+lipSync effect/effects_explosion_glass { text "#str_231348" }
+lipSync effect/glass_break { text "#str_231348" }
+lipSync effect/glass_break_big { text "#str_231348" }
+lipSync effect/glass_break_medlabs_tube { text "#str_231348" }
+lipSync effect/network_guardian_glass_break { text "#str_231348" }
+
+lipSync effect/effects_teleport { text "#str_231349" }
+lipSync effect/effects_teleport_out { text "#str_231349" }
+lipSync effect/core_intro_teleport { text "#str_231349" }
+lipSync effect/mp_player_sounds_teleport { text "#str_231349" }
+lipSync effect/mp_player_sounds_teleport_in { text "#str_231349" }
+
+lipSync effect/strogg_flyer_strafe { text "#str_231350" }
+lipSync effect/strogg_flyer_bombrun { text "#str_231350" }
+lipSync effect/strogg_flyer_takeoff { text "#str_231350" }
+lipSync effect/strogg_dropship_land { text "#str_231350" }
+lipSync effect/strogg_dropship_liftoff { text "#str_231350" }
+
+lipSync effect/ambient_1shot_scream { text "#str_231351" }
+lipSync effect/ambient_screams_loop01 { text "#str_231351" }
+lipSync effect/ambient_screams_loop02 { text "#str_231351" }
+lipSync effect/ambient_screams_loop03 { text "#str_231351" }
+lipSync effect/ambient_screams_loop04 { text "#str_231351" }
+lipSync effect/ambient_screams_loop05 { text "#str_231351" }

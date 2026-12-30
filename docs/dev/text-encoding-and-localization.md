@@ -377,6 +377,13 @@ only after packs, installed transcripts and helmet copies, so it cannot replace 
 line French, Italian or Spanish already translates. `lang_table_encoding.py`
 checks the prefix, that every caption resolves and that none is unused.
 
+Sounds that are not speech are described in `lipsync/openq4_effect_captions.lipsync`,
+as `effect/<sound shader>`, and shown only with `ui_subtitleClosedCaptions` on. Many
+sounds share one text, because sounds with the same text become one caption. The
+texts live in the `openq4` tables, so all 12 languages have them, always in square
+brackets. Do not describe sounds that repeat all the time, such as a player's own
+footsteps and shots: at most two captions show at once.
+
 Facial-animation cues are `#str_cue_<name>` in the `openq4` tables. A cue without
 an entry shows its English name.
 

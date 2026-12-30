@@ -32,6 +32,8 @@ HELMET_SHADER = 'vo_9_10_150_11_h'
 # the character, with the name the installed English text gives them. The head
 # carries no name of its own; the caption takes the body's. The body's persona
 # (def_persona) replaces the map's npc_name at spawn, so this is the persona's name.
+# An installed sound openQ4 describes: a growl, with several samples to choose from.
+EFFECT_SHADER = 'grunt_growl'
 NPC_SCENES = {'game/airdefense1': {'position': '9200 -6433 20', 'call': 'map_airdefense1::meetAndersonIntro();',
                                    'shader': 'vo_1_1_1_20_1', 'english_name': 'Medic Anderson'}}
 
@@ -135,6 +137,13 @@ def main():
     # A 0.4 s line that ends on its own stays up 1.5 s from its start, then clears.
     steps += ['testRadioChatter oq4_subtitle_short', 'waitMsec 800']; probe('TAIL_HELD')
     steps += ['waitMsec 1200']; probe('TAIL_GONE')
+    # A described sound (#299): nothing until closed captions are on, one caption for
+    # the installed shader, and gone once the captions are off again.
+    steps += [f'testRadioChatter {EFFECT_SHADER}', 'waitMsec 100']; probe('EFFECT_OFF')
+    steps += ['set ui_subtitleClosedCaptions 1', f'testRadioChatter {EFFECT_SHADER}', 'waitMsec 100']; probe('EFFECT'); capture('effect')
+    steps += ['testRadioChatter oq4_subtitle_a', f'testRadioChatter distract {EFFECT_SHADER}', 'waitMsec 100']; probe('EFFECT_BESIDE_LONG_LINE'); capture('effect-long-line')
+    steps += ['testRadioChatter oq4_subtitle_b', f'testRadioChatter distract {EFFECT_SHADER}', 'waitMsec 100']; probe('EFFECT_BESIDE_SPEECH'); capture('effect-speech')
+    steps += ['set ui_subtitleClosedCaptions 0', 'waitMsec 100']; probe('EFFECT_CLEARED')
     npc = None if args.awakening else NPC_SCENES.get(args.map)
     if npc:
         steps += [f'setviewpos {npc["position"]}', f'script {npc["call"]}', 'waitMsec 500']; probe('NPC_SPEAKER')
@@ -243,6 +252,11 @@ def main():
               'tail_held_then_cleared': bool(cue('TAIL_HELD', 'short')) and
                   cue('TAIL_HELD', 'short').get('time') == cue('TAIL_HELD', 'short').get('duration', 0) - 1 and
                   not cue('TAIL_GONE', 'short'),
+              'effect_only_with_closed_captions': 'EFFECT_OFF' in phases and 'EFFECT_CLEARED' in phases and
+                  not any(EFFECT_SHADER in phases[name] for name in ('EFFECT_OFF', 'EFFECT_CLEARED')),
+              'effect_described': phases.get('EFFECT', {}).get(EFFECT_SHADER, {}).get('source') == 'effect' and
+                  phases.get('EFFECT', {}).get(EFFECT_SHADER, {}).get('bytes', 0) > 2,
+              'speech_keeps_its_slot': bool(cue('EFFECT_BESIDE_LONG_LINE')) and bool(cue('EFFECT_BESIDE_SPEECH', 'b')),
               'audio_settings_reached': 'GUI_ACTION set_b_audio ' in log and
                   re.findall(r'^HUD_STATE source=guis/mainmenu\.gui key=gui_set_audio_scroll value=(\d+)', log, re.M)[-1:] == ['9'],
               'no_document_error': not re.search(r'(?:WARNING|ERROR).*subtitles\.rui', log)}
@@ -252,7 +266,7 @@ def main():
                                      [('ui_subtitles','1'), ('ui_subtitleScale','1.6'), ('ui_subtitleBackground','0.8'), ('ui_subtitleSpeakers','0'),
                                       ('ui_subtitleUntranscribed','0')])
     captures = list((game / 'screenshots').glob('subtitles-*.tga'))
-    checks['engine_captures'] = len(captures) == 13 + (1 if npc else 0)
+    checks['engine_captures'] = len(captures) == 16 + (1 if npc else 0)
     if npc:
         # The scene's line is captioned and labelled with its character's name, not
         # left bare or given the radio label.

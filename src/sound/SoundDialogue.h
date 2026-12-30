@@ -111,11 +111,11 @@ inline bool SoundScriptCaption( std::string_view description, std::string& capti
 // Why a playing sample shows a subtitle or not under the mapping policy: it has
 // installed text; no lipSync declares it; the declaration has no transcript; its
 // text key does not resolve; only its random-variant shader declares one; an
-// authored declaration (a caption pack's subtitle/ or openQ4's own caption/, not
-// installed lip-sync data) supplies its text; or, with no lip-sync text of its own, a helmet-radio copy
+// authored declaration (a caption pack's subtitle/, not installed lip-sync data)
+// supplies its text, or openQ4's own caption/ one does; or, with no lip-sync text of its own, a helmet-radio copy
 // shares its dry line's installed text, or the installed shader's own script
 // line supplies it (SoundScriptCaption).
-enum class SoundTranscript { Text, Undeclared, NoText, Unresolved, Variant, Authored, Script, Helmet };
+enum class SoundTranscript { Text, Undeclared, NoText, Unresolved, Variant, Authored, Caption, Script, Helmet };
 
 inline const char* SoundTranscriptName( SoundTranscript transcript ) {
 	switch ( transcript ) {
@@ -125,6 +125,7 @@ inline const char* SoundTranscriptName( SoundTranscript transcript ) {
 		case SoundTranscript::Unresolved: return "unresolved";
 		case SoundTranscript::Variant: return "variant";
 		case SoundTranscript::Authored: return "authored";
+		case SoundTranscript::Caption: return "caption";
 		case SoundTranscript::Script: return "script";
 		case SoundTranscript::Helmet: return "helmet";
 	}
@@ -138,7 +139,7 @@ inline const char* SoundTranscriptName( SoundTranscript transcript ) {
 // or a guess from its shader's description.
 inline bool SoundCaptionAllowed( bool creature, SoundTranscript transcript ) {
 	return !creature || transcript == SoundTranscript::Text || transcript == SoundTranscript::Authored ||
-		transcript == SoundTranscript::Helmet;
+		transcript == SoundTranscript::Caption || transcript == SoundTranscript::Helmet;
 }
 
 #endif

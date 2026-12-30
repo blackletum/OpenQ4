@@ -15,9 +15,11 @@ the [development roadmap](../roadmap.md) for current scope.
   chatter in Russian. Voices stay as installed (#307).
 - **Stage directions in your language.** Cues such as *(Furrow)* are now
   translated in all 12 menu languages (#307).
-- **Captions for more than dialogue.** **Sound Effects (CC)**, beside the other
-  subtitle settings, is off by default. It covers a few Strogg computer
-  announcements so far, and any effects a caption pack describes (#299).
+- **Closed captions for sound effects.** With **Dialogue Subtitles** on, turn on
+  **Sound Effects (CC)** to read what you'd otherwise hear, such as
+  *[Strogg growl]*, *[Explosion]* or *[Weapon reload]*, in all 12 menu languages.
+  Spoken lines always come first, and repeated sounds share one caption. It is off
+  by default and doesn't cover The Awakening's own sounds yet (#299).
 - **Levels load completely on Vulkan when you switch away.** Minimizing the
   game during a level change no longer leaves walls, models and weapons black
   (#259).
