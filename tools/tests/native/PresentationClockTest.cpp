@@ -1,5 +1,6 @@
 // Copyright (C) 2026 DarkMatter Productions. GPL-3.0-or-later.
 #include "src/framework/PresentationClock.h"
+#include "src/framework/PresentationSampleTime.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -180,16 +181,16 @@ static void Discontinuities() {
 }
 
 // What frame pacing looks like from inside, as traced (#315). A tic runs before
-// the scene is sampled. Without V-Sync a frame is shown once it is ready. V-Sync
-// may be waited for inside the swap, or by the first draw call after it: usually
-// before the sample, sometimes after.
+// the scene is sampled, and asks for the time itself. Without V-Sync a frame is
+// shown once it is ready. V-Sync may be waited for inside the swap, or by the
+// first draw call after it: usually before the sample, sometimes after.
 enum Pacing { Cap, VSyncInSwap, VSyncInDraw };
 
 struct Frames {
 	std::uint32_t state = 7;
 	Pacing pacing;
 	double interval, grid = 0, ready = 0, start = 0, now = 0, shown = 0;
-	int seen = 0;		// the newest tic this frame's scene has
+	int before = 0, seen = 0;	// the newest tic before this frame's own, and with them
 
 	Frames(Pacing p, double hz) : pacing(p), interval(1000.0 / hz) {}
 	double Unit() {
@@ -201,6 +202,7 @@ struct Frames {
 		start = pacing == Cap ? (std::max)(ready, grid) + 0.02 * Unit() : ready;
 		const int tic = int(start / 16.0);
 		now = start + (tic > seen ? 0.6 + 1.2 * Unit() * Unit() : 0.06);
+		before = seen;
 		seen = tic;
 		const double draw = 2.0 + 0.8 * Unit();
 		if (pacing == VSyncInDraw && Unit() < 0.92) now = (std::max)(now, grid + 0.1 * Unit());
@@ -209,6 +211,210 @@ struct Frames {
 		if (pacing != Cap) ready = (std::max)(ready, grid + (pacing == VSyncInDraw ? draw : 0.1 * Unit()));
 	}
 };
+
+// A body in steady motion: the spread of its drawn steps and the longest one, both
+// against the mean step, and how far (ms, rms) it is from where it belongs when
+// its frame is shown.
+struct Motion { double spread, longest, age, error; };
+
+static Motion Drawn(Pacing pacing, double hz, int swapInterval, double refreshHz) {
+	Frames frames(pacing, hz);
+	openq4::PresentationSampleTime sample;
+	openq4::PresentationClock clock;
+	std::vector<double> steps, off;
+	double previous = 0, last = 0, age = 0;
+	const int count = int(hz * 30);
+	for (int i = 0; i < count; ++i) {
+		frames.Next();
+		sample.BeginFrame(frames.start, swapInterval, refreshHz);
+		const double game = frames.seen * 16.0;
+		for (int tic = frames.before + 1; tic <= frames.seen; ++tic) {
+			const double asked = sample.Sample(frames.start + 0.2 * (tic - frames.before));
+			CHECK(asked >= last);
+			clock.Phase(tic * 16, 16, 62.5, asked, false);
+			last = asked;
+		}
+		const double at = sample.Sample(frames.now);
+		CHECK(at >= last);
+		last = at;
+		const double drawn = game - 16.0 + 16.0 * clock.Phase(int(game), 16, 62.5, at, false);
+		CHECK(drawn <= game);
+		if (i > int(hz) * 2) {
+			steps.push_back(drawn - previous);
+			off.push_back(drawn - frames.shown);
+			age += at - frames.now;
+		}
+		previous = drawn;
+	}
+	const auto spread = [](const std::vector<double>& v) {
+		double mean = 0, squares = 0;
+		for (double x : v) mean += x / double(v.size());
+		for (double x : v) squares += (x - mean) * (x - mean);
+		return std::sqrt(squares / double(v.size()));
+	};
+	const double mean = 1000.0 / hz;
+	return { spread(steps) / mean, *std::max_element(steps.begin(), steps.end()) / mean, age / double(steps.size()), spread(off) };
+}
+
+static void SampleTimeFitsTheScreen() {
+	// Below 62.5 frames a second some or all of them have more than one tic.
+	for (double hz : {30.0, 40.0, 50.0}) {
+		for (Pacing pacing : {VSyncInSwap, VSyncInDraw}) {
+			const Motion read = Drawn(pacing, hz, 0, 0), even = Drawn(pacing, hz, 1, hz);
+			CHECK(even.error < read.error * 0.5 && even.spread < read.spread * 0.5 && std::abs(even.age) < 0.03);
+		}
+	}
+	for (double hz : {60.0, 75.0, 120.0, 144.0, 165.0, 240.0}) {
+		for (Pacing pacing : {VSyncInSwap, VSyncInDraw}) {
+			const Motion read = Drawn(pacing, hz, 0, 0), even = Drawn(pacing, hz, 1, hz);
+			// The model bends steady motion as much as the traces did.
+			CHECK(read.spread > (hz < 70 ? 0.02 : 0.04) && read.longest > 1.05);
+			CHECK(even.error < read.error * 0.5);
+			CHECK(even.spread < (pacing == VSyncInDraw ? 0.025 : 0.005));
+			CHECK(even.longest < (pacing == VSyncInDraw ? 1.25 : 1.05));
+			CHECK(std::abs(even.age) < 0.03);	// the picture is as old as it was
+			// Every second refresh, and a rate the driver reports a little off.
+			CHECK(Drawn(pacing, hz, 2, hz * 2).error < read.error * 0.5);
+			CHECK(Drawn(pacing, hz, 1, hz * 1.001).error < read.error * 0.5);
+		}
+		// Frames shown when they are ready belong at the clock's own time: without
+		// V-Sync, under a cap below the refresh rate, which may be a variable one,
+		// and when the display's rate is not known.
+		const Motion ready = Drawn(Cap, hz, 0, hz);
+		CHECK(ready.age == 0);
+		for (const Motion& same : {Drawn(Cap, hz, 1, 0), Drawn(Cap, hz, 1, hz * 2),
+				Drawn(Cap, hz, 1, hz + 3), Drawn(Cap, hz, 1, hz * 1.0084)}) {
+			CHECK(same.age == 0 && same.error == ready.error && same.spread == ready.spread);
+		}
+	}
+}
+
+// With V-Sync the sample follows the frames, and after any break it is where the
+// frame is, at once.
+static void SampleTimeFollows() {
+	openq4::PresentationSampleTime sample;
+	CHECK(sample.Sample(5.0) == 5.0);	// no frame yet
+	double start = 1000, last = 0;
+	const auto runAt = [&](double interval, double behind, int count, double reach, int settle = 0, int swap = 1) {
+		for (int i = 0; i < count; ++i) {
+			start += interval;
+			sample.BeginFrame(start, swap, 1000.0 / interval);
+			const double inTic = sample.Sample(start + behind * 0.4);
+			const double at = sample.Sample(start + behind);
+			CHECK(inTic >= last && at >= inTic);
+			CHECK(at == inTic || i < 200);	// one time for the frame under V-Sync
+			CHECK(std::abs(at - start - behind) <= reach || i < settle);
+			last = at;
+		}
+	};
+	const auto run = [&](double interval, int count, double reach) { runAt(interval, 0.5, count, reach); };
+	run(1000.0 / 120, 400, 0.51);
+	run(230, 1, 0.1);			// a hitch
+	run(1000.0 / 120, 50, 0.1);		// is over with its frame
+	run(9000, 1, 0.1);			// a load
+	run(1000.0 / 120, 50, 0.1);
+	for (double hz : {60.0, 144.0, 30.0, 240.0, 1000.0, 120.0}) {	// another rate, a hidden window
+		run(1000.0 / hz, 1, 0.1);
+		run(1000.0 / hz, 60, 0.1);
+	}
+	for (double hz : {110.0, 90.0, 100.0, 75.0, 60.0, 72.0}) {	// a rate that drifts
+		run(1000.0 / hz, 72, 2.1);
+	}
+	run(1000.0 / 72, 200, 2.1);
+	// A missed refresh moves the sample by the whole refresh, not by a part of it.
+	const double before = last;
+	run(2000.0 / 72, 1, 0.1);
+	CHECK(Near(last - before, 2000.0 / 72, 0.1));
+	// One long tic is not the frame's usual distance.
+	runAt(1000.0 / 72, 0.5, 60, 0.1);
+	runAt(1000.0 / 72, 200.0, 1, 200.0);
+	runAt(1000.0 / 72, 0.5, 13, 0.6);
+	// Nor is the distance at one rate that at the next, and the change to a
+	// shorter one waits for the clock instead of running backwards.
+	runAt(1000.0 / 60, 12.0, 240, 0.1, 228);
+	runAt(1000.0 / 500, 0.5, 20, 0.1, 8);
+	// V-Sync switched off or on is no step in the motion: the frames change over
+	// to the other time by degrees.
+	runAt(1000.0 / 120, 0.5, 300, 0.1, 100);
+	double wobble = 1.5;
+	for (int i = 0; i < 400; ++i) {
+		const double step = 1000.0 / 120;
+		start += step;
+		wobble = -wobble;	// a tic in every second frame
+		sample.BeginFrame(start, i / 100 % 2, 120);
+		const double at = sample.Sample(start + 2.0 + wobble);
+		if (i % 100 == 0 && i > 0) CHECK(std::abs(at - last - step) < (i / 100 % 2 ? 3.1 : 0.2));
+		if (i / 100 % 2 && i % 100 > 60) CHECK(Near(at - last, step, 0.12));	// even under V-Sync
+		if (i > 0 && i / 100 % 2 == 0 && i % 100 > 60) CHECK(at == start + 2.0 + wobble);	// the clock without it
+		last = at;
+	}
+	// Another rate has to prove itself: until then the time is the clock's.
+	runAt(1000.0 / 120, 0.5, 300, 0.1, 100);
+	for (int i = 0; i < 20; ++i) {
+		start += 1000.0 / 60;
+		sample.BeginFrame(start, 0, 120);
+		const double at = sample.Sample(start + 2.0);
+		CHECK(i == 0 || at == start + 2.0);
+	}
+	// A clock that stops, runs backwards or fails starts over.
+	sample.BeginFrame(start, 1, 120);
+	CHECK(sample.Sample(start + 0.5) == start + 0.5);
+	sample.BeginFrame(10, 1, 120);
+	CHECK(sample.Sample(10.5) == 10.5);
+	sample.BeginFrame(std::numeric_limits<double>::quiet_NaN(), 1, 120);
+	CHECK(sample.Sample(11) == 11);
+	sample.BeginFrame(20, 1, 120);
+	CHECK(sample.Sample(20.5) == 20.5);
+	sample.Reset();
+	CHECK(sample.Sample(21) == 21);
+}
+
+// The game asks before, inside and after the tics of a frame, and a frame may have
+// none, one or more. Without V-Sync every answer is the clock itself, to the bit.
+// Under V-Sync a whole frame has one time, so its last tic is never early for it.
+static void RequestsAroundTics() {
+	enum { WithoutVSync, WithVSync, ChangingOver, Modes };
+	int ticsInAFrame[3] = {};
+	for (double hz : {33.0, 45.0, 60.0, 75.0, 120.0, 240.0}) {
+		for (int mode = 0; mode < Modes; ++mode) {
+			openq4::PresentationSampleTime sample;
+			openq4::PresentationClock clock, plain;
+			Frames frames(mode == WithoutVSync ? Cap : VSyncInDraw, hz);
+			const int second = int(hz) * 2;
+			double last = 0, previous = -16;
+			int calm = 0;
+			for (int i = 0; i < int(hz) * 60; ++i, ++calm) {
+				if (i % 997 == 996) { frames.grid += 45; calm = 0; }	// a stall
+				if (mode == ChangingOver && i % second == 0) calm = 0;
+				frames.Next();
+				const int swap = mode == ChangingOver ? i / second % 2 : mode;
+				sample.BeginFrame(frames.start, swap, hz);
+				double first = 0;
+				const auto ask = [&](double now, int tic) {
+					const double at = sample.Sample(now);
+					CHECK(at >= last);
+					if (mode == WithoutVSync || (swap == 0 && calm > 40)) CHECK(at == now);
+					if (swap == 1 && calm > 150 && hz < 200 && first > 0) CHECK(at == first);
+					if (first == 0) first = at;
+					last = at;
+					const float phase = clock.Phase(tic * 16, 16, 62.5, at, false);
+					if (mode == WithoutVSync) CHECK(phase == plain.Phase(tic * 16, 16, 62.5, now, false));
+					return phase;
+				};
+				const int tics = frames.seen - frames.before;
+				++ticsInAFrame[(std::min)(tics, 2)];
+				const double work = frames.now - frames.start;
+				ask(frames.start + work * 0.01, frames.before);
+				for (int tic = 1; tic <= tics; ++tic) ask(frames.start + work * tic / (tics + 1.5), frames.before + tic);
+				const double game = frames.seen * 16.0;
+				const double drawn = game - 16 + 16.0 * ask(frames.now, frames.seen);
+				CHECK(drawn <= game && drawn >= previous);
+				previous = drawn;
+			}
+		}
+	}
+	CHECK(ticsInAFrame[0] > 1000 && ticsInAFrame[1] > 1000 && ticsInAFrame[2] > 1000);
+}
 
 // Network games draw as they did before #315: any lag of a tic is followed by up
 // to 1 ms. This is that rule, kept as it was.
@@ -266,6 +472,6 @@ static void XRDelta() {
 }
 
 int main() {
-	Boundaries(); WrapAndMapping(); LongRunAndCaps(); SteadyMotion(); Discontinuities(); NetworkGamesDrawAsBefore(); XRDelta();
-	std::puts("presentation clock: fractional phase, clocks, caps, steady motion, network games, breaks, jitter, catch-up, pause, reset, wrap and XR deltas passed");
+	Boundaries(); WrapAndMapping(); LongRunAndCaps(); SteadyMotion(); Discontinuities(); SampleTimeFitsTheScreen(); SampleTimeFollows(); RequestsAroundTics(); NetworkGamesDrawAsBefore(); XRDelta();
+	std::puts("presentation clock: fractional phase, clocks, caps, steady motion, sample time, network games, breaks, jitter, catch-up, pause, reset, wrap and XR deltas passed");
 }

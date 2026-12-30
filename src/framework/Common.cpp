@@ -79,6 +79,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../sys/NetworkEndpoint.h"
 
 #include "PresentationPacing.h"
+#include "PresentationSampleTime.h"
 #include "../sys/DisplayModeRule.h"
 #include "FrameWorkProfile.h"
 #include "WarningSummary.h"
@@ -653,6 +654,7 @@ static int commonLastPresentationCap = -1;
 static double commonNextPresentationFrameClock = 0.0;
 static bool commonNextPresentationFrameValid = false;
 static double commonPresentationFrameStartClock = 0.0;
+static openq4::PresentationSampleTime commonPresentationSampleTime;
 
 // How late each throttled wake came against its target, the limiter's own
 // precision apart from the work a frame does (framePacingSnapshot, HF-07).
@@ -1005,6 +1007,11 @@ static void Common_BeginPresentationFrame( bool throttle ) {
 
 	com_frameRealTime = Sys_Milliseconds();
 	commonPresentationFrameStartClock = Common_GetPresentationClockNow();
+	// What V-Sync waits for. r_vrr keeps V-Sync on, but frames below its cap are
+	// shown as they come.
+	const int swapInterval = cvarSystem->GetCVarBool( "r_vrr" ) ? 0 : cvarSystem->GetCVarInteger( "r_swapInterval" );
+	commonPresentationSampleTime.BeginFrame( openQ4_GetPresentationFrameStartMsec(), swapInterval,
+		swapInterval != 0 ? openQ4_GetDisplayRefreshHz() : 0.0f );
 }
 
 void openQ4_BeginPresentationFrame( void ) {
@@ -1450,6 +1457,7 @@ public:
 	virtual void				RecordJobTimelineSpan( const char *name, uint8_t category, uint64_t startUs, uint64_t endUs, uint8_t flags = JOB_TRACE_FLAG_NONE );
 	virtual void				SetCurrentThreadTimelineName( const char *name );
 	virtual void				RunFrameParallelForNamed( int count, jobFrameFunction_t func, void *userData, int minGrain, jobLane_t lane, const char *debugName, uint8_t traceCategory = JOB_TRACE_CAT_JOB_FG );
+	virtual double				GetPresentationSampleTime( void );
 	void						CaptureWarningSnapshot( const char *filter, openq4WarningSummarySnapshot_t &out ) const;
 	virtual void				DPrintf( const char *fmt, ... ) id_attribute((format(printf,2,3)));
 	virtual void				Warning( const char *fmt, ... ) id_attribute((format(printf,2,3)));
@@ -3361,6 +3369,25 @@ idCommonLocal::GetUserCmdDeltaMsec
 */
 int idCommonLocal::GetUserCmdDeltaMsec( int ticNumber ) const {
 	return idCommon::GetUserCmdDeltaMsec( ticNumber );
+}
+
+/*
+==================
+idCommonLocal::GetPresentationSampleTime
+==================
+*/
+double idCommonLocal::GetPresentationSampleTime( void ) {
+	const double clockUnitsPerSecond = Common_GetPresentationClockUnitsPerSecond();
+	if ( clockUnitsPerSecond <= 0.0 ) {
+		return 0.0;
+	}
+	const double now = ( Common_GetPresentationClockNow() * 1000.0 ) / clockUnitsPerSecond;
+	// A headset releases a frame after it began, so its frame starts are not
+	// what spaces it: there the moment itself is the even one.
+	if ( vrSystem != NULL && vrSystem->IsPacing() ) {
+		return now;
+	}
+	return commonPresentationSampleTime.Sample( now );
 }
 
 /*

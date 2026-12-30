@@ -10879,7 +10879,9 @@ int idGameLocal::GetSpawnId( const idEntity* ent ) const {
 // Printing is deferred until collection ends to avoid changing each draw's pace.
 static const int MAX_PRESENTATION_CLOCK_SAMPLES = 8192;
 struct presentationClockSample_t {
-	double	realTimeHighRes, rate;
+	double	realTimeHighRes;		// when the draw was prepared
+	double	sampledTime;			// what its motion was sampled at
+	double	rate;
 	int		gameStep;
 	float	drawnYaw, authoritativeYaw, lookYaw, inputYaw, drawnZ;
 	int		look;
@@ -10958,7 +10960,8 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 
 	presentationClockSample_t &sample =
 		presentationClockCaptureSamples[ presentationClockCaptureCount++ ];
-	sample.realTimeHighRes = presentationClock.SampleTimeMilliseconds();
+	sample.realTimeHighRes = presentationPrepStartTicks * 1000.0 / idLib::sys->ClockTicksPerSecond();
+	sample.sampledTime = presentationClock.SampleTimeMilliseconds();
 	sample.gameStep = GetMSec();
 	sample.rate = GetTicRate();
 	sample.clockFraction = presentationClockSample;
@@ -10991,7 +10994,7 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 	presentationClockCaptureDumped = true;
 	Printf( "presentationClock: %d samples\n", presentationClockCaptureCount );
 	for ( int i = 0; i < presentationClockCaptureCount; i++ ) {
-		Printf( "presentationClockSample rt=%d t=%d f=%.4f hrt=%.6f step=%d hz=%g phase=%.9f drawYaw=%.4f authYaw=%.4f look=%d lookYaw=%.4f inYaw=%.4f debris=%d afBlends=%d listed=%d afFrames=%d gameplay=%d bse=%d drawZ=%.3f prepMs=%.4f\n",
+		Printf( "presentationClockSample rt=%d t=%d f=%.4f hrt=%.6f step=%d hz=%g phase=%.9f drawYaw=%.4f authYaw=%.4f look=%d lookYaw=%.4f inYaw=%.4f debris=%d afBlends=%d listed=%d afFrames=%d gameplay=%d bse=%d drawZ=%.3f prepMs=%.4f sampled=%.6f\n",
 			presentationClockCaptureSamples[ i ].realTime,
 			presentationClockCaptureSamples[ i ].gameTime,
 			presentationClockCaptureSamples[ i ].fraction,
@@ -11011,7 +11014,8 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 			presentationClockCaptureSamples[ i ].gameplay,
 			presentationClockCaptureSamples[ i ].bse,
 			presentationClockCaptureSamples[ i ].drawnZ,
-			presentationClockCaptureSamples[ i ].prepMs );
+			presentationClockCaptureSamples[ i ].prepMs,
+			presentationClockCaptureSamples[ i ].sampledTime );
 	}
 	presentationClockCaptureCount = 0;
 }
@@ -11065,7 +11069,11 @@ float idGameLocal::GetPresentationTicFraction( void ) const {
 	if ( !isMultiplayer && cvarSystem->GetCVarBool( "com_videoFixedStep" ) ) {
 		return 1.0f;
 	}
-	const double realTime = idLib::sys->GetClockTicks() * 1000.0 / idLib::sys->ClockTicksPerSecond();
+	// A network game still reads the clock here and follows any lag of a tic, until
+	// it gets the campaign's pace as well.
+	const double realTime = isMultiplayer
+		? idLib::sys->GetClockTicks() * 1000.0 / idLib::sys->ClockTicksPerSecond()
+		: common->GetPresentationSampleTime();
 	return presentationClock.Phase( time, Max( 1, GetMSec() ), GetTicRate(), realTime,
 		!isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused ),
 		isMultiplayer ? 0.0 : openq4::PresentationClock::LAG_WINDOW_TICKS );

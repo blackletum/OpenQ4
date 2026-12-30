@@ -432,6 +432,10 @@ public:
 	virtual void				SetCurrentThreadTimelineName( const char *name ) = 0;
 	virtual void				RunFrameParallelForNamed( int count, jobFrameFunction_t func, void *userData, int minGrain, jobLane_t lane, const char *debugName, uint8_t traceCategory = JOB_TRACE_CAT_JOB_FG ) = 0;
 
+	// Appended for #315: the time in monotonic milliseconds that motion drawn now
+	// is sampled at (PresentationSampleTime).
+	virtual double				GetPresentationSampleTime( void ) = 0;
+
 	const char* GetLocalizedString(const char* key, int langIndex) { return GetLanguageDict()->GetString(key); }
 	const char* GetLocalizedString(const char* key) { return GetLanguageDict()->GetString(key); }
 

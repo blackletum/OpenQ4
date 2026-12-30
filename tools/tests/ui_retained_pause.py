@@ -28,14 +28,16 @@ struct idMath {
     static float ClampFloat(float lo,float hi,float n){return Max(lo,Min(hi,n));}
 };
 // one campaign tic every 16 ms, 60 network frames a second
-struct {int GetUserCmdHz()const{return 60;}int GetUserCmdMSec()const{return 16;}} commonObject;
+// The campaign samples at the time the engine gives its frame, which under V-Sync
+// is not the clock's.
+double realTime=1000,frameOffset=0;
+struct {int GetUserCmdHz()const{return 60;}int GetUserCmdMSec()const{return 16;}double GetPresentationSampleTime()const{return realTime+frameOffset;}} commonObject;
 auto* common=&commonObject;
 struct {bool value=false;bool GetBool()const{return value;}} g_stopTime;
 // A fixed-rate video capture's flag (com_videoFixedStep, VideoCapture.cpp),
 // which the game reads by name.
 struct {bool videoFixedStep=false;bool GetCVarBool(const char* name)const{assert(std::strcmp(name,"com_videoFixedStep")==0);return videoFixedStep;}} cvarObject;
 auto* cvarSystem=&cvarObject;
-double realTime=1000;
 struct Clock { double GetClockTicks()const{return realTime;} double ClockTicksPerSecond()const{return 1000;} } clockSource;
 struct idLib {static Clock* sys;}; Clock* idLib::sys=&clockSource;
 enum {DEMO_PLAYING=1};
@@ -100,6 +102,17 @@ int main(){
     idGameLocal online;online.isMultiplayer=true;
     assert(online.GetPresentationTicFraction()==0);realTime+=1000.0/120;assert(online.GetPresentationTicFraction()==.5f);
     cvarObject.videoFixedStep=false;
+    // Multiplayer draws as it did before #315, until its own change: it reads the
+    // clock itself, and follows any lag of a tic by up to 1 ms. The campaign takes
+    // its frame's sample time and leaves an ordinary lag alone.
+    idGameLocal campaign,network;network.isMultiplayer=true;
+    assert(campaign.GetPresentationTicFraction()==0 && network.GetPresentationTicFraction()==0);
+    const double began=realTime;
+    campaign.time+=16;network.time+=16;
+    realTime=began+16+5;frameOffset=2;
+    assert(std::fabs(campaign.GetPresentationTicFraction()-(5+2)/16.0)<1e-5);
+    realTime=began+1000.0/60+5;
+    assert(std::fabs(network.GetPresentationTicFraction()-(5-1)/(1000.0/60))<1e-5);
     std::puts("retained pause: long menu pause holds the authoritative scene clock; resume, stop-time, multiplayer, demo and fixed-step capture contracts passed");
 }
 '''

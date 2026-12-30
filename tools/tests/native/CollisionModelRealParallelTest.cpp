@@ -130,6 +130,7 @@ public:
 	void RecordJobTimelineSpan( const char *, uint8_t, uint64_t, uint64_t, uint8_t ) override {}
 	void SetCurrentThreadTimelineName( const char * ) override {}
 	void RunFrameParallelForNamed( int, jobFrameFunction_t, void *, int, jobLane_t, const char *, uint8_t ) override {}
+	double GetPresentationSampleTime( void ) override { return 0.0; }
 };
 
 class StubSys final : public idSys {
