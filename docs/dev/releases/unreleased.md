@@ -33,6 +33,9 @@ the [development roadmap](../roadmap.md) for current scope.
   is experimental, so tell us if a direction feels wrong (#330).
 - **Whole reflections instead of thin lines** with the experimental
   Screen-Space Reflections (#323).
+- **The end credits fill your whole screen.** On ultrawide, 4:3 and portrait
+  displays alike, the picture reaches every edge and the orange bars sweep in
+  from the sides. Thanks to ipfsd-acc (#329).
 - **The Steam Frame grip no longer opens the weapon wheel** during play (#275).
 - **Safer recovery when a save uses different scripts.** A failed load
   could leave the game in a state that caused a crash when leaving the map.
