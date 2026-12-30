@@ -471,8 +471,18 @@ void idInternalCVar::UpdateValue( void ) {
 	} else {
 		if ( valueStrings && valueStrings[0] ) {
 			integerValue = 0;
+			// openQ4: typed without quotes, a value with punctuation in it arrives
+			// as separate tokens, "16 : 10" for 16:10
+			char joined[64];
+			size_t joinedLength = 0;
+			for ( const char *c = valueString.c_str(); *c != '\0' && joinedLength < sizeof( joined ) - 1; ++c ) {
+				if ( *c != ' ' ) {
+					joined[joinedLength++] = *c;
+				}
+			}
+			joined[joinedLength] = '\0';
 			for ( int i = 0; valueStrings[i]; i++ ) {
-				if ( valueString.Icmp( valueStrings[i] ) == 0 ) {
+				if ( valueString.Icmp( valueStrings[i] ) == 0 || idStr::Icmp( joined, valueStrings[i] ) == 0 ) {
 					integerValue = i;
 					break;
 				}

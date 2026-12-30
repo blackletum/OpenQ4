@@ -89,7 +89,11 @@ def main() -> int:
              "RETAINED_COMPLETION_ROW_HEIGHT": panel.COMP_ROW_H, "RETAINED_COMPLETION_PAD": panel.COMP_PAD,
              "RETAINED_COMPLETION_FOOTER_HEIGHT": panel.COMP_FOOTER_H,
              "RETAINED_COMPLETION_DEFAULT_X": panel.COMP_DEFAULT_X,
-             "RETAINED_RULER": panel.RULER}
+             "RETAINED_RULER": panel.RULER, "RETAINED_COMPACT_HEIGHT": panel.COMPACT_H,
+             "RETAINED_LOG_CHROME": panel.HEADER_H + 4 + panel.FOOTER_H + 2,
+             "RETAINED_LOG_CHROME_COMPACT": panel.COMPACT_LOG_TOP + panel.COMPACT_FOOTER_H + 2,
+             "RETAINED_COMPLETION_CHROME": panel.HEADER_H + 4 + panel.GRIP_H + panel.FIELD_H + 4,
+             "RETAINED_COMPLETION_CHROME_COMPACT": panel.COMPACT_GRIP_H + panel.FIELD_H}
     for name, value in pairs.items():
         require(constant(name) == float(value), f"{name} is {constant(name)} in C++ and {value} in retained_console.py")
     require(re.search(r"#define\s+NUM_CON_TIMES\s+(\d+)", console).group(1) == str(panel.NOTIFY_ROWS),
@@ -97,6 +101,25 @@ def main() -> int:
     require(re.search(r"#define CON_COMPLETION_MAX_VISIBLE\s+(\d+)", console).group(1) == str(panel.COMPLETION_ROWS),
             "the completion card's rows are the console's visible completions")
     require(panel.ROWS * panel.ROW_H >= 720 - panel.HEADER_H - panel.FOOTER_H, "the rows fill a full-height console")
+
+    # The border drags over con_height's own range, in steps of 5 percent, and is
+    # not taken from inside the edit line's field.
+    require((constant("HEIGHT_MIN_PERCENT"), constant("HEIGHT_MAX_PERCENT"), constant("HEIGHT_STEP_PERCENT")) == (10, 100, 5),
+            "the border drags from 10 to 100 percent in steps of 5")
+    limits = re.search(r'"con_height", "0\.5",[^;]*?([0-9.]+)f, ([0-9.]+)f \);', console)
+    require(limits is not None and (float(limits.group(1)), float(limits.group(2))) == (0.1, 1.0), "con_height keeps the same limits")
+    require(constant("RETAINED_GRIP_OVER") < panel.GRIP_H and constant("RETAINED_GRIP_OVER_COMPACT") < panel.COMPACT_GRIP_H,
+            "the border is taken from the handle's strip, clear of the edit line's field")
+
+    # The sides stay clear of the scrollbar, whose own reach is 5 dp past its lane.
+    require(constant("RETAINED_SIDE_GRIP_OVER") < panel.SIDE - 5, "a side's grip leaves the scrollbar its reach")
+    stops = re.findall(r'"([^"]+)"', re.search(r"WIDTH_STOPS\[\] = \{(.*?)\n\};", header, re.S).group(1))
+    names = re.findall(r'"([^"]+)"', re.search(r"con_aspectArgs\[\] = \{(.*?)\}", console).group(1))
+    require(stops == names and stops[0] == "full" and {"16:10", "4:3"} <= set(stops), f"con_aspect names the widths: {names}, {stops}")
+
+    cvars = (ROOT / "src/framework/CVarSystem.cpp").read_text(encoding="utf-8")
+    require("idStr::Icmp( joined, valueStrings[i] ) == 0" in function_body(cvars, "void idInternalCVar::UpdateValue("),
+            "a shape typed without quotes, which the command line splits at its colon, is still that shape")
 
     # 2. What the console publishes and reads back is the document's.
     rui = document("content/baseoq4/pak0/guis/console.rui")
@@ -162,6 +185,24 @@ def main() -> int:
     mouse_move = function_body(console, "void idConsoleLocal::MouseMoveEvent(")
     require("GetLogPositionFromMouse( line, column, true )" in mouse_move,
             "MouseMoveEvent clamps active log drag selection to the log area")
+
+    # The border: taken before a click under the panel closes it, followed until
+    # the button lifts, and kept in con_height.
+    press = function_body(console, "bool idConsoleLocal::MouseKeyEvent(")
+    require(0 < press.find("BeginBorderDrag()") < press.find("CloseFromInput();"), "the border is taken before a click outside closes the console")
+    require("EndBorderDrag();" in press, "lifting the button lets the border go")
+    require("RetainedFootLine(" in log_hit and "RetainedFootLine(" in publish, "a click finds the line a one-row log shows")
+    cursor = function_body(console, "void idConsoleLocal::DrawMouseCursor(")
+    require("POINTER_RESIZE" in cursor and "idMath::ClampFloat( half, height - half, drawY )" in cursor,
+            "the border's double arrow stays whole at the view's edge")
+    drag = function_body(console, "void idConsoleLocal::UpdateHeightDrag(")
+    for needle in ("oq4console::SnapHeightPercent(", "con_height.SetFloat( percent / 100.0f );"):
+        require(needle in drag, f"UpdateHeightDrag lacks {needle!r}")
+    require("con_aspect.SetString( oq4console::WIDTH_STOPS[stop].name );" in function_body(console, "void idConsoleLocal::UpdateWidthDrag("),
+            "a dragged side keeps its width in con_aspect")
+    drawn = function_body(console, "bool idConsoleLocal::DrawRetained(")
+    require(0 < drawn.find("SyncRetainedWidth(") < drawn.find("PublishRetained( open, forced );"), "the log wraps to a new width before its rows go out")
+    require("!retainedDrawn" in function_body(console, "bool idConsoleLocal::GetHeightBorder("), "only the retained panel's border drags")
 
     # 4. The keyboard's console row.
     kb = document("content/baseoq4/pak0/guis/menu/keyboard.rui")

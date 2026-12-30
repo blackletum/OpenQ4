@@ -37,8 +37,46 @@ constexpr float RETAINED_COMPLETION_PAD = 4.0f;
 constexpr float RETAINED_COMPLETION_FOOTER_HEIGHT = 22.0f;
 constexpr float RETAINED_COMPLETION_DEFAULT_X = 42.0f;
 constexpr float RETAINED_RULER = 100.0f;	// the con-ruler node's side
-// The least the panel drops, so the edit line and a row of the log show.
-constexpr float RETAINED_MIN_PANEL = 96.0f;
+// A panel shorter than this is compact: its title band goes, and the log takes
+// the room, so the lowest console still shows a row over the edit line.
+constexpr float RETAINED_COMPACT_HEIGHT = 128.0f;
+// What stands over and under the log, and over and under the completion card.
+constexpr float RETAINED_LOG_CHROME = 92.0f;
+constexpr float RETAINED_LOG_CHROME_COMPACT = 54.0f;
+constexpr float RETAINED_COMPLETION_CHROME = 86.0f;
+constexpr float RETAINED_COMPLETION_CHROME_COMPACT = 44.0f;
+
+// The heights the panel's border drags to, in percent of the view: con_height's
+// range, in steps.
+constexpr int HEIGHT_MIN_PERCENT = 10;
+constexpr int HEIGHT_MAX_PERCENT = 100;
+constexpr int HEIGHT_STEP_PERCENT = 5;
+// How far over and under the border the pointer takes hold of it, in dp. Over
+// it, the handle's strip, clear of the edit line's field: with the console at
+// the view's foot that strip is all there is to take, and it has to reach past
+// the few pixels a window's own resize edge may claim.
+constexpr float RETAINED_GRIP_OVER = 15.0f;
+constexpr float RETAINED_GRIP_OVER_COMPACT = 11.0f;
+constexpr float RETAINED_GRIP_UNDER = 8.0f;
+// From a side, as far in as the scrollbar's own reach allows.
+constexpr float RETAINED_SIDE_GRIP_OVER = 14.0f;
+
+// The widths the panel's sides drag to, con_aspect's names: the view's own, or
+// a screen of that shape as tall as the view, centred in it.
+struct widthStop_t {
+	const char *	name;
+	float			aspect;		// 0 the view's own
+};
+constexpr widthStop_t WIDTH_STOPS[] = {
+	{ "full", 0.0f }, { "32:9", 32.0f / 9.0f }, { "21:9", 21.0f / 9.0f }, { "16:9", 16.0f / 9.0f }, { "16:10", 1.6f }, { "4:3", 4.0f / 3.0f }
+};
+constexpr int NUM_WIDTH_STOPS = sizeof( WIDTH_STOPS ) / sizeof( WIDTH_STOPS[0] );
+// A shape this near the view's own is the view's own: a 21:9 screen is sold as
+// anything from 2.33 to 2.4.
+constexpr float WIDTH_STOP_SHARE = 0.95f;
+
+// The least the panel drops: the lowest height.
+constexpr float RETAINED_MIN_PANEL = RETAINED_CANVAS_HEIGHT * HEIGHT_MIN_PERCENT / 100.0f;
 
 /*
 ====================
@@ -259,6 +297,88 @@ inline float PanelHeight( float openFraction, float limit ) {
 		height = RETAINED_CANVAS_HEIGHT;
 	}
 	return height;
+}
+
+/*
+====================
+SnapHeightPercent
+
+The height a border dragged to `fraction` of the view takes, in percent: the
+nearest step, within the console's limits.
+====================
+*/
+inline int SnapHeightPercent( float fraction ) {
+	const float percent = fraction * 100.0f;
+	if ( !( percent > static_cast<float>( HEIGHT_MIN_PERCENT ) ) ) {
+		return HEIGHT_MIN_PERCENT;
+	}
+	if ( percent >= static_cast<float>( HEIGHT_MAX_PERCENT ) ) {
+		return HEIGHT_MAX_PERCENT;
+	}
+	return static_cast<int>( std::floor( percent / HEIGHT_STEP_PERCENT + 0.5f ) ) * HEIGHT_STEP_PERCENT;
+}
+
+/*
+====================
+WidthFraction
+
+The share of a view shaped `viewAspect` the panel takes at a stop: all of it
+where the stop's shape is as wide as the view, or nearly.
+====================
+*/
+inline float WidthFraction( int stop, float viewAspect ) {
+	if ( stop <= 0 || stop >= NUM_WIDTH_STOPS || !( viewAspect > 0.0f ) || !( WIDTH_STOPS[stop].aspect <= viewAspect * WIDTH_STOP_SHARE ) ) {
+		return 1.0f;
+	}
+	return WIDTH_STOPS[stop].aspect / viewAspect;
+}
+
+/*
+====================
+SnapWidthStop
+
+The stop a side dragged to leave `fraction` of the view's width takes: the
+nearest of those narrower than the view, or the full width.
+====================
+*/
+inline int SnapWidthStop( float fraction, float viewAspect ) {
+	int best = 0;
+	for ( int stop = 1; stop < NUM_WIDTH_STOPS; ++stop ) {
+		const float share = WidthFraction( stop, viewAspect );
+		if ( share < 1.0f && std::fabs( share - fraction ) < std::fabs( WidthFraction( best, viewAspect ) - fraction ) ) {
+			best = stop;
+		}
+	}
+	return best;
+}
+
+/*
+====================
+LogHeight / CompletionSpace
+
+The room a panel `panelHeight` dp tall leaves its log, and the completion card
+over its edit line. A laid-out height comes back from pixels, so the card's
+room counts from the nearest dp.
+====================
+*/
+inline float LogHeight( float panelHeight ) {
+	return panelHeight - ( panelHeight < RETAINED_COMPACT_HEIGHT ? RETAINED_LOG_CHROME_COMPACT : RETAINED_LOG_CHROME );
+}
+
+inline float CompletionSpace( float panelHeight ) {
+	const float height = std::floor( panelHeight + 0.5f );
+	return height - ( height < RETAINED_COMPACT_HEIGHT ? RETAINED_COMPLETION_CHROME_COMPACT : RETAINED_COMPLETION_CHROME );
+}
+
+/*
+====================
+GripOver
+
+How far over the border of a panel `panelHeight` dp tall the pointer takes it.
+====================
+*/
+inline float GripOver( float panelHeight ) {
+	return panelHeight < RETAINED_COMPACT_HEIGHT ? RETAINED_GRIP_OVER_COMPACT : RETAINED_GRIP_OVER;
 }
 
 /*

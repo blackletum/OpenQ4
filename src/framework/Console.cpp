@@ -183,6 +183,21 @@ private:
 	void				UpdateCompletionScrollbarDrag( void );
 	void				UpdateScrollbarHover( void );
 	void				UpdateCompletionScrollbarHover( void );
+	bool				GetHeightBorder( float &border ) const;
+	float				GetHeightFraction( float border ) const;
+	bool				IsPointOnHeightGrip( float x, float y ) const;
+	void				UpdateHeightDrag( void );
+	float				GetViewAspect( void ) const;
+	int					GetWidthStop( void ) const;
+	bool				GetSideBorders( float &left, float &right ) const;
+	int					GetSideGrip( float x, float y ) const;
+	float				GetWidthFraction( int side, float border ) const;
+	void				UpdateWidthDrag( void );
+	void				SyncRetainedWidth( float fraction );
+	bool				BeginBorderDrag( void );
+	void				UpdateBorderDrag( void );
+	void				EndBorderDrag( void );
+	void				UpdateBorderGrips( void );
 
 	void				ClearInputSelection( void );
 	bool				HasInputSelection( void ) const;
@@ -280,6 +295,8 @@ private:
 	struct retainedLayout_t {
 		bool			valid;				// the boxes below come from a laid-out panel
 		float			dpX, dpY;			// virtual units per dp
+		float			head;				// where the panel's head rests
+		float			view[4];			// the box the panel is centred in
 		float			panel[4], log[4], row0[4], input[4], keys[4], scroll[4], comp[4], compScroll[4];
 		float			logAdvance, inputAdvance;	// a column of the log's and the edit line's fonts
 	};
@@ -290,6 +307,7 @@ private:
 	void				ReadRetainedLayout( void );
 	bool				GetRetainedRect( const float *box, float &x, float &y, float &w, float &h ) const;
 	int					RetainedLineText( int line, std::string &utf8, int *colours ) const;
+	int					RetainedFootLine( int rowLine, int slots ) const;
 	bool				RetainedCarets( const char *node, const std::string &text, std::vector<float> &carets ) const;
 	int					RetainedLogColumn( int line, float x ) const;
 	int					RetainedInputColumn( float x ) const;
@@ -417,6 +435,7 @@ private:
 
 	static idCVar		con_speed;
 	static idCVar		con_height;
+	static idCVar		con_aspect;
 	static idCVar		con_notifyTime;
 	static idCVar		con_noPrint;
 	static idCVar		con_scrollSmooth;
@@ -436,6 +455,16 @@ private:
 	bool				keyboardShown;		// the on-screen keyboard types into the console
 	float				keyboardTop;		// its panel's top, in dp on the 720 dp canvas
 	bool				keysHot;			// the pointer is over the keyboard key
+	bool				heightDragging;		// the panel's border follows the pointer
+	bool				heightGripHot;		// the pointer is over the border, or drags it
+	float				heightGripHover;
+	float				heightDragOffset;	// from the border to the pointer that took hold of it
+	int					heightDragPercent;	// the step the border was last dragged to
+	int					widthDragSide;		// the side that follows the pointer: -1 left, 1 right, 0 neither
+	int					widthGripSide;		// the side under the pointer, or dragged
+	float				widthGripHover;
+	float				widthDragOffset;
+	int					widthDragStop;
 
 	const idMaterial *	whiteShader;
 	const idMaterial *	consoleShader;
@@ -447,6 +476,10 @@ idConsole	*console = &localConsole;
 idCVar idConsoleLocal::con_speed( "con_speed", "3", CVAR_SYSTEM, "speed at which the console moves up and down" );
 idCVar idConsoleLocal::con_height( "con_height", "0.5", CVAR_FLOAT | CVAR_SYSTEM | CVAR_ARCHIVE,
 	"maximum open height fraction for the console", 0.1f, 1.0f );
+static const char *con_aspectArgs[] = { "full", "32:9", "21:9", "16:9", "16:10", "4:3", NULL };
+idCVar idConsoleLocal::con_aspect( "con_aspect", "full", CVAR_SYSTEM | CVAR_ARCHIVE,
+	"width of the retained console, centred: full, or a screen of that shape as tall as the view where the view is wider",
+	con_aspectArgs, idCmdSystem::ArgCompletion_String<con_aspectArgs> );
 idCVar idConsoleLocal::con_notifyTime( "con_notifyTime", "3", CVAR_SYSTEM, "time messages are displayed onscreen when console is pulled up" );
 #ifdef DEBUG
 idCVar idConsoleLocal::con_noPrint( "con_noPrint", "0", CVAR_BOOL|CVAR_SYSTEM|CVAR_NOCHEAT, "print on the console but not onscreen when console is pulled up" );
@@ -1409,6 +1442,16 @@ void idConsoleLocal::Init( void ) {
 	keyboardShown = false;
 	keyboardTop = 0.0f;
 	keysHot = false;
+	heightDragging = false;
+	heightGripHot = false;
+	heightGripHover = 0.0f;
+	heightDragOffset = 0.0f;
+	heightDragPercent = 0;
+	widthDragSide = 0;
+	widthGripSide = 0;
+	widthGripHover = 0.0f;
+	widthDragOffset = 0.0f;
+	widthDragStop = 0;
 	nextHistoryLine = 0;
 	historyLine = 0;
 	commandHistoryLoaded = false;
@@ -1534,6 +1577,11 @@ void	idConsoleLocal::Close() {
 	retainedDrawn = false;
 	keyboardPreference = 0;
 	keysHot = false;
+	EndBorderDrag();
+	heightGripHot = false;
+	heightGripHover = 0.0f;
+	widthGripSide = 0;
+	widthGripHover = 0.0f;
 }
 
 /*
@@ -1608,6 +1656,7 @@ void idConsoleLocal::OpenForInput( bool reduced ) {
 	mouseInitialized = false;
 	scrollbarDragging = false;
 	completionScrollbarDragging = false;
+	EndBorderDrag();
 	ClearInputSelection();
 	ClearLogSelection();
 	ClearTextDragState();
@@ -1968,12 +2017,15 @@ idConsoleLocal::GetConsoleRect
 ================
 */
 void idConsoleLocal::GetConsoleRect( float &x, float &y, float &w, float &h ) const {
-	// the retained panel: the view's width, down to its foot
+	// the retained panel, down to its foot: the view's width, or between its
+	// sides where it is narrower
 	if ( GetRetainedRect( retainedLayout.panel, x, y, w, h ) ) {
 		h += y;
-		x = 0.0f;
 		y = 0.0f;
-		w = SCREEN_WIDTH;
+		if ( w >= retainedLayout.view[2] - retainedLayout.dpX ) {
+			x = 0.0f;
+			w = SCREEN_WIDTH;
+		}
 		return;
 	}
 	x = 0.0f;
@@ -2120,7 +2172,7 @@ bool idConsoleLocal::GetLogPositionFromMouse( int &line, int &column, bool clamp
 		const int slots = oq4console::VisibleLogSlots( retainedLayout.log[3], rowH, scrollOffset, oq4console::RETAINED_ROWS );
 		const int slot = oq4console::LogSlotFromY( retainedLayout.log[1] + retainedLayout.log[3], rowH, scrollOffset,
 			sampleY, 0, Max( 0, slots - 1 ) );
-		line = rowLine - slot;
+		line = RetainedFootLine( rowLine, slots ) - slot;
 		column = RetainedLogColumn( line, mouseX );
 		ClampLogPosition( line, column );
 		return true;
@@ -2339,6 +2391,278 @@ void idConsoleLocal::UpdateScrollbarHover( void ) {
 
 	UpdateScrollbarHoverValue( scrollbarHover, scrollbarDragging, hot );
 	UpdateScrollbarDrag();
+}
+
+/*
+================
+idConsoleLocal::GetHeightBorder
+
+Where the retained panel's lower border stands. False while there is none to
+drag: the classic console, a panel still sliding, or one forced over the view.
+================
+*/
+bool idConsoleLocal::GetHeightBorder( float &border ) const {
+	if ( !retainedDrawn || !keyCatching || finalFrac <= 0.0f || displayFrac != finalFrac ) {
+		return false;
+	}
+	border = retainedLayout.panel[1] + retainedLayout.panel[3];
+	return true;
+}
+
+/*
+================
+idConsoleLocal::GetHeightFraction
+
+The open fraction that puts the panel's border at `border`.
+================
+*/
+float idConsoleLocal::GetHeightFraction( float border ) const {
+	return ( border - retainedLayout.head ) / ( oq4console::RETAINED_CANVAS_HEIGHT * retainedLayout.dpY );
+}
+
+/*
+================
+idConsoleLocal::IsPointOnHeightGrip
+================
+*/
+bool idConsoleLocal::IsPointOnHeightGrip( float x, float y ) const {
+	float border;
+	float consoleX, consoleY, consoleW, consoleH;
+	GetConsoleRect( consoleX, consoleY, consoleW, consoleH );
+	const float under = oq4console::RETAINED_GRIP_UNDER * retainedLayout.dpX;
+	return GetHeightBorder( border ) && x >= consoleX - under && x <= consoleX + consoleW + under &&
+		y >= border - oq4console::GripOver( retainedLayout.panel[3] / retainedLayout.dpY ) * retainedLayout.dpY &&
+		y <= border + oq4console::RETAINED_GRIP_UNDER * retainedLayout.dpY;
+}
+
+/*
+================
+idConsoleLocal::UpdateHeightDrag
+
+Drops the panel to the step nearest the pointer, at once: the border stays
+under the pointer rather than easing after it. con_height keeps the height.
+================
+*/
+void idConsoleLocal::UpdateHeightDrag( void ) {
+	float border;
+	if ( !heightDragging ) {
+		return;
+	}
+	if ( !GetHeightBorder( border ) ) {
+		heightDragging = false;
+		return;
+	}
+	const int percent = oq4console::SnapHeightPercent( GetHeightFraction( mouseY - heightDragOffset ) );
+	if ( percent == heightDragPercent ) {
+		return;
+	}
+	heightDragPercent = percent;
+	con_height.SetFloat( percent / 100.0f );
+	SetDisplayFraction( GetOpenFraction( false ) );
+	displayFrac = finalFrac;
+}
+
+/*
+================
+idConsoleLocal::GetViewAspect
+
+The shape of the view the panel is centred in: as laid out, or the screen's
+until the first layout.
+================
+*/
+float idConsoleLocal::GetViewAspect( void ) const {
+	if ( retainedLayout.valid ) {
+		return retainedLayout.view[2] / ( oq4console::RETAINED_CANVAS_HEIGHT * retainedLayout.dpX );
+	}
+	return 4.0f / 3.0f / Con_GetConsoleXScale();
+}
+
+/*
+================
+idConsoleLocal::GetWidthStop
+================
+*/
+int idConsoleLocal::GetWidthStop( void ) const {
+	for ( int stop = 1; stop < oq4console::NUM_WIDTH_STOPS; ++stop ) {
+		if ( idStr::Icmp( con_aspect.GetString(), oq4console::WIDTH_STOPS[stop].name ) == 0 ) {
+			return stop;
+		}
+	}
+	return 0;
+}
+
+/*
+================
+idConsoleLocal::GetSideBorders
+
+Where the retained panel's sides stand. False while there are none to drag,
+in a view no wider than the narrowest shape among them.
+================
+*/
+bool idConsoleLocal::GetSideBorders( float &left, float &right ) const {
+	float foot;
+	if ( !GetHeightBorder( foot ) || oq4console::SnapWidthStop( 0.0f, GetViewAspect() ) == 0 ) {
+		return false;
+	}
+	left = retainedLayout.panel[0];
+	right = left + retainedLayout.panel[2];
+	return true;
+}
+
+/*
+================
+idConsoleLocal::GetSideGrip
+
+The side of the panel a point takes hold of: -1 the left, 1 the right, 0 none.
+================
+*/
+int idConsoleLocal::GetSideGrip( float x, float y ) const {
+	float left, right, foot;
+	if ( !GetSideBorders( left, right ) || !GetHeightBorder( foot ) ||
+		y < 0.0f || y > foot + oq4console::RETAINED_GRIP_UNDER * retainedLayout.dpY ) {
+		return 0;
+	}
+	const float over = oq4console::RETAINED_SIDE_GRIP_OVER * retainedLayout.dpX;
+	const float under = oq4console::RETAINED_GRIP_UNDER * retainedLayout.dpX;
+	if ( x >= left - under && x <= left + over ) {
+		return -1;
+	}
+	return x >= right - over && x <= right + under ? 1 : 0;
+}
+
+/*
+================
+idConsoleLocal::GetWidthFraction
+
+The share of the view's width that puts a side at `border`, and the other as
+far from the centre.
+================
+*/
+float idConsoleLocal::GetWidthFraction( int side, float border ) const {
+	const float centre = retainedLayout.view[0] + retainedLayout.view[2] * 0.5f;
+	return 2.0f * side * ( border - centre ) / retainedLayout.view[2];
+}
+
+/*
+================
+idConsoleLocal::UpdateWidthDrag
+
+Takes the width nearest the dragged side, the other side mirroring it.
+con_aspect keeps it, and applies by itself.
+================
+*/
+void idConsoleLocal::UpdateWidthDrag( void ) {
+	float left, right;
+	if ( widthDragSide == 0 ) {
+		return;
+	}
+	if ( !GetSideBorders( left, right ) ) {
+		widthDragSide = 0;
+		return;
+	}
+	const int stop = oq4console::SnapWidthStop( GetWidthFraction( widthDragSide, mouseX - widthDragOffset ), GetViewAspect() );
+	if ( stop != widthDragStop ) {
+		widthDragStop = stop;
+		con_aspect.SetString( oq4console::WIDTH_STOPS[stop].name );
+	}
+}
+
+/*
+================
+idConsoleLocal::SyncRetainedWidth
+
+Moves last frame's boxes to the width about to be laid out and wraps the log
+to it, so the frame that changes the width never draws lines wrapped for the
+old one past the panel's side.
+================
+*/
+void idConsoleLocal::SyncRetainedWidth( float fraction ) {
+	if ( !retainedLayout.valid ) {
+		return;
+	}
+	const float change = fraction * retainedLayout.view[2] - retainedLayout.panel[2];
+	if ( idMath::Fabs( change ) < 0.5f * retainedLayout.dpX ) {
+		return;
+	}
+	for ( float *box : { retainedLayout.panel, retainedLayout.log, retainedLayout.input } ) {
+		box[0] -= change * 0.5f;
+		box[2] += change;
+	}
+	retainedLayout.scroll[0] += change * 0.5f;
+	retainedLayout.keys[0] += change * 0.5f;
+	retainedLayout.comp[0] -= change * 0.5f;
+	retainedLayout.compScroll[0] -= change * 0.5f;
+	const int oldLineWidth = lineWidth;
+	UpdateLayoutMetrics();
+	if ( lineWidth != oldLineWidth ) {
+		displayLine = static_cast<float>( display );
+		ClearLogSelection();
+	}
+}
+
+/*
+================
+idConsoleLocal::BeginBorderDrag
+
+Takes hold of the border under the pointer, or of two at a corner. The panel
+stays as it is, off the steps, held up by the on-screen keyboard or wider than
+the view, until the drag reaches another step.
+================
+*/
+bool idConsoleLocal::BeginBorderDrag( void ) {
+	float foot, left, right;
+	const int side = GetSideGrip( mouseX, mouseY );
+	if ( IsPointOnHeightGrip( mouseX, mouseY ) && GetHeightBorder( foot ) ) {
+		heightDragging = true;
+		heightDragOffset = mouseY - foot;
+		heightDragPercent = oq4console::SnapHeightPercent( GetHeightFraction( foot ) );
+	}
+	if ( side != 0 && GetSideBorders( left, right ) ) {
+		const float border = side < 0 ? left : right;
+		widthDragSide = side;
+		widthDragOffset = mouseX - border;
+		widthDragStop = oq4console::SnapWidthStop( GetWidthFraction( side, border ), GetViewAspect() );
+	}
+	return heightDragging || widthDragSide != 0;
+}
+
+/*
+================
+idConsoleLocal::UpdateBorderDrag
+================
+*/
+void idConsoleLocal::UpdateBorderDrag( void ) {
+	UpdateHeightDrag();
+	UpdateWidthDrag();
+}
+
+/*
+================
+idConsoleLocal::EndBorderDrag
+================
+*/
+void idConsoleLocal::EndBorderDrag( void ) {
+	heightDragging = false;
+	widthDragSide = 0;
+}
+
+/*
+================
+idConsoleLocal::UpdateBorderGrips
+================
+*/
+void idConsoleLocal::UpdateBorderGrips( void ) {
+	const bool held = idKeyInput::IsDown( K_MOUSE1 );
+	if ( !held ) {
+		EndBorderDrag();
+	}
+	UpdateBorderDrag();
+	// a selection or a scrollbar dragged across a border does not light it, nor
+	// does one border's drag light the other
+	heightGripHot = heightDragging || ( !held && IsPointOnHeightGrip( mouseX, mouseY ) );
+	widthGripSide = widthDragSide != 0 ? widthDragSide : held ? 0 : GetSideGrip( mouseX, mouseY );
+	UpdateScrollbarHoverValue( heightGripHover, heightDragging, heightGripHot );
+	UpdateScrollbarHoverValue( widthGripHover, widthDragSide != 0, widthGripSide != 0 );
 }
 
 /*
@@ -3215,9 +3539,7 @@ int idConsoleLocal::GetCompletionVisibleCount( void ) const {
 	}
 	int maxVisible = CON_COMPLETION_MAX_VISIBLE;
 	if ( retainedDrawn && retainedLayout.valid && retainedLayout.dpY > 0.0f ) {
-		const float panelHeightDp = retainedLayout.panel[3] / retainedLayout.dpY;
-		// Reserve the header band (30 dp + 4 dp gap) and edit-line bottom offset (44 dp).
-		const float availDp = panelHeightDp - 78.0f;
+		const float availDp = oq4console::CompletionSpace( retainedLayout.panel[3] / retainedLayout.dpY );
 		const int minFooterRows = ( completionCount == 1 ) ? 1 : 2;
 		const bool showFooter = availDp >= oq4console::CompletionCardHeight( minFooterRows, true );
 		const int fit = oq4console::MaxVisibleCompletionRows( availDp, showFooter, CON_COMPLETION_MAX_VISIBLE );
@@ -3738,7 +4060,7 @@ idConsoleLocal::UpdateCompletionHover
 */
 void idConsoleLocal::UpdateCompletionHover( void ) {
 	completionHover = -1;
-	if ( !HasActiveCompletionPopup() || completionScrollbarDragging || scrollbarDragging || textDragging ) {
+	if ( !HasActiveCompletionPopup() || completionScrollbarDragging || scrollbarDragging || heightDragging || widthDragSide != 0 || textDragging ) {
 		return;
 	}
 	float trackX, trackY, trackW, trackH, thumbY, thumbH, hitX, hitW;
@@ -4747,6 +5069,9 @@ void idConsoleLocal::MouseMoveEvent( int dx, int dy ) {
 	mouseX += dx;
 	mouseY += dy;
 
+	if ( heightDragging || widthDragSide != 0 ) {
+		return;		// the next frame, or the release, moves the border
+	}
 	if ( scrollbarDragging ) {
 		UpdateScrollbarDrag();
 		return;
@@ -4797,6 +5122,8 @@ bool idConsoleLocal::MouseKeyEvent( int key, bool down ) {
 
 	if ( !down ) {
 		if ( key == K_MOUSE1 ) {
+			UpdateBorderDrag();
+			EndBorderDrag();
 			scrollbarDragging = false;
 			completionScrollbarDragging = false;
 			inputSelecting = false;
@@ -4822,6 +5149,13 @@ bool idConsoleLocal::MouseKeyEvent( int key, bool down ) {
 	EnsureMouseInitialized();
 	dismissedCompletionPopup = false;
 	popupActive = HasActiveCompletionPopup();
+
+	// openQ4: the retained panel's borders drag to set the console's height and
+	// width. They can be taken from just outside it, where a click would close it.
+	if ( key == K_MOUSE1 && BeginBorderDrag() ) {
+		ClearTextDragState();
+		return true;
+	}
 
 	if ( key == K_MOUSE1 && !IsPointInConsoleRect( mouseX, mouseY ) ) {
 		CloseFromInput();
@@ -5522,6 +5856,18 @@ void idConsoleLocal::PublishBool( const char *name, bool value ) {
 
 /*
 ================
+idConsoleLocal::RetainedFootLine
+
+The line the log's foot shows. The line being printed to is blank between
+prints, so a console dragged down to one row shows the line before it.
+================
+*/
+int idConsoleLocal::RetainedFootLine( int rowLine, int slots ) const {
+	return slots <= 1 && rowLine == current && x == 0 ? Max( 0, current - 1 ) : rowLine;
+}
+
+/*
+================
 idConsoleLocal::RetainedLineText
 
 A log line as the document sets it: its cells to the last that is not a space,
@@ -5646,7 +5992,7 @@ void idConsoleLocal::ReadRetainedLayout( void ) {
 	const auto rect = [this]( const char *node, float *out ) {
 		return UI_RetainedNodeRect( retainedGui, node, out[0], out[1], out[2], out[3] ) && out[2] >= 0.0f && out[3] >= 0.0f;
 	};
-	if ( !rect( "con-ruler", ruler ) || ruler[2] <= 0.0f || ruler[3] <= 0.0f ||
+	if ( !rect( "screen", layout.view ) || layout.view[2] <= 0.0f || !rect( "con-ruler", ruler ) || ruler[2] <= 0.0f || ruler[3] <= 0.0f ||
 		!rect( "con-panel", layout.panel ) || !rect( "con-log", layout.log ) || !rect( "con-row-0", layout.row0 ) ||
 		!rect( "con-in-view", layout.input ) || !rect( "con-keys", layout.keys ) || !rect( "con-scroll", layout.scroll ) ||
 		layout.row0[3] <= 0.0f ) {
@@ -5654,6 +6000,7 @@ void idConsoleLocal::ReadRetainedLayout( void ) {
 	}
 	layout.dpX = ruler[2] / oq4console::RETAINED_RULER;
 	layout.dpY = ruler[3] / oq4console::RETAINED_RULER;
+	layout.head = ruler[1];
 	if ( !rect( "con-comp", layout.comp ) ) {
 		memset( layout.comp, 0, sizeof( layout.comp ) );
 	}
@@ -5767,6 +6114,12 @@ void idConsoleLocal::PublishRetained( float open, bool forced ) {
 	const float height = forced ? oq4console::RETAINED_CANVAS_HEIGHT : oq4console::PanelHeight( Max( finalFrac, displayFrac ), limit );
 	PublishNumber( "con.panelH", height );
 	PublishNumber( "con.top", forced ? 0.0f : -height * ( 1.0f - idMath::ClampFloat( 0.0f, 1.0f, open ) ) );
+	PublishNumber( "con.grip", heightGripHover );
+	const float share = forced ? 1.0f : oq4console::WidthFraction( GetWidthStop(), GetViewAspect() );
+	PublishNumber( "con.panelW", 100.0f * share );
+	PublishBool( "con.narrow", share < 1.0f );
+	PublishBool( "con.sizable", !forced && oq4console::SnapWidthStop( 0.0f, GetViewAspect() ) != 0 );
+	PublishNumber( "con.sideGrip", widthGripHover );
 
 	// The log, from the foot up: slot 0 the line ceil(displayLine), the rows
 	// riding the smoothed scroll's fraction of a row under their places.
@@ -5774,11 +6127,12 @@ void idConsoleLocal::PublishRetained( float open, bool forced ) {
 	const float scrollOffset = static_cast<float>( rowLine ) - displayLine;
 	PublishNumber( "con.scroll", scrollOffset * oq4console::RETAINED_ROW_HEIGHT );
 	// Only the rows wholly in the log's box: the panel draws text past a box's
-	// clip, so a row over the title band must not be published at all.
-	int slots = oq4console::RETAINED_ROWS;
-	if ( retainedLayout.valid ) {
-		slots = oq4console::VisibleLogSlots( retainedLayout.log[3], retainedLayout.row0[3], scrollOffset, slots );
-	}
+	// clip, so a row over the title band must not be published at all. The box
+	// is the one this height lays out, not last frame's: the border may have
+	// been dragged since.
+	const int slots = oq4console::VisibleLogSlots( oq4console::LogHeight( height ), oq4console::RETAINED_ROW_HEIGHT,
+		scrollOffset, oq4console::RETAINED_ROWS );
+	const int footLine = RetainedFootLine( rowLine, slots );
 	int startLine = 0, startColumn = 0, endLine = -1, endColumn = 0;
 	const bool selection = HasLogSelection();
 	if ( selection ) {
@@ -5786,7 +6140,7 @@ void idConsoleLocal::PublishRetained( float open, bool forced ) {
 	}
 	std::vector<float> carets;
 	for ( int slot = 0; slot < oq4console::RETAINED_ROWS; ++slot ) {
-		const int line = rowLine - slot;
+		const int line = footLine - slot;
 		const int count = slot < slots ? RetainedLineText( line, text, colours ) : 0;
 		if ( slot >= slots ) {
 			text.clear();
@@ -5874,7 +6228,7 @@ void idConsoleLocal::PublishRetained( float open, bool forced ) {
 			( retainedLayout.panel[2] / retainedLayout.dpX ) : 960.0f;
 		const float panelH = ( retainedLayout.valid && retainedLayout.dpY > 0.0f ) ?
 			( retainedLayout.panel[3] / retainedLayout.dpY ) : height;
-		const float availDp = panelH - 78.0f;
+		const float availDp = oq4console::CompletionSpace( panelH );
 		const int minFooterRows = ( completionCount == 1 ) ? 1 : 2;
 		const bool showFooter = availDp >= oq4console::CompletionCardHeight( minFooterRows, true );
 
@@ -6011,6 +6365,8 @@ bool idConsoleLocal::DrawRetained( float open, bool forced ) {
 		UpdateScrollbarHover();
 		UpdateCompletionScrollbarHover();
 		UpdateCompletionHover();
+		UpdateBorderGrips();
+		SyncRetainedWidth( forced ? 1.0f : oq4console::WidthFraction( GetWidthStop(), GetViewAspect() ) );
 		float keysX, keysY, keysW, keysH;
 		keysHot = GetRetainedRect( retainedLayout.keys, keysX, keysY, keysW, keysH ) &&
 			mouseX >= keysX && mouseX <= keysX + keysW && mouseY >= keysY && mouseY <= keysY + keysH;
@@ -6365,10 +6721,11 @@ void idConsoleLocal::DrawMouseCursor( void ) {
 	// The menus' pointer, its hotspot at the point clicks use, in the UI
 	// viewport the console's mouse maps to and at the console text's scale.
 	// Over the edit line, where a click places the caret, or while a selection
-	// that started there is under way, it is the I-beam.
+	// that started there is under way, it is the I-beam; over the retained
+	// panel's borders, the double arrow along the way they drag.
 	float inputX, inputY, inputW, inputH;
 	const bool overInput = inputSelecting || ( GetInputAreaRect( inputX, inputY, inputW, inputH ) &&
-		mouseY >= inputY && mouseY <= inputY + inputH && mouseX >= 0.0f && mouseX <= SCREEN_WIDTH );
+		mouseY >= inputY && mouseY <= inputY + inputH && IsPointInConsoleRect( mouseX, mouseY ) );
 	float width = static_cast<float>( engineWindowState.uiViewportWidth );
 	float height = static_cast<float>( engineWindowState.uiViewportHeight );
 	if ( width <= 0.0f || height <= 0.0f ) {
@@ -6377,8 +6734,19 @@ void idConsoleLocal::DrawMouseCursor( void ) {
 	}
 	const bool oldViewport = renderSystem->GetUseUIViewportFor2D();
 	renderSystem->SetUseUIViewportFor2D( true );
-	UI_DrawPointerCursor( overInput ? POINTER_TEXT : POINTER_ARROW,
-		mouseX * width / SCREEN_WIDTH, mouseY * height / SCREEN_HEIGHT,
+	pointerCursor_t shape = overInput ? POINTER_TEXT : POINTER_ARROW;
+	float drawX = mouseX * width / SCREEN_WIDTH;
+	float drawY = mouseY * height / SCREEN_HEIGHT;
+	const int side = retainedDrawn ? widthGripSide : 0;
+	if ( side != 0 || ( retainedDrawn && heightGripHot ) ) {
+		shape = side == 0 ? POINTER_RESIZE : !heightGripHot ? POINTER_RESIZE_WIDE : side < 0 ? POINTER_RESIZE_LEFT_FOOT : POINTER_RESIZE_RIGHT_FOOT;
+		// A drag goes on outside the window, where neither this pointer nor the
+		// system's shows: the double arrow, 20 units long, stays whole at the edge.
+		const float half = 10.0f * height / SCREEN_HEIGHT;
+		drawX = idMath::ClampFloat( half, width - half, drawX );
+		drawY = idMath::ClampFloat( half, height - half, drawY );
+	}
+	UI_DrawPointerCursor( shape, drawX, drawY,
 		width, height, height / SCREEN_HEIGHT );
 	renderSystem->FlushGui();
 	renderSystem->SetUseUIViewportFor2D( oldViewport );

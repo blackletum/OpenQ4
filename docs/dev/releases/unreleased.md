@@ -33,6 +33,10 @@ the [development roadmap](../roadmap.md) for current scope.
   is experimental, so tell us if a direction feels wrong (#330).
 - **Whole reflections instead of thin lines** with the experimental
   Screen-Space Reflections (#323).
+- **Drag the console to the size you want.** Pull the handle on its lower
+  border for the height, from 10% to 100% of the screen in steps of 5%. Pull
+  either side to narrow it to 21:9, 16:9, 16:10 or 4:3, always centered, which
+  is handy on ultrawide and multi-monitor setups. openQ4 remembers both.
 - **The end credits fill your whole screen.** On ultrawide, 4:3 and portrait
   displays alike, the picture reaches every edge and the orange bars sweep in
   from the sides. Thanks to ipfsd-acc (#329).

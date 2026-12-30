@@ -461,11 +461,16 @@ The console takes the keyboard and mouse while it is open.
 
 With the mouse you can click in the edit line to place the caret and drag to select, drag across the log to select text and copy it with `Ctrl+C` (`Shift`+click extends the selection), drag selected text onto the edit line, drag the scrollbar, and click a completion to take it. A click below the console closes it.
 
+Drag the console's lower border to make it taller or shorter, from 10% to 100% of the screen in steps of 5%. The handle in its middle lights up when the pointer is over the border, and openQ4 remembers the height in `con_height`. Drag either side to make the console narrower, which helps on an ultrawide screen or several monitors. It stays centered and snaps from the full width to the shape of a 32:9, 21:9, 16:9, 16:10 or 4:3 screen, whichever are narrower than yours. Across three 16:9 monitors, `16:9` fits the middle one. openQ4 remembers the width in `con_aspect`. Drag a lower corner to change both at once.
+
+The classic console (`con_retained 0`) has no borders to drag. Its height follows `con_height`, and it always fills the width.
+
 Running a command returns the log to its newest line. Blank lines, and a command repeated straight after itself, are not added to the history.
 
 | Setting | What it does |
 |---|---|
-| `con_height` | How far down the screen the console opens, `0.1` to `1` (default `0.5`). |
+| `con_height` | How far down the screen the console opens, `0.1` to `1` (default `0.5`). Dragging the console's lower border sets it. |
+| `con_aspect` | How wide the console is: `full` (default), `32:9`, `21:9`, `16:9`, `16:10` or `4:3`. A shape as wide as your screen, or wider, fills it. Dragging a side sets it. |
 | `con_scrollLines` | Lines scrolled per wheel notch or page key (default `6`). |
 | `con_scrollSmooth` | `1` (default) animates scrolling, `0` jumps. |
 | `con_completionPopup` | `1` (default) shows the completion list while you type, `0` leaves completion to `Tab`. |

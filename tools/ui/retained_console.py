@@ -16,7 +16,10 @@ SEGMENTS runs a row, each run's colour packed 0xRRGGBB in one number. The
 scrollbar, the completion card and a count of the lines below a scrolled-back
 view sit over the log; the keyboard key at the edit line's trailing end shows
 or hides the on-screen keyboard (guis/menu/keyboard.rui), which docks at the
-view's foot with a row of console keys.
+view's foot with a row of console keys. The panel's foot drags to set its
+height, and its sides its width, always centred: a ribbed handle marks each
+border, and it lights under the pointer. A panel
+under COMPACT_H drops its title band, so the lowest one still shows the log.
 
 The console's notify lines (con_noPrint 0) use the same rows' construction at
 the view's head while the console is up."""
@@ -37,14 +40,20 @@ LOG_FONT = 13.0
 INPUT_FONT = 14.0
 HEADER_H = 30.0           # dp: the title band
 FIELD_H = 32.0            # dp: the edit line's field
-FIELD_GAP = 8.0           # dp: under and over it
-FOOTER_H = FIELD_H + 2 * FIELD_GAP
+FIELD_GAP = 8.0           # dp: over it
+GRIP_H = 16.0             # dp: under it, the strip of the handle that sets the height
+FOOTER_H = FIELD_GAP + FIELD_H + GRIP_H
 SIDE = 20.0               # dp: the content's inset from the safe area's sides
 SCROLL_W = 10.0           # dp: the scrollbar's lane at the log's trailing side
 COMP_ROW_H = 20.0         # dp: a completion row
 COMP_PAD = 4.0            # dp: the completion card's inset over and under its rows
 COMP_FOOTER_H = 22.0      # dp: the completion card's metadata footer bar
 COMP_DEFAULT_X = SIDE + 22.0  # dp: default left anchor aligned to edit text start
+COMPACT_H = 128.0         # dp: a panel under this height has no title band
+COMPACT_LOG_TOP = 4.0     # dp: the log's inset from such a panel's head
+COMPACT_GAP = 4.0         # dp: over such a panel's field
+COMPACT_GRIP_H = 12.0     # dp: under it
+COMPACT_FOOTER_H = COMPACT_GAP + FIELD_H + COMPACT_GRIP_H
 CUT = 12.0                # dp: the panel's 45-degree cut at its leading foot
 RULER = 100.0             # dp: the ruler's side, how the console converts its units to dp
 
@@ -84,6 +93,11 @@ def packed_colour(state: str, alpha: float) -> list:
 def declare(doc: Document, name: str, kind: str, initial) -> str:
     doc.state[name] = {"type": kind, "initial": initial}
     return name
+
+
+def compact(value, otherwise) -> dict:
+    """`value` while the panel is too short for its title band."""
+    return op("select", op("<", S("con.panelH"), COMPACT_H), value, otherwise)
 
 
 def bound_text(doc: Document, ident: str, state: str, props: dict) -> dict:
@@ -139,6 +153,8 @@ def log_rows(doc: Document) -> dict:
     measure = label("con-measure", PLACEHOLDER, {**absolute(left=0, top=0, width=1, height=ROW_H),
                                                  **typeface("profont", LOG_FONT, ROW_H, CLEAR), "opacity": number(0),
                                                  "white-space": keyword("pre"), "pointer-events": keyword("none")})
+    doc.bind("con-log.bottom", "con-log", "bottom", compact(COMPACT_FOOTER_H + 2, FOOTER_H + 2))
+    doc.bind("con-log.top", "con-log", "top", compact(COMPACT_LOG_TOP, HEADER_H + 4))
     return group("con-log", {**absolute(left=SIDE, right=SIDE + SCROLL_W, top=HEADER_H + 4, bottom=FOOTER_H + 2),
                              "overflow": keyword("hidden"), "pointer-events": keyword("none")}, [stack, measure])
 
@@ -176,6 +192,7 @@ def below_chip(doc: Document) -> dict:
                                "background-color": colour([0, 0, 0, 0.85]), "border-width": length(1),
                                "border-color": colour(rgb(RAIL_CARD, 0.6)), "display": keyword("none"),
                                "pointer-events": keyword("none")}, [chevron, count])
+    doc.bind("con-below.bottom", "con-below", "bottom", compact(COMPACT_FOOTER_H, FOOTER_H + 8))
     doc.bind("con-below.display", "con-below", "display", shown(op(">", S("con.below"), 0)))
     return chip
 
@@ -229,7 +246,8 @@ def edit_line(doc: Document) -> dict:
     prompt = vector("con-prompt", {**absolute(left=11, top=(FIELD_H - 12) / 2, width=8, height=12), "pointer-events": keyword("none")},
                     [path("chevron", [(1, 1), (7, 6), (1, 11)], closed=False, stroke=stroke(solid(rgb(ORANGE)), 2, minimum=1))])
     keys = keyboard_key(doc)
-    return group("con-field", {**absolute(left=SIDE, right=SIDE, bottom=FIELD_GAP, height=FIELD_H), "pointer-events": keyword("none")},
+    doc.bind("con-field.bottom", "con-field", "bottom", compact(COMPACT_GRIP_H, GRIP_H))
+    return group("con-field", {**absolute(left=SIDE, right=SIDE, bottom=GRIP_H, height=FIELD_H), "pointer-events": keyword("none")},
                  [trough, frame, prompt, view, keys])
 
 
@@ -326,8 +344,9 @@ def completion(doc: Document) -> dict:
                                        "background-color": colour(rgb("#090C08", 0.96)), "display": keyword("none"),
                                        "pointer-events": keyword("none")}, [footer_rule, footer_meta, footer_count])
     doc.bind("con-comp-footer.display", "con-comp-footer", "display", shown(S("con.compFooter")))
-    card = group("con-comp", {**absolute(left=COMP_DEFAULT_X, bottom=FOOTER_H - FIELD_GAP + 4, width=240, height=0), "display": keyword("none"),
+    card = group("con-comp", {**absolute(left=COMP_DEFAULT_X, bottom=GRIP_H + FIELD_H + 4, width=240, height=0), "display": keyword("none"),
                               "overflow": keyword("hidden"), "pointer-events": keyword("none")}, [backing, marker, *rows, bar, footer])
+    doc.bind("con-comp.bottom", "con-comp", "bottom", compact(COMPACT_GRIP_H + FIELD_H, GRIP_H + FIELD_H + 4))
     doc.bind("con-comp.left", "con-comp", "left", S("con.compX"))
     doc.bind("con-comp.width", "con-comp", "width", S("con.compW"))
     doc.bind("con-comp.height", "con-comp", "height", S("con.compH"))
@@ -335,41 +354,135 @@ def completion(doc: Document) -> dict:
     return card
 
 
+FILL = {**absolute(left=0, top=0), "width": length(100, "%"), "height": length(100, "%"), "pointer-events": keyword("none")}
+FAR = 1400.0              # dp: past any view's safe area
+
+
+def end(dp: float = 0.0) -> dict:
+    """dp from the panel's trailing side or foot."""
+    return {"fraction": 1, "dp": dp}
+
+
+def mid(dp: float) -> dict:
+    return {"fraction": 0.5, "dp": dp}
+
+
+def frame(narrow: bool, inset: float = 0.0) -> list:
+    """The panel's lower edge from its trailing side to its leading one, with
+    the 45-degree cut at the leading corner. At the view's width it runs past
+    the safe area; narrower, it stops at the panel's sides."""
+    leading, trailing = (inset, end(-inset)) if narrow else (-FAR, end(FAR))
+    return [(trailing, end(-inset)), (CUT, end(-inset)), (inset if narrow else 0, end(-CUT)), *([] if narrow else [(leading, end(-CUT))])]
+
+
+def backing(doc: Document, narrow: bool) -> dict:
+    """The body, its rail and the light under it. A narrower panel's rail goes
+    up both sides."""
+    ident = "con-backing-narrow" if narrow else "con-backing"
+    foot = frame(narrow)
+    head = [(0, -FAR), (end(), -FAR)] if narrow else [(-FAR, -FAR), (end(FAR), -FAR)]
+    edge = frame(narrow, 0.5)
+    rail = [(end(-0.5), -FAR), *edge, (0.5, -FAR)] if narrow else edge
+    trailing = end() if narrow else end(FAR)
+    rim = [(trailing, end()), (CUT, end()), (CUT + 18, end(18)), (trailing, end(18))]
+    node = vector(ident, {**FILL, "display": keyword("none" if narrow else "block")}, [
+        path("glow", rim, fill={"type": "linear", "from": [0, end()], "to": [0, end(18)],
+                                "stops": [{"at": 0, "color": colour(RIM)}, {"at": 1, "color": colour(rgb("#626934", 0))}]}),
+        path("fill", [*head, *foot], fill={"type": "linear", "from": [0, 0], "to": [0, end()],
+                                           "stops": [{"at": 0, "color": colour([0, 0, 0, 0.94])}, {"at": 1, "color": colour(BODY)}]}),
+        path("rail", rail, closed=False, stroke=stroke(solid(RAIL), 1, minimum=1))])
+    doc.bind(f"{ident}.display", ident, "display", op("select", S("con.narrow"), *(("block", "none") if narrow else ("none", "block"))))
+    return node
+
+
+def handle(at, half: float, chevrons: bool, lit: bool) -> list:
+    """A handle on a border: a tab with 45-degree shoulders, ribbed as a grip
+    is, and between a chevron for each way it drags. `at(along, over)` places a
+    point `along` the border from its middle, `over` it into the panel."""
+    face, edge, mark = (rgb(ORANGE), rgb(ORANGE), [0, 0, 0, 0.9]) if lit else (rgb("#2B2F20"), RAIL, rgb(VALUE, 0.9))
+    tab = [at(-half, 0.5), at(-half + 10, 10.5), at(half - 10, 10.5), at(half, 0.5)]
+    rib = stroke(solid(mark), 1.5, minimum=1)
+    ribs = 16 if chevrons else half - 14
+    return [path("tab", tab, fill=solid(face)), path("edge", tab, closed=False, stroke=stroke(solid(edge), 1, minimum=1)),
+            *(path(f"rib{i}", [at(-ribs, y), at(ribs, y)], closed=False, stroke=rib) for i, y in enumerate((3.75, 7.25))),
+            *([path("in", [at(-31, 4), at(-27.5, 7.5), at(-24, 4)], closed=False, stroke=rib),
+               path("out", [at(24, 7), at(27.5, 3.5), at(31, 7)], closed=False, stroke=rib)] if chevrons else [])]
+
+
+def grips(doc: Document) -> list:
+    """The handles that set the panel's height and width. The foot's stands on
+    the rail at its centre; each side's at that side's middle, where the view
+    is wide enough to narrow the panel (con.sizable), and shorter on a compact
+    panel. A handle and its whole border turn orange as con.grip or, for both
+    sides at once since they move together, con.sideGrip (0..1) rises."""
+    declare(doc, "con.grip", "number", 0)
+    declare(doc, "con.sideGrip", "number", 0)
+    declare(doc, "con.narrow", "boolean", False)
+    declare(doc, "con.sizable", "boolean", False)
+    glow = stroke(solid(rgb(ORANGE)), 2, minimum=1)
+    nodes = []
+
+    def add(ident: str, state: str | None, paths: list, display=None) -> None:
+        props = {**FILL}
+        if display is not None:
+            props["display"] = keyword("none")
+        if state is not None:
+            props["opacity"] = number(0)
+            doc.bind(f"{ident}.opacity", ident, "opacity", S(state))
+        if display is not None:
+            doc.bind(f"{ident}.display", ident, "display", shown(display))
+        nodes.append(vector(ident, props, paths))
+
+    def foot(along: float, over: float) -> tuple:
+        return mid(along), end(-over)
+
+    for narrow in (False, True):
+        add("con-grip-rail-narrow" if narrow else "con-grip-rail", "con.grip",
+            [path("rail", frame(narrow, 0.5), closed=False, stroke=glow)], S("con.narrow") if narrow else op("!", S("con.narrow")))
+    add("con-grip", None, handle(foot, 48, True, False))
+    add("con-grip-lit", "con.grip", handle(foot, 48, True, True))
+
+    short = op("<", S("con.panelH"), COMPACT_H)
+    for side in ("left", "right"):
+        def place(along: float, over: float, leading=side == "left") -> tuple:
+            return (over if leading else end(-over)), mid(along)
+
+        edge = [(0.5, 0), (0.5, end(-CUT))] if side == "left" else [(end(-0.5), 0), (end(-0.5), end())]
+        add(f"con-side-{side}-rail", "con.sideGrip", [path("rail", edge, closed=False, stroke=glow)], S("con.sizable"))
+        for ident, half, display in ((f"con-side-{side}", 48, op("&&", S("con.sizable"), op("!", short))),
+                                     (f"con-side-{side}-short", 24, op("&&", S("con.sizable"), short))):
+            add(ident, None, handle(place, half, half == 48, False), display)
+            add(f"{ident}-lit", "con.sideGrip", handle(place, half, half == 48, True), display)
+    return nodes
+
+
 def panel(doc: Document) -> dict:
     """The dropped panel: con.panelH dp tall, con.top dp above its rest (0 when
-    fully down, the whole height when away)."""
+    fully down, the whole height when away), con.panelW percent of the view
+    wide and centred in it."""
     declare(doc, "con.panelH", "number", 360)
+    declare(doc, "con.panelW", "number", 100)
     declare(doc, "con.top", "number", 0)
     declare(doc, "con.version", "string", "")
-    far = 1400.0
-    # The body reaches past the safe area to the view's sides and head; its
-    # foot is the card's: the cut at the leading corner, the rail along it.
-    body = [(-far, -far), ({"fraction": 1, "dp": far}, -far), ({"fraction": 1, "dp": far}, {"fraction": 1}),
-            (CUT, {"fraction": 1}), (0, {"fraction": 1, "dp": -CUT}), (-far, {"fraction": 1, "dp": -CUT})]
-    rail = [({"fraction": 1, "dp": far}, {"fraction": 1, "dp": -0.5}), (CUT, {"fraction": 1, "dp": -0.5}),
-            (0, {"fraction": 1, "dp": -CUT}), (-far, {"fraction": 1, "dp": -CUT})]
-    rim = [({"fraction": 1, "dp": far}, {"fraction": 1}), (CUT, {"fraction": 1}), (CUT + 18, {"fraction": 1, "dp": 18}),
-           ({"fraction": 1, "dp": far}, {"fraction": 1, "dp": 18})]
-    backing = vector("con-backing", {**absolute(left=0, top=0), "width": length(100, "%"), "height": length(100, "%"),
-                                     "pointer-events": keyword("none")}, [
-        path("glow", rim, fill={"type": "linear", "from": [0, {"fraction": 1}], "to": [0, {"fraction": 1, "dp": 18}],
-                                "stops": [{"at": 0, "color": colour(RIM)}, {"at": 1, "color": colour(rgb("#626934", 0))}]}),
-        path("fill", body, fill={"type": "linear", "from": [0, 0], "to": [0, {"fraction": 1}],
-                                 "stops": [{"at": 0, "color": colour([0, 0, 0, 0.94])}, {"at": 1, "color": colour(BODY)}]}),
-        path("rail", rail, closed=False, stroke=stroke(solid(RAIL), 1, minimum=1))])
-    title = label("con-title", TITLE, {**absolute(left=SIDE, top=6, height=20), **typeface("marine", 16, 20, TEXT_TITLE),
+    title = label("con-title", TITLE, {"display": keyword("block"), **absolute(left=SIDE, top=6, height=20), **typeface("marine", 16, 20, TEXT_TITLE),
                                        "white-space": keyword("pre"), "pointer-events": keyword("none")})
-    marker = vector("con-title-marker", {**absolute(left=SIDE - 12, top=10, width=7, height=7), "pointer-events": keyword("none")},
+    marker = vector("con-title-marker", {"display": keyword("block"), **absolute(left=SIDE - 12, top=10, width=7, height=7), "pointer-events": keyword("none")},
                     [path("marker", [(0, 0), (7, 0), (7, 7)], fill=solid(rgb(ORANGE, 0.9)))])
-    version = bound_text(doc, "con-version", "con.version", {**absolute(right=SIDE, top=7, height=20),
+    version = bound_text(doc, "con-version", "con.version", {"display": keyword("block"), **absolute(right=SIDE, top=7, height=20),
                                                              **typeface("lowpixel", 13, 20, TEXT_TERTIARY), "text-align": keyword("right"),
                                                              "white-space": keyword("pre"), "pointer-events": keyword("none")})
-    rule = group("con-rule", {**absolute(left=SIDE, right=SIDE, top=HEADER_H, height=1), "background-color": colour([1, 1, 1, 0.07]),
+    rule = group("con-rule", {"display": keyword("block"), **absolute(left=SIDE, right=SIDE, top=HEADER_H, height=1), "background-color": colour([1, 1, 1, 0.07]),
                               "pointer-events": keyword("none")})
     bar = scrollbar(doc, "con-scroll", "con.ls", {**absolute(right=SIDE, top=HEADER_H + 6, bottom=FOOTER_H + 4, width=SCROLL_W)})
-    node = group("con-panel", {**absolute(left=0, top=0, height=360), "width": length(100, "%"), "pointer-events": keyword("none")},
-                 [backing, marker, title, version, rule, log_rows(doc), bar, below_chip(doc), edit_line(doc), completion(doc)])
+    doc.bind("con-scroll.bottom", "con-scroll", "bottom", compact(COMPACT_FOOTER_H + 2, FOOTER_H + 4))
+    doc.bind("con-scroll.top", "con-scroll", "top", compact(COMPACT_LOG_TOP + 2, HEADER_H + 6))
+    for ident in ("con-title", "con-title-marker", "con-version", "con-rule"):
+        doc.bind(f"{ident}.display", ident, "display", compact("none", "block"))
+    node = group("con-panel", {**absolute(left=length(0, "%"), top=0, height=360), "width": length(100, "%"), "pointer-events": keyword("none")},
+                 [backing(doc, False), backing(doc, True), *grips(doc), marker, title, version, rule, log_rows(doc), bar, below_chip(doc), edit_line(doc), completion(doc)])
     doc.bind("con-panel.height", "con-panel", "height", S("con.panelH"))
+    doc.bind("con-panel.width", "con-panel", "width", S("con.panelW"))
+    doc.bind("con-panel.left", "con-panel", "left", op("/", op("-", 100, S("con.panelW")), 2))
     doc.bind("con-panel.top", "con-panel", "top", S("con.top"))
     doc.bind("con-panel.display", "con-panel", "display", shown(S("con.open")))
     node["properties"]["display"] = keyword("none")

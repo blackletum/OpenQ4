@@ -119,6 +119,60 @@ static void TestPanel() {
 	Expect( Near( console::PanelHeight( 3.0f, 0.0f ), 720.0f ), "never past the view" );
 }
 
+static void TestHeightDrag() {
+	Expect( console::SnapHeightPercent( 0.5f ) == 50, "a border on a step stays there" );
+	Expect( console::SnapHeightPercent( 0.524f ) == 50 && console::SnapHeightPercent( 0.526f ) == 55, "between steps, the nearest" );
+	Expect( console::SnapHeightPercent( 0.02f ) == 10 && console::SnapHeightPercent( -3.0f ) == 10, "never under 10 percent" );
+	Expect( console::SnapHeightPercent( 0.99f ) == 100 && console::SnapHeightPercent( 7.0f ) == 100, "never over 100 percent" );
+	Expect( console::SnapHeightPercent( std::nanf( "" ) ) == 10, "nor anywhere without a number" );
+	for ( int percent = console::HEIGHT_MIN_PERCENT; percent <= console::HEIGHT_MAX_PERCENT; percent += console::HEIGHT_STEP_PERCENT ) {
+		// The height a step drops the panel to is that step again when the border
+		// is next taken, and every one shows a row of the log and a completion.
+		const float height = console::PanelHeight( percent / 100.0f, 0.0f );
+		Expect( Near( height, 7.2f * percent ), "every step is its share of the view" );
+		Expect( console::SnapHeightPercent( height / console::RETAINED_CANVAS_HEIGHT ) == percent, "a step snaps to itself" );
+		Expect( console::VisibleLogSlots( console::LogHeight( height ), console::RETAINED_ROW_HEIGHT, 0.0f, console::RETAINED_ROWS ) >= 1,
+			"a row of the log shows at every step" );
+		Expect( console::GripOver( height ) >= 11.0f, "and the handle can be taken from inside the panel, the view's foot included" );
+		Expect( console::MaxVisibleCompletionRows( console::CompletionSpace( height - 0.01f ), false, 8 ) >= 1,
+			"and a completion fits over the edit line" );
+	}
+	Expect( Near( console::LogHeight( 360.0f ), 268.0f ) && Near( console::LogHeight( 72.0f ), 18.0f ), "a compact panel's log takes the title band's room" );
+}
+
+static int Stop( const char *name ) {
+	for ( int stop = 0; stop < console::NUM_WIDTH_STOPS; ++stop ) {
+		if ( std::string( console::WIDTH_STOPS[stop].name ) == name ) {
+			return stop;
+		}
+	}
+	return -1;
+}
+
+static void TestWidthDrag() {
+	const float wide = 16.0f / 9.0f, ultrawide = 3440.0f / 1440.0f, superwide = 32.0f / 9.0f, triple = 48.0f / 9.0f;
+	Expect( Near( console::WidthFraction( Stop( "full" ), wide ), 1.0f ), "full is the view's width" );
+	Expect( Near( console::WidthFraction( Stop( "16:10" ), wide ), 0.9f ) && Near( console::WidthFraction( Stop( "4:3" ), wide ), 0.75f ),
+		"16:10 and 4:3 narrow a 16:9 view's console" );
+	Expect( Near( console::WidthFraction( Stop( "16:9" ), wide ), 1.0f ) && Near( console::WidthFraction( Stop( "16:9" ), 1366.0f / 768.0f ), 1.0f ),
+		"a view's own shape is its full width" );
+	Expect( Near( console::WidthFraction( Stop( "21:9" ), ultrawide ), 1.0f ) && Near( console::WidthFraction( Stop( "21:9" ), wide ), 1.0f ),
+		"so is one nearly as wide, or wider" );
+	Expect( Near( console::WidthFraction( Stop( "16:9" ), triple ), 1.0f / 3.0f ), "across three 16:9 screens, 16:9 is the middle one" );
+	Expect( Near( console::WidthFraction( 99, wide ), 1.0f ) && Near( console::WidthFraction( Stop( "4:3" ), 0.0f ), 1.0f ), "anything unknown is full" );
+
+	Expect( console::SnapWidthStop( 1.0f, wide ) == Stop( "full" ) && console::SnapWidthStop( 0.96f, wide ) == Stop( "full" ), "a side near the view's keeps it full" );
+	Expect( console::SnapWidthStop( 0.93f, wide ) == Stop( "16:10" ) && console::SnapWidthStop( 0.8f, wide ) == Stop( "4:3" ), "then the nearest shape" );
+	Expect( console::SnapWidthStop( -0.5f, wide ) == Stop( "4:3" ) && console::SnapWidthStop( 3.0f, wide ) == Stop( "full" ), "and no further than either end" );
+	Expect( console::SnapWidthStop( 0.0f, 4.0f / 3.0f ) == 0 && console::SnapWidthStop( 0.0f, 9.0f / 16.0f ) == 0, "a view with nothing narrower has no sides to drag" );
+	for ( const float view : { 1.6f, wide, ultrawide, superwide, triple } ) {
+		for ( int stop = 0; stop < console::NUM_WIDTH_STOPS; ++stop ) {
+			const float share = console::WidthFraction( stop, view );
+			Expect( console::SnapWidthStop( share, view ) == ( share < 1.0f ? stop : 0 ), "every width snaps to itself" );
+		}
+	}
+}
+
 static void TestColours() {
 	Expect( console::PackColour( 1.0f, 0.0f, 0.0f ) == 0xFF0000, "red packs as 0xFF0000" );
 	Expect( console::PackColour( 0.2f, 0.6f, 1.0f ) == 0x3399FF, "the console's blue" );
@@ -182,6 +236,8 @@ int main() {
 	TestCarets();
 	TestThumb();
 	TestPanel();
+	TestHeightDrag();
+	TestWidthDrag();
 	TestColours();
 	TestLogRows();
 	TestCompletionCard();

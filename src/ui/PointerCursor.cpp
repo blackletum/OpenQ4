@@ -16,7 +16,8 @@ using namespace openq4::ui;
 // black outline a texel wide, a mid-grey body darkening downwards, a bright
 // facet along the lit edge with a white ridge, a dark tail and a soft shadow
 // cast down and to the right. Each shape is a simple polygon, so the outline
-// is the silhouette and the body its 1-texel inset (0.9 for the I-beam).
+// is the silhouette and the body its 1-texel inset (0.9 for the I-beam
+// and the double arrow).
 struct CursorPoint { float x, y; };
 struct CursorLayer {
 	std::vector<CursorPoint> points;
@@ -27,6 +28,18 @@ struct CursorArt {
 	std::vector<CursorPoint> silhouette;
 	std::vector<CursorLayer> layers;
 };
+
+// Art turned about its hotspot, its gradients still falling down the screen.
+CursorArt Turned( CursorArt art, float cosine, float sine ) {
+	const auto turn = [&]( std::vector<CursorPoint>& points ) {
+		for ( CursorPoint& p : points ) p = { p.x*cosine-p.y*sine, p.x*sine+p.y*cosine };
+	};
+	turn( art.silhouette );
+	float reach = 0;
+	for ( const CursorPoint& p : art.silhouette ) reach = Max( reach, p.y );
+	for ( CursorLayer& layer : art.layers ) { turn( layer.points ); layer.top = -reach; layer.bottom = reach; }
+	return art;
+}
 
 const CursorArt& Art( pointerCursor_t shape ) {
 	// The arrow keeps the stock 45-degree lit edge, its notch and its tail.
@@ -52,7 +65,28 @@ const CursorArt& Art( pointerCursor_t shape ) {
 				{-3.027f,8.1f},{0,8.1f},{0,-8.1f},{-3.027f,-8.1f}},.769f,.463f,-9,9,1},
 		}
 	};
-	return shape == POINTER_TEXT ? text : arrow;
+	// The double arrow: 45-degree heads on the I-beam's stem, lit and shaded as
+	// it is.
+	static const CursorArt resize = {
+		{{0,-10},{6,-4},{1.65f,-4},{1.65f,4},{6,4},{0,10},{-6,4},{-1.65f,4},{-1.65f,-4},{-6,-4}},
+		{
+			{{{0,-8.727f},{3.827f,-4.9f},{.75f,-4.9f},{.75f,4.9f},{3.827f,4.9f},{0,8.727f},{-3.827f,4.9f},{-.75f,4.9f},{-.75f,-4.9f},{-3.827f,-4.9f}},
+				.98f,.706f,-10,10,1},
+			{{{0,-8.727f},{-3.827f,-4.9f},{-.75f,-4.9f},{-.75f,4.9f},{-3.827f,4.9f},{0,8.727f}},.769f,.463f,-10,10,1},
+		}
+	};
+	// Turned the way that keeps the shaded half the lower one.
+	static const CursorArt wide = Turned( resize, 0, -1 );
+	static const CursorArt leftFoot = Turned( resize, -.7071f, -.7071f );
+	static const CursorArt rightFoot = Turned( resize, .7071f, -.7071f );
+	switch ( shape ) {
+		case POINTER_TEXT: return text;
+		case POINTER_RESIZE: return resize;
+		case POINTER_RESIZE_WIDE: return wide;
+		case POINTER_RESIZE_LEFT_FOOT: return leftFoot;
+		case POINTER_RESIZE_RIGHT_FOOT: return rightFoot;
+		default: return arrow;
+	}
 }
 
 VectorPath Polygon( const std::vector<CursorPoint>& points, float dx, float dy ) {
@@ -105,8 +139,8 @@ void Append( const VectorPath& path, float unit, bool antialias, CursorMesh& mes
 }
 
 const CursorMesh& Mesh( pointerCursor_t shape, float unit, bool antialias ) {
-	static CursorMesh meshes[2];
-	CursorMesh& mesh = meshes[shape == POINTER_TEXT ? 1 : 0];
+	static CursorMesh meshes[NUM_POINTER_CURSORS];
+	CursorMesh& mesh = meshes[shape];
 	if ( mesh.unit == unit && mesh.antialias == antialias ) return mesh;
 	mesh = {}; mesh.unit = unit; mesh.antialias = antialias;
 	const CursorArt& art = Art( shape );

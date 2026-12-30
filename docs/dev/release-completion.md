@@ -22,6 +22,19 @@ Switching away from the game while a level loads no longer leaves walls, models
 and weapons black. A texture the load missed is now loaded when it is needed.
 Exclusive fullscreen has not been tested.
 
+## Unreleased — Drag the console's size
+
+Drag the console's lower border with the mouse to make it taller or shorter,
+from 10% to 100% of the screen in steps of 5%. A handle marks the
+border and lights up under the pointer. It stays easy to grab at 100%, where the
+border meets the window's edge. The height is kept in `con_height`. A very short console drops its
+title band so the log still shows.
+
+Drag either side to narrow it on an ultrawide screen or several monitors. It
+stays centered and snaps to the shape of a 32:9, 21:9, 16:9, 16:10 or 4:3
+screen, kept in `con_aspect`. A lower corner changes both at once. The classic
+console is unchanged.
+
 ## Unreleased — Toggle Crouch (#324)
 
 **Toggle Crouch** now sits beside **Toggle Zoom** on **Settings → Controls →

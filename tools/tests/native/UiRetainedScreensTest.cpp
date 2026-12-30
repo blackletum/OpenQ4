@@ -5605,6 +5605,35 @@ static void CheckConsole(ScreenHost& host, const char* path) {
 		"mouse hover lights an unselected row without doubling over the active selection");
 	Check(text("con-comp-footer","display") == "block" && text("con-comp-count","text") == "1/12",
 		"the completion metadata footer and count badge show when enabled");
+	// The border the player drags: its tab stands on the rail at the panel's foot
+	// and lights as con.grip rises.
+	const auto normalField = bounds("con-field"), normalPanel = bounds("con-panel");
+	Check(Near(normalPanel.y+normalPanel.height-normalField.y-normalField.height,16*dp,.05f),"the handle has a strip of its own under the field");
+	Check(text("con-title","display") == "block" && Near(bounds("con-log").y,34*dp,.05f),"a panel with room has its title band");
+	const auto litAt = [&] { const auto value = runtime.PresentedValue("con-grip-lit","opacity"); return value ? float(value->data[0]) : -1.f; };
+	Check(Near(litAt(),0,.001f),"the border rests unlit");
+	Check(runtime.SetState({{"con.comp",false},{"con.scroll",0.0},{"con.panelH",72.0},{"con.grip",1.0}},error,0.48),"the border is dragged to the lowest height");
+	runtime.Frame(viewport,0.49);
+	const auto low = bounds("con-panel"), lowLog = bounds("con-log"), lowField = bounds("con-field"), grip = bounds("con-grip");
+	Check(Near(litAt(),1,.001f) && Near(grip.y+grip.height,low.y+low.height,.05f),"it lights under the pointer and stands at the panel's foot");
+	Check(Near(low.height,72*dp,.5f) && Near(lowLog.height,18*dp,.05f) && lowLog.y >= low.y && lowLog.y+lowLog.height <= lowField.y,
+		"a tenth of the view still fits a log row over the edit line");
+	for (const char* node : {"con-title","con-title-marker","con-version","con-rule"}) Check(text(node,"display") == "none","a compact panel has no title band");
+	// The sides: handles only where the view has a narrower width to offer, and
+	// the panel centred at any of them.
+	Check(text("con-side-left","display") == "none" && text("con-side-left-short","display") == "none","no side handles where nothing is narrower");
+	Check(runtime.SetState({{"con.sizable",true}},error,0.491),"the view is wide enough");
+	runtime.Frame(viewport,0.492);
+	Check(text("con-side-left-short","display") == "block" && text("con-side-right","display") == "none","a compact panel's side handles are short");
+	Check(runtime.SetState({{"con.panelH",360.0},{"con.panelW",75.0},{"con.narrow",true},{"con.sideGrip",1.0}},error,0.493),"a side is dragged in");
+	runtime.Frame(viewport,0.494);
+	const auto narrow = bounds("con-panel"), narrowLog = bounds("con-log"), narrowField = bounds("con-field");
+	Check(Near(narrow.width,panel.width*.75f,.5f) && Near(narrow.x-panel.x,panel.x+panel.width-narrow.x-narrow.width,.5f),"the panel takes three quarters of the view, centred");
+	Check(Near(narrowLog.x,narrow.x+20*dp,.5f) && Near(narrowField.x+narrowField.width,narrow.x+narrow.width-20*dp,.5f),"its log and edit line go with it");
+	Check(text("con-backing","display") == "none" && text("con-backing-narrow","display") == "block","its body ends at its sides");
+	Check(text("con-side-left","display") == "block" && text("con-side-right","display") == "block" && text("con-side-left-short","display") == "none","with a handle on each");
+	const auto sideLit = runtime.PresentedValue("con-side-right-lit","opacity");
+	Check(sideLit && Near(float(sideLit->data[0]),1,.001f),"and both light, since they move together");
 	// Notify lines while the console is up.
 	Check(runtime.SetState({{"con.open",false},{"con.n0on",true},{"con.n0s0",std::string("saved")}},error,0.5),"a notify line");
 	runtime.Frame(viewport,0.52);
