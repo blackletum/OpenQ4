@@ -23,6 +23,8 @@ the [development roadmap](../roadmap.md) for current scope.
 - **The campaign runs at Quake 4's own speed again.** Everything in it moves
   about 4% faster than in 0.16.0, and automatic weapons fire at their original
   rate. Your saves keep working (#315).
+- **Campaign motion at 120 FPS is more even** with V-Sync on OpenGL. The other
+  modes we measured are at least as smooth as before (#315).
 - **Levels load completely on Vulkan when you switch away.** Minimizing the
   game during a level change no longer leaves walls, models and weapons black
   (#259).

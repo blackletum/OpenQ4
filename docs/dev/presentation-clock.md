@@ -98,10 +98,10 @@ strays and when the next one is back in place, so the rule often takes the inter
 for changed as well. It then returns to the clock and needs 32 frames to leave it.
 OpenGL at 120 fps on a 240 Hz display, with V-Sync waiting for two refreshes, showed
 such starts in up to a tenth of the frames, although the images themselves were
-evenly spaced. The step between two drawn frames therefore still varied by 18%
-there (median of ten runs), against 26% with 60 ticks a second and the clock, and
-31% with 62.5 ticks and the clock. Recognizing a single stray start and keeping the
-old rhythm would lower that further.
+evenly spaced. The step between two drawn frames therefore still varies by 12%
+there (median of ten runs), against 23% in the build before the change, with 60
+ticks a second and the clock. Recognizing a single stray start and keeping the old
+rhythm would lower that further.
 
 Network games keep both former rules, the clock and the lag made up on every tick.
 Their own change has to drop the `isMultiplayer` cases in

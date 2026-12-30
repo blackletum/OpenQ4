@@ -143,15 +143,38 @@ Completion substeps must keep three forms of evidence distinct:
   They do not establish that the sound mixer dropped shots or let them
   overlap.
 
-  A campaign clock at 62.5 ticks per second was tried on 30 December and not
-  landed. All three weapons matched retail's intervals, a 45-second cinematic
-  stayed within 12 ms of its sound instead of drifting 1.8 s, multiplayer kept
-  60 ticks, and 0.16.0 saves and demos still played. Drawn motion got steadier
-  at 60 fps and under a 144 fps cap. At 120 fps its spread rose from 23.9% to
-  30.3% (median of five runs), and the cause is not known. With presentation
-  interpolation off, a 60 fps player would see a double step about three times
-  a second. Landing it also needs the gameplay-timing decision that
-  [HF-01](high-refresh.md) reserves.
+  The campaign now runs at 62.5 ticks per second, a decision
+  [HF-01](high-refresh.md) records. All three weapons match retail's intervals
+  (112, 112 and 160 ms). A 45-second cinematic drifts 0.1 ms from its sound
+  instead of 1.8 s. Multiplayer keeps 60 ticks. Saves load in both directions
+  between 0.16.0 and this build, and command demos end in the same state.
+
+  A first attempt was held back because the spread of drawn steps at 120 fps
+  rose from 23.9% to 30.3%. That was measured with V-Sync waiting for two
+  refreshes, and mostly showed jitter in when frames started. Frames under
+  V-Sync are now timed to the display (see
+  [the presentation clock](../presentation-clock.md)). Recorded from a 240 Hz
+  screen and compared with the build before the change:
+
+  | Mode | Runs per build | Position error (RMS) | Step error (RMS) |
+  |---|---|---|---|
+  | OpenGL, V-Sync, 120 fps | 10 | 1.78 → 1.03 ms | 1.96 → 1.04 ms |
+  | OpenGL, V-Sync, 60 fps | 10 | 1.53 → 1.43 ms | 1.53 → 1.08 ms |
+  | Vulkan, V-Sync, 240 fps | 5 | 1.22 → 0.42 ms | 0.70 → 0.35 ms |
+  | OpenGL, 120 fps cap | 10 | 1.16 → 1.20 ms | 1.65 → 1.59 ms |
+  | Vulkan, 120 fps cap | 10 | 1.25 → 1.14 ms | 1.58 → 1.52 ms |
+  | OpenGL, 240 fps cap | 10 | 0.59 → 0.49 ms | 0.51 → 0.47 ms |
+
+  These are medians. OpenGL with V-Sync at 120 fps is clearly more even. The
+  other two V-Sync modes are better in the median, but the runs vary too much
+  to prove each value. Without V-Sync there is no measurable difference at 120
+  and 240 fps. Three runs each at caps of 75, 144 and 165 fps were more even,
+  and 60 fps showed no clear difference. A display with a variable refresh rate
+  and a real 60 Hz display were not measured.
+
+  With presentation interpolation off, 60 fps cannot show 62.5 ticks, so the
+  campaign skips one about three times a second. Before, that varied between
+  0.1 and 3.6 times from run to run. At 120 fps neither build skips any.
 
   **Nexus Hub ambush ([#310](https://github.com/openQ4/openQ4/issues/310), 27 December 2026).**
   The convoy truck’s joint-bound collision box (`truck_clip_1`) already

@@ -31,9 +31,9 @@ player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 - **Speech comes first.** A described sound only uses a line that speech leaves
   free, never costs a speaker their last words, and is not shown beside a line
   that needs both rows. Sounds of one kind share a caption for up to four seconds.
-- **What to do.** Install the engine and game module together
-  (`GAME_API_VERSION` 72). Caption packs still take priority, and French, Italian
-  and Spanish dialogue keeps its translations.
+- **What to do.** Install the engine and game module together. Caption packs
+  still take priority, and French, Italian and Spanish dialogue keeps its
+  translations.
 
 ## Unreleased — The campaign at its original speed (#315)
 
@@ -41,8 +41,11 @@ The campaign runs at Quake 4's own speed again, about 4% faster than in 0.16.0.
 Automatic weapons fire at their original rate: 112 ms between machinegun shots
 instead of 117, and 160 ms between nails instead of 167. What happens in a game
 tick has not changed, so jumps and damage stay the same and existing saves keep
-working. Frame-exact campaign videos play about 4% slower than the game. Use
-**Real Time** under **Video Timing** to record at full speed.
+working. Drawn motion at 120 FPS is also more even with V-Sync on OpenGL. The
+other modes we measured are at least as smooth as before. Frame-exact campaign
+videos play about 4% slower than the game. Use **Real Time** under **Video
+Timing** to record at full speed. The engine and game modules must come from the
+same build (`GAME_API_VERSION` 73).
 
 ## Unreleased — Black walls after a level change on Vulkan (#259)
 
