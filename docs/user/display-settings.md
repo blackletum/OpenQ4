@@ -304,7 +304,7 @@ The two screen-space lighting rows wait while **Rendering Backend** is OpenGL ES
 
 ### Smooth motion between game ticks
 
-Quake 4's game runs 60 times a second. Above 60 FPS, openQ4 draws the camera, your weapon, moving objects, ragdolls, debris, cutscene and security cameras, third person and the death camera between those ticks, so motion stays smooth instead of stepping. Gameplay, networking, saves and demos keep their original timing. `g_presentationInterpolation 0` returns everything to the 60 Hz tick.
+Quake 4's game runs about 60 times a second. Above 60 FPS, openQ4 draws the camera, your weapon, moving objects, ragdolls, debris, cutscene and security cameras, third person and the death camera between those ticks, so motion stays smooth instead of stepping. Gameplay, networking, saves and demos keep their original timing. `g_presentationInterpolation 0` returns everything to the game tick.
 
 **Late look** (`in_presentationView 1`, off by default) also turns the view with your mouse, gyro, look keys and stick on every drawn frame, instead of up to a tick later. Your weapon, its muzzle flash and its lights turn with the view, while shots, hit detection and the network still use the game's own aim. Late look stands down while mouse smoothing or filtering is on (`m_smooth` above `1`, `m_filter` above `0`), in menus, the weapon and quick-chat wheels, vehicles, cutscenes and camera views, third person, VR, while dead and during demo playback. On very fast turns, tracers and projectiles can appear a few units from the drawn barrel for their first frame.
 
@@ -659,7 +659,7 @@ Settings ("console variables") can be typed in the console or added to your conf
 | `com_steamDeckFrameCap` | `0` | The Steam Deck cap; `0` uses the display's refresh rate within a Deck-friendly range. |
 | `com_preciseFrameWait` | `1` | `1` holds the cap with a precise timer; `0` uses the older whole-millisecond wait. |
 | `com_showFramePacing` | `0` | `1` shows frame times, refresh rate and what limits the frame rate; `2` also logs them. |
-| `g_presentationInterpolation` | `1` | Draws motion between game ticks; `0` returns to the 60 Hz tick. |
+| `g_presentationInterpolation` | `1` | Draws motion between game ticks; `0` returns to the tick. |
 | `in_presentationView` | `0` | `1` turns on late look. |
 | `com_latencyFlash` | `0` | Draws a white bar down the left edge on the first frame after you fire, for click-to-screen latency testers such as NVIDIA LDAT or OSLTT. Leave off for play. |
 

@@ -35,6 +35,15 @@ player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
   (`GAME_API_VERSION` 72). Caption packs still take priority, and French, Italian
   and Spanish dialogue keeps its translations.
 
+## Unreleased — The campaign at its original speed (#315)
+
+The campaign runs at Quake 4's own speed again, about 4% faster than in 0.16.0.
+Automatic weapons fire at their original rate: 112 ms between machinegun shots
+instead of 117, and 160 ms between nails instead of 167. What happens in a game
+tick has not changed, so jumps and damage stay the same and existing saves keep
+working. Frame-exact campaign videos play about 4% slower than the game. Use
+**Real Time** under **Video Timing** to record at full speed.
+
 ## Unreleased — Black walls after a level change on Vulkan (#259)
 
 Switching away from the game while a level loads no longer leaves walls, models

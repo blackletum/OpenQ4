@@ -55,6 +55,11 @@ record instead of dropping frames. Online, the game cannot slow the server
 down, so recordings follow the clock: when the game draws slower than the
 video's frame rate, a frame is shown twice.
 
+**After 0.16.0**, a frame-exact video of the campaign plays about 4% slower than
+the game you played. The campaign takes 62.5 steps a second, and a 60 frame
+video shows 60 of them. To record at the true speed, set **Video Timing** to
+**Real Time** (`com_videoTiming realtime`).
+
 Frame rates that divide 60 (60, 30, 20...) record frame-exact; others, such
 as 24 or 120, follow the clock. `com_videoTiming` chooses: `auto` (the
 default), `fixed` or `realtime`.
