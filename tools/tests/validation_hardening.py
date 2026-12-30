@@ -1316,6 +1316,17 @@ def workflow_jobs(text: str) -> dict[str, str]:
     }
 
 
+def validate_ci_job_time_limits() -> None:
+    # A hung job otherwise holds a runner for GitHub's six-hour default. A job
+    # that calls another workflow cannot set a limit; the called jobs do.
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for name, body in workflow_jobs(workflow.read_text(encoding="utf-8")).items():
+            if re.search(r"^    uses: ", body, re.MULTILINE):
+                continue
+            if not re.search(r"^    timeout-minutes: ", body, re.MULTILINE):
+                raise AssertionError(f"{workflow.name} job {name} has no timeout-minutes")
+
+
 def validate_ci_job_scope() -> None:
     # script-smoke runs the validator's Python checks once, in two interleaved
     # halves. Dedicated jobs repeat them on Windows x64 (two halves) and arm64
@@ -1500,6 +1511,7 @@ def main() -> None:
         validate_validation_wiring()
         validate_workflow_wrap_paths()
         validate_ci_job_scope()
+        validate_ci_job_time_limits()
         validate_check_shards_and_suites()
     finally:
         shutil.rmtree(WORK, ignore_errors=True)

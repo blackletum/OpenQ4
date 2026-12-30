@@ -19,6 +19,7 @@ permissions:
 jobs:
   purge-history:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - name: Validate confirmation
         run: |

@@ -1,0 +1,26 @@
+name: Main Sanitizer
+run-name: "${{ github.workflow }} / ${{ github.ref_name }} / ${{ github.sha }}"
+
+# Runs Commit Validation's ASan+UBSan job on main. It checks the merged code and
+# refreshes the compiler cache that job restores in every pull request.
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "**/*.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Let a run finish: cancelling it on every push would leave the cache cold.
+  # GitHub keeps only the newest waiting run.
+  group: openq4-main-sanitizer
+  cancel-in-progress: false
+
+jobs:
+  sanitizer:
+    uses: ./.github/workflows/commit-validation.yml
+    with:
+      only_jobs: linux-sanitizer
