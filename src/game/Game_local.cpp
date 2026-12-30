@@ -10879,8 +10879,8 @@ int idGameLocal::GetSpawnId( const idEntity* ent ) const {
 // Printing is deferred until collection ends to avoid changing each draw's pace.
 static const int MAX_PRESENTATION_CLOCK_SAMPLES = 8192;
 struct presentationClockSample_t {
-	double	realTimeHighRes;
-	int		gameStep, rate;
+	double	realTimeHighRes, rate;
+	int		gameStep;
 	float	drawnYaw, authoritativeYaw, lookYaw, inputYaw, drawnZ;
 	int		look;
 	int		clientDebris, afBlends, listed, afFrames, gameplay, bse;
@@ -10960,7 +10960,7 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 		presentationClockCaptureSamples[ presentationClockCaptureCount++ ];
 	sample.realTimeHighRes = presentationClock.SampleTimeMilliseconds();
 	sample.gameStep = GetMSec();
-	sample.rate = common->GetUserCmdHz();
+	sample.rate = GetTicRate();
 	sample.clockFraction = presentationClockSample;
 	sample.realTime = Sys_Milliseconds();
 	sample.gameTime = time;
@@ -10991,7 +10991,7 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 	presentationClockCaptureDumped = true;
 	Printf( "presentationClock: %d samples\n", presentationClockCaptureCount );
 	for ( int i = 0; i < presentationClockCaptureCount; i++ ) {
-		Printf( "presentationClockSample rt=%d t=%d f=%.4f hrt=%.6f step=%d hz=%d phase=%.9f drawYaw=%.4f authYaw=%.4f look=%d lookYaw=%.4f inYaw=%.4f debris=%d afBlends=%d listed=%d afFrames=%d gameplay=%d bse=%d drawZ=%.3f prepMs=%.4f\n",
+		Printf( "presentationClockSample rt=%d t=%d f=%.4f hrt=%.6f step=%d hz=%g phase=%.9f drawYaw=%.4f authYaw=%.4f look=%d lookYaw=%.4f inYaw=%.4f debris=%d afBlends=%d listed=%d afFrames=%d gameplay=%d bse=%d drawZ=%.3f prepMs=%.4f\n",
 			presentationClockCaptureSamples[ i ].realTime,
 			presentationClockCaptureSamples[ i ].gameTime,
 			presentationClockCaptureSamples[ i ].fraction,
@@ -11014,6 +11014,19 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 			presentationClockCaptureSamples[ i ].prepMs );
 	}
 	presentationClockCaptureCount = 0;
+}
+
+/*
+================
+idGameLocal::GetTicRate
+
+How often a new tic arrives in real time. The campaign runs on the scheduler,
+one tic per GetUserCmdMSec(); a network game still paces its own frames at
+GetUserCmdHz(), which is 4% slow.
+================
+*/
+double idGameLocal::GetTicRate( void ) const {
+	return isMultiplayer ? common->GetUserCmdHz() : 1000.0 / common->GetUserCmdMSec();
 }
 
 /*
@@ -11053,7 +11066,7 @@ float idGameLocal::GetPresentationTicFraction( void ) const {
 		return 1.0f;
 	}
 	const double realTime = idLib::sys->GetClockTicks() * 1000.0 / idLib::sys->ClockTicksPerSecond();
-	return presentationClock.Phase( time, Max( 1, GetMSec() ), common->GetUserCmdHz(), realTime,
+	return presentationClock.Phase( time, Max( 1, GetMSec() ), GetTicRate(), realTime,
 		!isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused ),
 		isMultiplayer ? 0.0 : openq4::PresentationClock::LAG_WINDOW_TICKS );
 }

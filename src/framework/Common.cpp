@@ -1060,7 +1060,7 @@ int				time_backend;			// renderSystem backend time
 int				com_frameTime;			// simulation time for the current frame in milliseconds
 int				com_frameRealTime;		// presentation time for the current frame in milliseconds
 int				com_frameNumber;		// variable frame number
-volatile int	com_ticNumber;			// 60 hz tics
+volatile int	com_ticNumber;			// scheduler tics, one per GetUserCmdMSec()
 int				com_editors;			// currently opened editor(s)
 bool			com_editorActive;		//  true if an editor has focus
 
@@ -8685,7 +8685,7 @@ void idCommonLocal::Frame( void ) {
 
 		eventLoop->RunEventLoop();
 
-		com_frameTime = GetUserCmdTime( com_ticNumber );
+		com_frameTime = GetTicTime( com_ticNumber );
 		LevelEditor_Frame();
 
 		idAsyncNetwork::RunFrame();
@@ -8812,7 +8812,7 @@ void idCommonLocal::GUIFrame( bool execCmd, bool network ) {
 	Sys_GenerateEvents();
 	UI_SettingsFrame( false ); // Poll only: loading callbacks must never restart recursively.
 	eventLoop->RunEventLoop( execCmd );	// and execute any commands
-	com_frameTime = GetUserCmdTime( com_ticNumber );
+	com_frameTime = GetTicTime( com_ticNumber );
 	if ( network ) {
 		idAsyncNetwork::RunFrame();
 	}
@@ -8839,8 +8839,8 @@ be VERY VERY careful about what it calls.
 */
 
 typedef struct {
-	int				milliseconds;			// should always be incremeting by 60hz
-	int				deltaMsec;				// should always be one exact 60 Hz tic
+	int				milliseconds;			// Sys_Milliseconds() when the tic ran
+	int				deltaMsec;				// should always be GetUserCmdMSec()
 	int				timeConsumed;			// msec spent in Com_AsyncThread()
 	int				clientPacketsReceived;
 	int				serverPacketsReceived;
@@ -8875,7 +8875,7 @@ void openQ4_GetAsyncTimingStats( openq4AsyncTimingStats_t &stats, int maxSamples
 		return;
 	}
 
-	const float targetDeltaMsec = 1000.0f / static_cast<float>( USERCMD_HZ );
+	const float targetDeltaMsec = static_cast<float>( USERCMD_MSEC );
 	float deltaSum = 0.0f;
 	float timeConsumedSum = 0.0f;
 	float jitterSum = 0.0f;
@@ -8974,7 +8974,7 @@ void idCommonLocal::Async( void ) {
 
 	int	msec = Sys_Milliseconds();
 	if ( !lastTicMsecValid ) {
-		lastTicMsec = static_cast<double>( msec ) - GetUserCmdMsecFloat();
+		lastTicMsec = static_cast<double>( msec ) - GetUserCmdMSec();
 		lastTicMsecValid = true;
 	}
 
@@ -8984,7 +8984,8 @@ void idCommonLocal::Async( void ) {
 		return;
 	}
 
-	double ticMsec = GetUserCmdMsecFloat();
+	// A tic takes as long as the game time it advances, not 1000/Hz (GetTicTime).
+	double ticMsec = GetUserCmdMSec();
 
 	// Accelerated time produces more tics. Slow time keeps the normal tic cadence
 	// and lets the single-player game advance simulation by a smaller delta.
@@ -9006,7 +9007,7 @@ void idCommonLocal::Async( void ) {
 	const double clampedCatchupMsec = 10.0 * ticMsec;
 #else
 	const bool boundCatchup = smoothSlowTime || timescale == 1.0f;
-	const double clampedCatchupMsec = 10.0 * GetUserCmdMsecFloat();
+	const double clampedCatchupMsec = 10.0 * GetUserCmdMSec();
 #endif
 	// openQ4: Sys_Milliseconds is an int and wraps to a large negative number
 	// after 24.86 days of uptime. The last tic used to be an int as well and
@@ -9033,7 +9034,7 @@ void idCommonLocal::Async( void ) {
 openQ4_GetAsyncThreadSleepMsec
 
 The POSIX (Linux/macOS) async thread used to poll every millisecond so Async()
-could hit the 60 Hz grid. Almost all of those wakes found nothing due. Sleep
+could hit the tic grid. Almost all of those wakes found nothing due. Sleep
 until just before the next tic instead. The last millisecond stays a short poll
 so the tic is not a whole scheduler quantum late, and com_preciseTic 0 keeps
 the historical 1 ms poll (one tic per wake).
@@ -9047,7 +9048,7 @@ int openQ4_GetAsyncThreadSleepMsec( void ) {
 	}
 
 	// Same interval Async() will use for the next tic, including timescale.
-	double ticMsec = common->GetUserCmdMsecFloat();
+	double ticMsec = common->GetUserCmdMSec();
 	const float timescale = com_timescale.GetFloat() * openQ4_gameTimeScale.load( std::memory_order_acquire );
 	if ( !openQ4_ShouldUseSmoothSingleplayerSlowTime( timescale ) && timescale != 1.0f ) {
 		if ( timescale > 0.0f && std::isfinite( timescale ) ) {

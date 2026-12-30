@@ -63,11 +63,17 @@ static void WrapAndMapping() {
 
 static void LongRunAndCaps() {
 	openq4::PresentationClock clock;
+	// The campaign: a tic every 16 ms, 62.5 a second.
+	for (int tick = 0; tick < 1000000; ++tick) {
+		CHECK(clock.Phase(tick * 16, 16, 62.5, tick * 16.0, false) == 0.0f);
+		CHECK(clock.Phase(tick * 16, 16, 62.5, tick * 16.0 + 4.0, false) == 0.25f);
+	}
+	clock.Reset();
 	for (int tick = 0; tick < 1000000; ++tick) {
 		const double boundary = tick * (1000.0 / 60);
 		CHECK(clock.Phase(tick * 16, 16, 60, boundary, false) < 0.00001f);
 		CHECK(Near(clock.Phase(tick * 16, 16, 60, boundary + 4.1666666667, false), 0.25));
-		// Exact scheduler timestamps alternate 16/17; network/game stays 16.
+		// Exact network frame deadlines alternate 16/17; the game step stays 16.
 		const std::int64_t scheduled = std::int64_t(tick) * 1000 / 60;
 		const std::int64_t next = std::int64_t(tick + 1) * 1000 / 60;
 		CHECK(next - scheduled == 16 || next - scheduled == 17);
@@ -102,7 +108,7 @@ static void LongRunAndCaps() {
 // rate. Each draw sees the tics that ran before it, so it sees a tic late by a
 // lag that sweeps from nothing to a frame.
 static void SteadyMotion() {
-	for (double rate : {60.0}) {
+	for (double rate : {60.0, 62.5}) {
 		for (double display : {50.0, 60.0, 72.0, 75.0, 90.0, 120.0, 144.0, 165.0, 240.0, 360.0}) {
 			openq4::PresentationClock clock;
 			const double frame = 1000.0 / display;
@@ -156,7 +162,7 @@ static void Discontinuities() {
 			case Pause:								// the menu, held on one tic
 				for (int i = 0; i < 90; ++i) { now += 7; CHECK(used.Phase(game, 16, 60, now, true) == 1.0f); }
 				break;
-			case MatchRate: rate = 50; game += 16; now += period; break;		// another tic rate
+			case MatchRate: rate = 62.5; game += 16; now += period; break;		// a match, then the campaign
 			case SlowMotion: step = 8; game += 8; now += period; break;
 		}
 		for (int i = 0; i < 400; ++i) {

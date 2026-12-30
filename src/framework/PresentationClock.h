@@ -13,16 +13,17 @@ namespace openq4 {
 // with fractional precision, NOT Sys_Milliseconds or an OpenXR XrTime.
 class PresentationClock {
 public:
-	// Half a second, which outlasts the beat of the usual display rates.
+	// Half a second: longer than the 0.4 s beat between 60 Hz and 62.5 tics.
 	static constexpr double LAG_WINDOW_TICKS = 32.0;
 
 	void Reset() { valid = false; }
 	double SampleTimeMilliseconds() const { return lastObserved; }
 
-	// lagWindow: the tics whose least lag counts as a boundary that moved. 0 makes
-	// up to 1 ms of any lag on every tic, which network games still do.
-	float Phase(int gameTime, int gameStep, int hz, double now, bool frozen, double lagWindow = LAG_WINDOW_TICKS) {
-		if (hz <= 0 || gameStep <= 0 || !std::isfinite(now)) {
+	// hz: how often a new tic arrives, which is 62.5 in the campaign. lagWindow: the
+	// tics whose least lag counts as a boundary that moved. 0 makes up to 1 ms of
+	// any lag on every tic, which network games still do until their own change.
+	float Phase(int gameTime, int gameStep, double hz, double now, bool frozen, double lagWindow = LAG_WINDOW_TICKS) {
+		if (!(hz > 0.0) || gameStep <= 0 || !std::isfinite(now)) {
 			Reset();
 			return 1.0f;
 		}
@@ -42,7 +43,8 @@ public:
 			// every tick. An early observation corrects immediately. A late one
 			// is normal: a draw sees a tic up to a frame after it ran, and that
 			// lag sweeps through its range whenever the display's rate is not a
-			// multiple of the tics'. Following it bent every motion. Only the
+			// multiple of the tics'. Following it bent every motion, and held
+			// the phase at zero for the campaign's 62.5 tics at 60 Hz. Only the
 			// least lag of a whole window can be a boundary that really moved,
 			// so only that much is made up, at most 1 ms a tick.
 			const double ticks = double(delta) / gameStep;
@@ -88,8 +90,8 @@ private:
 	}
 
 	bool valid = false;
-	int anchorGame = 0, lastMaterial = 0, rate = 0, step = 0;
-	double anchorReal = 0.0, lastObserved = 0.0;
+	int anchorGame = 0, lastMaterial = 0, step = 0;
+	double anchorReal = 0.0, lastObserved = 0.0, rate = 0.0;
 	double leastLate = 0.0, lagTicks = 0.0, owedLag = 0.0;
 };
 

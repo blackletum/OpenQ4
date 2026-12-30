@@ -41,7 +41,11 @@ reference budgets, and physical display checks remain open.
   [clock ownership contract](../presentation-clock.md), one-million-tick production
   scheduler/SP/MP/network agreement and deterministic event/state fixtures across
   presentation caps. Cross-system qualification subsequently closed under HF-06;
-  reference pacing and physical review remain HF-07/HF-08.
+  reference pacing and physical review remain HF-07/HF-08. The reserved
+  gameplay-timing project was accepted by the maintainer on 30 December 2026 for
+  the campaign (#315): its ticks keep advancing 16 ms and are now also 16 ms apart
+  in real time, as in Quake 4, instead of 1000/60 ms. Network games keep the
+  1000/60 ms pace until their own change.
 - [x] **HF-02 — P1, implementation: improve fractional presentation precision.**
   Replace or justify millisecond-quantized draw-phase sampling using one
   high-resolution monotonic tick-phase source and one frozen scene sample. Keep

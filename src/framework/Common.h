@@ -150,7 +150,7 @@ extern int			time_backend;			// renderer backend time
 
 extern int			com_frameTime;			// simulation time for the current frame in milliseconds
 extern int			com_frameRealTime;		// presentation time for the current frame in milliseconds
-extern volatile int	com_ticNumber;			// 60 hz tics, incremented by async function
+extern volatile int	com_ticNumber;			// scheduler tics, one per GetUserCmdMSec(), incremented by async function
 extern int			com_editors;			// current active editor(s)
 extern bool			com_editorActive;		// true if an editor has focus
 
@@ -248,8 +248,8 @@ public:
 	// Called repeatedly by blocking function calls with GUI interactivity.
 	virtual void				GUIFrame(bool execCmd, bool network) = 0;
 
-	// Called 60 times a second from a background thread for sound mixing,
-	// and input generation. Not called until idCommon::Init() has completed.
+	// Called many times a second from a background thread, which runs one tic per
+	// GetUserCmdMSec(). Not called until idCommon::Init() has completed.
 	virtual void				Async(void) = 0;
 
 	// Checks for and removes command line "+set var arg" constructs.
@@ -264,6 +264,9 @@ public:
 	// timescale CVar so gameplay features never overwrite a user's setting.
 	virtual void				SetGameTimeScale(float scale) = 0;
 	virtual float				GetGameTimeScale(void) const = 0;
+	// The 1000/Hz ladder (16, 17, 17 ms), which still paces network game frames.
+	// They advance 16 ms as well, so network games run 4% slow until their own
+	// change (#315). Scheduler tics do not follow it: see GetTicTime.
 	virtual int					GetUserCmdTime(int ticNumber) const {
 		if ( ticNumber <= 0 ) {
 			return 0;
@@ -439,23 +442,21 @@ public:
 	int GetPresentationTime(void) const {
 		return ( com_frameRealTime > 0 ) ? com_frameRealTime : com_frameTime;
 	}
-	int GetUserCmdTicsForMsecFloor(int msec) const {
-		if ( msec <= 0 ) {
+	// Real time of scheduler tic ticNumber (com_ticNumber). Campaign game time
+	// advances GetUserCmdMSec() a tic, so its tics have to be that far apart in
+	// real time too, as in retail Quake 4. Spacing them 1000/Hz apart ran the
+	// whole campaign, and every weapon in it, 4% slow (#315).
+	int GetTicTime(int ticNumber) const {
+		if ( ticNumber <= 0 ) {
 			return 0;
 		}
-		return static_cast<int>( ( static_cast<long long>( msec ) * GetUserCmdMsecDenominator() ) / GetUserCmdMsecNumerator() );
+		return static_cast<int>( static_cast<long long>( ticNumber ) * GetUserCmdMSec() );
 	}
-	int GetUserCmdTicsForMsecCeil(int msec) const {
-		if ( msec <= 0 ) {
-			return 0;
-		}
-		return static_cast<int>( ( static_cast<long long>( msec ) * GetUserCmdMsecDenominator() + GetUserCmdMsecNumerator() - 1 ) / GetUserCmdMsecNumerator() );
+	int GetTicsForMsecFloor(int msec) const {
+		return msec > 0 ? msec / GetUserCmdMSec() : 0;
 	}
-	int GetUserCmdMsecForTics(int ticCount) const {
-		return GetUserCmdTime( ticCount );
-	}
-	int GetUserCmdTimeAfterMsec(int msec, int ticCount) const {
-		return GetUserCmdTime( GetUserCmdTicsForMsecCeil( msec ) + ticCount );
+	int GetTicsForMsecCeil(int msec) const {
+		return msec > 0 ? 1 + ( msec - 1 ) / GetUserCmdMSec() : 0;
 	}
 };
 

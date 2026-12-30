@@ -364,7 +364,7 @@ static openq4FramePacingBound_t Session_ClassifyFramePacing( const openq4FramePa
 	input.presentationCap = stats.presentationCap;
 	input.swapInterval = stats.swapInterval;
 	input.refreshHz = stats.refreshHz;
-	input.ticMsec = 1000.0f / static_cast<float>( USERCMD_HZ );
+	input.ticMsec = static_cast<float>( common->GetUserCmdMSec() );
 	input.avgTicsPerFrame = stats.avgTicsPerFrame;
 	input.avgGameTicsPerFrame = stats.avgGameTicsPerFrame;
 	input.waitedForTic = stats.lastRequestedWaitMsec > 0;
@@ -5139,7 +5139,7 @@ void idSessionLocal::StartWipe( const char *_wipeMaterial, bool hold ) {
 
 	wipeStartTic = com_ticNumber;
 	const int wipeDurationMsec = idMath::Ftoi( com_wipeSeconds.GetFloat() * 1000.0f + 0.5f );
-	wipeStopTic = wipeStartTic + common->GetUserCmdTicsForMsecCeil( wipeDurationMsec );
+	wipeStopTic = wipeStartTic + common->GetTicsForMsecCeil( wipeDurationMsec );
 	wipeHold = hold;
 }
 
@@ -5305,7 +5305,7 @@ void idSessionLocal::ShowLoadingGui() {
 	bool firstFrame = true;
 	while ( Sys_Milliseconds() < stop || force-- > 0 ) {
 		openQ4_BeginPresentationFrame();
-		com_frameTime = common->GetUserCmdTime( com_ticNumber );
+		com_frameTime = common->GetTicTime( com_ticNumber );
 		session->Frame();
 		session->UpdateScreen( false );
 		if ( firstFrame ) {
@@ -5314,11 +5314,11 @@ void idSessionLocal::ShowLoadingGui() {
 		}
 	}
 #else
-	int stop = com_ticNumber + common->GetUserCmdTicsForMsecCeil( 1000 );
+	int stop = com_ticNumber + common->GetTicsForMsecCeil( 1000 );
 	frameIn();
 	while ( com_ticNumber < stop ) {
 		openQ4_BeginPresentationFrame();
-		com_frameTime = common->GetUserCmdTime( com_ticNumber );
+		com_frameTime = common->GetTicTime( com_ticNumber );
 		session->Frame();
 		session->UpdateScreen( false );
 	}
@@ -12063,7 +12063,7 @@ void idSessionLocal::Frame() {
 	const int latchedTicBeforeWait = previousLatchedTicNumber;
 
 	if ( shouldWaitForGameTic && minTic > latchedTicBeforeWait ) {
-		requestedWaitMsec = common->GetUserCmdTime( minTic ) - common->GetUserCmdTime( latchedTicBeforeWait );
+		requestedWaitMsec = common->GetTicTime( minTic ) - common->GetTicTime( latchedTicBeforeWait );
 	}
 
 	if ( shouldWaitForGameTic ) {
@@ -12143,7 +12143,7 @@ void idSessionLocal::Frame() {
 
 	// don't let a long onDemand sound load unsync everything
 	if ( timeHitch ) {
-		int	skip = common->GetUserCmdTicsForMsecFloor( timeHitch );
+		int	skip = common->GetTicsForMsecFloor( timeHitch );
 		lastGameTic += skip;
 		numCmdsToRun -= skip;
 		timeHitch = 0;

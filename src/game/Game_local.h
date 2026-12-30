@@ -1083,6 +1083,7 @@ public:
 	int						GetPreviousTime() const { return previousTime; }
 // RAVEN END
 	int						GetSpawnId( const idEntity *ent ) const;
+	double					GetTicRate( void ) const;
 	float					GetPresentationTicFraction( void ) const;
 	void					RecordPresentationClockSample( void );
 	int						GetPresentationTimeMsec( void ) const;

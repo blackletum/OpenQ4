@@ -128,7 +128,7 @@ def check_engine(usercmd_h: str, usercmd_cpp: str, game_h: str, common_cpp: str)
     for token in ("in_joystickInvertLook", "ScoreboardScrolls()", "in_joystickLookSensitivity",
                   "in_joystickYawSpeed", "in_joystickPitchSpeed", "in_joystickTurnBoost",
                   "GetZoomLookSensitivityScale()", "zoomScale >= 1.0f",
-                  "openq4::AdvanceTurnBoost( boost, lookAxisX, common->GetUserCmdSec(), boostAllowed, boostSettings )",
+                  "openq4::AdvanceTurnBoost( boost, lookAxisX, Usercmd_TicSeconds(), boostAllowed, boostSettings )",
                   "openq4::ComputeStickLookRate( lookAxisX, lookAxisY, settings, share )"):
         require(stick, token, f"{context} shared stick transform")
     reject_pattern(stick, r"\b(viewangles|joystickAxis|scoreboardStick\w*|turnBoost|cmd\.\w+)\s*(\[[^\]]+\])?\s*[-+*/|&]?=(?!=)", f"{context} shared stick transform writes only its results")

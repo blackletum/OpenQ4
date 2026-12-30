@@ -7,9 +7,10 @@ authoritative simulation, save formats, network timestamps or demo timing.
 | Clock | Production owner and units | Boundary |
 | --- | --- | --- |
 | Host elapsed time | `idSys::GetClockTicks` / `ClockTicksPerSecond`; monotonic fractional milliseconds | QPC on Windows and the platform monotonic implementation elsewhere. Calendar time is not an input. Integer `Sys_Milliseconds` remains the established event/scheduler boundary. |
-| Scheduler/usercmd | `idCommon::GetUserCmdTime`: floor(tick * 1000 / Hz), widened multiplication; `Common::Async` | At 60 Hz deadlines alternate 16 and 17 ms. Rendering may run between ticks. This ladder is not game time. |
+| Scheduler (campaign tics, `com_ticNumber`) | `Common::Async`, `idCommon::GetTicTime`: tick * `GetUserCmdMSec()` | One tick every 16 ms of real time, 62.5 a second, because each one advances the campaign by 16 ms. Quake 4 ran the same way. Rendering may run between ticks. |
+| Network frame deadlines | `idCommon::GetUserCmdTime`: floor(tick * 1000 / Hz), widened multiplication; `idAsyncServer`/`idAsyncClient` | 60 frames a second: deadlines alternate 16 and 17 ms. A network game still paces itself on this ladder and never reads `com_ticNumber`. Each of its frames also advances the game by 16 ms, so a network game runs at 96% of real time, the defect #315 removed from the campaign. The same correction for multiplayer is a separate change, because server, client and prediction have to move together. |
 | Authoritative game | SP/MP `idGameLocal::RunFrame`, `GetMSec()` | Ordinary 60 Hz game steps remain 16 ms. Physics, scripts, event dispatch, RNG, traces and damage keep this clock. |
-| Network | `idAsyncServer::RunFrame`, game frame * integer game step | Snapshot labels and duplicated usercmd labels agree with the game. Changing them to the scheduler ladder accumulates 40 ms of disagreement per real second. |
+| Network | `idAsyncServer::RunFrame`, game frame * integer game step | Snapshot labels and duplicated usercmd labels agree with the game. Changing them to the deadline ladder accumulates 40 ms of disagreement per real second. |
 | Prediction | MP prediction/game frames and acknowledged snapshot state | Draw samples cannot submit commands, replay prediction or commit a pose. A remote player's displayed pose age is the client's lead less the replay tics it re-simulates that remote for; the client advertises that budget (`net_mpRemoteExtrapolation`) and lag compensation rewinds by the age, never by a draw-time sample (MP-07). Remote bodies stay outside presentation interpolation while the local client plays, so the rewind owes them no extra presentation delay; a spectator, which fires nothing, draws them on its camera's clock. |
 | Camera, eligible roots and view weapon | SP/MP `PreparePlayerSceneForRender` | One frozen high-resolution phase over previous/current authoritative poses. The intentional delay is at most one tick; no collision extrapolation. Opt-in late look turns only the drawn first-person eye and what it holds toward unapplied input, frozen once per draw ([presentation owners](presentation-owners.md)). Alternate views, client debris and active AF poses share the same phase. |
 | Skeletons | `presentationAnimationTime` | Previous time plus the rounded phase-scaled interval, clamped to the two snapshots. Integer animator API is retained. Altered tic rates/discontinuous intervals remain authoritative. |
@@ -62,7 +63,7 @@ evidence are in [presentation owners](presentation-owners.md).
 ## Regression evidence
 
 `openq4-presentation-clock` compiles the production policy and exercises
-submillisecond samples, exact 16/17 ms deadlines, one million ticks, 30/60/120/
+submillisecond samples, even 16 ms and exact 16/17 ms deadlines, one million ticks, 30/60/120/
 144/165/240/360/997 Hz sampling, jitter, catch-up, missed ticks, game/host wrap,
 pause/resume, slow steps, resets and XR deltas. A synthetic authoritative event
 ledger is identical across presentation caps; it is a policy test, not a claim
@@ -80,12 +81,16 @@ comfort remain separate qualification gates.
 `presentation_clock_ownership.py` additionally compiles the actual `idCommon`
 scheduler methods and the current SP/MP/server timestamp update expressions.
 One million ticks keep SP, MP and snapshot labels identical at 16 ms while
-the scheduler follows its exact 16/17 ms ladder. This tests those production
-boundaries, with the rest of the game intentionally outside the fixture.
+network deadlines follow their own 16/17 ms ladder, which records how network
+games run today and is not a target. It also runs the production
+`Async` for a minute of real time and counts 3,750 campaign ticks, so that game
+time keeps up with the clock, and checks how long automatic fire then takes. This
+tests those production boundaries, with the rest of the game intentionally
+outside the fixture.
 
 The final live Air Defense 1 SP and Q4DM1 MP controls record 256 buffered samples
 each, including the exact frozen fractional host sample, game step, scheduler
 rate and phase. Both retain monotonic host samples, bounded phase and 16 ms game
-labels at 60 Hz. Diagnostics preserve their original `rt/t/f` prefix and add
-`hrt/step/hz/phase`; the first observation is not a serialized clock anchor for
+labels. Diagnostics preserve their original `rt/t/f` prefix and add
+`hrt/step/hz/phase` (`hz` is 62.5 in the campaign, 60 in a network game); the first observation is not a serialized clock anchor for
 complete offline replay. Logs and hashes are in the baseline evidence index.

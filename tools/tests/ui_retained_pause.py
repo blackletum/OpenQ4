@@ -27,7 +27,8 @@ struct idMath {
     static int ClampInt(int lo,int hi,int n){return Max(lo,Min(hi,n));}
     static float ClampFloat(float lo,float hi,float n){return Max(lo,Min(hi,n));}
 };
-struct {int GetUserCmdHz()const{return 60;}} commonObject;
+// one campaign tic every 16 ms, 60 network frames a second
+struct {int GetUserCmdHz()const{return 60;}int GetUserCmdMSec()const{return 16;}} commonObject;
 auto* common=&commonObject;
 struct {bool value=false;bool GetBool()const{return value;}} g_stopTime;
 // A fixed-rate video capture's flag (com_videoFixedStep, VideoCapture.cpp),
@@ -47,6 +48,7 @@ struct idGameLocal {
     int GetMSec()const{return 16;}
     int GetDemoState()const{return demo?DEMO_PLAYING:0;}
     bool IsTimeDemo()const{return timedemo;}
+    double GetTicRate()const;
     float GetPresentationTicFraction()const;
     float GetPresentationInterpolationFraction()const;
     int GetPresentationTimeMsec()const;
@@ -54,13 +56,13 @@ struct idGameLocal {
 };
 '''
     bodies = '\n'.join(function_body(source, signature) for signature in (
-        'float idGameLocal::GetPresentationTicFraction(', 'float idGameLocal::GetPresentationInterpolationFraction(',
+        'double idGameLocal::GetTicRate(', 'float idGameLocal::GetPresentationTicFraction(', 'float idGameLocal::GetPresentationInterpolationFraction(',
         'int idGameLocal::GetPresentationTimeMsec(', 'void idGameLocal::EndPresentationSceneForRender('))
     return declarations + constants + '\n' + bodies + r'''
 int main(){
     idGameLocal game;
     assert(game.GetPresentationTicFraction()==0);
-    realTime+=1000.0/120;assert(game.GetPresentationTicFraction()==.5f);
+    realTime+=8;assert(game.GetPresentationTicFraction()==.5f);
     game.presentationMenuPaused=true;
     // A long ordinary pause must never periodically re-anchor at fraction zero,
     // move the camera backwards or invalidate an otherwise unchanged scene.
@@ -71,8 +73,8 @@ int main(){
     }
     game.EndPresentationSceneForRender();assert(!game.presentationMenuPaused);
     assert(game.GetPresentationTicFraction()==0);
-    realTime+=1000.0/120;assert(game.GetPresentationTicFraction()==.5f && game.GetPresentationTimeMsec()==108);
-    game.time+=16;realTime+=1000.0/120;assert(game.GetPresentationTicFraction()<.00001f);
+    realTime+=8;assert(game.GetPresentationTicFraction()==.5f && game.GetPresentationTimeMsec()==108);
+    game.time+=16;realTime+=8;assert(game.GetPresentationTicFraction()<.00001f);
     g_stopTime.value=true;assert(game.GetPresentationTicFraction()==1 && game.GetPresentationTimeMsec()==116);
     // Multiplayer keeps its running simulation/presentation clock even if a
     // caller supplies the pause hint or the single-player diagnostic stop flag.
