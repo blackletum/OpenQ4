@@ -46,12 +46,23 @@ multiple of the tick rate. So only the least lag of each 32-tick window is made
 up, at most 1 ms per tick; following every lag pulled the phase back and forth
 several times a second. A reseed also empties the window. Long stalls with
 an unchanged game sample saturate at phase 1 instead of periodically cycling
-back to phase 0. More than four catch-up ticks, map/restore time reversal,
-backwards host time or a changed rate/step reset the transient epoch. All game
+back to phase 0. More than four catch-up ticks that real time does not account for,
+map/restore time reversal, backwards host time or a changed rate/step reset the
+transient epoch. All game
 delta arithmetic is widened before subtraction, so signed clock wrap does not
 overflow this policy. Material output saturates at the integer boundary until
 the next epoch rather than overflowing it. This is not a global repair of the
 engine's other 32-bit timestamp users.
+
+One long frame in play is no such break. Its ticks come late, but the scheduler keeps
+its beat, and starting over put the beat at that one frame, up to a tick off, for the
+half second a window takes. So the epoch goes on while the ticks and the real time
+since the last drawing agree to within two ticks. The session runs ten ticks a frame
+at most and drops the rest, which are whole ones: ten ticks after a longer time, a
+second at most, mean that the whole ticks missing were dropped. Network games need no
+such inference, since their code knows what a long frame lost. Loads, a restored save,
+a menu, slow motion, a changed tick rate, a skipped cutscene (many ticks, no time) and
+a sound load that made the session skip ticks still start over.
 
 When a frame samples matters as much as the phase, and it depends on what
 spaces the frames. A frame shown as soon as it is ready is late by whatever its
@@ -79,8 +90,8 @@ window and the last observed time. The game asks inside a tick as well, because 
 player's think calculates the render view, and there are requests from outside a
 prepared scene. All of those only read (`PresentationClock::Read`). They get the
 phase from the anchor carried forward by the ticks since, 0 where the next drawing
-will start over (no drawing yet, a load, more than four ticks without one, as in a
-skipped cutscene) and 1 while the menu holds the scene. The first observation of a
+will start over (no drawing yet, a load, a skipped cutscene) and 1 while the menu
+holds the scene. The first observation of a
 tick is what the clock believes, so a request inside it must not count: where a
 driver waits for V-Sync before the scene is sampled, it comes 13 ms before the
 drawing at 60 fps. Every tick then seemed that much too early, the picture stood at
@@ -103,6 +114,14 @@ evenly spaced. The step between two drawn frames therefore still varies by 12%
 there (median of ten runs), against 23% in the build before the change, with 60
 ticks a second and the clock. Recognizing a single stray start and keeping the old
 rhythm would lower that further.
+
+Known limit, open until it is measured: the first two pictures after a long frame.
+They start while the driver's queue is empty, so they are sampled up to two refreshes
+closer to the moment they are shown than all others. From the third picture on the
+campaign is where it would be without the long frame. In a model of the half second
+after a stall at 60 Hz with V-Sync, a drawn step is off by 3.2 ms (rms) where the
+driver waits in the swap and by 4.8 ms where it waits in the first draw call. With 60
+ticks a second, before #315, it was 2.6 and 4.1 ms.
 
 ## Network games
 

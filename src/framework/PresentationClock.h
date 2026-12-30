@@ -29,6 +29,7 @@ public:
 		// Widen before subtracting: a map reset or signed game-clock wrap must
 		// reseed transient presentation without overflowing authoritative time.
 		const std::int64_t delta = std::int64_t(gameTime) - anchorGame;
+		const double lost = LostTics(delta, gameStep, period, now);
 		if (frozen || StartsOver(delta, gameStep, hz, now)) {
 			if (delta < 0 || hz != rate) {	// a load
 				lastRead = (std::numeric_limits<int>::min)();
@@ -46,6 +47,7 @@ public:
 			// the phase at zero for 62.5 tics at 60 Hz. Only the
 			// least lag of a whole window can be a boundary that really moved,
 			// so only that much is made up, at most 1 ms a tick.
+			anchorReal += lost * period;
 			Follow(double(delta) / gameStep, period, now);
 		}
 		anchorGame = gameTime;
@@ -120,7 +122,7 @@ public:
 			return 0.0f;	// as the next drawing will
 		}
 		const double period = 1000.0 / hz;
-		const double boundary = anchorReal + double(delta) / gameStep * period;
+		const double boundary = anchorReal + (double(delta) / gameStep + LostTics(delta, gameStep, period, now)) * period;
 		return float(PhaseAt(now, boundary, period));
 	}
 
@@ -149,14 +151,38 @@ private:
 	// than the 0.4 s beat between 60 Hz and 62.5 tics.
 	static constexpr double LAG_WINDOW_TICKS = 32.0;
 
-	// No frame takes this long and leaves a network game running, so the time itself has
-	// moved: the millisecond clock behind it wraps after 24 days.
+	// No frame in play takes this long. In a network game the time itself has moved
+	// then: the millisecond clock behind it wraps after 24 days.
 	static constexpr double LOST_MSEC = 1000.0;
 
+	// The most tics the campaign runs in one frame, and drops the rest
+	// (idSessionLocal::Frame).
+	static constexpr int MOST_TICS = 10;
+
 	bool StartsOver(std::int64_t delta, int gameStep, double hz, double now) const {
-		return !valid || hz != rate || gameStep != step || delta < 0 ||
-			delta > std::int64_t(gameStep) * 4 || now < lastObserved ||
-			(delta > 0 && now - anchorReal > 1000.0 / hz * 4);
+		if (!valid || hz != rate || gameStep != step || delta < 0 || now < lastObserved) {
+			return true;
+		}
+		const double period = 1000.0 / hz;
+		return (delta > std::int64_t(gameStep) * 4 || (delta > 0 && now - anchorReal > period * 4)) &&
+			!OneLongFrame(delta, gameStep, period, now);
+	}
+
+	// A long frame in play brings its tics late, but their beat goes on: real time and
+	// the game have still moved together. Starting over there put the beat at that frame
+	// for the half second a window takes, up to a tic off.
+	bool OneLongFrame(std::int64_t delta, int gameStep, double period, double now) const {
+		const double late = now - anchorReal - (double(delta) / gameStep + LostTics(delta, gameStep, period, now)) * period;
+		return lastObserved - anchorReal <= period * 4 && late < period * 2;
+	}
+
+	// The tics a frame was too long for. The campaign's scheduler keeps its beat, so
+	// they are whole ones; within a millisecond of one, it is one.
+	double LostTics(std::int64_t delta, int gameStep, double period, double now) const {
+		if (delta != std::int64_t(gameStep) * MOST_TICS || now - lastObserved > LOST_MSEC) {
+			return 0.0;
+		}
+		return (std::max)(0.0, std::floor((now - anchorReal + 1.0) / period) - MOST_TICS);
 	}
 
 	static int MaterialAt(int gameTime, int gameStep, float phase) {

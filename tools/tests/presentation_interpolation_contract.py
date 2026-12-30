@@ -143,6 +143,11 @@ def check_source_root(source_root: str) -> dict[str, str]:
     if game_local_cpp.count("GetPresentationTicFraction( true )") != 1:
         raise AssertionError(f"{context}: only PreparePlayerSceneForRender may teach the presentation clock")
     require(tic_fraction, "common->GetPresentationSampleTime();", context)
+    # The clock counts the tics a long campaign frame lost from the session's own limit.
+    session = read("src/framework/Session.cpp")
+    clock_header = read("src/framework/PresentationClock.h")
+    require(session, "if ( numCmdsToRun > 10 ) {\n\t\tlastGameTic = latchedTicNumber - 10;", context)
+    require(clock_header, "static constexpr int MOST_TICS = 10;", context)
     # A network game's tics follow the server, so there the clock reads their schedule.
     require_before(tic_fraction, "networkSystem->PresentationGameTime( realTime, networkTime )",
                    "return drawing ? presentationClock.NetworkPhase(", context)

@@ -140,7 +140,7 @@ static void SteadyMotion() {
 // sample on, the clock answers as one that never ran before. Each case leaves
 // a window begun and a correction half made up.
 static void Discontinuities() {
-	enum { Load, Restore, LongStall, CatchUp, Pause, MatchRate, SlowMotion, Cases };
+	enum { Load, Restore, LongStall, SkippedCutscene, SoundLoad, SlowLoad, Held, Pause, MatchRate, SlowMotion, Cases };
 	for (int kind = 0; kind < Cases; ++kind) {
 		openq4::PresentationClock used, fresh;
 		const double period = 1000.0 / 60;
@@ -159,7 +159,13 @@ static void Discontinuities() {
 			case Load: used.Reset(); game = 0; now += 4000; break;			// map change
 			case Restore: game = 160; now += 900; break;				// a save from earlier
 			case LongStall: game += 16; now += 3000; break;				// vid_restart: no tics, then one
-			case CatchUp: game += 10 * 16; now += 10 * period; break;		// more than the four it follows
+			case SkippedCutscene: game += 900 * 16; now += 30; break;		// tics that took no time
+			case SoundLoad: game += 6 * 16; now += 400; break;			// the session skipped the others
+			case SlowLoad: game += 10 * 16; now += 1500; break;			// too long for a frame in play
+			case Held:								// drawn on and on without a tic
+				for (int i = 0; i < 90; ++i) { now += 7; used.Phase(game, 16, 60, now, false); }
+				game += 10 * 16;
+				break;
 			case Pause:								// the menu, held on one tic
 				for (int i = 0; i < 90; ++i) { now += 7; CHECK(used.Phase(game, 16, 60, now, true) == 1.0f); }
 				break;
@@ -178,6 +184,36 @@ static void Discontinuities() {
 	for (int tick = 0; tick < 40; ++tick) clock.Phase(tick * 16, 16, 60, tick * 1000.0 / 60, false);
 	CHECK(clock.Phase(43 * 16, 16, 60, 43 * 1000.0 / 60, false) < 0.00001f);
 	CHECK(Near(clock.Phase(43 * 16, 16, 60, 43 * 1000.0 / 60 + 8.3333333, false), 0.5));
+}
+
+// One long frame in play. The scheduler's beat goes on through it and the session runs
+// the tics that fell due, ten at most, so the clock goes on too: from the first picture on
+// a body is where it would have been without the long frame, less the tics that were lost.
+static void LongFrames() {
+	for (int length = 40; length <= 996; length += 4) {	// 250 images a second, each tic seen on time
+		for (int from = 0; from < 16; from += 4) {
+			openq4::PresentationClock clock;
+			int now = 0, game = 0;
+			for (; now < 800 + from; now += 4) clock.Phase(game = now / 16 * 16, 16, 62.5, now, false);
+			now += length - 4;
+			const int due = now / 16 - game / 16, lost = (std::max)(0, due - 10);
+			for (int i = 0; i < 40; ++i, now += 4) {
+				const int shown = (now / 16 - lost) * 16;
+				const double phase = (now % 16) / 16.0;
+				CHECK(clock.Read(shown, 16, 62.5, now, false) == float(phase));
+				CHECK(clock.Phase(shown, 16, 62.5, now, false) == float(phase));
+			}
+		}
+	}
+	// A tic that is a fraction of a millisecond early for its beat is one all the same.
+	openq4::PresentationClock clock;
+	for (int tick = 0; tick < 40; ++tick) clock.Phase(tick * 16, 16, 62.5, tick * 16, false);
+	CHECK(clock.Phase((39 + 10) * 16, 16, 62.5, (39 + 25) * 16 - 0.7, false) == 0.0f);
+	CHECK(Near(clock.Phase((39 + 10) * 16, 16, 62.5, (39 + 25) * 16 + 7.3, false), 0.5));
+	// Two long frames running: each is judged from the picture before it.
+	for (int tick = 0; tick < 40; ++tick) clock.Phase(tick * 16, 16, 62.5, tick * 16, false);
+	clock.Phase((39 + 10) * 16, 16, 62.5, (39 + 25) * 16 + 4, false);
+	CHECK(Near(clock.Phase((39 + 20) * 16, 16, 62.5, (39 + 45) * 16 + 12, false), 0.75));
 }
 
 // What frame pacing looks like from inside, as traced (#315). A tic runs before
@@ -688,6 +724,6 @@ static void XRDelta() {
 }
 
 int main() {
-	Boundaries(); WrapAndMapping(); LongRunAndCaps(); SteadyMotion(); Discontinuities(); SampleTimeFitsTheScreen(); SampleTimeFollows(); RequestsAroundTics(); OnlyTheDrawingTeaches(); NetworkGames(); XRDelta();
+	Boundaries(); WrapAndMapping(); LongRunAndCaps(); SteadyMotion(); Discontinuities(); LongFrames(); SampleTimeFitsTheScreen(); SampleTimeFollows(); RequestsAroundTics(); OnlyTheDrawingTeaches(); NetworkGames(); XRDelta();
 	std::puts("presentation clock: fractional phase, clocks, caps, steady motion, sample time, reads, network games, breaks, jitter, catch-up, pause, reset, wrap and XR deltas passed");
 }
