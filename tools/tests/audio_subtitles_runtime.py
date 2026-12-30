@@ -147,7 +147,7 @@ def main():
               'openq4_guiAction set_b_audio', 'waitMsec 1000',
               # The menu opened with testGUI from a running map is the stock one in both
               # UI modes, so its stock Audio page scrolls to the last subtitle row.
-              'ui_hudTest guis/mainmenu.gui state gui_set_audio_scroll 7',
+              'ui_hudTest guis/mainmenu.gui state gui_set_audio_scroll 9',
               'openq4_guiAction set_audio_scroll_thumb', 'waitMsec 300',
               'ui_hudTest guis/mainmenu.gui get gui_set_audio_scroll']
     capture('settings')
@@ -244,7 +244,7 @@ def main():
                   cue('TAIL_HELD', 'short').get('time') == cue('TAIL_HELD', 'short').get('duration', 0) - 1 and
                   not cue('TAIL_GONE', 'short'),
               'audio_settings_reached': 'GUI_ACTION set_b_audio ' in log and
-                  'HUD_STATE source=guis/mainmenu.gui key=gui_set_audio_scroll value=7' in log,
+                  'HUD_STATE source=guis/mainmenu.gui key=gui_set_audio_scroll value=9' in log,
               'no_document_error': not re.search(r'(?:WARNING|ERROR).*subtitles\.rui', log)}
     saved = root / 'save/baseoq4/subtitle-settings.cfg'
     settings = saved.read_text() if saved.exists() else ''
