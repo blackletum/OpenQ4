@@ -136,25 +136,6 @@ static bool IsLegacyVehicleDamageOverlay( const idUserInterfaceLocal *gui, const
 		idStr::Icmp( sourceFile, "guis/vehicles/medchange.gui" ) == 0;
 }
 
-static bool IsLegacyCreditsScreenOverlay( const idUserInterfaceLocal *gui, const idMaterial *background, const idRectangle &drawRect ) {
-	if ( gui == NULL || background == NULL || !IsFullscreenBackdropRect( drawRect ) ) {
-		return false;
-	}
-
-	const char *sourceFile = gui->GetSourceFile();
-	if ( sourceFile == NULL || ( idStr::Icmp( sourceFile, "guis/gameover.gui" ) != 0 && idStr::Icmp( sourceFile, "guis/mainmenu.gui" ) != 0 ) ) {
-		return false;
-	}
-
-	const char *materialName = background->GetName();
-	if ( materialName == NULL ) {
-		return false;
-	}
-
-	return idStr::Icmpn( materialName, "gfx/guis/common/monitor_", 24 ) == 0 ||
-		idStr::Icmpn( materialName, "gfx/guis/common/screen_scratches", 32 ) == 0;
-}
-
 static bool ShouldDrawNativeScreenOverlay( const idUserInterfaceLocal *gui, const char *windowName, const idMaterial *background, const idRectangle &drawRect, int flags ) {
 	if ( ( flags & WIN_NATIVESCREENOVERLAY ) != 0 ) {
 		return IsFullscreenBackdropRect( drawRect );
@@ -162,8 +143,7 @@ static bool ShouldDrawNativeScreenOverlay( const idUserInterfaceLocal *gui, cons
 
 	// Preserve stock vehicle hit flashes across the full native render area even
 	// though the rest of the vehicle HUD remains constrained to the UI viewport.
-	return IsLegacyVehicleDamageOverlay( gui, windowName, background, drawRect ) ||
-		IsLegacyCreditsScreenOverlay( gui, background, drawRect );
+	return IsLegacyVehicleDamageOverlay( gui, windowName, background, drawRect );
 }
 
 static void DrawNativeScreenOverlay( const idMaterial *background, const idVec4 &matColor ) {
@@ -2036,22 +2016,7 @@ idWindow::DrawBackground
 */
 void idWindow::DrawBackground(const idRectangle &drawRect) {
 	if ( backColor.w() ) {
-		if ( gui != NULL && idStr::Icmp( gui->GetSourceFile(), "guis/gameover.gui" ) == 0 && IsFullscreenBackdropRect( drawRect ) ) {
-			const idMaterial *white = ( dc != NULL ) ? dc->GetWhiteImage() : NULL;
-			if ( white == NULL ) {
-				white = declManager->FindMaterial( "_white" );
-			}
-			if ( white != NULL ) {
-				const bool previousUIViewportMode = renderSystem->GetUseUIViewportFor2D();
-				renderSystem->SetUseUIViewportFor2D( false );
-				renderSystem->SetColor( backColor );
-				renderSystem->DrawStretchPic( 0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, 0.0f, 1.0f, 1.0f, white );
-				renderSystem->SetColor( colorWhite );
-				renderSystem->SetUseUIViewportFor2D( previousUIViewportMode );
-			}
-		} else {
-			dc->DrawFilledRect(drawRect.x, drawRect.y, drawRect.w, drawRect.h, backColor);
-		}
+		dc->DrawFilledRect(drawRect.x, drawRect.y, drawRect.w, drawRect.h, backColor);
 	}
 
 	if ( background && matColor.w() ) {
