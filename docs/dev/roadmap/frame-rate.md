@@ -1018,6 +1018,12 @@ equal work), FPS-07 (one unexplained event-pump stall, not the build's) and FPS-
   within every tic, and the held one does not. `classic_flash_hold_contract.py`
   runs the flash pool both ways and covers the build-up, the fade and the random
   radius of each flash. Frame times before and after were not measured.
+  **31 December 2026, the second shadowed flash (#344).** Each player weapon's
+  authored flash also cast shadows, from almost the same spot as the classic one.
+  It now goes without while the classic flash casts, which leaves one shadowed
+  muzzle light per firing weapon instead of two. In a Storage 2 lift shaft (Vulkan,
+  Ultra, 2560x1440, two runs of each build) the Lightning Gun's median GPU frame
+  time fell from 9.86 and 9.90 ms to 9.33 and 9.21 ms.
 - [x] **FPS-09 — P1, qualification: regression gate.** Use the optional
   [performance suite](../performance-report.md#9-regression-prevention)
   to measure changes against the FPS-01 budgets. Publishing no longer requires

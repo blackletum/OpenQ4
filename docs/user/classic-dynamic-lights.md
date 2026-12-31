@@ -64,9 +64,9 @@ An entity definition can override what openQ4 picks for it:
 
 ## Cost
 
-Each classic light is a real light in openQ4's renderer, not the cheap tint it was in Quake II. To keep the cost down, at most 24 flashes are alive at once (the oldest is reused when the pool is full), and flashes more than about 3000 units from you are skipped. **After 0.16.0:** a firing Lightning Gun uses one of the 24, so its shadows are drawn once instead of six or seven times.
+Each classic light is a real light in openQ4's renderer, not the cheap tint it was in Quake II. To keep the cost down, at most 24 flashes are alive at once (the oldest is reused when the pool is full), and flashes more than about 3000 units from you are skipped. **After 0.16.0:** a firing Lightning Gun uses one of the 24, so its shadows are drawn once instead of six or seven times. **After 0.16.0:** only the classic muzzle flash casts shadows. The weapon's own flash, weaker and on almost the same spot, casts them only when classic lights are off.
 
-**Shadows (New in 0.15.0).** Classic lights cast shadows on the Quality, Ultra and Maximum presets, together with the game's own muzzle flashes and the lights in weapon and enemy effects. `g_dynamicLightShadows` controls all of them: `-1` follows the preset, `0` turns them off, `1` turns them on with any preset that draws shadows. The gun that fired, a projectile's own model and whatever blew up stay out of their own flash's shadows. See [Shadow mapping](shadow-mapping.md).
+**Shadows (New in 0.15.0).** Classic lights cast shadows on the Quality, Ultra and Maximum presets, together with the lights in weapon and enemy effects. `g_dynamicLightShadows` controls all of them: `-1` follows the preset, `0` turns them off, `1` turns them on with any preset that draws shadows. The gun that fired, a projectile's own model and whatever blew up stay out of their own flash's shadows. See [Shadow mapping](shadow-mapping.md).
 
 ## Seeing them without firing
 

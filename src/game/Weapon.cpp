@@ -79,6 +79,7 @@ and world weapon suppress their shadows in the muzzle-flash light id, which
 the view, world and classic flashes all carry, so the gun cannot shadow its
 own flash.  A shadow-casting flashlight takes that suppression slot, and the
 flashes then stay shadowless rather than throw the player's own silhouette.
+The view and world flashes only cast while no classic flash of this weapon does.
 ================
 */
 bool rvWeapon::MuzzleFlashCastsShadows( void ) const {
@@ -3482,7 +3483,10 @@ void rvWeapon::MuzzleFlash ( void ) {
 		// these will be different each fire
 		light.shaderParms[ SHADERPARM_TIMEOFFSET ]	= -MS2SEC( gameLocal.time );
 		light.shaderParms[ SHADERPARM_DIVERSITY ]	= viewModel->GetRenderEntity()->shaderParms[ SHADERPARM_DIVERSITY ];
-		light.noShadows = !MuzzleFlashCastsShadows();
+		// openQ4: the classic flash on the same spot is the brighter and wider one.
+		// While it casts, the authored flash goes without shadows, as in retail,
+		// or every shot would draw the same shadows twice (#344).
+		light.noShadows = !MuzzleFlashCastsShadows() || G_ClassicFlashCastsFor( classicFlashSource );
 
 		lightWorld.shaderParms[ SHADERPARM_TIMEOFFSET ]	= -MS2SEC( gameLocal.time );
 		lightWorld.shaderParms[ SHADERPARM_DIVERSITY ]	= viewModel->GetRenderEntity()->shaderParms[ SHADERPARM_DIVERSITY ];

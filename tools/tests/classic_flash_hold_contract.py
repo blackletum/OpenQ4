@@ -15,6 +15,8 @@ per flash, as before, and once with the weapon's id, and checks that:
   runs several tics neither brighten nor restart it;
 * a clock that skips tics, a weapon that leaves two tics between shots, another
   weapon and another player get a flash of their own, as before;
+* the weapon's authored flash learns whether the classic one casts shadows, also
+  on a tic a client predicts again, so only one of the two does;
 * the shadow id follows the weapon, and neither a new map, a loaded save nor a
   rewound recording leaves a light behind.
 """
@@ -240,7 +242,21 @@ int main() {
     run.Draw( 0 ); gameLocal.time -= 400;
     CHECK( run.Draw( 0 ).empty() ); run.Tic( true ); CHECK( run.Draw( 0 ).size() == 1 ); }
 
-  // 11. testClassicLight passes no weapon: each one is a flash of its own.
+  // 11. The authored flash casts only while no classic flash of its own weapon does.
+  { Run run( gun ); CHECK( !G_ClassicFlashCastsFor( gun ) && !G_ClassicFlashCastsFor( 0 ) );
+    run.Tic( true ); const int shot = gameLocal.time; CHECK( G_ClassicFlashCastsFor( gun ) );
+    CHECK( !G_ClassicFlashCastsFor( G_NewClassicFlashSource() ) );		// somebody else's gun
+    gameLocal.isNewFrame = false; run.Raise(); CHECK( G_ClassicFlashCastsFor( gun ) );	// predicted again
+    gameLocal.time = shot - 32; run.Raise(); CHECK( G_ClassicFlashCastsFor( gun ) );
+    gameLocal.isNewFrame = true; gameLocal.time = shot + CLASSIC_MUZZLEFLASH_TIME - 1; CHECK( G_ClassicFlashCastsFor( gun ) );
+    gameLocal.time = shot + CLASSIC_MUZZLEFLASH_TIME; CHECK( !G_ClassicFlashCastsFor( gun ) );	// burnt out, drawn or not
+    for ( int i = 0; i < 20; ++i ) { run.Tic( true ); CHECK( G_ClassicFlashCastsFor( gun ) ); }
+    run.shadowId = 0; run.Tic( true ); run.Draw( 0 ); CHECK( !G_ClassicFlashCastsFor( gun ) );	// flashlight on, or shadows off
+    run.shadowId = 100; run.Tic( true ); CHECK( G_ClassicFlashCastsFor( gun ) );
+    g_classicDynamicLights.on = false; run.Draw( 0 ); CHECK( !G_ClassicFlashCastsFor( gun ) );
+    run.Tic( true ); CHECK( !G_ClassicFlashCastsFor( gun ) ); g_classicDynamicLights.on = true; }
+
+  // 12. testClassicLight passes no weapon: each one is a flash of its own.
   { Run run( 0 ); run.Tic( true ); run.Raise(); run.Tic( true ); CHECK( run.Draw( 0 ).size() == 3 ); }
   std::puts( "classic flash hold: one light a burst, as bright as the pile" );
 }
@@ -265,6 +281,7 @@ def pool_source() -> str:
         "static void G_ReleaseClassicFlashSuppress(",
         "static classicFlash_t *G_AllocClassicFlash(",
         "int G_NewClassicFlashSource(",
+        "bool G_ClassicFlashCastsFor(",
         "static bool G_HoldClassicFlash(",
         "static void G_ClassicHeldFlash(",
         "static classicFlash_t *G_FindClassicExplosionFlash(",
@@ -280,11 +297,14 @@ def check_wiring() -> None:
     weapon = read("src/game/Weapon.cpp")
     require("classicFlashSource = G_NewClassicFlashSource();" in function_body(weapon, "rvWeapon::rvWeapon ("),
             "a weapon object has no flash id of its own")
-    require(weapon.count("classicFlashSource") == 2, "the flash id must be set once, passed once and never saved")
+    require(weapon.count("classicFlashSource") == 3, "the flash id must be set once, passed twice and never saved")
     flash = function_body(weapon, "void rvWeapon::MuzzleFlash (")
     call = re.search(r"G_ClassicMuzzleFlash\( spawnArgs, classicOrigin,\s*classicShadows \? \( WPLIGHT_MUZZLEFLASH \+ 1 \) \* 100 "
                      r"\+ owner->entityNumber : 0, classicShadows,\s*classicFlashSource \);", flash)
     require(call is not None, "the weapon no longer hands over its shadow id and its flash id")
+    casts = "light.noShadows = !MuzzleFlashCastsShadows() || G_ClassicFlashCastsFor( classicFlashSource );"
+    require(call.end() < flash.find(casts) < flash.find("lightWorld.noShadows = light.noShadows;"),
+            "the authored flash must leave its shadows to the classic flash raised just before it")
 
     # A weapon change frees the object and makes a new one, so the id changes with it.
     change = function_body(read("src/game/Player.cpp"), "void idPlayer::SetWeapon(")
