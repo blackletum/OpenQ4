@@ -5,6 +5,7 @@
 #include "src/sound/SoundSurround.h"
 #include "src/sound/SoundMemoryClass.h"
 #include "src/sound/SoundQueue.h"
+#include "src/sound/SoundSampleRepeat.h"
 #include "tools/tests/native/SoundStreamJobStubs.h"
 #include <climits>
 #include <cstring>
@@ -25,6 +26,7 @@ using ALuint = unsigned;
 using byte = unsigned char;
 using ALint = int;
 using ALsizei = int;
+using ALenum = int;
 constexpr int AL_NO_ERROR = 0;
 enum { AL_INITIAL, AL_PLAYING, AL_STOPPED, AL_SOURCE_STATE, AL_BUFFERS_PROCESSED, AL_BUFFERS_QUEUED };
 enum { AL_SAMPLE_OFFSET, AL_FORMAT_51CHN16 };
@@ -35,8 +37,12 @@ static int sourceState = AL_PLAYING;
 static int sourceQueued = 0;
 static int sourceProcessed = 0;	// buffers a playing source has finished (a test sets it)
 static std::vector<unsigned> sourceQueueIds;	// queued buffer ids, oldest first
+static int sourceSampleOffset = -1;	// the last AL_SAMPLE_OFFSET given to the source
 // Detaching the buffer empties the queue; other source properties are not modelled.
-void alSourcei(ALuint,int property,int value) { if (property == AL_BUFFER && value == 0) { sourceQueued = sourceProcessed = 0; sourceQueueIds.clear(); } }
+void alSourcei(ALuint,int property,int value) {
+	if (property == AL_BUFFER && value == 0) { sourceQueued = sourceProcessed = 0; sourceQueueIds.clear(); }
+	if (property == AL_SAMPLE_OFFSET) sourceSampleOffset = value;
+}
 struct idWaveFile { static const int FORMAT_PCM = 1; };
 constexpr int MAX_QUEUED_BUFFERS = 3;
 struct Debug { bool GetBool() const { return false; } } s_debugHardware;
@@ -59,7 +65,10 @@ void alSourceUnqueueBuffers(ALuint,int count,ALuint* ids) {
 void alSourcePlay(ALuint) { sourceState = AL_PLAYING; }
 void alSourceStop(ALuint) { if (sourceState != AL_INITIAL) sourceState = AL_STOPPED; }
 void alSourceRewind(ALuint) { sourceState = AL_INITIAL; }
-void alDeleteBuffers(ALsizei, const ALuint*) {}
+static bool contextCurrent = true;
+static int buffersDeleted = 0;
+void* alcGetCurrentContext() { return contextCurrent ? &contextCurrent : nullptr; }
+void alDeleteBuffers(ALsizei count, const ALuint*) { buffersDeleted += count; }
 template<class T> using List = idList<T>;
 // The production idSoundOggStream (@STREAM@ below) reads fixture files through
 // these, with the deferring job system of SoundStreamJobStubs.h.
@@ -111,6 +120,7 @@ struct idSoundSample_OpenAL {
 	List<sampleBuffer_t> buffers;
 	struct Format { struct Basic { int formatTag = 1, blockSize = 2; } basic; } format;
 	ALuint openalBuffer = 0;
+	int openalRepeat = 1;	// times each frame repeats in openalBuffer (s_retailUpsampling)
 	int totalBufferSize = 0;
 	int playLength = 0, playBegin = 0, channels = 0, rate = 0;
 	bool streamed = true;
@@ -145,15 +155,18 @@ struct idSoundSample_OpenAL {
 	}
 };
 static std::map<ALuint,std::vector<short>> buffers;
+static std::map<ALuint,int> bufferRates;
 static std::vector<short> queued;
+static std::vector<int> queuedRates;	// one per queued buffer; OpenAL refuses a queue that mixes them
 static int uploadedMax = 0;
 static bool failUpload = false;
-void alBufferData(ALuint id, int, const void* data, int bytes, int) {
+void alBufferData(ALuint id, int, const void* data, int bytes, int rate) {
 	uploadedMax = Max(uploadedMax, bytes);
+	bufferRates[id] = rate;
 	const short* samples = static_cast<const short*>(data);
 	buffers[id].assign(samples, samples + bytes / sizeof(short));
 }
-void alSourceQueueBuffers(ALuint, int, const ALuint* id) { queued.insert(queued.end(), buffers[*id].begin(), buffers[*id].end()); ++sourceQueued; sourceQueueIds.push_back(*id); }
+void alSourceQueueBuffers(ALuint, int, const ALuint* id) { queued.insert(queued.end(), buffers[*id].begin(), buffers[*id].end()); queuedRates.push_back(bufferRates[*id]); ++sourceQueued; sourceQueueIds.push_back(*id); }
 int CheckALErrors() { return failUpload ? 1 : 0; }
 class idSoundVoice_OpenAL {
 public:
@@ -190,15 +203,22 @@ public:
 	bool HasQueuedBufferState() const { return queuedBufferPlaybackActive || nextQueuedSample; }
 	bool UsesStreamingBuffers() const { return true; }
 	bool UsesBoundedQueue() const;
+	bool RecoversAtClock() const;
 	bool Update();
 	// Output changes are qualified by SoundOutputRecoveryTest; here they only gate Update.
-	bool outputUnchanged = true, outputRecovery = false;
+	bool outputUnchanged = true, outputRecovery = false, streamUnderrun = false;
 	bool CheckOutput() { return outputUnchanged; }
 	// Reverb slots are qualified by SoundReverbCoreTest; waking them before play is a no-op here.
 	void NoteReverbSends() {}
 };
 static bool outputConnected = true;
-struct { struct { bool IsOutputConnected() const { return outputConnected; } } hardware; } soundSystemLocal;
+static bool retailUpsampling = false;	// s_retailUpsampling, as the device started with it
+struct {
+	struct {
+		bool IsOutputConnected() const { return outputConnected; }
+		int SampleRepeat(int rate) const { return retailUpsampling ? SoundRetailRepeat(rate) : 1; }
+	} hardware;
+} soundSystemLocal;
 
 // Production statics of AL_SoundVoice.cpp that the extracted bodies use.
 static int soundDeepRoutedQueueVoices = 0;
@@ -206,22 +226,36 @@ static short soundRoutedQueueScratch[SOUND_QUEUE_MAX_FRAMES * 6];
 
 // @PRODUCTION@
 
+// The PCM OpenAL must be given for a sound whose frames repeat: each one `repeat` times in a row.
+static std::vector<short> Repeated(const std::vector<short>& pcm, int channels, int repeat) {
+	std::vector<short> out(pcm.size() * repeat);
+	for (size_t i = 0; i < out.size(); ++i) out[i] = pcm[i / channels / repeat * channels + i % channels];
+	return out;
+}
+
 int main(int argc, char** argv) {
 	Check(argc == 3, "provide matching mono leadin and loop fixtures");
 	idSoundSample_OpenAL lead, loop;
 	lead.Load(argv[1]); loop.Load(argv[2]);
 	Check(lead.channels == loop.channels && lead.rate == loop.rate, "matching queue formats");
+	Check(SoundRetailRepeat(lead.rate) == 2, "a rate s_retailUpsampling repeats");
+	// Repeat 2 is s_retailUpsampling: every queue buffer and resident buffer holds each
+	// frame twice, at 44.1 kHz, while offsets and lengths stay at the sound's own rate.
+	for (int repeat = 1; repeat <= 2; ++repeat)
 	// Pass 0 decodes each block inline (no accepting worker); pass 1 defers every block
 	// to a job that runs only between "frames", as the workers would.
 	for (int pass = 0; pass < 2; ++pass)
 	for (int mode = 0; mode < 10; ++mode) {
 		stubJobsSynchronous = pass == 0;
+		retailUpsampling = repeat == 2;
 		// Mode 7 splits the leadin into two resident buffers; every other mode has one.
 		lead.buffers.clear(); lead.buffers.push_back({lead.playLength,lead.pcm.data(),lead.totalBufferSize});
 		lead.streamed = mode != 1 && mode != 5 && mode != 7; lead.openalBuffer = lead.streamed ? 0 : 7;
 		loop.streamed = mode != 2 && mode != 6; loop.openalBuffer = loop.streamed ? 0 : 8;
 		if (mode >= 8) { lead.streamed=loop.streamed=false; lead.openalBuffer=loop.openalBuffer=0; }
-		buffers[7] = lead.pcm; buffers[8] = loop.pcm;
+		lead.openalRepeat = lead.openalBuffer ? repeat : 1; loop.openalRepeat = loop.openalBuffer ? repeat : 1;
+		buffers[7] = Repeated(lead.pcm, lead.channels, repeat); buffers[8] = Repeated(loop.pcm, loop.channels, repeat);
+		bufferRates[7] = bufferRates[8] = lead.rate * repeat;
 		idSoundVoice_OpenAL voice;
 		voice.centerRouting = mode >= 4 && mode != 8;
 		if (mode == 7) {
@@ -235,15 +269,16 @@ int main(int argc, char** argv) {
 		Check(voice.SetNextQueuedSampleStart(&lead), "initial queue start");
 		const int offset = mode == 3 ? lead.playLength / 3 : 0;
 		voice.nextQueuedOffset = offset;
-		queued.clear();
+		queued.clear(); queuedRates.clear(); uploadedMax = 0;
 		std::vector<short> expected(lead.pcm.begin() + offset * lead.channels, lead.pcm.end());
-		const auto& repeat = mode == 3 ? lead.pcm : loop.pcm;
-		for (int i = 0; i < 3; ++i) expected.insert(expected.end(), repeat.begin(), repeat.end());
+		const auto& loopPcm = mode == 3 ? lead.pcm : loop.pcm;
+		for (int i = 0; i < 3; ++i) expected.insert(expected.end(), loopPcm.begin(), loopPcm.end());
 		if (voice.centerRouting) {
 			std::vector<short> surround(expected.size() * 6);
 			SoundRouteMonoToCenter(expected.data(), static_cast<int>(expected.size()), voice.centerChannel, surround.data());
 			expected.swap(surround);
 		}
+		expected = Repeated(expected, voice.centerRouting ? 6 : lead.channels, repeat);
 		int calls = 0, waits = 0;
 		while (queued.size() < expected.size()) {
 			Check(voice.nextQueuedSample != nullptr && ++calls < 10000, "loop progress");
@@ -255,6 +290,8 @@ int main(int argc, char** argv) {
 			++waits;
 		}
 		Check(std::equal(expected.begin(), expected.end(), queued.begin()), "leadin/loop sample continuity");
+		Check(std::all_of(queuedRates.begin(), queuedRates.end(), [&](int rate) { return rate == lead.rate * repeat; }), "one rate for the whole queue");
+		Check(uploadedMax <= (voice.centerRouting ? SOUND_QUEUE_DEEP_ROUTED_BUFFER_BYTES : SOUND_QUEUE_BUFFER_BYTES), "repeated uploads stay within the reserved bytes");
 		Check(pass == 1 || waits == 0, "inline blocks never wait");
 		Check(pass == 0 || waits > 0 || !lead.streamed || !loop.streamed || mode >= 8, "deferred streams wait for their blocks");
 		voice.ResetQueuedBufferState();
@@ -263,6 +300,27 @@ int main(int argc, char** argv) {
 		idSoundOggStream::ReapReleased(false);
 		Check(alive == 0 && idSoundOggStream::ReleasedCount() == 0 && memoryUsed == 0, "stop releases all decoder state");
 	}
+	for (int repeat = 1; repeat <= 2; ++repeat) {
+		// Resident buffers are queued whole. The start offset reaches OpenAL in the samples
+		// the buffer holds, once: with the source already playing, a loop that begins
+		// inside its buffer must not move it.
+		retailUpsampling = repeat == 2;
+		lead.streamed = loop.streamed = false; lead.openalBuffer = 7; loop.openalBuffer = 8;
+		lead.openalRepeat = loop.openalRepeat = repeat;
+		lead.buffers.clear(); lead.buffers.push_back({lead.playLength,lead.pcm.data(),lead.totalBufferSize});
+		loop.playBegin = 64; loop.playLength -= 64;
+		idSoundVoice_OpenAL resident;
+		resident.leadinSample = &lead; resident.loopingSample = &loop;
+		Check(resident.SetNextQueuedSampleStart(&lead), "resident queue start");
+		resident.nextQueuedOffset = 640;
+		sourceSampleOffset = -1;
+		Check(resident.QueueNextBuffer(0) && sourceSampleOffset == 640 * repeat, "a resident start offset counts the buffer's own samples");
+		sourceSampleOffset = -1;
+		Check(resident.nextQueuedSample == &loop && resident.nextQueuedOffset == 64, "the loop begins inside its buffer");
+		Check(resident.QueueNextBuffer(0) && sourceSampleOffset == -1, "a queued loop does not move the playing source");
+		loop.playBegin = 0; loop.playLength += 64;
+	}
+	retailUpsampling = false;
 	stubJobsSynchronous = true;
 	idSoundVoice_OpenAL voice;
 	lead.streamed = true; lead.openalBuffer = 0;
@@ -275,9 +333,10 @@ int main(int argc, char** argv) {
 	Check(voice.SetNextQueuedSampleStart(&lead) && voice.QueueNextBuffer(1), "recovered allocation");
 	const auto oldQueueSize = queued.size();
 	sourceState = AL_STOPPED; voice.paused = false;
-	Check(!voice.Update() && queued.size() == oldQueueSize, "underrun requests logical-time recovery without replaying stale PCM");
+	Check(!voice.RecoversAtClock(), "a stream that has not run dry needs no recovery");
+	Check(!voice.Update() && voice.RecoversAtClock() && queued.size() == oldQueueSize, "underrun requests logical-time recovery without replaying stale PCM");
 	voice.ResetQueuedBufferState();
-	Check(alive == 0, "underrun teardown releases decoder");
+	Check(alive == 0 && !voice.RecoversAtClock(), "underrun teardown releases decoder and its request");
 	{
 		// A static source stopped by a lost endpoint recovers at the scene clock;
 		// one that stopped with its output present finished. A changed output is
@@ -285,9 +344,9 @@ int main(int argc, char** argv) {
 		idSoundVoice_OpenAL still;
 		still.leadinSample = &lead; still.paused = false; sourceState = AL_STOPPED;
 		outputConnected = false;
-		Check(!still.Update() && still.outputRecovery, "a stop by a lost endpoint recovers at the clock");
+		Check(!still.Update() && still.outputRecovery && still.RecoversAtClock(), "a stop by a lost endpoint recovers at the clock");
 		still.outputRecovery = false; outputConnected = true;
-		Check(!still.Update() && !still.outputRecovery, "a stop with the output present is the end of the sound");
+		Check(!still.Update() && !still.outputRecovery && !still.RecoversAtClock(), "a stop with the output present is the end of the sound");
 		sourceState = AL_PLAYING;
 		Check(still.Update(), "a playing static voice carries on");
 		still.outputUnchanged = false;
@@ -336,8 +395,10 @@ int main(int argc, char** argv) {
 			}
 		}
 	}
+	for (int repeat = 1; repeat <= 2; ++repeat)
 	for (int mode = 0; mode < 3; ++mode) {
 		// 0: streamed Ogg, 1: CPU-resident PCM without an uploaded buffer, 2: centre-routed stream.
+		retailUpsampling = repeat == 2;
 		idSoundVoice_OpenAL depth;
 		lead.streamed = mode != 1; lead.openalBuffer = 0;
 		lead.buffers.clear(); lead.buffers.push_back({lead.playLength,lead.pcm.data(),lead.totalBufferSize});
@@ -347,7 +408,7 @@ int main(int argc, char** argv) {
 		queued.clear(); uploadedMax = 0;
 		for (ALuint buffer = 1; buffer <= 3; ++buffer) Check(depth.QueueNextBuffer(buffer), "depth queue block");
 		const int outputChannels = mode == 2 ? 6 : lead.channels;
-		const size_t queuedFrames = queued.size() / outputChannels;
+		const size_t queuedFrames = queued.size() / outputChannels / repeat;
 		Check(queuedFrames >= static_cast<size_t>(Min(lead.playLength, lead.rate)), "three queued buffers hold one second");
 		Check(uploadedMax <= (mode == 2 ? SOUND_QUEUE_DEEP_ROUTED_BUFFER_BYTES : SOUND_QUEUE_BUFFER_BYTES), "deeper queue keeps its per-buffer byte bound");
 		Check(soundDeepRoutedQueueVoices == (mode == 2 ? 1 : 0) && depth.deepRoutedQueue == (mode == 2), "only routed voices hold a deep slot");
@@ -357,6 +418,7 @@ int main(int argc, char** argv) {
 			SoundRouteMonoToCenter(expected.data(), static_cast<int>(expected.size()), depth.centerChannel, surround.data());
 			expected.swap(surround);
 		}
+		expected = Repeated(expected, outputChannels, repeat);
 		Check(expected.size() == queued.size() && std::equal(expected.begin(), expected.end(), queued.begin()), "multi-read buffers keep sample continuity");
 		depth.ResetQueuedBufferState();
 		Check(alive == 0, "depth check releases decoder");
@@ -364,14 +426,41 @@ int main(int argc, char** argv) {
 		Check(soundDeepRoutedQueueVoices == 0 && !depth.deepRoutedQueue, "deleting the buffers returns the deep slot");
 	}
 	{
+		// Stereo at 22.05 kHz is where repeated frames reach the reserved bytes: a third of
+		// a second no longer fits, so a block must be sized by what is uploaded for it.
+		idSoundSample_OpenAL stereo;
+		stereo.streamed = false; stereo.channels = 2; stereo.rate = 22050; stereo.playLength = 22050;
+		for (int i = 0; i < stereo.playLength * 2; ++i) stereo.pcm.push_back(static_cast<short>(i * 7));
+		stereo.format.basic.blockSize = 4; stereo.totalBufferSize = stereo.playLength * 4;
+		stereo.buffers.push_back({stereo.playLength,stereo.pcm.data(),stereo.totalBufferSize});
+		idSoundVoice_OpenAL wide;
+		wide.leadinSample = &stereo;
+		Check(wide.SetNextQueuedSampleStart(&stereo), "stereo queue start");
+		queued.clear(); uploadedMax = 0;
+		Check(wide.QueueNextBuffer(1) && uploadedMax == SOUND_QUEUE_BUFFER_BYTES, "repeated stereo fills its buffer and no more");
+		const std::vector<short> first(stereo.pcm.begin(), stereo.pcm.begin() + SOUND_QUEUE_BUFFER_BYTES / 2 / 2);
+		Check(queued == Repeated(first, 2, 2), "repeated stereo keeps its channels in order");
+		Check(wide.StreamBlockFrames(&stereo, 0) * 4 * 2 == SOUND_QUEUE_BUFFER_BYTES, "a streamed stereo block is sized the same way");
+	}
+	retailUpsampling = false;
+	{
 		// The pool is bounded: routed voices beyond it keep 4096 frames until a slot frees.
 		std::vector<idSoundVoice_OpenAL> routed(SOUND_QUEUE_DEEP_ROUTED_VOICES + 1);
 		for (auto& voice : routed) voice.centerRouting = true;
 		for (int i = 0; i < SOUND_QUEUE_DEEP_ROUTED_VOICES; ++i) Check(routed[i].RoutedQueueFrames(22050) == 7680, "deep routed slot");
 		Check(routed.back().RoutedQueueFrames(22050) == 4096 && !routed.back().deepRoutedQueue, "pool exhausted keeps 4096 frames");
+		retailUpsampling = true;
+		Check(routed.back().RoutedQueueFrames(22050) == 2048 && routed[0].RoutedQueueFrames(22050) == 7680, "repeated frames halve only what no longer fits");
+		retailUpsampling = false;
 		Check(routed[0].RoutedQueueFrames(22050) == 7680 && soundDeepRoutedQueueVoices == SOUND_QUEUE_DEEP_ROUTED_VOICES, "slot reuse is not double counted");
 		routed[0].DeleteStreamingBuffers();
 		Check(routed.back().RoutedQueueFrames(22050) == 7680 && routed.back().deepRoutedQueue, "freed slot is reused");
+		// The device's context is gone at teardown: nothing is left to delete, the slot still returns.
+		const int deletedBefore = buffersDeleted;
+		contextCurrent = false;
+		routed.back().DeleteStreamingBuffers();
+		contextCurrent = true;
+		Check(buffersDeleted == deletedBefore && !routed.back().deepRoutedQueue && soundDeepRoutedQueueVoices == SOUND_QUEUE_DEEP_ROUTED_VOICES - 1, "no context, no deletes");
 	}
 	Check(soundDeepRoutedQueueVoices == 0, "destroyed voices return every deep slot");
 	{
@@ -437,5 +526,5 @@ int main(int argc, char** argv) {
 		sourceState = AL_PLAYING;
 		stubJobsSynchronous = true;
 	}
-	std::puts("PASS production queue: leadin/loop, mixed static/streamed, offset, three scratch buffers, one-second depth, recycled voices, cancellation and release, inline and worker-decoded blocks, pending starts and restarts that fill the queue, long-frame refills from blocks decoded ahead and released refills");
+	std::puts("PASS production queue: leadin/loop, mixed static/streamed, offset, samples repeated to 44.1 kHz, three scratch buffers, one-second depth, recycled voices, cancellation and release, inline and worker-decoded blocks, pending starts and restarts that fill the queue, long-frame refills from blocks decoded ahead and released refills");
 }

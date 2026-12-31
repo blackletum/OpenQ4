@@ -114,9 +114,10 @@ scratch, queued PCM and conservative VFS bookkeeping. Stop and purge release
 decoders, file handles and queue buffers. Short-track decode jobs now include
 their fixed 2 MiB arenas in `s_decodeMemoryMB` reservations as well.
 
-`tools/tests/audio_streaming.py` generates original mono/stereo Ogg fixtures at
-22.05/44.1/48/96 kHz (ffmpeg or `imageio_ffmpeg` required), then compiles the real
-bounded reader and production queue transitions. Full and streamed PCM compare
+`tools/tests/audio_streaming.py` reads original mono/stereo Ogg fixtures at
+22.05/44.1/48/96 kHz (committed in `tools/tests/data/audio`; only `--regenerate`
+needs ffmpeg or `imageio_ffmpeg`), then compiles the real bounded reader and
+production queue transitions. Full and streamed PCM compare
 exactly, including sample seeks, independent overlapping cursors, short reads,
 EOF, compressed leadin/loop, mixed static/streamed transitions and a self-loop
 from a restored offset. Upload failure releases the decoder. A stopped streaming

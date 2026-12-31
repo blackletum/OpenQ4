@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Verify the production bounded Vorbis reader against full decoding.
 
-Generates original audio with ffmpeg (PATH or imageio_ffmpeg) in .tmp/audio.
-No installed game content or host audio/input device is used.
+Decodes the original synthesized sweeps committed in tools/tests/data/audio, so
+a run needs only a C/C++ compiler. --regenerate encodes them again with ffmpeg
+(PATH or imageio_ffmpeg). No installed game content or host audio/input device
+is used.
 """
 from pathlib import Path
+import argparse
 import os
 import shutil
 import subprocess
@@ -12,6 +15,10 @@ from sound_settings import body
 from audio_stream_budget import production_stream
 
 ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / 'tools/tests/data/audio'
+# (rate, channels, seconds): a long mono leadin and a short loop of the same format, a long
+# stereo stream, one shorter than a decoder block, and a rate above every output rate.
+FIXTURE_SHAPES = [(22050, 1, 17), (22050, 1, 3.7), (48000, 2, 32), (44100, 2, 0.1), (96000, 1, 3)]
 CRC_TABLE = []
 for index in range(256):
     value = index << 24
@@ -40,7 +47,25 @@ def reseal(data, offset, length):
     data[offset + 22:offset + 26] = crc.to_bytes(4, 'little')
 
 
-def lengthless_variants(path):
+def fixture_path(rate, channels, duration):
+    return FIXTURES / f'sweep-{rate}-{channels}ch-{round(duration * 1000)}ms.ogg'
+
+
+def regenerate():
+    """Encode the committed fixtures: a rising sine sweep, bit-exact for one encoder version."""
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        from imageio_ffmpeg import get_ffmpeg_exe
+        ffmpeg = get_ffmpeg_exe()
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    for rate, channels, duration in FIXTURE_SHAPES:
+        subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi',
+                        '-i', f'aevalsrc=0.3*sin(2*PI*(300+20*t)*t):s={rate}:d={duration}',
+                        '-ac', str(channels), '-c:a', 'libvorbis', '-q:a', '5', '-fflags', '+bitexact', '-flags:a', '+bitexact',
+                        str(fixture_path(rate, channels, duration))], check=True)
+
+
+def lengthless_variants(path, scratch):
     """Original streams without usable length metadata, as some encoders and
     truncating tools leave them: the last two pages carry no position, or the
     file continues with more than the 64 KiB stb_vorbis searches for its end."""
@@ -54,27 +79,21 @@ def lengthless_variants(path):
     trailing = bytearray(data) + bytes((i * 37 + 11) & 0x7f for i in range(70000))
     outputs = []
     for name, payload in (('nogranule', unpositioned), ('trailing', trailing)):
-        target = path.with_name(f'{path.stem}-lengthless-{name}.ogg')
+        target = scratch / f'{path.stem}-lengthless-{name}.ogg'
         target.write_bytes(bytes(payload))
         outputs.append(str(target))
     return outputs
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--regenerate', action='store_true', help='encode the committed fixtures again with ffmpeg first')
+    if parser.parse_args().regenerate:
+        regenerate()
     scratch = ROOT / '.tmp/audio/stream-decoder'
     scratch.mkdir(parents=True, exist_ok=True)
-    ffmpeg = shutil.which('ffmpeg')
-    if not ffmpeg:
-        from imageio_ffmpeg import get_ffmpeg_exe
-        ffmpeg = get_ffmpeg_exe()
-    fixtures = []
-    for rate, channels, duration in [(22050, 1, 17), (22050, 1, 3.7), (48000, 2, 32), (44100, 2, 0.1), (96000, 1, 3)]:
-        path = scratch / f'{rate}-{channels}-{duration}.ogg'
-        subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi',
-                        '-i', f'aevalsrc=0.3*sin(2*PI*(300+20*t)*t):s={rate}:d={duration}',
-                        '-ac', str(channels), '-c:a', 'libvorbis', '-q:a', '5', str(path)], cwd=scratch, check=True)
-        fixtures.append(str(path))
-    lengthless = lengthless_variants(Path(fixtures[0])) + lengthless_variants(Path(fixtures[2]))
+    fixtures = [str(fixture_path(*shape)) for shape in FIXTURE_SHAPES]
+    lengthless = lengthless_variants(Path(fixtures[0]), scratch) + lengthless_variants(Path(fixtures[2]), scratch)
     obj = scratch / ('vorbis.obj' if os.name == 'nt' else 'vorbis.o')
     exe = scratch / ('test.exe' if os.name == 'nt' else 'test')
     subprocess.run([os.environ.get('CC', 'clang'), '-O2', '-c', str(ROOT / 'subprojects/stb_vorbis/stb_vorbis.c'), '-o', str(obj)], cwd=scratch, check=True)
@@ -83,13 +102,15 @@ def main():
                     str(ROOT / 'tools/tests/native/SoundVorbisStreamTest.cpp'), str(obj), '-o', str(exe)], cwd=scratch, check=True)
     subprocess.run([str(exe), *fixtures, *lengthless], cwd=scratch, check=True)
     source = (ROOT / 'src/sound/OpenAL/AL_SoundVoice.cpp').read_text()
-    production = '\n'.join(body(source, signature) for signature in [
+    repeat_scratch = source[source.index('static short soundRepeatQueueScratch['):]
+    production = repeat_scratch[:repeat_scratch.index(';') + 1] + '\n' + '\n'.join(body(source, signature) for signature in [
+        'static void SoundVoice_BufferData(',
         'void idSoundVoice_OpenAL::ResetQueuedBufferState()', 'void idSoundVoice_OpenAL::AdvanceQueuedBuffer()',
         'bool idSoundVoice_OpenAL::GetPlayableBufferRange(', 'bool idSoundVoice_OpenAL::SetNextQueuedSampleStart(',
         'int idSoundVoice_OpenAL::StreamBlockFrames(', 'bool idSoundVoice_OpenAL::PrepareStreamBlock(',
         'bool idSoundVoice_OpenAL::StreamBlockPending() const',
         'bool idSoundVoice_OpenAL::QueueNextBuffer(', 'bool idSoundVoice_OpenAL::Update()',
-        'bool idSoundVoice_OpenAL::UsesBoundedQueue()', 'int idSoundVoice_OpenAL::SubmitBuffer(',
+        'bool idSoundVoice_OpenAL::UsesBoundedQueue()', 'bool idSoundVoice_OpenAL::RecoversAtClock() const', 'int idSoundVoice_OpenAL::SubmitBuffer(',
         'void idSoundVoice_OpenAL::DeleteStreamingBuffers()', 'int idSoundVoice_OpenAL::RoutedQueueFrames(',
         'void idSoundVoice_OpenAL::FlushSourceBuffers()', 'void idSoundVoice_OpenAL::ResetStreamingBufferQueueState()',
         'bool idSoundVoice_OpenAL::SourceHasPlayableBuffer() const'])

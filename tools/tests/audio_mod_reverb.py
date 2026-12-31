@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Render real OpenAL loopback audio to qualify nonzero room rolloff units.
 
-No playback endpoint, microphone, input events or installed assets are used.
+The engine source is checked to give OpenAL those units. The rendering half
+needs an OpenAL Soft library (the staged one by default) and is reported as
+skipped without one; --require-provider makes that a failure. No playback
+endpoint, microphone, input events or installed assets are used.
 """
 import argparse
 import ctypes as C
@@ -11,16 +14,60 @@ import math
 import os
 from pathlib import Path
 import random
+import struct
+
+from sound_settings import body
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--library', type=Path, default=ROOT / '.install/OpenAL32.dll')
-    parser.add_argument('--output', type=Path, default=ROOT / '.tmp/audio/mod-reverb')
-    args = parser.parse_args()
-    library = args.library.resolve(strict=True)
+def in_order(text, tokens):
+    """Every token occurs in text, each after the one before it."""
+    at = 0
+    for token in tokens:
+        at = text.find(token, at)
+        if at < 0:
+            return False
+        at += len(token)
+    return True
+
+
+def production_checks():
+    """The engine source gives OpenAL the units and gains the rendering half qualifies."""
+    header = (ROOT / 'src/sound/OpenAL/AL_SoundVoice.h').read_text(encoding='utf-8')
+    voice = (ROOT / 'src/sound/OpenAL/AL_SoundVoice.cpp').read_text(encoding='utf-8')
+    checks = {}
+    # The production setter must send the sanitized authored radius, including
+    # when source-radius spatialization is unavailable on an older provider.
+    # It skips a radius the source already has.
+    checks['production_reference'] = in_order(body(header, 'void\t\tSetInnerRadius('), (
+        'idSoundVoice_Base::SetInnerRadius( r );', 'const float refDistance = Max( innerRadius, 0.001f );',
+        'if( openalSource != 0 && ( !appliedRefDistanceValid || appliedRefDistance != refDistance ) )',
+        'alSourcef( openalSource, AL_REFERENCE_DISTANCE, refDistance );',
+        'appliedRefDistance = refDistance;', 'appliedRefDistanceValid = true;', 'ApplySourceRadius();'))
+    # So what it skips must be true of the source: each Create sends the reset radius
+    # and records it, and a destroyed source leaves nothing recorded.
+    checks['production_reference_reset'] = in_order(body(voice, 'void idSoundVoice_OpenAL::ResetSourceMixState()'), (
+        'innerRadius = 32.0f;', 'const float refDistance = Max( innerRadius, 0.001f );',
+        'alSourcef( openalSource, AL_REFERENCE_DISTANCE, refDistance );',
+        'appliedRefDistance = refDistance;', 'appliedRefDistanceValid = true;'))
+    checks['production_reference_forgotten'] = (
+        'appliedRefDistanceValid = false;' in body(voice, 'void idSoundVoice_OpenAL::InvalidateOpenALStateCache()') and
+        in_order(body(voice, 'void idSoundVoice_OpenAL::DestroyInternal()'), ('openalSource = 0;', 'InvalidateOpenALStateCache();')))
+    # Only a centre-routed voice applies the rolloff itself, to both sends, from the
+    # reverb in the slot each send feeds and the same reference distance.
+    checks['production_centre_rolloff'] = in_order(body(voice, 'void idSoundVoice_OpenAL::ApplyWetDryRouting('), (
+        'const float distance = ( ( applyAirAbsorption || centerRouting ) && position.LengthSqr() > 0.0f ) ? position.LengthFast() : 0.0f;',
+        'float primaryRolloffGain = 1.0f;', 'float areaRolloffGain = 1.0f;',
+        'if( centerRouting )', 'const float reference = Max( innerRadius, 0.001f );',
+        'primaryRolloffGain = SoundReverb_RoomRolloffGain( distance, reference, hardware.GetReverbSlotRoomRolloff( hardware.GetPrimaryReverbSlot() ) );',
+        'areaRolloffGain = SoundReverb_RoomRolloffGain( distance, reference, hardware.GetReverbSlotRoomRolloff( reverbAreaSlot ) );',
+        '* eaxPrimaryGain * primaryRolloffGain;', '* eaxAreaGain * areaRolloffGain;'))
+    return checks
+
+
+def loopback_checks(library):
+    """RMS levels rendered through the library's loopback device, and what they must show."""
     if os.name == 'nt':
         dll_directory = os.add_dll_directory(str(library.parent))
     al = C.CDLL(str(library))
@@ -132,10 +179,17 @@ def main():
             destroy(context)
             close(device)
 
+    def length_fast(length):
+        # idVec3::LengthFast, the distance ApplyWetDryRouting uses: one Newton step on
+        # idMath::RSqrt's bit estimate, up to 0.18% short.
+        square = length * length
+        estimate, = struct.unpack('<f', struct.pack('<I', 0x5f3759df - (struct.unpack('<I', struct.pack('<f', square))[0] >> 1)))
+        return square * estimate * (1.5 - estimate * estimate * square * 0.5)
+
     def engine_gain(distance, reference, rolloff):
         # SoundReverb_RoomRolloffGain (SoundReverbCore.h; its native test checks
         # the same values) for a centre-routed voice's send.
-        return reference / (reference + rolloff * max(0.0, distance - reference))
+        return reference / (reference + rolloff * max(0.0, length_fast(distance) - reference))
 
     values = {
         'stock_reference_1': measure(1, 200, 0),
@@ -182,23 +236,27 @@ def main():
             # The engine's gain gives it the mono source's own attenuation.
             checks['centre_matches_mono_' + key] = close_ratio('centre_engine_' + key, 'centre_near' + near, mono) and \
                 abs(mono - engine_gain(distance, 100, rolloff)) < .005
-    # The production setter must send the sanitized authored radius, including
-    # when source-radius spatialization is unavailable on an older provider.
-    source = (ROOT / 'src/sound/OpenAL/AL_SoundVoice.h').read_text()
-    from sound_settings import body
-    setter = body(source, 'void\t\tSetInnerRadius(')
-    checks['production_reference'] = 'AL_REFERENCE_DISTANCE, Max( innerRadius, 0.001f )' in setter
-    # Only a centre-routed voice applies the rolloff itself, to both sends, from the
-    # reverb in the slot each send feeds and the same reference distance.
-    routing = body((ROOT / 'src/sound/OpenAL/AL_SoundVoice.cpp').read_text(), 'void idSoundVoice_OpenAL::ApplyWetDryRouting(')
-    checks['production_centre_rolloff'] = all(token in routing for token in (
-        'if( centerRouting )', 'const float reference = Max( innerRadius, 0.001f );',
-        'SoundReverb_RoomRolloffGain( position.Length(), reference, hardware.GetReverbSlotRoomRolloff( hardware.GetPrimaryReverbSlot() ) )',
-        'SoundReverb_RoomRolloffGain( position.Length(), reference, hardware.GetReverbSlotRoomRolloff( reverbAreaSlot ) )',
-        '* eaxPrimaryGain * primaryRolloffGain', '* eaxAreaGain * areaRolloffGain'))
-    result = {'rms': values, 'checks': checks, 'passed': all(checks.values()),
-              'provider_sha256': hashlib.sha256(library.read_bytes()).hexdigest(),
-              'physical_device': False, 'renderer': 'ALC_SOFT_loopback stereo float 48000 Hz'}
+    return values, checks
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--library', type=Path, default=ROOT / '.install' / ('OpenAL32.dll' if os.name == 'nt' else 'libopenal.so.1'))
+    parser.add_argument('--require-provider', action='store_true', help='fail when the OpenAL library is missing')
+    parser.add_argument('--output', type=Path, default=ROOT / '.tmp/audio/mod-reverb')
+    args = parser.parse_args()
+    checks = production_checks()
+    values, provider = {}, None
+    if args.library.is_file():
+        library = args.library.resolve()
+        values, rendered = loopback_checks(library)
+        checks.update(rendered)
+        provider = hashlib.sha256(library.read_bytes()).hexdigest()
+    elif args.require_provider:
+        checks['provider_present'] = False
+    result = {'rms': values, 'checks': checks, 'passed': all(checks.values()), 'provider_sha256': provider,
+              'physical_device': False,
+              'renderer': 'ALC_SOFT_loopback stereo float 48000 Hz' if provider else f'skipped: no OpenAL library at {args.library}'}
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')

@@ -1376,7 +1376,9 @@ jobs:
           python tools/tests/audio_decode_budget.py
           python tools/tests/audio_memory.py
           python tools/tests/audio_memory_class.py
+          python tools/tests/audio_mod_reverb.py
           python tools/tests/audio_stream_budget.py
+          python tools/tests/audio_streaming.py
           python tools/tests/audio_subtitles.py
           python tools/tests/physics_enhanced_solver.py
           python tools/tests/audio_scene_audit_contract.py
@@ -1700,6 +1702,14 @@ jobs:
 
           Write-Host "Selected validation profile: pr"
           powershell -NoProfile -ExecutionPolicy Bypass -File tools/validation/validate_pr.ps1 --fail-on-dirty --skip-python-tests --skip-test-suite locales
+
+      # This job has the OpenAL Soft build Windows packages ship; the Python check
+      # jobs have none and only check the source. Loopback needs no audio device.
+      - name: Render room rolloff on the packaged OpenAL Soft
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python tools/tests/audio_mod_reverb.py --library "$env:OPENQ4_OPENAL_ROOT/bin/OpenAL32.dll" --require-provider
 
       - name: Run Windows x64 dedicated server smoke
         shell: pwsh

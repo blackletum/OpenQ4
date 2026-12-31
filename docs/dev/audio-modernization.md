@@ -997,12 +997,16 @@ decode admits the largest track whole. `listSounds` prints the class
 ## Verifying
 
 - The native `openq4-sound-output-recovery` and `openq4-sound-memory-trim` tests (every
-  output-change and trim decision), `tools/tests/audio_streaming.py` (streams without length
-  metadata) and the gameplay run `tools/tests/audio_output_recovery_runtime.py` (output loss,
-  paused resume, live layout re-routing, the trim and replay after it).
+  output-change and trim decision), `tools/tests/audio_streaming.py` (bounded decoding, streams
+  without length metadata, and the production voice queue; its Ogg fixtures are committed in
+  `tools/tests/data/audio`, so it needs only Clang) and the gameplay run
+  `tools/tests/audio_output_recovery_runtime.py` (output loss, paused resume, live layout
+  re-routing, the trim and replay after it).
 - `tools/tests/audio_mod_reverb.py` (room rolloff for mono and centre-routed sources on
-  OpenAL loopback), `tools/tests/audio_subtitles.py` (transcript status and cinematic
-  caption placement) and the gameplay sweep `tools/tests/audio_scene_audit.py` (authored
+  OpenAL loopback; the source checks run everywhere, the rendering where an OpenAL Soft library
+  is present, which in CI is the Windows x64 build job),
+  `tools/tests/audio_subtitles.py` (transcript status and cinematic caption placement) and
+  the gameplay sweep `tools/tests/audio_scene_audit.py` (authored
   speech routing, Dialogue Volume and subtitle cues in every campaign map's opening, and
   its audio residency). Its `--walk` option continues through each map's scripted speech
   scenes, `--repeat N` replays the maps in one client, and `--silent-baseline` measures what
