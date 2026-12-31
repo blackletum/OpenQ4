@@ -1032,6 +1032,18 @@ Completion substeps:
   unless `net_channelShowDrop` is set. Byte 255 is sent as `.`. Covered by
   `network_security.py` and the channel fixtures; not run against a hostile
   client or a full server.
+  Progress, 30 December: a network game's 16 ms frame now takes 16 ms, not
+  1000/60, so matches run at Quake 4's own speed, and the client steers by the
+  exact lead ([network games](../presentation-clock.md#network-games)). A lead
+  read in whole frames held up to a frame more than it showed, and at the new
+  pace that error drifted through its range. The controller now takes the
+  server's exact command-slack report and its own time to the millisecond, and
+  keeps commands 7 ms earlier than the target asks
+  (`PREDICTION_REPORT_COVER_MSEC`): they wait slightly less at the server than
+  before, and a few more come late after a long frame. The lead it tells the server stays in whole
+  frames, so the rewind of a shot is as far off as it was. Protocol 2.45: the
+  packets are those of 2.44, but the two do not share a match. Open: how evenly
+  a client and a listen host draw at the new pace, measured on a display.
 - [ ] **MP-09 — P1, implementation and qualification: bot combat strength.**
   Each skill level fights as [its description](../mp-bots.md#what-each-skill-level-feels-like)
   says, and skill 5 threatens a strong player. Gates: on the plain skill curve,

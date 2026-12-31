@@ -116,6 +116,8 @@ public:
 	bool				UpdateSeatUserInfoKey( int seatIndex, const char *key, const char *value );
 	const netadr_t&		GetServerAddress( void ) const { return serverAddress; }
 	int					GetPrediction( void ) const;
+	// openQ4: idNetworkSystem::PresentationGameTime for a client
+	double				PresentationGameTime( double realMsec ) const;
 	int					GetTimeSinceLastPacket( void ) const;
 	int					GetOutgoingRate( void ) const;
 	int					GetIncomingRate( void ) const;
@@ -162,6 +164,8 @@ private:
 	int					requestedConnectSeats;		// openQ4: seat count requested in SetupConnection
 	clientState_t		clientState;				// client state
 	int					clientPrediction;			// how far the client predicts ahead
+	int					reportedPrediction;			// the same in whole tics, as the server is told
+	int					predictionExcess;			// how much more clientPrediction is, summed over PREDICTION_EXCESS_SNAPSHOTS
 	int					clientPredictTime;			// prediction time used to send user commands
 
 	netadr_t			serverAddress;				// IP address of server
@@ -214,6 +218,7 @@ private:
 	int					gameFrame;					// local game frame
 	int					gameTime;					// local game time
 	int					gameTimeResidual;			// left over time from previous frame
+	int					lastFrameMsec;				// how long the last frame took, as UpdateTime gave it
 	idPredictionMargin	predictionMargin;			// how much further a long frame makes this client predict
 	int					usercmdsSentThisFrame;		// user command packets this frame has sent so far
 

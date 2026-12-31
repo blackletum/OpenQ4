@@ -47,7 +47,7 @@ reference budgets, and physical display checks remain open.
   in real time, as in Quake 4, instead of 1000/60 ms. On the same day the
   maintainer accepted the same correction for multiplayer, as a separate change
   after the campaign and under the same condition: motion at 120 fps has to be at
-  least as even as before. Until then network games keep the 1000/60 ms pace.
+  least as even as before. Network games run at that pace since protocol 2.45.
 - [x] **HF-02 — P1, implementation: improve fractional presentation precision.**
   Replace or justify millisecond-quantized draw-phase sampling using one
   high-resolution monotonic tick-phase source and one frozen scene sample. Keep

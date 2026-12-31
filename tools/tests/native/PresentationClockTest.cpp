@@ -140,7 +140,7 @@ static void SteadyMotion() {
 // sample on, the clock answers as one that never ran before. Each case leaves
 // a window begun and a correction half made up.
 static void Discontinuities() {
-	enum { Load, Restore, LongStall, CatchUp, Pause, MatchRate, SlowMotion, Cases };
+	enum { Load, Restore, LongStall, SkippedCutscene, SoundLoad, SlowLoad, Held, Pause, MatchRate, SlowMotion, Cases };
 	for (int kind = 0; kind < Cases; ++kind) {
 		openq4::PresentationClock used, fresh;
 		const double period = 1000.0 / 60;
@@ -159,7 +159,13 @@ static void Discontinuities() {
 			case Load: used.Reset(); game = 0; now += 4000; break;			// map change
 			case Restore: game = 160; now += 900; break;				// a save from earlier
 			case LongStall: game += 16; now += 3000; break;				// vid_restart: no tics, then one
-			case CatchUp: game += 10 * 16; now += 10 * period; break;		// more than the four it follows
+			case SkippedCutscene: game += 900 * 16; now += 30; break;		// tics that took no time
+			case SoundLoad: game += 6 * 16; now += 400; break;			// the session skipped the others
+			case SlowLoad: game += 10 * 16; now += 1500; break;			// too long for a frame in play
+			case Held:								// drawn on and on without a tic
+				for (int i = 0; i < 90; ++i) { now += 7; used.Phase(game, 16, 60, now, false); }
+				game += 10 * 16;
+				break;
 			case Pause:								// the menu, held on one tic
 				for (int i = 0; i < 90; ++i) { now += 7; CHECK(used.Phase(game, 16, 60, now, true) == 1.0f); }
 				break;
@@ -178,6 +184,36 @@ static void Discontinuities() {
 	for (int tick = 0; tick < 40; ++tick) clock.Phase(tick * 16, 16, 60, tick * 1000.0 / 60, false);
 	CHECK(clock.Phase(43 * 16, 16, 60, 43 * 1000.0 / 60, false) < 0.00001f);
 	CHECK(Near(clock.Phase(43 * 16, 16, 60, 43 * 1000.0 / 60 + 8.3333333, false), 0.5));
+}
+
+// One long frame in play. The scheduler's beat goes on through it and the session runs
+// the tics that fell due, ten at most, so the clock goes on too: from the first picture on
+// a body is where it would have been without the long frame, less the tics that were lost.
+static void LongFrames() {
+	for (int length = 40; length <= 996; length += 4) {	// 250 images a second, each tic seen on time
+		for (int from = 0; from < 16; from += 4) {
+			openq4::PresentationClock clock;
+			int now = 0, game = 0;
+			for (; now < 800 + from; now += 4) clock.Phase(game = now / 16 * 16, 16, 62.5, now, false);
+			now += length - 4;
+			const int due = now / 16 - game / 16, lost = (std::max)(0, due - 10);
+			for (int i = 0; i < 40; ++i, now += 4) {
+				const int shown = (now / 16 - lost) * 16;
+				const double phase = (now % 16) / 16.0;
+				CHECK(clock.Read(shown, 16, 62.5, now, false) == float(phase));
+				CHECK(clock.Phase(shown, 16, 62.5, now, false) == float(phase));
+			}
+		}
+	}
+	// A tic that is a fraction of a millisecond early for its beat is one all the same.
+	openq4::PresentationClock clock;
+	for (int tick = 0; tick < 40; ++tick) clock.Phase(tick * 16, 16, 62.5, tick * 16, false);
+	CHECK(clock.Phase((39 + 10) * 16, 16, 62.5, (39 + 25) * 16 - 0.7, false) == 0.0f);
+	CHECK(Near(clock.Phase((39 + 10) * 16, 16, 62.5, (39 + 25) * 16 + 7.3, false), 0.5));
+	// Two long frames running: each is judged from the picture before it.
+	for (int tick = 0; tick < 40; ++tick) clock.Phase(tick * 16, 16, 62.5, tick * 16, false);
+	clock.Phase((39 + 10) * 16, 16, 62.5, (39 + 25) * 16 + 4, false);
+	CHECK(Near(clock.Phase((39 + 20) * 16, 16, 62.5, (39 + 45) * 16 + 12, false), 0.75));
 }
 
 // What frame pacing looks like from inside, as traced (#315). A tic runs before
@@ -348,13 +384,28 @@ static void SampleTimeFollows() {
 		if (i > 0 && i / 100 % 2 == 0 && i % 100 > 60) CHECK(at == start + 2.0 + wobble);	// the clock without it
 		last = at;
 	}
-	// Another rate has to prove itself: until then the time is the clock's.
+	// A long frame leaves the driver's queue empty: the next frame starts right behind it,
+	// the one after with the display again. That is no other rate, and the frames stay as
+	// even as they were, wherever in them the driver waits.
+	runAt(1000.0 / 60, 7.0, 300, 0.1, 100);
+	for (double early : {0.0, 9.0, 11.0, 13.0}) {
+		const double step = 1000.0 / 60;
+		for (double wait : {230.0, 3.5, step - early}) sample.BeginFrame(start += wait, 1, 60), last = sample.Sample(start + 2.0);
+		for (int i = 0; i < 60; ++i) {
+			sample.BeginFrame(start += step, 1, 60);
+			const double at = sample.Sample(start + (i % 2 ? 1.0 : 13.0));
+			if (i > 2) CHECK(Near(at - last, step, 0.35));
+			last = at;
+		}
+	}
+	// Another rate has to prove itself: from the fourth frame on, and until then, the
+	// time is the clock's.
 	runAt(1000.0 / 120, 0.5, 300, 0.1, 100);
 	for (int i = 0; i < 20; ++i) {
 		start += 1000.0 / 60;
 		sample.BeginFrame(start, 0, 120);
 		const double at = sample.Sample(start + 2.0);
-		CHECK(i == 0 || at == start + 2.0);
+		CHECK(i < 3 ? std::abs(at - start - 2.0) < 1.6 : at == start + 2.0);
 	}
 	// A clock that stops, runs backwards or fails starts over.
 	sample.BeginFrame(start, 1, 120);
@@ -511,59 +562,167 @@ static void OnlyTheDrawingTeaches() {
 	}
 }
 
-// Network games draw as they did before #315: any lag of a tic is followed by up
-// to 1 ms. This is that rule, kept as it was.
-struct NetworkClockBefore {
-	bool valid = false;
-	int anchorGame = 0;
-	double anchorReal = 0, lastObserved = 0;
-	float Phase(int gameTime, int gameStep, int hz, double now) {
-		const double period = 1000.0 / hz;
-		const std::int64_t delta = std::int64_t(gameTime) - anchorGame;
-		if (!valid || delta < 0 || delta > std::int64_t(gameStep) * 4 || now < lastObserved ||
-			(delta > 0 && now - anchorReal > period * 4)) {
-			anchorReal = now;
-			valid = true;
-		} else if (delta > 0) {
-			anchorReal += (double(delta) / gameStep) * period;
-			anchorReal += (std::min)(now - anchorReal, 1.0);
-		}
-		anchorGame = gameTime;
-		lastObserved = now;
-		return float((std::max)(0.0, (std::min)(1.0, (now - anchorReal) / period)));
+// What the network code tells the clock: a tic runs when 16 ms of the game's own time have
+// passed, counted in whole milliseconds of a clock of its own, and a frame gets 100 ms at
+// most (idAsyncServer and idAsyncClient, RunFrame and PresentationGameTime).
+struct Schedule {
+	int frame = 0, residual = 0, realTime = 0;
+	double epoch;	// the millisecond clock's start on the exact clock
+
+	explicit Schedule(double start = -777.3) : epoch(start) {}
+	int Milliseconds(double now) const { return int(std::uint32_t(std::int64_t(std::floor(now - epoch)))); }
+	void Run(double now) {
+		const int time = Milliseconds(now);
+		residual += (std::max)(0, (std::min)(100, int(std::uint32_t(time) - std::uint32_t(realTime))));
+		realTime = time;
+		for (; residual >= 16; residual -= 16) ++frame;
 	}
+	int Game() const { return frame * 16; }
+	double Own(double now) const { return double(frame) * 16 + residual + (now - realTime); }
 };
 
-static void NetworkGamesDrawAsBefore() {
-	for (double hz : {30.0, 60.0, 75.0, 120.0, 144.0, 240.0, 333.0}) {
-		openq4::PresentationClock clock;
-		NetworkClockBefore before;
-		Frames frames(Cap, hz);
-		bool differs = false;
-		for (int i = 0; i < 20000; ++i) {
-			frames.Next();
-			if (i % 5000 == 4999) frames.grid += 40 + i / 50;	// stalls, short and long
-			const int game = int(frames.now * 60 / 1000) * 16;
-			const float expected = before.Phase(game, 16, 60, frames.now);
-			CHECK(std::abs(clock.Phase(game, 16, 60, frames.now, false, 0) - expected) < 1e-5f);
-			static openq4::PresentationClock campaign;
-			differs |= std::abs(campaign.Phase(game, 16, 60, frames.now, false) - expected) > 0.01f;
+static void NetworkGames() {
+	// Steady motion at every rate, from the second second on. The whole milliseconds never
+	// reach the picture: they come off the residual as they go onto the real time.
+	for (Pacing pacing : {Cap, VSyncInSwap}) {
+		for (double hz : {30.0, 50.0, 60.0, 72.0, 75.0, 120.0, 144.0, 165.0, 240.0, 333.0}) {
+			openq4::PresentationClock clock;
+			Frames frames(pacing, hz);
+			Schedule game;
+			game.Run(0);
+			const double lead = game.Own(0);
+			double previous = 0, before = 0, worst = 0;
+			for (int i = 0; i < int(hz * 30); ++i) {
+				frames.Next();
+				game.Run(frames.start);
+				CHECK(Near(game.Own(frames.now) - frames.now, lead, 1e-6));
+				const float phase = clock.NetworkPhase(game.Game(), 16, game.Own(frames.now));
+				const double drawn = game.Game() - 16 + 16.0 * phase;
+				CHECK(phase >= 0 && phase <= 1 && drawn >= previous);
+				if (i > hz * 2) worst = (std::max)(worst, std::abs(drawn - previous - (frames.now - before)));
+				previous = drawn;
+				before = frames.now;
+			}
+			CHECK(worst < 1.6);	// a millisecond and the time a tic takes to run
 		}
-		CHECK(differs || hz <= 60);
 	}
-	// A match after the campaign, at any time next to the last one the campaign read.
-	for (int game = 800; game < 1100; game += 16) {
-		openq4::PresentationClock after, fresh;
-		after.Phase(960, 16, 62.5, 100, false);
-		CHECK(after.ReadMaterialTime(960, 16, 1.0f) == 976);
+
+	// A long frame changes nothing for the next: at once the body is where it would be.
+	openq4::PresentationClock clock;
+	Schedule game;
+	double now = 0;
+	const auto draw = [&](double msec) {
+		now += msec;
+		game.Run(now);
+		return game.Game() - 16 + 16.0 * clock.NetworkPhase(game.Game(), 16, game.Own(now));
+	};
+	const auto lag = [&](double msec) { const double drawn = draw(msec); return now - drawn; };
+	const auto settle = [&]() { for (int i = 0; i < 500; ++i) draw(8.3333); };
+	settle();
+	for (double stall : {30.0, 64.0, 81.0, 99.0}) {
+		const double behind = lag(0);
+		CHECK(std::abs(lag(stall) - behind) < 1.0 + 1e-6);
+		for (int i = 0; i < 50; ++i) CHECK(std::abs(lag(8.3333) - behind) < 1.0 + 1e-6);
+	}
+	// Longer ones lose what the network code cuts, and not a millisecond more.
+	for (double stall : {150.0, 350.0, 2500.0}) {
+		const double behind = lag(0) + stall - 100;
+		CHECK(std::abs(lag(stall) - behind) < 2.0);
+		settle();
+		CHECK(std::abs(lag(8.3333) - behind) < 2.0);
+	}
+
+	// The server takes back a client's time, or gives it more: inside a tic the picture
+	// waits for it and never runs backwards.
+	for (int i = 0; i < 4000; ++i) {
+		const double previous = draw(0);
+		if (i % 7 == 0) game.residual += i % 3 ? -5 : 4;
+		CHECK(draw(1.7) >= previous);
+	}
+	settle();
+
+	// A request inside a tic, in a replay even for the tics before it, teaches nothing.
+	openq4::PresentationClock unread = clock;
+	for (int i = 0; i < 500; ++i) {
+		now += 4;
+		game.Run(now);
+		for (int tic = game.Game() - 64; tic <= game.Game(); tic += 16) {
+			const float phase = clock.ReadNetwork(tic, 16, game.Own(now - 3));
+			CHECK(phase >= 0 && phase <= 1 && (tic >= game.Game() - 16 || phase == 1.0f));
+		}
+		CHECK(clock.NetworkPhase(game.Game(), 16, game.Own(now)) == unread.NetworkPhase(game.Game(), 16, game.Own(now)));
+	}
+
+	// Every way the game's time can jump: the picture and the effects go with it at once,
+	// and motion is even from the first frame on.
+	enum { MapRestart, NewMap, CountsAnew, SecondServer, Demo, ServerFirst, GameFirst, Wrap, Forward, Cases };
+	for (int kind = 0; kind < Cases; ++kind) {
+		for (int before : {0, 3, 900}) {	// drawn frames since the last jump
+			for (int i = 0; i < before; ++i) draw(6.9444);
+			clock.MaterialTime(game.Game(), 16, 1.0f);
+			switch (kind) {
+				case MapRestart: game.frame = 0; game.residual = 0; break;
+				case NewMap: now += 6000; game.frame = 2; game.residual = 0; game.realTime = game.Milliseconds(now); break;
+				case CountsAnew: game.frame = 40; break;
+				case SecondServer: now += 900; game.frame = game.frame / 3; game.realTime = game.Milliseconds(now); game.residual = 11; break;
+				case Demo:	// the clock rests while a recording plays
+					now += 30000; game.frame = 77; game.realTime = game.Milliseconds(now); break;
+				case ServerFirst: {	// a frame drawn between the network code's reset and the game's
+					const int old = game.Game();
+					game.frame = 0;
+					CHECK(clock.NetworkPhase(old, 16, game.Own(now)) >= 0.0f);
+					break;
+				}
+				case GameFirst: CHECK(clock.NetworkPhase(16, 16, game.Own(now)) >= 0.0f); game.frame = 1; break;
+				case Wrap: {	// the 32-bit millisecond clock runs over
+					const int ahead = int(unsigned(game.realTime) - unsigned((std::numeric_limits<int>::max)()));	// wraps, too
+					game.epoch += ahead + 40;
+					game.realTime = game.Milliseconds(now);
+					break;
+				}
+				case Forward: game.frame += 5000; break;
+			}
+			double previous = draw(0), least = 1000, most = 0;
+			CHECK(kind == Wrap || clock.MaterialTime(game.Game(), 16, 0.0f) == game.Game());
+			CHECK(previous >= game.Game() - 16 && previous <= game.Game());
+			for (int i = 0; i < 300; ++i) {
+				const double drawn = draw(6.9444);
+				least = (std::min)(least, drawn - previous);
+				most = (std::max)(most, drawn - previous);
+				previous = drawn;
+			}
+			// The first tics after a jump may find the boundary up to a frame earlier. Where the
+			// clock was asked half way through one, or its time wrapped, one tic goes by first.
+			CHECK(least >= 0 && most < (kind == GameFirst || kind == Wrap ? 16.1 : 6.9444 * 2 + 1));
+			previous = draw(0);
+			for (int i = 0; i < 300; ++i) {
+				const double drawn = draw(6.9444);
+				CHECK(std::abs(drawn - previous - 6.9444) < 1.2);
+				previous = drawn;
+			}
+		}
+	}
+
+	// The campaign and a match share the clock, and neither goes on from the other.
+	for (int first = 800; first < 1100; first += 16) {
+		openq4::PresentationClock used, fresh;
+		used.Phase(960, 16, 62.5, 100, false);
+		used.MaterialTime(960, 16, 1.0f);
 		for (int i = 0; i < 12; ++i) {
-			const double now = 101 + i * 7.0;
-			const int tic = game + i / 3 * 16;
-			const float phase = after.Phase(tic, 16, 60, now, false, 0);
-			CHECK(phase == fresh.Phase(tic, 16, 60, now, false, 0));
-			CHECK(after.MaterialTime(tic, 16, phase) == fresh.MaterialTime(tic, 16, phase));
+			const double own = first + 3 + i * 7.0;
+			const int tic = first + int(own - first) / 16 * 16;
+			CHECK(used.NetworkPhase(tic, 16, own) == fresh.NetworkPhase(tic, 16, own));
+		}
+		openq4::PresentationClock campaign;
+		for (int i = 0; i < 12; ++i) {
+			const double at = 200 + i * 7.0;
+			const int tic = first + i * 7 / 16 * 16;
+			CHECK(used.Phase(tic, 16, 62.5, at, false) == campaign.Phase(tic, 16, 62.5, at, false));
 		}
 	}
+	// No schedule and no step to speak of: the newest tic, and nothing kept.
+	CHECK(clock.NetworkPhase(16, 0, 1.0) == 1.0f && clock.ReadNetwork(16, 16, 1.0) == 0.0f);
+	CHECK(clock.NetworkPhase(16, 16, std::numeric_limits<double>::quiet_NaN()) == 1.0f && clock.ReadNetwork(16, 0, 1.0) == 1.0f);
 }
 
 static void XRDelta() {
@@ -580,6 +739,6 @@ static void XRDelta() {
 }
 
 int main() {
-	Boundaries(); WrapAndMapping(); LongRunAndCaps(); SteadyMotion(); Discontinuities(); SampleTimeFitsTheScreen(); SampleTimeFollows(); RequestsAroundTics(); OnlyTheDrawingTeaches(); NetworkGamesDrawAsBefore(); XRDelta();
+	Boundaries(); WrapAndMapping(); LongRunAndCaps(); SteadyMotion(); Discontinuities(); LongFrames(); SampleTimeFitsTheScreen(); SampleTimeFollows(); RequestsAroundTics(); OnlyTheDrawingTeaches(); NetworkGames(); XRDelta();
 	std::puts("presentation clock: fractional phase, clocks, caps, steady motion, sample time, reads, network games, breaks, jitter, catch-up, pause, reset, wrap and XR deltas passed");
 }

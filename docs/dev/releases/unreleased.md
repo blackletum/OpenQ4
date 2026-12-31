@@ -29,6 +29,11 @@ the [development roadmap](../roadmap.md) for current scope.
   rate. Your saves keep working (#315).
 - **Campaign motion at 120 FPS is more even** with V-Sync on OpenGL. The other
   modes we measured are at least as smooth as before (#315).
+- **Multiplayer runs at Quake 4's own speed too.** Movement, weapons and the
+  match clock are about 4% faster than in 0.16.0, on every kind of server and in
+  Horde. Everyone in a match needs this version (#315).
+- **Your match recordings play at the speed they were played.** Whole-match
+  recordings from older versions used to run about 4% fast (#315).
 - **Levels load completely on Vulkan when you switch away.** Minimizing the
   game during a level change no longer leaves walls, models and weapons black
   (#259).
@@ -752,6 +757,10 @@ the [development roadmap](../roadmap.md) for current scope.
 - **Radio chatter and squad banter have subtitles.** About three in ten campaign lines had no transcript in the installed game, among them most radio transmissions. They now show the line as written in the game's own script, and marines heard over the helmet radio show the same text as face to face. What is left, screams, laughter and pain sounds, shows **[untranscribed speech]** after the speaker's name instead of nothing; turn it off with **Settings > Audio > Untranscribed Speech**. **Speaker Names** now shows who is talking, not only the radio label. Captions also stay up long enough to read after a line ends, and mods can correct or translate captions with caption packs. See [Dialogue subtitles](../../user/gameplay-settings.md#dialogue-subtitles).
 
 ## Upgrade Notes
+
+- **Update your server and your players together.** Network games now use
+  protocol 2.45, and 0.16.0 can't join them or host for this version. Older
+  recordings still play (#315).
 
 - **Campaign videos can look slightly slow.** The default frame-exact recording
   plays about 4% slower than the game now runs. Set **Video Timing** to **Real

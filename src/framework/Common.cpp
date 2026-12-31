@@ -1411,8 +1411,6 @@ public:
 	virtual int					GetUserCmdMSec( void ) const;
 	virtual void				SetGameTimeScale( float scale );
 	virtual float				GetGameTimeScale( void ) const;
-	virtual int					GetUserCmdTime( int ticNumber ) const;
-	virtual int					GetUserCmdDeltaMsec( int ticNumber ) const;
 	virtual int					GetFrameTime( void ) const;
 	virtual bool				IsRenderableGameFrame( void ) const;
 	virtual void				SetRenderableGameFrame( bool in );
@@ -3351,24 +3349,6 @@ void idCommonLocal::SetGameTimeScale( float scale ) {
 
 float idCommonLocal::GetGameTimeScale( void ) const {
 	return openQ4_gameTimeScale.load( std::memory_order_acquire );
-}
-
-/*
-==================
-idCommonLocal::GetUserCmdTime
-==================
-*/
-int idCommonLocal::GetUserCmdTime( int ticNumber ) const {
-	return idCommon::GetUserCmdTime( ticNumber );
-}
-
-/*
-==================
-idCommonLocal::GetUserCmdDeltaMsec
-==================
-*/
-int idCommonLocal::GetUserCmdDeltaMsec( int ticNumber ) const {
-	return idCommon::GetUserCmdDeltaMsec( ticNumber );
 }
 
 /*

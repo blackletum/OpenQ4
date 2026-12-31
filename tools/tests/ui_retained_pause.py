@@ -27,8 +27,7 @@ struct idMath {
     static int ClampInt(int lo,int hi,int n){return Max(lo,Min(hi,n));}
     static float ClampFloat(float lo,float hi,float n){return Max(lo,Min(hi,n));}
 };
-// one campaign tic every 16 ms, 60 network frames a second
-// The campaign samples at the time the engine gives its frame, which under V-Sync
+// Both modes sample at the time the engine gives their frame, which under V-Sync
 // is not the clock's.
 double realTime=1000,frameOffset=0;
 struct {int GetUserCmdHz()const{return 60;}int GetUserCmdMSec()const{return 16;}double GetPresentationSampleTime()const{return realTime+frameOffset;}} commonObject;
@@ -38,8 +37,10 @@ struct {bool value=false;bool GetBool()const{return value;}} g_stopTime;
 // which the game reads by name.
 struct {bool videoFixedStep=false;bool GetCVarBool(const char* name)const{assert(std::strcmp(name,"com_videoFixedStep")==0);return videoFixedStep;}} cvarObject;
 auto* cvarSystem=&cvarObject;
-struct Clock { double GetClockTicks()const{return realTime;} double ClockTicksPerSecond()const{return 1000;} } clockSource;
-struct idLib {static Clock* sys;}; Clock* idLib::sys=&clockSource;
+// The network code knows how far a network game has run: a tic was due at each 16 ms.
+struct {double began=0;int tic=100;bool running=true;
+    bool PresentationGameTime(double now,double& gameTime)const{if(running)gameTime=tic+now-began;return running;}} networkObject;
+auto* networkSystem=&networkObject;
 enum {DEMO_PLAYING=1};
 struct idGameLocal {
     bool isMultiplayer=false,presentationMenuPaused=false,demo=false,timedemo=false;
@@ -84,7 +85,8 @@ int main(){
     // Multiplayer keeps its running simulation/presentation clock even if a
     // caller supplies the pause hint or the single-player diagnostic stop flag.
     game.isMultiplayer=true;game.presentationMenuPaused=true;
-    assert(game.GetPresentationTicFraction()==0);realTime+=1000.0/120;assert(game.GetPresentationTicFraction()==.5f);
+    networkObject.began=realTime;networkObject.tic=game.time;
+    assert(game.GetPresentationTicFraction(true)==0);realTime+=8;assert(game.GetPresentationTicFraction(true)==.5f && game.GetPresentationTimeMsec()==124);
     game.demo=true;assert(game.GetPresentationTimeMsec()==116 && game.GetPresentationInterpolationFraction()==1);
     game.demo=false;game.presentationMenuPaused=false;
     game.presentationClockSample=game.GetPresentationTicFraction();
@@ -103,19 +105,21 @@ int main(){
     capture.presentationClockSample=.25f;assert(capture.GetPresentationTicFraction()==.25f);
     // The multiplayer view keeps its running clock during a capture.
     idGameLocal online;online.isMultiplayer=true;
-    assert(online.GetPresentationTicFraction()==0);realTime+=1000.0/120;assert(online.GetPresentationTicFraction()==.5f);
+    networkObject.began=realTime;networkObject.tic=online.time;
+    assert(online.GetPresentationTicFraction(true)==0);realTime+=8;assert(online.GetPresentationTicFraction(true)==.5f);
     cvarObject.videoFixedStep=false;
-    // Multiplayer draws as it did before #315, until its own change: it reads the
-    // clock itself, and follows any lag of a tic by up to 1 ms. The campaign takes
-    // its frame's sample time and leaves an ordinary lag alone.
+    // Without a running network game, as in the loading screen, a scene shows its tic.
+    networkObject.running=false;assert(online.GetPresentationTicFraction(true)==1);networkObject.running=true;
+    // Both take their frame's sample time. The campaign's tic counts from when the drawing
+    // first sees it, less the lag of an ordinary tic; a network tic from when it fell due.
     idGameLocal campaign,network;network.isMultiplayer=true;
-    assert(campaign.GetPresentationTicFraction(true)==0 && network.GetPresentationTicFraction()==0);
+    networkObject.began=realTime;networkObject.tic=network.time;
+    assert(campaign.GetPresentationTicFraction(true)==0 && network.GetPresentationTicFraction(true)==0);
     const double began=realTime;
     campaign.time+=16;network.time+=16;
     realTime=began+16+5;frameOffset=2;
     assert(std::fabs(campaign.GetPresentationTicFraction(true)-(5+2)/16.0)<1e-5);
-    realTime=began+1000.0/60+5;
-    assert(std::fabs(network.GetPresentationTicFraction()-(5-1)/(1000.0/60))<1e-5);
+    assert(std::fabs(network.GetPresentationTicFraction(true)-(5+2)/16.0)<1e-5);
     // Under V-Sync a driver may wait 13 ms before the scene is sampled. The player's
     // think asks as soon as the tic runs, long before the drawing sees it; that must
     // not move the clock, or the drawing would stand at the newest tic.

@@ -126,7 +126,8 @@ def validate_container() -> None:
         "requires unsupported flag bits",
         "content checksum",
         "header.gameSchemaVersion",
-        "header.usercmdHz != static_cast<unsigned int>( common->GetUserCmdHz() )",
+        "!openq4_mvd::PlaysFrameRate( header.usercmdHz )",
+        "openq4_mvd::PlaysFrameRate( inspectedHeader.usercmdHz )",
     ):
         require(source, needle, "MultiViewDemo.cpp")
 

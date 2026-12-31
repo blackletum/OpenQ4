@@ -137,18 +137,30 @@ def check_source_root(source_root: str) -> dict[str, str]:
     tic_fraction = function(game_local_cpp, "float idGameLocal::GetPresentationTicFraction( bool drawing ) const", context)
     require(tic_fraction, "presentationClock.Phase", context)
     # Only the drawing may teach the campaign's clock when a tic began (#315).
-    require_before(tic_fraction, "if ( !isMultiplayer && !drawing ) {", "return presentationClock.Read(", context)
+    require_before(tic_fraction, "if ( !drawing ) {", "return presentationClock.Read(", context)
     require_before(tic_fraction, "return presentationClock.Read(", "return presentationClock.Phase(", context)
     require(game_local_h, "GetPresentationTicFraction( bool drawing = false ) const;", context)
     if game_local_cpp.count("GetPresentationTicFraction( true )") != 1:
         raise AssertionError(f"{context}: only PreparePlayerSceneForRender may teach the presentation clock")
-    require(tic_fraction, "idLib::sys->GetClockTicks()", context)
+    require(tic_fraction, "common->GetPresentationSampleTime();", context)
+    # The clock counts the tics a long campaign frame lost from the session's own limit.
+    session = read("src/framework/Session.cpp")
+    clock_header = read("src/framework/PresentationClock.h")
+    require(session, "if ( numCmdsToRun > 10 ) {\n\t\tlastGameTic = latchedTicNumber - 10;", context)
+    require(clock_header, "static constexpr int MOST_TICS = 10;", context)
+    # A network game's tics follow the server, so there the clock reads their schedule.
+    require_before(tic_fraction, "networkSystem->PresentationGameTime( realTime, networkTime )",
+                   "return drawing ? presentationClock.NetworkPhase(", context)
+    require_before(tic_fraction, "return drawing ? presentationClock.NetworkPhase(", "return presentationClock.Read(", context)
+    reject(tic_fraction, "GetClockTicks", context)
     require(tic_fraction, "return presentationClockSample;", context)
     reject(tic_fraction, "Sys_Milliseconds", context)
     clock = function(game_local_cpp, "int idGameLocal::GetPresentationTimeMsec( void ) const", context)
-    require(clock, "GetPresentationTicFraction()", context)
+    # Playback shows whole tics and never asks the clock (#315).
+    require_before(clock, "GetDemoState() == DEMO_PLAYING || IsTimeDemo() ) {", "GetPresentationTicFraction()", context)
     require_before(clock, "return presentationClock.ReadMaterialTime(", "return presentationClock.MaterialTime(", context)
     fraction = function(game_local_cpp, "float idGameLocal::GetPresentationInterpolationFraction( void ) const", context)
+    require_before(fraction, "if ( GetDemoState() == DEMO_PLAYING || IsTimeDemo() ) {", "return presentationSceneFraction;", context)
     require_before(fraction, "return presentationSceneFraction;", "return GetPresentationTicFraction();", context)
 
     axis = function(

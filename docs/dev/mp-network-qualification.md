@@ -42,9 +42,11 @@ a 2.41 demo plays). Nothing is ever written in the old layout.
   needed it since the last snapshot, 32,767 for none
   (`serverClient_t::commandSlack`, held to plus or minus 30,000).
   `clientAheadTime` is taken when a snapshot is built, right after a game frame
-  on a dedicated server, so it only ever reads whole frames, and the client
-  holds two frames of cover against that. The client reads and logs it
-  (`net_verbose 1`, the "received snapshot" line); nothing steers by it yet.
+  on a dedicated server, so it only ever reads whole frames. Since protocol 2.45
+  the client steers its lead by the command slack instead, kept 7 ms above its
+  target (`PREDICTION_REPORT_COVER_MSEC`), and logs it
+  (`net_verbose 1`, the "received snapshot" line). See
+  [network games](presentation-clock.md#network-games).
 - **The hit confirm is a four-bit count** (`idPlayer::hitFeedbackCount`,
   `WritePlayerStateToSnapshot`), not a flag for "one since the last snapshot".
   The flag was set in one snapshot only, so when that snapshot was lost,

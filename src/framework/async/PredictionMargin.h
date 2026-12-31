@@ -20,12 +20,12 @@ version.
 //
 // The client makes its commands once per frame, so a frame of N milliseconds holds
 // back the ones that fell due during it by up to N. idAsyncClient steps its target
-// one millisecond per snapshot to keep the median of the server's aheadOfServer
-// report at net_clientPrediction, one tic by default. That median covers a frame of
-// about two tics: the target itself plus the tic the median already spans. A longer
-// frame, or a client that runs slower than 30 fps, reaches the server after the
-// frame that needed its command, and the server repeats the last command it has: a
-// shot fired on that frame takes the old aim.
+// one millisecond per snapshot to keep its commands early by net_clientPrediction, one
+// tic by default, and PREDICTION_REPORT_COVER_MSEC more. That covers a frame of
+// almost two tics (AsyncClient_PredictionCoverMsec). A longer frame, or a
+// client that runs slower than 32 fps, reaches the server after the frame that needed
+// its command, and the server repeats the last command it has: a shot fired on that
+// frame takes the old aim.
 //
 // The margin is the longest recent frame beyond that cover. Each frame longer than
 // the cover holds its own length for HOLD_MSEC of client time and then falls one
@@ -36,6 +36,10 @@ version.
 // command back by most of that clamp for the next ten seconds, for a stall too rare
 // to be worth it, and it is left alone. A frame that fits the cover costs nothing,
 // so a client whose frames stay under about two tics never gets a margin.
+//
+// The margin is a 24th more than that length (#315). While network games ran 4 % slow, a
+// millisecond of game time was worth that much more real time, and without it the same
+// long frames sent more commands late than they had.
 //
 // It has no engine dependencies: tools/tests/native/AsyncClientPredictionFixture.cpp
 // drives it with the production controller.
@@ -87,17 +91,16 @@ public:
 
 	// Milliseconds the client should predict beyond its configured target.
 	int Margin( int coverMsec ) const {
-		const int peak = PeakMsec();
-		return peak > coverMsec ? peak - coverMsec : 0;
+		return MarginFor( PeakMsec(), coverMsec );
 	}
 
 	// How much a longer frame grew the margin since the last call. The controller adds
 	// it to its target at once, so the next long frame is covered without first waiting
 	// for one-millisecond steps; a shrinking margin is left to those steps. Only the
-	// peak's growth counts: the cover follows the exact tic ladder, 16 or 17 ms at
-	// 60 Hz, and its own swings must not push the target forward.
+	// peak's growth counts: a changed net_clientPrediction moves the cover, which must
+	// not push the target forward as well.
 	int Rise( int coverMsec ) {
-		const int before = appliedPeakMsec > coverMsec ? appliedPeakMsec - coverMsec : 0;
+		const int before = MarginFor( appliedPeakMsec, coverMsec );
 		const int after = Margin( coverMsec );
 		appliedPeakMsec = PeakMsec();
 		return after > before ? after - before : 0;
@@ -108,6 +111,10 @@ private:
 		int msec;			// the frame's length
 		int heldUntil;		// client time its length starts to decay
 	};
+
+	static int MarginFor( int peakMsec, int coverMsec ) {
+		return peakMsec > coverMsec ? ( ( peakMsec - coverMsec ) * 25 + 23 ) / 24 : 0;
+	}
 
 	int Length( int index ) const {
 		const int decaying = clock - frames[index].heldUntil;

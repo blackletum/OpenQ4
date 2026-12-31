@@ -908,6 +908,7 @@ void idMultiViewDemo::ClearState() {
 
 	playbackLastRealTime = 0;
 	playbackGameTime = 0.0;
+	playbackSpeed = 0.0;
 	latestSnapshotGameFrame = 0;
 	latestSnapshotGameTime = 0;
 	predictionGameFrame = 0;
@@ -2457,7 +2458,7 @@ bool idMultiViewDemo::StartRecording( const idCmdArgs &args ) {
 		return false;
 	}
 	header.gameSchemaVersion = MVD_PackSchemaVersion( schemaMajor, schemaMinor );
-	header.usercmdHz = common->GetUserCmdHz();
+	header.usercmdHz = openq4_mvd::FRAME_RATE;
 	// A client-view recording keeps its own clock from the client's frame at the
 	// start; its records are stamped with the real time since.
 	header.startGameFrame = asClient ? idAsyncNetwork::client.GetGameFrame() : idAsyncNetwork::server.GetGameFrame();
@@ -2874,12 +2875,10 @@ void idMultiViewDemo::CaptureServerFrame( int gameFrame, int gameTime ) {
 		StopRecording( "duration limit reached", true );
 		return;
 	}
-	// openQ4: paced on the frames' real times. The game clock counts 16 ms a frame
-	// where frames are 16.67 ms apart, so 50 ms took four frames, not three, and
-	// the default delay recorded 15 snapshots a second instead of 20.
-	if ( snapshotSequence > 0 &&
-		common->GetUserCmdTime( gameFrame ) - common->GetUserCmdTime( lastSnapshotGameFrame ) <
-			static_cast<int>( header.snapshotDelay ) ) {
+	// openQ4: the frame count nearest the delay. The default 50 ms are three frames,
+	// 20 snapshots a second; waiting until 50 ms had passed took four, and made 15.
+	if ( snapshotSequence > 0 && gameFrame - lastSnapshotGameFrame <
+			openq4_mvd::SnapshotFrames( static_cast<int>( header.snapshotDelay ), common->GetUserCmdMSec() ) ) {
 		return;
 	}
 
@@ -3476,9 +3475,9 @@ bool idMultiViewDemo::StartPlayback( const idCmdArgs &args ) {
 		Clear();
 		return false;
 	}
-	if ( header.usercmdHz != static_cast<unsigned int>( common->GetUserCmdHz() ) ) {
-		common->Warning( "MVD simulation rate %u Hz is incompatible with the current %d Hz",
-			header.usercmdHz, common->GetUserCmdHz() );
+	if ( !openq4_mvd::PlaysFrameRate( header.usercmdHz ) ) {
+		common->Warning( "MVD simulation rate %u Hz is not one this build plays (%u and %u Hz)",
+			header.usercmdHz, openq4_mvd::FRAME_RATE, openq4_mvd::FRAME_RATE_UP_TO_244 );
 		fileSystem->CloseFile( file );
 		Clear();
 		return false;
@@ -4965,6 +4964,7 @@ void idMultiViewDemo::RunPlaybackFrame() {
 	}
 
 	if ( seekInProgress ) {
+		playbackSpeed = 0.0;
 		ProcessSeekBudget();
 		if ( state != MVD_PLAYING || seekInProgress ) {
 			return;
@@ -4975,7 +4975,7 @@ void idMultiViewDemo::RunPlaybackFrame() {
 	int elapsed = idMath::ClampInt( 0, 100, now - playbackLastRealTime );
 	playbackLastRealTime = now;
 	if ( exporting ) {
-		// openQ4 MP-22: an export frame is 1000/fps of the match; the screenshot of
+		// openQ4 MP-22: an export frame is 1000/fps ms of the match; the screenshot of
 		// the frame shown runs first in the next frame's command buffer
 		elapsed = DemoExportStepMsec( exportSteps++, exportFps );
 		if ( playbackGameTime > header.startGameTime ) {
@@ -5002,12 +5002,20 @@ void idMultiViewDemo::RunPlaybackFrame() {
 	// of the match, scaled by demoSpeed, however long the frame took to draw
 	// and encode; on the wall clock a slow frame would skip match time.
 	const int captureTics = ( timeDemo || exporting ) ? 0 : VideoCapture_FixedTicsPerFrame();
-	if ( !mvd_paused.GetBool() ) {
-		if ( captureTics > 0 ) {
-			playbackGameTime += captureTics * static_cast<double>( common->GetUserCmdMsecFloat() ) * GetPlaybackScale();
-		} else {
-			playbackGameTime += elapsed * ( timeDemo || exporting ? 1.0f : GetPlaybackScale() );
+	if ( mvd_paused.GetBool() ) {
+		playbackSpeed = 0.0;
+	} else if ( timeDemo ) {
+		playbackGameTime += elapsed;
+	} else {
+		// openQ4 (#315): however the time is measured, the match runs as fast as it
+		// did when it was recorded. Only a benchmark counts its tics instead.
+		const double speed = ( exporting ? 1.0f : GetPlaybackScale() ) * openq4_mvd::RecordedPace( header.usercmdHz, clientView );
+		if ( speed != playbackSpeed && !clientView ) {
+			playbackGameTime = openq4_mvd::SteadyStart( playbackGameTime, Max( 1, common->GetUserCmdMSec() ) );
 		}
+		playbackSpeed = speed;
+		playbackGameTime += speed * ( captureTics > 0 ?
+			captureTics * static_cast<double>( common->GetUserCmdMsecFloat() ) : static_cast<double>( elapsed ) );
 	}
 
 	const int recordDeadline = Sys_Milliseconds() +
@@ -5317,7 +5325,7 @@ bool idMultiViewDemo::QueryFileInfo( const char *name, mvdFileInfo_t &info ) {
 				MVD_SchemaMajor( inspectedHeader.gameSchemaVersion ),
 				MVD_SchemaMinor( inspectedHeader.gameSchemaVersion ) );
 	const bool simulationCompatible =
-		inspectedHeader.usercmdHz == static_cast<unsigned int>( common->GetUserCmdHz() );
+		openq4_mvd::PlaysFrameRate( inspectedHeader.usercmdHz );
 	// openQ4 MP-26: playback mounts the campaign the recording was made under,
 	// so its content can only be compared with the one mounted now when they
 	// are the same; a recording of The Awakening needs it installed
@@ -6447,7 +6455,7 @@ bool idMultiViewDemo::BuildRetailStream( openq4_retail::retailNetDemo_t &demo, i
 	header.protocolMajor = static_cast<unsigned short>( demo.protocolMajor );
 	header.protocolMinor = static_cast<unsigned short>( demo.protocolMinor );
 	header.gameSchemaVersion = MVD_PackSchemaVersion( schemaMajor, schemaMinor );
-	header.usercmdHz = static_cast<unsigned int>( common->GetUserCmdHz() );
+	header.usercmdHz = openq4_mvd::FRAME_RATE;	// what 1.4.2 played at
 	header.startGameFrame = demo.gameFrame;
 	header.startGameTime = demo.gameTime;
 	header.snapshotDelay = 0;

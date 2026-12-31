@@ -57,7 +57,7 @@ static void CheckProofs() {
 
 	// Endpoint-bound derivation: a malicious server presenting serverA's id from a
 	// different address must receive an unrelated key, while the wire proof stays
-	// verifiable by any protocol 2.44 server without wire changes.
+	// verifiable by any protocol 2.45 server without wire changes.
 	unsigned char keyEpA[ MP_ID_PUBLIC_KEY_BYTES ], keyEpB[ MP_ID_PUBLIC_KEY_BYTES ], keyEpV6Lower[ MP_ID_PUBLIC_KEY_BYTES ], keyEpV6Upper[ MP_ID_PUBLIC_KEY_BYTES ];
 	unsigned char sigEpA[ MP_ID_SIGNATURE_BYTES ], sigEpB[ MP_ID_SIGNATURE_BYTES ], sigEpV6[ MP_ID_SIGNATURE_BYTES ];
 	MPIdSignProofForEndpoint( seed, serverA, "203.0.113.10:28004", nonce, 3, 77, keyEpA, sigEpA );
@@ -67,7 +67,7 @@ static void CheckProofs() {
 	Check( memcmp( keyEpA, keyEpB, sizeof( keyEpA ) ) != 0, "same serverId on a different endpoint derives an unrelated key" );
 	Check( memcmp( keyEpA, keyA, sizeof( keyEpA ) ) != 0, "endpoint-bound key is domain-separated from unbound key" );
 	Check( memcmp( keyEpV6Lower, keyEpV6Upper, sizeof( keyEpV6Lower ) ) == 0, "endpoint binding normalizes IPv6 hex case" );
-	Check( MPIdVerifyProof( serverA, nonce, 3, 77, keyEpA, sigEpA ), "endpoint-bound proof still verifies on protocol 2.44" );
+	Check( MPIdVerifyProof( serverA, nonce, 3, 77, keyEpA, sigEpA ), "endpoint-bound proof still verifies on protocol 2.45" );
 	Check( MPIdVerifyProof( serverA, nonce, 3, 77, keyEpB, sigEpB ), "second endpoint-bound proof verifies under its own key" );
 	Check( !MPIdVerifyProof( serverA, nonce, 3, 77, keyEpA, sigEpB ), "proof from endpoint B does not verify under endpoint A key" );
 

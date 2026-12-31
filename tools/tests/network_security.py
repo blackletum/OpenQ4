@@ -377,8 +377,7 @@ def validate_usercmd_packet_bounds() -> None:
     require(client, "const std::int64_t adjustedPredictTime", "widened prediction adjustment")
     require(client, "adjustedPredictTime > maximumPredictionMsec", "prediction adjustment clamp")
     require(client, "static ID_INLINE bool AsyncClient_ValidNetworkTiming", "tick-derived network timing helper")
-    require(client, "common->GetUserCmdMsecNumerator()", "exact user-command tick frame bound")
-    require(client, "common->GetUserCmdMSec()", "legacy user-command tick frame bound")
+    require(client, "ASYNC_CLIENT_MAX_NETWORK_TIME / frameMsec - 1", "user-command tick frame bound")
     require(connect_response, "msg.GetRemainingReadBits() < 32 + 32 + 32 + 32", "connect-response fixed-header bound")
     require(connect_response, "AsyncClient_ValidNetworkTiming( serverGameFrame, serverGameTime )", "connect-response timing bound")
     require_before(connect_response, "msg.IsReadOverflowed()", "channel.Init", "connect response validation before state mutation")
@@ -1288,7 +1287,7 @@ def validate_protocol_2_42() -> None:
     channel = read("src/framework/async/MsgChannel.cpp")
     server = read("src/framework/async/AsyncServer.cpp")
     client = read("src/framework/async/AsyncClient.cpp")
-    require(header, "const int ASYNC_PROTOCOL_MINOR\t\t= 44;", "protocol number")
+    require(header, "const int ASYNC_PROTOCOL_MINOR\t\t= 45;", "protocol number")
 
     process = function_body(channel, "bool idMsgChannel::Process(", "channel receive")
     tag_test = "if ( msg.ReadUShort() != Net_PacketTag( key, sequence ) ) {"
@@ -1331,11 +1330,14 @@ def validate_protocol_2_42() -> None:
     player = (GAME_LIBS_ROOT / "src/game/Player.cpp").read_text(encoding="utf-8", errors="replace")
     physics = (GAME_LIBS_ROOT / "src/game/physics/Physics_Player.cpp").read_text(encoding="utf-8", errors="replace")
     projectile = (GAME_LIBS_ROOT / "src/game/Projectile.cpp").read_text(encoding="utf-8", errors="replace")
-    require(game_header, "const int GAME_SNAPSHOT_PROTOCOL\t\t\t= 44;", "the game's snapshot layout number")
+    require(game_header, "const int GAME_SNAPSHOT_PROTOCOL\t\t\t= 45;", "the game's snapshot layout number")
+    require(game_header, "const int GAME_SNAPSHOT_PROTOCOL_244\t\t= 44;", "the demo protocol number of builds after 0.16.0")
     require(game_header, "const int GAME_SNAPSHOT_PROTOCOL_243\t\t= 43;", "the 0.16.0 demo protocol number")
     require(game_header, "const int GAME_SNAPSHOT_PROTOCOL_242\t\t= 42;", "the 0.15.0 demo protocol number")
     require(game_header, "( serverDemo && demo_protocol == GAME_SNAPSHOT_PROTOCOL_LEGACY ) || demo_protocol == GAME_SNAPSHOT_PROTOCOL_RETAIL",
             "the older layout is read only from a demo recorded with it")
+    require(function_body(network, "bool idGameLocal::IsDemoProtocolCompatible(", "demo protocol"),
+            "( minor_ref == GAME_SNAPSHOT_PROTOCOL && minor == GAME_SNAPSHOT_PROTOCOL_244 )", "2.44 demos stay playable")
     require(function_body(network, "bool idGameLocal::IsDemoProtocolCompatible(", "demo protocol"),
             "( minor_ref == GAME_SNAPSHOT_PROTOCOL && minor == GAME_SNAPSHOT_PROTOCOL_243 )", "2.43 demos stay playable")
     require(function_body(network, "bool idGameLocal::IsDemoProtocolCompatible(", "demo protocol"),
@@ -1425,10 +1427,10 @@ def validate_mp_audit_round_2026_11_17() -> None:
     require(mapdb, "publishSI si_nextMap si_mapPick", "map database publishes named keys")
     reject(mapdb, '"rescanSI\\n"', "map database no longer rescans")
 
-    # MVD snapshots on the frames' real times
+    # MVD snapshots a fixed number of frames apart, the one nearest mvd_snapshotDelay
     capture = function_body(mvd, "void idMultiViewDemo::CaptureServerFrame(", "CaptureServerFrame")
-    require(capture, "common->GetUserCmdTime( gameFrame ) - common->GetUserCmdTime( lastSnapshotGameFrame )",
-            "MVD pacing uses the real frame ladder")
+    require(capture, "gameFrame - lastSnapshotGameFrame <\n\t\t\topenq4_mvd::SnapshotFrames( static_cast<int>( header.snapshotDelay ), common->GetUserCmdMSec() )",
+            "MVD pacing counts frames")
     reject(capture, "gameTime - lastSnapshotGameTime < static_cast<int>( header.snapshotDelay )", "MVD pacing on the 16 ms label")
 
 
