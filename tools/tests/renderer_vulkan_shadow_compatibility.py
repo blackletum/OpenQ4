@@ -6660,9 +6660,14 @@ def validate_fail_closed_target_and_stencil_behavior() -> None:
     if compact(interactions).count(compact("VK_DrawInteractionChain( vLight->translucentInteractions, false, false );")) != 2             or "VK_DrawInteractionChain( vLight->translucentInteractions );" in interactions:
         raise AssertionError("Every translucent receiver chain must be drawn as a non-opaque chain")
     require_compact(
-        braced_body(interactions, "static void VK_DrawInteractionChain(", "interaction chain walk"),
+        braced_body(interactions, "static void VK_Inter_BeginChainDepthBounds(", "chain depth bounds"),
         "if ( opaqueChain && vkCtx.depthBoundsSupported",
         "only opaque chains may use the light depth bounds",
+    )
+    require_compact(
+        braced_body(interactions, "static void VK_DrawInteractionChain(", "interaction chain walk"),
+        "VK_Inter_BeginChainDepthBounds( opaqueChain );",
+        "the chain walk sets its depth bounds up by whether the chain is opaque",
     )
     for forbidden in ("requiredStencilMask", "stencilShadowLight"):
         if forbidden in draw_lights:

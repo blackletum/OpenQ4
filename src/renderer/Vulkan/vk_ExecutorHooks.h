@@ -143,11 +143,13 @@ VkPipeline			VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModu
 							VkPipelineLayout layout, bool isPBR,
 							uint32_t specFlags, uint32_t projFilterMode,
 							uint32_t pointFilterMode, uint32_t debugMode,
-							bool indirect = false );
+							bool indirect = false, bool background = false );
+void				VK_Exec_StopClusteredPipelineBuilds( void );
 VkPipeline			VK_Exec_CreateGpuDrivenDepthPipeline( VkShaderModule vertModule,
 							VkShaderModule fragModule, VkPipelineLayout layout,
 							bool colorWriteOff );
 VkFormat			VK_Exec_ActiveDepthFormat( void );
+VkFormat			VK_Exec_ActiveColorFormat( void );	// of the first colour target; undefined while HDR lighting accumulates
 bool				VK_Exec_SampleActiveDepth( VkImageView &outView, bool &outLowerOrigin,
 							uint32_t &outActiveWidth, uint32_t &outActiveHeight );
 bool				VK_Exec_CaptureConservativeHiZDepth( VkImage dstDepthImage,

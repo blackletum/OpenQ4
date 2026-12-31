@@ -151,6 +151,7 @@ void VK_LightGrid_PrepareModernView( const viewDef_t *view );
 #include "vk_RayTracing.h"
 #include "vk_ClusteredLighting.h"
 #include "vk_ParallelRecordBench.h"
+#include "VulkanGpuFrameTiming.h"
 #include "../BlueNoiseCore.h"
 
 // vk_GuiExecutor.cpp narrow accessors (vkExec stays file-static there)
@@ -5837,9 +5838,8 @@ static bool VK_EnhancedMaterialChainEligible( const drawSurf_t *chain ) {
 	return true;
 }
 
-static void VK_DrawInteractionChain( const drawSurf_t *surf, bool authoredOnly = false, bool opaqueChain = true ) {
-	const drawSurf_t *chain = surf;
-	interPass.enhancedChain = VK_EnhancedMaterialChainEligible( chain );
+// Whether the surfaces of the current light may use its depth range.
+static void VK_Inter_BeginChainDepthBounds( bool opaqueChain ) {
 	interPass.interactionDepthBoundsAllowed = false;
 	interPass.interactionDepthBoundsSet = false;
 	if ( opaqueChain && vkCtx.depthBoundsSupported
@@ -5855,6 +5855,23 @@ static void VK_DrawInteractionChain( const drawSurf_t *surf, bool authoredOnly =
 			interPass.interactionDepthBoundsAllowed = true;
 		}
 	}
+}
+
+static void VK_Inter_EndChainDepthBounds( void ) {
+	if ( !interPass.parallelCapture && interPass.interactionDepthBoundsActive && vkCtx.depthBoundsSupported ) {
+		// Through the state cache, as the per-surface enable was: a raw disable
+		// leaves the cache believing it is still on, and the next chain's or
+		// shadow pass's enable is then skipped.
+		VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
+		interPass.interactionDepthBoundsActive = false;
+	}
+	interPass.interactionDepthBoundsAllowed = false;
+}
+
+static void VK_DrawInteractionChain( const drawSurf_t *surf, bool authoredOnly = false, bool opaqueChain = true ) {
+	const drawSurf_t *chain = surf;
+	interPass.enhancedChain = VK_EnhancedMaterialChainEligible( chain );
+	VK_Inter_BeginChainDepthBounds( opaqueChain );
 	for ( ; surf ; surf = surf->nextOnLight ) {
 		const bool authored = VK_MaterialPrograms_NeedsStencil( surf->material, surf->shaderRegisters );
 		if ( authoredOnly && !authored ) { continue; }
@@ -5868,14 +5885,7 @@ static void VK_DrawInteractionChain( const drawSurf_t *surf, bool authoredOnly =
 		}
 		VK_CreateSingleDrawInteractions( surf );
 	}
-	if ( !interPass.parallelCapture && interPass.interactionDepthBoundsActive && vkCtx.depthBoundsSupported ) {
-		// Through the state cache, as the per-surface enable was: a raw disable
-		// leaves the cache believing it is still on, and the next chain's or
-		// shadow pass's enable is then skipped.
-		VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
-		interPass.interactionDepthBoundsActive = false;
-	}
-	interPass.interactionDepthBoundsAllowed = false;
+	VK_Inter_EndChainDepthBounds();
 }
 
 // What a captured item list needs besides its items to be recorded.
@@ -6744,6 +6754,9 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	}
 	cmd = VK_Exec_ActiveCmd();
 	interPass.cmd = cmd;
+	if ( !clusteredPlan.active ) {
+		VK_Clustered_WarmAutomatic( viewDef );
+	}
 
 	// the specular table rides slot 0 for every draw (ARB2 binds it once
 	// on unit 6); without a device-resident table the pass cannot draw
@@ -6847,6 +6860,9 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	interPass.viewport.maxDepth = 1.0f;
 
 	if ( needClassicLightLoop ) {
+	const bool profileMainView = !viewDef->isSubview && viewDef->superView == NULL
+		&& ( viewDef->renderFlags & RF_PORTAL_SKY ) == 0;
+	vkGpuPhaseScope loopTiming( cmd, VK_GPU_PHASE_CLASSIC_INTERACTIONS, profileMainView );
 	// batch state: one pipeline (ONE/ONE additive), depth test on with
 	// writes off (GLS_DEPTHMASK), bias off until a decal material needs it.
 	// The viewport is issued unconditionally: the depth-fill walk may have
@@ -6901,10 +6917,13 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 			continue;
 		}
 
-		// If Clustered Forward+ already shaded this light, replay ONLY any
-		// individual residual surfaces (authored/custom/pbrBlend/unmatched).
-		if ( clusteredPlan.active && clusteredPlan.OwnsLight( vLight ) ) {
-			if ( !VK_Inter_ClusteredLightHasResidual( clusteredPlan, vLight ) ) {
+		// If Clustered Forward+ already shaded this light, replay ONLY the
+		// light-surface pairs it left (authored/custom/pbrBlend/unmatched, and
+		// surfaces that gain nothing from a shared draw).
+		const int clusteredLightIndex = clusteredPlan.active ? clusteredPlan.OwnedLightIndex( vLight ) : -1;
+		if ( clusteredLightIndex >= 0 ) {
+			const int *residualFirst = clusteredPlan.residualFirst.Ptr() + clusteredLightIndex * 3;
+			if ( residualFirst[ 0 ] == residualFirst[ 3 ] ) {
 				continue;
 			}
 			captureRunCounted = false;
@@ -6929,11 +6948,6 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 						lightPosOrDir.ToFloatPtr(),
 						vLight->parallel,
 						interPass.contactShadowsLightView );
-			}
-			if ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) {
-				interPass.parallelCapture = false;
-				VK_Inter_FlushParallelDraws( true );
-				cmd = interPass.cmd;
 			}
 			const vkShadowLightState_t *rShState = ( interPass.shadowPassPrepared
 					&& !( vLight->shadowMapFade >= 0.999f && VK_ShadowMap_DebugModeValue() < 0.5f )
@@ -6963,28 +6977,25 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 			}
 			const bool rStencilReady = activeTargetHasStencil
 					&& interPass.pipelineStencilShadow != VK_NULL_HANDLE;
-			interPass.parallelCapture = false;
-			VK_Exec_CmdSetStencilTestEnable( cmd, VK_FALSE );
+			interPass.parallelCapture = parallelInteractionsEnabled;
+			if ( !interPass.parallelCapture ) {
+				VK_Exec_CmdSetStencilTestEnable( cmd, VK_FALSE );
+			}
 
 			auto drawResidualKind = [&]( int kind, const vkShadowPassState_t *passSt, VkCompareOp cmpOp ) {
-				bool anyKind = false;
-				for ( int ri = 0; ri < clusteredPlan.residualSurfaces.Num(); ++ri ) {
-					if ( clusteredPlan.residualSurfaces[ ri ].vLight == vLight
-							&& clusteredPlan.residualSurfaces[ ri ].chainKind == kind ) {
-						anyKind = true;
-						break;
-					}
-				}
-				if ( !anyKind ) {
+				if ( residualFirst[ kind ] == residualFirst[ kind + 1 ] ) {
 					return;
 				}
 				VK_Inter_SelectShadowMode( passSt != NULL ? rShState : NULL, passSt );
-				VK_Exec_CmdSetDepthCompareOp( cmd, cmpOp );
-				interPass.interactionDepthBoundsAllowed = false;
+				interPass.captureDepthCompareOp = cmpOp;
+				if ( !interPass.parallelCapture ) {
+					VK_Exec_CmdSetDepthCompareOp( cmd, cmpOp );
+				}
+				VK_Inter_BeginChainDepthBounds( kind != 2 );
 				const bool enhancedWanted = r_enhancedMaterials.GetBool();
-				for ( int ri = 0; ri < clusteredPlan.residualSurfaces.Num(); ++ri ) {
+				for ( int ri = residualFirst[ kind ]; ri < residualFirst[ kind + 1 ]; ++ri ) {
 					const vkClusteredFallbackSurf_t &fb = clusteredPlan.residualSurfaces[ ri ];
-					if ( fb.vLight != vLight || fb.chainKind != kind || fb.surf == NULL ) {
+					if ( fb.surf == NULL ) {
 						continue;
 					}
 					if ( interPass.shadowActive && VK_MaterialPrograms_NeedsStencil( fb.surf->material, fb.surf->shaderRegisters ) ) {
@@ -6995,6 +7006,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 					VK_CreateSingleDrawInteractions( fb.surf );
 				}
 				interPass.enhancedChain = false;
+				VK_Inter_EndChainDepthBounds();
 			};
 			drawResidualKind( 0, rLocalSh, VK_COMPARE_OP_EQUAL );
 			drawResidualKind( 1, rGlobalSh, VK_COMPARE_OP_EQUAL );
@@ -7003,6 +7015,11 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 						VK_COMPARE_OP_LESS_OR_EQUAL );
 			}
 			if ( interPass.authoredStencilChains != 0 ) {
+				if ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) {
+					interPass.parallelCapture = false;
+					VK_Inter_FlushParallelDraws( true );
+					cmd = interPass.cmd;
+				}
 				VK_ShadowMap_MarkStencilFallbackSticky( vLight );
 				++interPass.stencilLightCount;
 				if ( ( interPass.authoredStencilChains & 1 ) != 0 ) {

@@ -247,7 +247,7 @@ def validate_lit_draw_residency_contract() -> None:
     if blend.count("VK_Exec_ResidentImage(") != 2:
         raise AssertionError("a blend light's falloff and stage images must be resident")
     for path, count in (
-        ("src/renderer/Vulkan/vk_ClusteredLighting.cpp", 3),
+        ("src/renderer/Vulkan/vk_ClusteredLighting.cpp", 4),
         ("src/renderer/Vulkan/vk_ShadowMap.cpp", 4),
         ("src/renderer/Vulkan/vk_SurfaceBuffer.cpp", 1),
     ):

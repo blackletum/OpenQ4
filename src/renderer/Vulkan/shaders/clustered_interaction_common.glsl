@@ -14,7 +14,7 @@ layout(early_fragment_tests) in;
 // pipeline creation time, drastically reducing VGPR pressure and register spills.
 layout(constant_id = 0) const uint kSpecFlags           = 0x1Fu;
 layout(constant_id = 1) const uint kSpecProjFilterMode  = 3u; // 0=HW Poisson no-union, 1=PCSS-9 bilinear no-union, 2=PCSS-13/union bilinear, 3=all
-layout(constant_id = 2) const uint kSpecPointFilterMode = 1u; // 0 = shipped 9-tap gather grid only; 1 = all (incl. general Poisson/Vogel)
+layout(constant_id = 2) const uint kSpecPointFilterMode = 1u; // 0 = shipped 9-tap gather grid only; 1 = all (incl. general Poisson/Vogel); 2 = 13-tap disc, hardware compare; 3 = 5-tap ring, hardware compare
 layout(constant_id = 3) const uint kSpecDebugMode       = 0u; // 0 = normal; 1 = cluster heatmap
 
 const uint kSpecBitHasProjShadow     = 1u << 0;
@@ -23,6 +23,9 @@ const uint kSpecBitHasMoments        = 1u << 2;
 const uint kSpecBitHasContactShadows = 1u << 3;
 const uint kSpecBitHasExtras         = 1u << 4;
 const uint kSpecBitUseSubgroup       = 1u << 5;
+const uint kSpecBitDiscardUnlit      = 1u << 6;
+const uint kSpecBitLightShaping      = 1u << 7;
+const uint kSpecBitPassRounding      = 1u << 8;
 
 #ifdef VK_CLUSTERED_INDIRECT
 // GPU-driven Multi-Draw Indirect (REN-16): Set 0 carries per-draw indirect metadata
@@ -93,8 +96,10 @@ struct ClusteredLightRecord {
     uvec4 meta; // x=falloffIdx|(projIdx<<16), y=(localSh+1)|((globalSh+1)<<16), z=lightFlags, w=spectrum
 };
 
-layout(set = 4, binding = 1, std430) readonly buffer ClusteredLightsBuffer {
-    ClusteredLightRecord lights[];
+// Uniform blocks, not storage buffers: the loop reads ten vectors per light and
+// three times as many for a shadow, and uniform reads have a cache of their own.
+layout(set = 4, binding = 1, std140) uniform ClusteredLightsBuffer {
+    ClusteredLightRecord lights[256];
 } lightBuf;
 
 struct ClusteredShadowRecord {
@@ -117,8 +122,8 @@ struct ClusteredShadowRecord {
     uvec4 meta; // x=kind (1=proj, 2=point), y=mapSlotIndex, z=flags, w=0
 };
 
-layout(set = 4, binding = 2, std430) readonly buffer ClusteredShadowsBuffer {
-    ClusteredShadowRecord shadows[];
+layout(set = 4, binding = 2, std140) uniform ClusteredShadowsBuffer {
+    ClusteredShadowRecord shadows[128];
 } shadowBuf;
 
 layout(set = 4, binding = 3, std430) readonly buffer ClusteredGridBuffer {
@@ -181,11 +186,23 @@ layout(location = 7) in vec3 vVertexColor;
 layout(location = 8) in vec2 vDepthAndLocalZ;
 layout(location = 9) in vec3 vShadowWorldNormal;
 layout(location = 10) in vec3 vLocalPos;
+layout(location = 12) in vec3 vViewDirTangent;
+layout(location = 13) in vec3 vToViewTangent;
 
 layout(location = 0) out vec4 outColor;
 #ifdef VK_HDR_DOMAIN_MRT
 layout(location = 1) out vec4 outPBRColor;
 #endif
+
+// A pixel no light reaches. The pass adds onto the scene, so writing its zero
+// is a blend, one per sample and target, that changes nothing.
+void ClusteredWriteUnlit() {
+    if ((kSpecFlags & kSpecBitDiscardUnlit) != 0u) discard;
+    outColor = vec4(0.0);
+#ifdef VK_HDR_DOMAIN_MRT
+    outPBRColor = vec4(0.0);
+#endif
+}
 
 // Light flags
 const uint kLightFlagAmbient          = 1u << 0;
@@ -249,6 +266,23 @@ vec3 ClusteredDebugHeatmap(uint count) {
     if (t < 0.333) return mix(c0, c1, t * 3.0);
     if (t < 0.666) return mix(c1, c2, (t - 0.333) * 3.0);
     return mix(c2, c3, (t - 0.666) * 3.0);
+}
+
+// ---------------------------------------------------------------------------
+// The classic pass blends every light on its own into eight bits per channel, so
+// each contribution is rounded to a whole step and less than half a step is
+// lost. Added up unrounded, a surface in the reach of many lights is brighter.
+// ---------------------------------------------------------------------------
+const float kPassSteps = 255.0;
+
+bool ClusteredLostInRounding(vec3 contribution) {
+    return (kSpecFlags & kSpecBitPassRounding) != 0u
+        && max(contribution.r, max(contribution.g, contribution.b)) * kPassSteps < 0.5;
+}
+
+vec3 ClusteredPassContribution(vec3 contribution) {
+    return (kSpecFlags & kSpecBitPassRounding) != 0u
+        ? floor(contribution * kPassSteps + 0.5) * (1.0 / kPassSteps) : contribution;
 }
 
 // ---------------------------------------------------------------------------
@@ -588,6 +622,8 @@ float ClusteredSampleProjCascade(uint shIdx, uint mapSlot, int c, vec4 shadowCoo
     vec4 atlasRect = shadowBuf.shadows[shIdx].atlasRects[c];
     vec4 texelSize = shadowBuf.shadows[shIdx].texelSize;
     vec4 filterParams = shadowBuf.shadows[shIdx].filterParams;
+    // What every map of this class has, so that the other filters fall away.
+    if (kSpecProjFilterMode == 1u) filterParams.yzw = vec3(9.0, 2.0, 2.0);
     vec4 pcssParams = shadowBuf.shadows[shIdx].pcssParams;
     vec4 biasParams = shadowBuf.shadows[shIdx].biasParams;
     vec4 unionAndFade = shadowBuf.shadows[shIdx].unionAndFade;
@@ -1030,13 +1066,14 @@ void ClusteredEvaluatePointShadow(uint shIdx, vec3 worldPos, vec3 shadowNormal,
     float bias = max(max(biasParams.x + biasParams.y * sinTheta, 0.0), max(biasParams.z * (1.0 + slopeBias), 0.0));
 
     float texelScale = filterParams.w;
-    bool hwCompare = samplingParams.x > 0.5;
+    bool hwCompare = kSpecPointFilterMode >= 2u || samplingParams.x > 0.5;
     float shadowFade = clamp(samplingParams.z, 0.0, 1.0);
     float filterRadius = filterParams.x;
 
-    if (kSpecPointFilterMode != 0u && (filterRadius <= 0.0 || texelScale <= 0.0)) {
+    if (kSpecPointFilterMode == 1u && (filterRadius <= 0.0 || texelScale <= 0.0)) {
         outShadowVis = ClusteredPointFilteredCompare(cubeSlot, hwCompare, shadowFade, rcvrPlane, direction, depth, bias, texelScale);
-    } else if (kSpecPointFilterMode == 0u || (hwCompare && filterParams.z < 0.5 && filterParams.y > 5.0 && filterParams.y <= 9.0
+    } else if (kSpecPointFilterMode == 0u || (kSpecPointFilterMode == 1u && hwCompare
+            && filterParams.z < 0.5 && filterParams.y > 5.0 && filterParams.y <= 9.0
             && abs(filterRadius - 1.0) < 0.01)) {
         // Shipped default 9-tap hardware grid (exact match with SamplePointShadowGrid)
         vec3 face, axisS, axisT;
@@ -1130,7 +1167,7 @@ void ClusteredEvaluatePointShadow(uint shIdx, vec3 worldPos, vec3 shadowNormal,
         vec3 tapT = tangent * tap;
         vec3 tapB = bitangent * tap;
 
-        if (filterParams.z > 1.5) {
+        if (kSpecPointFilterMode == 1u && filterParams.z > 1.5) {
             if (filterParams.y <= 1.0) {
                 outShadowVis = ClusteredPointFilteredCompare(cubeSlot, hwCompare, shadowFade, rcvrPlane, direction, depth, bias, texelScale);
             } else {
@@ -1152,7 +1189,7 @@ void ClusteredEvaluatePointShadow(uint shIdx, vec3 worldPos, vec3 shadowNormal,
             }
         } else {
             float result = ClusteredPointFilteredCompare(cubeSlot, hwCompare, shadowFade, rcvrPlane, direction, depth, bias, texelScale);
-            if (filterParams.y <= 1.0) {
+            if (kSpecPointFilterMode == 1u && filterParams.y <= 1.0) {
                 outShadowVis = result;
             } else {
                 mat2 rot = mat2(1.0, 0.0, 0.0, 1.0);
@@ -1161,7 +1198,7 @@ void ClusteredEvaluatePointShadow(uint shIdx, vec3 worldPos, vec3 shadowNormal,
                     float s = sin(angle), c = cos(angle);
                     rot = mat2(c, s, -s, c);
                 }
-                if (filterParams.y <= 5.0) {
+                if (kSpecPointFilterMode == 3u || (kSpecPointFilterMode == 1u && filterParams.y <= 5.0)) {
                     vec2 o1 = rot * kShadowFiveTapRingA;
                     vec2 o2 = rot * kShadowFiveTapRingB;
                     result += ClusteredPointFilteredCompare(cubeSlot, hwCompare, shadowFade, rcvrPlane, SafeNormalize(direction + tapT * o1.x + tapB * o1.y), depth, bias, texelScale);
@@ -1186,7 +1223,7 @@ void ClusteredEvaluatePointShadow(uint shIdx, vec3 worldPos, vec3 shadowNormal,
                     result += ClusteredPointFilteredCompare(cubeSlot, hwCompare, shadowFade, rcvrPlane, SafeNormalize(direction + tapT * o6.x + tapB * o6.y), depth, bias, texelScale);
                     result += ClusteredPointFilteredCompare(cubeSlot, hwCompare, shadowFade, rcvrPlane, SafeNormalize(direction + tapT * o7.x + tapB * o7.y), depth, bias, texelScale);
                     result += ClusteredPointFilteredCompare(cubeSlot, hwCompare, shadowFade, rcvrPlane, SafeNormalize(direction + tapT * o8.x + tapB * o8.y), depth, bias, texelScale);
-                    if (filterParams.y <= 9.0) {
+                    if (kSpecPointFilterMode == 1u && filterParams.y <= 9.0) {
                         outShadowVis = result * (1.0 / 9.0);
                     } else {
                         vec2 o9  = rot * vec2( 0.507431,  0.064425);

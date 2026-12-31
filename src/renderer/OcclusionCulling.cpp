@@ -678,7 +678,9 @@ is out of sight takes part in the choice, so none of it may be missing.
 */
 static bool R_Occ_FeaturesShareTheView( void ) {
 #ifdef OPENQ4_RENDERER_VK_MODULE
-	if ( r_vkClusteredForwardPlus.GetBool() ) {
+	// Which lights it takes decides how a surface is drawn, not how it looks. The
+	// automatic mode (1) is there to be faster, so it does not turn this off.
+	if ( r_vkClusteredForwardPlus.GetInteger() >= 2 ) {
 		return true;
 	}
 #else

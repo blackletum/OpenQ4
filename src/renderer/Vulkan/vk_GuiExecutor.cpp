@@ -52,6 +52,7 @@
 #endif
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -4422,12 +4423,155 @@ VkPipeline VK_Exec_CreateRTShadowInteractionPipeline( VkShaderModule vertModule,
 				layout, false, false, target ) );
 }
 
+/*
+====================
+Background builds of clustered pipelines
+
+A clustered fragment shader compiles long enough to be seen as a hitch, and
+which variants a room needs is only known when it is drawn. The automatic mode
+of clustered lighting asks for them here and draws with another variant until
+they are built. One thread does it, into a cache of its own: the device's cache
+belongs to the thread that records the frame.
+====================
+*/
+struct vkClusteredPipelineJob_t {
+	vkSpecialPipelineKind_t	kind;
+	vkPipelineTarget_t		target;
+	uint64_t				specKey;
+	VkShaderModule			vertModule;
+	VkShaderModule			fragModule;
+	VkPipelineLayout		layout;
+	vkPostSpecInfo_t		fragSpec;
+	VkPipeline				pipeline;
+	bool					built;
+};
+
+struct vkClusteredPipelineBuilder_t {
+	std::thread							worker;
+	std::mutex							mutex;
+	std::condition_variable				wake;
+	std::vector<vkClusteredPipelineJob_t> jobs;		// a failed one stays, so that nothing asks for it again
+	VkPipelineCache						cache = VK_NULL_HANDLE;
+	bool								stop = false;
+};
+static vkClusteredPipelineBuilder_t vkClusteredPipelineBuilder;
+
+static VkPipeline VK_Exec_BuildClusteredPipeline( VkShaderModule vertModule, VkShaderModule fragModule,
+		VkPipelineLayout layout, const vkPipelineTarget_t &target, const vkPostSpecInfo_t &fragSpec,
+		VkPipelineCache cache ) {
+	VkVertexInputBindingDescription binding;
+	VkVertexInputAttributeDescription attrs[ 6 ];
+	VkPipelineVertexInputStateCreateInfo vertexInput;
+	VK_Exec_InteractionVertexInput( binding, attrs, vertexInput );
+	return VK_Exec_CreatePipeline( vertModule, fragModule, &vertexInput,
+			GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE,
+			layout, false, false, target,
+			false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, VK_POLYGON_MODE_FILL,
+			cache, &fragSpec );
+}
+
+static void VK_Exec_ClusteredPipelineWorker( void ) {
+	vkClusteredPipelineBuilder_t &builder = vkClusteredPipelineBuilder;
+	std::unique_lock<std::mutex> lock( builder.mutex );
+	while ( !builder.stop ) {
+		size_t next = 0;
+		while ( next < builder.jobs.size() && builder.jobs[ next ].built ) {
+			++next;
+		}
+		if ( next == builder.jobs.size() ) {
+			builder.wake.wait( lock );
+			continue;
+		}
+		const vkClusteredPipelineJob_t job = builder.jobs[ next ];
+		lock.unlock();
+		const VkPipeline pipeline = VK_Exec_BuildClusteredPipeline( job.vertModule, job.fragModule,
+				job.layout, job.target, job.fragSpec, builder.cache );
+		lock.lock();
+		// Finished jobs may have been taken meanwhile, but this one was not finished.
+		for ( vkClusteredPipelineJob_t &waiting : builder.jobs ) {
+			if ( !waiting.built && waiting.kind == job.kind && waiting.specKey == job.specKey
+					&& VK_Exec_PipelineTargetsMatch( waiting.target, job.target ) ) {
+				waiting.pipeline = pipeline;
+				waiting.built = true;
+				break;
+			}
+		}
+	}
+}
+
+// Moves what the worker finished into the pipeline set, then queues the job if it is new.
+static void VK_Exec_QueueClusteredPipeline( const vkClusteredPipelineJob_t &job ) {
+	vkClusteredPipelineBuilder_t &builder = vkClusteredPipelineBuilder;
+	if ( builder.cache == VK_NULL_HANDLE ) {
+		VkPipelineCacheCreateInfo pcci = {};
+		pcci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+		if ( vkCreatePipelineCache( vkCtx.device, &pcci, NULL, &builder.cache ) != VK_SUCCESS ) {
+			builder.cache = VK_NULL_HANDLE;
+			return;
+		}
+	}
+	bool known = false;
+	{
+		std::lock_guard<std::mutex> lock( builder.mutex );
+		for ( size_t i = 0; i < builder.jobs.size(); ) {
+			vkClusteredPipelineJob_t &entry = builder.jobs[ i ];
+			known = known || ( entry.kind == job.kind && entry.specKey == job.specKey
+					&& VK_Exec_PipelineTargetsMatch( entry.target, job.target ) );
+			if ( entry.pipeline == VK_NULL_HANDLE ) {
+				++i;
+				continue;
+			}
+			(void)VK_Exec_StoreSpecialPipeline( entry.kind, entry.target, entry.pipeline, entry.specKey );
+			builder.jobs.erase( builder.jobs.begin() + i );
+		}
+		if ( !known ) {
+			builder.jobs.push_back( job );
+		}
+	}
+	if ( !known ) {
+		if ( !builder.worker.joinable() ) {
+			builder.stop = false;
+			builder.worker = std::thread( VK_Exec_ClusteredPipelineWorker );
+		}
+		builder.wake.notify_one();
+	}
+}
+
+void VK_Exec_StopClusteredPipelineBuilds( void ) {
+	vkClusteredPipelineBuilder_t &builder = vkClusteredPipelineBuilder;
+	{
+		std::lock_guard<std::mutex> lock( builder.mutex );
+		builder.stop = true;
+	}
+	builder.wake.notify_one();
+	if ( builder.worker.joinable() ) {
+		builder.worker.join();
+	}
+	builder.stop = false;
+	if ( vkCtx.device != VK_NULL_HANDLE ) {
+		for ( const vkClusteredPipelineJob_t &job : builder.jobs ) {
+			if ( job.pipeline != VK_NULL_HANDLE ) {
+				vkDestroyPipeline( vkCtx.device, job.pipeline, NULL );
+			}
+		}
+		if ( builder.cache != VK_NULL_HANDLE ) {
+			if ( vkCtx.pipelineCache != VK_NULL_HANDLE ) {
+				(void)vkMergePipelineCaches( vkCtx.device, vkCtx.pipelineCache, 1, &builder.cache );
+			}
+			vkDestroyPipelineCache( vkCtx.device, builder.cache, NULL );
+		}
+	}
+	builder.jobs.clear();
+	builder.cache = VK_NULL_HANDLE;
+}
+
+// background: a missing pipeline is built by the worker, and until then this returns none.
 VkPipeline VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModule,
 		VkShaderModule fragModule, VkShaderModule hdrFragModule,
 		VkPipelineLayout layout, bool isPBR,
 		uint32_t specFlags, uint32_t projFilterMode,
 		uint32_t pointFilterMode, uint32_t debugMode,
-		bool indirect ) {
+		bool indirect, bool background ) {
 	const vkPipelineTarget_t target = VK_Exec_CurrentPipelineTarget();
 	const vkSpecialPipelineKind_t kind = indirect
 			? ( isPBR ? VK_SPECIAL_CLUSTERED_PBR_INDIRECT : VK_SPECIAL_CLUSTERED_CLASSIC_INDIRECT )
@@ -4447,11 +4591,6 @@ VkPipeline VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModule
 		return VK_NULL_HANDLE;
 	}
 
-	VkVertexInputBindingDescription binding;
-	VkVertexInputAttributeDescription attrs[ 6 ];
-	VkPipelineVertexInputStateCreateInfo vertexInput;
-	VK_Exec_InteractionVertexInput( binding, attrs, vertexInput );
-
 	vkPostSpecInfo_t fragSpec;
 	fragSpec.count = 4;
 	fragSpec.values[ 0 ] = static_cast<int32_t>( specFlags );
@@ -4459,12 +4598,20 @@ VkPipeline VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModule
 	fragSpec.values[ 2 ] = static_cast<int32_t>( pointFilterMode );
 	fragSpec.values[ 3 ] = static_cast<int32_t>( debugMode );
 
+	if ( background ) {
+		vkClusteredPipelineJob_t job = {};
+		job.kind = kind;
+		job.target = target;
+		job.specKey = specKey;
+		job.vertModule = vertModule;
+		job.fragModule = chosenFrag;
+		job.layout = layout;
+		job.fragSpec = fragSpec;
+		VK_Exec_QueueClusteredPipeline( job );
+		return VK_Exec_FindSpecialPipeline( kind, target, specKey );
+	}
 	return VK_Exec_StoreSpecialPipeline( kind, target,
-			VK_Exec_CreatePipeline( vertModule, chosenFrag, &vertexInput,
-				GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE,
-				layout, false, false, target,
-				false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, VK_POLYGON_MODE_FILL,
-				VK_NULL_HANDLE, &fragSpec ),
+			VK_Exec_BuildClusteredPipeline( vertModule, chosenFrag, layout, target, fragSpec, VK_NULL_HANDLE ),
 			specKey );
 }
 
@@ -4502,6 +4649,11 @@ VkPipeline VK_Exec_CreateGpuDrivenDepthPipeline( VkShaderModule vertModule,
 			VK_Exec_CreatePipeline( vertModule, fragModule, &vertexInput,
 				blendBits, layout, false, false, target ),
 			specKey );
+}
+
+VkFormat VK_Exec_ActiveColorFormat( void ) {
+	const vkPipelineTarget_t target = VK_Exec_CurrentPipelineTarget();
+	return target.colorCount > 0 && !target.hdrAccumulation ? target.colorFormats[ 0 ] : VK_FORMAT_UNDEFINED;
 }
 
 VkFormat VK_Exec_ActiveDepthFormat( void ) {
@@ -7810,6 +7962,7 @@ extern void VK_Interactions_ReleaseParallelScratch( void );
 
 void VK_GuiExecutor_Shutdown( void ) {
 	VK_GuiExecutor_StopAsyncPipelineWarmup( false );
+	VK_Exec_StopClusteredPipelineBuilds();
 	vkPBRDescriptorCheckpoint.active = false;
 	VK_Exec_ReleaseDepthParallelScratch();
 	VK_Interactions_ReleaseParallelScratch();

@@ -905,6 +905,7 @@ jobs:
             tools/tests/renderer_surface_buffer.py \
             tools/tests/renderer_surface_buffer_contract.py \
             tools/tests/renderer_vk07_diagnostics_capture.py \
+            tools/tests/renderer_vulkan_clustered_lighting.py \
             tools/tests/renderer_vulkan_hdr_combinations.py \
             tools/tests/renderer_vulkan_material_parity.py \
             tools/tests/renderer_vulkan_state_cache.py \
@@ -1519,6 +1520,7 @@ jobs:
           python tools/apple/validate_ios_qualification_report.py --self-test
           python tools/tests/core09_fast_map_contract.py
           python tools/tests/keyboard_international_contract.py
+          python tools/tests/renderer_vulkan_clustered_lighting.py
           python tools/tests/renderer_vulkan_state_cache.py
           python tools/tests/renderer_vulkan_vk07_contract.py
           python tools/tests/renderer_vulkan_vk08_contract.py

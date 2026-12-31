@@ -4,11 +4,13 @@
 // frustum cluster AABBs, conservative 6-plane light binning, and scissor bounds.
 
 #include "../../../src/renderer/Vulkan/VulkanClusteredMath.h"
+#include "../../../src/renderer/Vulkan/VulkanClusteredCost.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -355,6 +357,94 @@ void TestConservativeBinningZeroFalseNegatives( void ) {
 	++g_passed;
 }
 
+// clustered_interaction.vert splits the classic pass's interpolated light vector
+// into a part for the eye and the tangents taken through the model matrix.
+void TestLightVectorFromEye( void ) {
+	g_case = "light_vector_from_eye";
+	std::mt19937 rng( 4711u );
+	std::uniform_real_distribution<float> unit( -1.0f, 1.0f );
+	for ( int trial = 0; trial < 200; ++trial ) {
+		float model[ 16 ] = {};
+		for ( int column = 0; column < 3; ++column ) {
+			const float scale = trial % 2 == 0 ? 1.0f : 0.25f + 2.0f * std::fabs( unit( rng ) );
+			for ( int row = 0; row < 3; ++row ) {
+				model[ column * 4 + row ] = unit( rng ) * scale;		// scaled and sheared
+			}
+			model[ 12 + column ] = 4000.0f * unit( rng );
+		}
+		model[ 15 ] = 1.0f;
+		float eye[ 3 ], light[ 3 ], vertex[ 3 ], tangent[ 3 ];
+		for ( int i = 0; i < 3; ++i ) {
+			eye[ i ] = model[ 12 + i ] + 900.0f * unit( rng );
+			light[ i ] = model[ 12 + i ] + 900.0f * unit( rng );
+			vertex[ i ] = 300.0f * unit( rng );
+			tangent[ i ] = unit( rng );
+		}
+		float localEye[ 3 ], localLight[ 3 ];
+		VK_Clustered_GlobalPointToLocal( model, eye, localEye );
+		VK_Clustered_GlobalPointToLocal( model, light, localLight );
+		float classic = 0.0f, clustered = 0.0f;
+		for ( int i = 0; i < 3; ++i ) {
+			classic += tangent[ i ] * ( localLight[ i ] - vertex[ i ] );
+			clustered += tangent[ i ] * ( localEye[ i ] - vertex[ i ] );
+			const float modelTangent = model[ i ] * tangent[ 0 ] + model[ 4 + i ] * tangent[ 1 ] + model[ 8 + i ] * tangent[ 2 ];
+			clustered += modelTangent * ( light[ i ] - eye[ i ] );
+		}
+		Require( Near( classic, clustered, 0.05f ), "the clustered light vector is not the classic one" );
+	}
+	++g_passed;
+}
+
+void TestDepthSpan( void ) {
+	g_case = "depth_span";
+	float n = 0.0f, f = 0.0f;
+	VK_Clustered_ChooseDepthSpan( 40000.0f, 3000.0f, n, f );
+	Require( n == 16.0f && f == 3000.0f, "a sun stretched the slices beyond the surfaces" );
+	VK_Clustered_ChooseDepthSpan( 900.0f, 3000.0f, n, f );
+	Require( f == 900.0f, "surfaces beyond every light stretched the slices" );
+	VK_Clustered_ChooseDepthSpan( 40.0f, 60.0f, n, f );
+	Require( f == 512.0f, "a small room must keep a usable span" );
+	VK_Clustered_ChooseDepthSpan( 1.0e6f, 1.0e6f, n, f );
+	Require( f == 32768.0f, "the span is not limited" );
+
+	// Every lit point up to the farthest surface has to find its light, also in
+	// front of the near end and around the farthest surface.
+	const float proj[ 4 ] = { 1.0f, 16.0f / 9.0f, 0.0f, 0.0f };
+	const struct { float x0, x1, y0, y1, d0, d1, surface; } cases[] = {
+		{ -9.0f, 7.0f, -4.0f, 6.0f, 1.0f, 30.0f, 300.0f },			// nearer than the near end
+		{ -300.0f, 500.0f, -200.0f, 150.0f, 400.0f, 900.0f, 700.0f },	// reaches past the surfaces
+		{ -9000.0f, 9000.0f, -9000.0f, 9000.0f, -9000.0f, 40000.0f, 5000.0f },	// a sun around everything
+	};
+	for ( const auto &c : cases ) {
+		const vkClusteredBinLight_t light = MakeEyeBoxLight( c.x0, c.x1, c.y0, c.y1, -c.d1, -c.d0 );
+		VK_Clustered_ChooseDepthSpan( c.d1, c.surface, n, f );
+		int lit = 0;
+		for ( int i = 0; i < 40 * 21 * 21; ++i ) {
+			const float reach = c.d1 < c.surface ? c.d1 : c.surface;
+			const float from = c.d0 > 0.5f ? c.d0 : 0.5f;
+			const float d = from + ( reach - from ) * static_cast<float>( i % 40 ) / 39.0f;
+			const float nx = -0.99f + 1.98f * static_cast<float>( ( i / 40 ) % 21 ) / 20.0f;
+			const float ny = -0.99f + 1.98f * static_cast<float>( i / ( 40 * 21 ) ) / 20.0f;
+			const float ex = nx * d / proj[ 0 ], ey = ny * d / proj[ 1 ];
+			if ( ex < c.x0 || ex > c.x1 || ey < c.y0 || ey > c.y1 ) {
+				continue;
+			}
+			const uint32_t tx = static_cast<uint32_t>( ( nx * 0.5f + 0.5f ) * VK_CLUSTERED_TILES_X );
+			const uint32_t ty = static_cast<uint32_t>( ( ny * 0.5f + 0.5f ) * VK_CLUSTERED_TILES_Y );
+			const uint32_t sz = VK_Clustered_DepthSliceForZ( d, n, f, VK_CLUSTERED_SLICES_Z );
+			float zNear = 0.0f, zFar = 0.0f, boxMin[ 3 ], boxMax[ 3 ];
+			VK_Clustered_SliceDepthRange( sz, VK_CLUSTERED_SLICES_Z, n, f, zNear, zFar );
+			VK_Clustered_ComputeClusterEyeAABB( tx, ty, sz, VK_CLUSTERED_TILES_X, VK_CLUSTERED_TILES_Y,
+					VK_CLUSTERED_SLICES_Z, n, f, proj, boxMin, boxMax );
+			Require( VK_Clustered_TestLightAgainstCluster( light, tx, ty, sz, VK_CLUSTERED_SLICES_Z,
+					zNear, zFar, boxMin, boxMax ), "a lit point does not find its light" );
+			++lit;
+		}
+		Require( lit > 100, "too few lit points were tested" );
+	}
+	++g_passed;
+}
+
 void TestConcurrentDeterministicBinning( void ) {
 	g_case = "concurrent_deterministic_binning";
 	const float proj[ 4 ] = { 1.0f, 16.0f / 9.0f, 0.0f, 0.0f };
@@ -405,6 +495,158 @@ void TestConcurrentDeterministicBinning( void ) {
 	++g_passed;
 }
 
+void TestSurfaceLinkBounds( void ) {
+	g_case = "surface_link_bounds";
+	vkClusteredLinkBounds_t b;
+	std::memset( &b, 0, sizeof( b ) );
+	int rect[ 4 ] = { 5, 6, 700, 500 };
+	Require( VK_Clustered_LinkBoundsNarrow( b, rect ) && rect[ 0 ] == 5 && rect[ 3 ] == 500,
+			"a surface without links lost its scissor" );
+
+	// Two lights: the union holds both, and only narrows the surface's own rect.
+	VK_Clustered_LinkBoundsAdd( b, 100, 50, 200, 90, 0.90f, 0.95f );
+	VK_Clustered_LinkBoundsAdd( b, 150, 40, 300, 80, 0.80f, 0.92f );
+	Require( b.count == 2 && !b.wholeSurface && b.depthUsable, "ordinary links were not bounded" );
+	Require( b.rect[ 0 ] == 100 && b.rect[ 1 ] == 40 && b.rect[ 2 ] == 300 && b.rect[ 3 ] == 90,
+			"link union is not the union" );
+	Require( Near( b.depthMin, 0.80f ) && Near( b.depthMax, 0.95f ), "link depth range is not the union" );
+	int narrowed[ 4 ] = { 120, 0, 1000, 60 };
+	Require( VK_Clustered_LinkBoundsNarrow( b, narrowed ), "an overlapping surface was dropped" );
+	Require( narrowed[ 0 ] == 120 && narrowed[ 1 ] == 40 && narrowed[ 2 ] == 300 && narrowed[ 3 ] == 60,
+			"surface scissor was widened or not narrowed" );
+	int outside[ 4 ] = { 301, 0, 400, 400 };
+	Require( !VK_Clustered_LinkBoundsNarrow( b, outside ), "a surface no light reaches was kept" );
+	int touching[ 4 ] = { 300, 90, 400, 400 };
+	Require( VK_Clustered_LinkBoundsNarrow( b, touching )
+			&& touching[ 0 ] == 300 && touching[ 2 ] == 300 && touching[ 1 ] == 90 && touching[ 3 ] == 90,
+			"the last shared pixel was dropped" );
+
+	// A pair without a scissor keeps the surface whole, whatever its position.
+	vkClusteredLinkBounds_t whole = b;
+	VK_Clustered_LinkBoundsAdd( whole, 32000, 32000, -32000, -32000, 0.5f, 0.6f );
+	VK_Clustered_LinkBoundsAdd( whole, 1, 1, 2, 2, 0.5f, 0.6f );
+	int kept[ 4 ] = { 0, 0, 10, 10 };
+	Require( whole.wholeSurface && VK_Clustered_LinkBoundsNarrow( whole, kept ) && kept[ 2 ] == 10,
+			"an unscissored pair was scissored" );
+	std::memset( &whole, 0, sizeof( whole ) );
+	VK_Clustered_LinkBoundsAdd( whole, 9, 9, 3, 3, 0.5f, 0.6f );
+	VK_Clustered_LinkBoundsAdd( whole, 1, 1, 2, 2, 0.5f, 0.6f );
+	Require( whole.wholeSurface, "an unscissored first pair was forgotten" );
+
+	// One light without a depth range turns the test off for the surface.
+	vkClusteredLinkBounds_t deep = b;
+	VK_Clustered_LinkBoundsAdd( deep, 1, 1, 2, 2, 1.0f, 0.0f );
+	VK_Clustered_LinkBoundsAdd( deep, 1, 1, 2, 2, 0.1f, 0.2f );
+	Require( !deep.depthUsable, "a light without a depth range was bounded" );
+
+	float lo = -1.0f, hi = -1.0f;
+	Require( VK_Clustered_InteractionDepthBounds( 0.80f, 0.95f, lo, hi ) && lo < 0.80f && hi > 0.95f
+			&& lo > 0.79f && hi < 0.96f, "depth bounds are not a small padding" );
+	Require( VK_Clustered_InteractionDepthBounds( -0.5f, 0.5f, lo, hi ) && lo == 0.0f && hi > 0.5f,
+			"depth bounds left the 0..1 range" );
+	Require( VK_Clustered_InteractionDepthBounds( 0.5f, 7.0f, lo, hi ) && hi == 1.0f,
+			"depth bounds left the 0..1 range" );
+	Require( !VK_Clustered_InteractionDepthBounds( 0.0f, 1.0f, lo, hi ), "bounds that keep everything were set" );
+	Require( !VK_Clustered_InteractionDepthBounds( 0.5f, 0.5f, lo, hi ), "an empty range was set" );
+
+	const int area[ 4 ] = { 10, 10, 19, 19 };
+	Require( VK_Clustered_SharedPixels( area, 10, 10, 19, 19 ) == 100.0f, "a rectangle lost its own pixels" );
+	Require( VK_Clustered_SharedPixels( area, 0, 0, 10, 10 ) == 1.0f, "a shared corner is one pixel" );
+	Require( VK_Clustered_SharedPixels( area, 0, 0, 100, 14 ) == 50.0f, "a covering rectangle was not clipped" );
+	Require( VK_Clustered_SharedPixels( area, 20, 10, 30, 19 ) == 0.0f, "separate rectangles share pixels" );
+	++g_passed;
+}
+
+void TestClusteredCost( void ) {
+	g_case = "clustered_cost";
+	const vkClusteredCostModel_t model = { 0.75f, 0.5f, 400.0f, 60000.0f };
+	// One light: the shared draw covers the same pixels with more work in each.
+	const vkClusteredSurfaceCost_t one = { 10000.0f, 10000.0f, 10000.0f, 1 };
+	Require( VK_Clustered_SurfaceSaving( model, one ) < 0.0f, "one light on a surface was a saving" );
+	// Many lights over the same pixels are what the pass is for.
+	const vkClusteredSurfaceCost_t six = { 10000.0f, 60000.0f, 60000.0f, 6 };
+	Require( VK_Clustered_SurfaceSaving( model, six ) > 0.0f, "six overlapping lights were a loss" );
+	// Lights side by side share no pixel, and clipped triangles are cheap classic draws.
+	const vkClusteredSurfaceCost_t apart = { 40000.0f, 40000.0f, 40000.0f, 2 };
+	Require( VK_Clustered_SurfaceSaving( model, apart ) < 0.0f, "lights that do not overlap were a saving" );
+	const vkClusteredSurfaceCost_t clipped = { 10000.0f, 6000.0f, 60000.0f, 6 };
+	Require( VK_Clustered_SurfaceSaving( model, clipped ) < VK_Clustered_SurfaceSaving( model, six ),
+			"clipped light triangles did not lower the saving" );
+
+	vkClusteredGovernor_t rich, poor;
+	Require( rich.Frame( 100.0f, 200.0f ), "a clear profit does not start in its first frame" );
+	Require( !poor.Frame( 100.0f, 120.0f ), "a small profit started it" );
+	for ( int i = 0; i < 1000; ++i ) {
+		Require( rich.Frame( 100.0f, 110.0f ), "a small profit does not keep it running" );
+		Require( !poor.Frame( 100.0f, 120.0f ), "a small profit started it later" );
+	}
+	// A loss has to last before it changes anything, and then it does.
+	for ( int i = 0; i < vkClusteredGovernor_t::HOLD_FRAMES - 1; ++i ) {
+		Require( rich.Frame( 100.0f, 50.0f ), "a short loss stopped it" );
+	}
+	Require( rich.Frame( 100.0f, 110.0f ), "a short loss was remembered" );
+	int changes = 0;
+	bool last = rich.Running();
+	for ( int i = 0; i < 24000; ++i ) {
+		const bool now = rich.Frame( 100.0f, ( i / 7 ) % 2 == 0 ? 0.0f : 400.0f );
+		changes += now != last ? 1 : 0;
+		last = now;
+	}
+	Require( changes == 0, "a value that swings faster than the hold switched it" );
+	for ( int i = 0; i < vkClusteredGovernor_t::HOLD_FRAMES; ++i ) {
+		(void)rich.Frame( 100.0f, 0.0f );
+	}
+	Require( !rich.Running(), "a lasting loss did not stop it" );
+	++g_passed;
+}
+
+void TestShadowFilterChoice( void ) {
+	g_case = "shadow_filter_choice";
+	const uint32_t poisson = 1u << VK_CLUSTERED_PROJ_FILTER_POISSON;
+	const uint32_t pcss9 = 1u << VK_CLUSTERED_PROJ_FILTER_PCSS9;
+	const uint32_t pcss13 = 1u << VK_CLUSTERED_PROJ_FILTER_PCSS13;
+	const uint32_t general = 1u << VK_CLUSTERED_PROJ_FILTER_GENERAL;
+	Require( VK_Clustered_ResolveProjFilter( poisson ) == VK_CLUSTERED_PROJ_FILTER_POISSON
+			&& VK_Clustered_ResolveProjFilter( pcss9 ) == VK_CLUSTERED_PROJ_FILTER_PCSS9
+			&& VK_Clustered_ResolveProjFilter( pcss13 ) == VK_CLUSTERED_PROJ_FILTER_PCSS13,
+			"one filter did not compile alone" );
+	// The wide PCSS variant tests its own tap count; the hardware path does not.
+	Require( VK_Clustered_ResolveProjFilter( pcss9 | pcss13 ) == VK_CLUSTERED_PROJ_FILTER_PCSS13,
+			"mixed PCSS widths did not take the wide one" );
+	Require( VK_Clustered_ResolveProjFilter( poisson | pcss9 ) == VK_CLUSTERED_PROJ_FILTER_GENERAL
+			&& VK_Clustered_ResolveProjFilter( poisson | pcss13 ) == VK_CLUSTERED_PROJ_FILTER_GENERAL
+			&& VK_Clustered_ResolveProjFilter( general ) == VK_CLUSTERED_PROJ_FILTER_GENERAL
+			&& VK_Clustered_ResolveProjFilter( general | pcss9 ) == VK_CLUSTERED_PROJ_FILTER_GENERAL,
+			"mixed filters did not take the general one" );
+
+	// The presets: 5 taps, 9 taps on the grid, 13 rotated taps.
+	const float texel = 1.0f / 1024.0f;
+	Require( VK_Clustered_ClassifyPointFilter( true, 1.0f, 9.0f, 0.0f, texel ) == VK_CLUSTERED_POINT_FILTER_GRID,
+			"default point settings lost their grid" );
+	Require( VK_Clustered_ClassifyPointFilter( true, 1.5f, 13.0f, 1.0f, texel ) == VK_CLUSTERED_POINT_FILTER_DISC13,
+			"13 taps did not take the disc" );
+	Require( VK_Clustered_ClassifyPointFilter( true, 1.0f, 5.0f, 0.0f, texel ) == VK_CLUSTERED_POINT_FILTER_RING5,
+			"5 taps did not take the ring" );
+	const uint32_t general1 = VK_CLUSTERED_POINT_FILTER_GENERAL;
+	Require( VK_Clustered_ClassifyPointFilter( false, 1.0f, 13.0f, 1.0f, texel ) == general1
+			&& VK_Clustered_ClassifyPointFilter( true, 0.0f, 13.0f, 1.0f, texel ) == general1
+			&& VK_Clustered_ClassifyPointFilter( true, 1.0f, 1.0f, 0.0f, texel ) == general1
+			&& VK_Clustered_ClassifyPointFilter( true, 1.0f, 13.0f, 2.0f, texel ) == general1
+			&& VK_Clustered_ClassifyPointFilter( true, 1.0f, 13.0f, 1.0f, 0.0f ) == general1
+			&& VK_Clustered_ClassifyPointFilter( true, 2.0f, 9.0f, 0.0f, texel ) == general1,
+			"settings the kernels do not cover left the general filter" );
+	for ( uint32_t a = 0u; a < 4u; ++a ) {
+		Require( VK_Clustered_ResolvePointFilter( 1u << a ) == a, "one point filter did not compile alone" );
+		for ( uint32_t c = 0u; c < 4u; ++c ) {
+			if ( a != c ) {
+				Require( VK_Clustered_ResolvePointFilter( ( 1u << a ) | ( 1u << c ) ) == general1,
+						"mixed point filters did not take the general one" );
+			}
+		}
+	}
+	++g_passed;
+}
+
 } // namespace
 
 int main( void ) {
@@ -415,6 +657,11 @@ int main( void ) {
 	TestScissorTileBounds();
 	TestConservativeBinningZeroFalseNegatives();
 	TestConcurrentDeterministicBinning();
-	std::printf( "VulkanClusteredLightingTest: %d/7 passed\n", g_passed );
+	TestSurfaceLinkBounds();
+	TestShadowFilterChoice();
+	TestClusteredCost();
+	TestDepthSpan();
+	TestLightVectorFromEye();
+	std::printf( "VulkanClusteredLightingTest: %d/12 passed\n", g_passed );
 	return 0;
 }

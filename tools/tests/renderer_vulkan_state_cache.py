@@ -355,15 +355,18 @@ def verify_source_contracts() -> None:
 	# The chain's closing depth-bounds disable must reach the cache that its
 	# per-surface enable went through; a raw disable leaves the cache believing
 	# the test is on, so the next chain's and shadow pass's enable are skipped.
-	chain_start = interactions.find('static void VK_DrawInteractionChain(')
+	# The chain walk and the clustered pass's leftovers share that ending.
+	if interactions.count('VK_Inter_BeginChainDepthBounds( ') != 3 or interactions.count('VK_Inter_EndChainDepthBounds();') != 2:
+		raise AssertionError('every walk that sets depth bounds up must end through VK_Inter_EndChainDepthBounds')
+	chain_start = interactions.find('static void VK_Inter_EndChainDepthBounds( void ) {')
 	chain_end = interactions.find('\n}\n', chain_start)
 	if chain_start < 0 or chain_end < 0:
-		raise AssertionError('VK_DrawInteractionChain not found in vk_Interactions.cpp')
+		raise AssertionError('VK_Inter_EndChainDepthBounds not found in vk_Interactions.cpp')
 	chain = interactions[chain_start:chain_end]
 	if 'vkCmdSetDepthBoundsTestEnable(' in chain:
-		raise AssertionError('VK_DrawInteractionChain must not bypass the state cache with a raw depth-bounds enable')
+		raise AssertionError('VK_Inter_EndChainDepthBounds must not bypass the state cache with a raw depth-bounds enable')
 	if 'VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );' not in chain:
-		raise AssertionError('VK_DrawInteractionChain must disable depth bounds through VK_Exec_CmdSetDepthBoundsTestEnable')
+		raise AssertionError('VK_Inter_EndChainDepthBounds must disable depth bounds through VK_Exec_CmdSetDepthBoundsTestEnable')
 
 	if 'VK_Exec_CmdSetFrontFace( cmd,' not in hooks:
 		raise AssertionError('vkSurfaceWinding_t must route front face through VK_Exec_CmdSetFrontFace')
