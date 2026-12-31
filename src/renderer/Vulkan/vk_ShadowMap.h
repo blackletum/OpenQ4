@@ -225,6 +225,10 @@ typedef struct vkShadowPassSampleResources_s {
 
 bool	VK_ShadowMap_GetPassSampleResources( const vkShadowLightState_t *lightState,
 			const vkShadowPassState_t *passState, vkShadowPassSampleResources_t &out );
+// The two cubes of a splitMovers pass, which the accessor above refuses.
+bool	VK_ShadowMap_GetSplitSampleResources( const vkShadowLightState_t *lightState,
+			const vkShadowPassState_t *passState, vkShadowPassSampleResources_t &staticOut,
+			vkShadowPassSampleResources_t &moversOut );
 bool	VK_ShadowMap_GetSharedAuxResources( VkImageView outMomentViews[ 3 ],
 			VkSampler &outMomentSampler, VkImageView &outBlueNoiseView,
 			VkSampler &outBlueNoiseSampler );

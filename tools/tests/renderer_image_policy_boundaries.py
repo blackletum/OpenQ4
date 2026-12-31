@@ -58,7 +58,7 @@ enum textureRepeat_t {TR_REPEAT,TR_CLAMP,TR_CLAMP_TO_BORDER,TR_CLAMP_TO_ZERO,TR_
 enum {TT_2D,TT_CUBIC,FMT_DEPTH,FMT_DEPTH_STENCIL,FMT_RGB565};
 enum {TT_3D=8,TT_2D_ARRAY=9};
 using textureUsage_t=int;
-enum {TD_SPECULAR,TD_DIFFUSE,TD_DEFAULT,TD_BUMP,TD_FONT,TD_HIGH_QUALITY=15,TD_PBR_COLOR,TD_MATERIAL_DATA};
+enum {TD_SPECULAR,TD_DIFFUSE,TD_DEFAULT,TD_BUMP,TD_FONT,TD_HIGH_QUALITY=15,TD_PBR_COLOR,TD_MATERIAL_DATA,TD_LIGHT,TD_LOOKUP_TABLE_MONO,TD_LOOKUP_TABLE_ALPHA,TD_LOOKUP_TABLE_RGB1,TD_LOOKUP_TABLE_RGBA};
 struct idImageOpts {int width=8,height=8,depth=1,textureType=TT_2D,format=100,numLevels=4,numMSAASamples=0;};
 struct idImage;
 struct renderImageOperation_t {
@@ -91,6 +91,9 @@ static vkSamplerKey_t vkSamplerKeys[VK_MAX_SAMPLERS]{};
 static VkSampler vkSamplers[VK_MAX_SAMPLERS]{};static int vkNumSamplers=0;
 static std::mutex vkSamplerMutex;
 static void VK_Device_ApplyAsyncComputeImageSharing(VkImageCreateInfo&,uint32_t[2]){}
+static void VK_Device_ApplyVolumetricImageSharing(VkImageCreateInfo&,uint32_t[2]){}
+static bool VK_Device_ShadowMapsSharedWithCompute(){return false;}
+static bool VK_Image_InLightNamespace(const char*){return false;}
 VkResult vkCreateSampler(VkDevice,const VkSamplerCreateInfo*,const VkAllocationCallbacks*,VkSampler* out){++native;*out=(VkSampler)(uintptr_t)1;return fail==1?VK_ERROR_OUT_OF_DEVICE_MEMORY:VK_SUCCESS;}
 // Memory blocks already held take images up to heldRoom wide, new ones any.
 static unsigned heldRoom=0;static int lastFlags=0,heldError=VK_ERROR_OUT_OF_DEVICE_MEMORY;

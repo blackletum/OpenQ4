@@ -43,6 +43,7 @@ typedef struct vkImageEntry_s {
 	// of the missing levels and stores the rest this many levels higher.
 	int				droppedLevels;
 	int				numLayers;		// 6 for cube maps, the layer count for arrays
+	bool			sharedWithCompute;	// a light image the async compute queue may sample
 	bool			isCube;
 	// The sampled view's type (2D, CUBE, 3D or 2D_ARRAY)
 	// and a volume's slice count at level 0 (1 for every other type). Only

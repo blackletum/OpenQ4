@@ -1883,6 +1883,8 @@ static bool VK_ShadowMap_EnsureResources( void ) {
 			| VK_IMAGE_USAGE_SAMPLED_BIT
 			| VK_IMAGE_USAGE_TRANSFER_SRC_BIT
 			| VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	uint32_t queueFamilies[ 2 ] = { 0u, 0u };
+	VK_Device_ApplyVolumetricImageSharing( ici, queueFamilies );
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
@@ -2065,6 +2067,8 @@ static bool VK_ShadowMap_CreatePointCube( vkPointShadowCube_t &cube, const int r
 	// and either pool can supply either role.
 	ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
 			| VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	uint32_t queueFamilies[ 2 ] = { 0u, 0u };
+	VK_Device_ApplyVolumetricImageSharing( ici, queueFamilies );
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
@@ -2982,6 +2986,8 @@ static bool VK_ShadowMap_EnsureProjectedCacheImage( const int index,
 	ici.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT
 			| VK_IMAGE_USAGE_TRANSFER_DST_BIT
 			| VK_IMAGE_USAGE_SAMPLED_BIT;
+	uint32_t queueFamilies[ 2 ] = { 0u, 0u };
+	VK_Device_ApplyVolumetricImageSharing( ici, queueFamilies );
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
@@ -3906,6 +3912,8 @@ static bool VK_ShadowMap_EnsureComposeTileImage( vkProjectedComposeTile_t &tile,
 	ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
 			| VK_IMAGE_USAGE_TRANSFER_DST_BIT
 			| VK_IMAGE_USAGE_SAMPLED_BIT;
+	uint32_t queueFamilies[ 2 ] = { 0u, 0u };
+	VK_Device_ApplyVolumetricImageSharing( ici, queueFamilies );
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
@@ -11860,6 +11868,19 @@ void VK_ShadowMap_DebugOverlayDraw( const viewDef_t *viewDef ) {
 	VK_ShadowMap_OverlayString( draw, panelX, statsY + 30.0f, 0.8f, textColor, line4 );
 
 	VK_Exec_SetViewScissor( draw.cmd, viewDef, fbHeight );
+}
+
+bool VK_ShadowMap_GetSplitSampleResources( const vkShadowLightState_t *lightState,
+		const vkShadowPassState_t *passState, vkShadowPassSampleResources_t &staticOut, vkShadowPassSampleResources_t &moversOut ) {
+	if ( passState == NULL || !passState->splitMovers ) {
+		return false;
+	}
+	// cubeIndex names the movers cube and cacheEntry the resident one
+	vkShadowPassState_t cube = *passState;
+	cube.splitMovers = false;
+	const bool haveMovers = VK_ShadowMap_GetPassSampleResources( lightState, &cube, moversOut );
+	cube.cubeIndex = -1;
+	return haveMovers && VK_ShadowMap_GetPassSampleResources( lightState, &cube, staticOut );
 }
 
 bool VK_ShadowMap_GetPassSampleResources( const vkShadowLightState_t *lightState,

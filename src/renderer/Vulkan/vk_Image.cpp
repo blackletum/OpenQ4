@@ -1370,6 +1370,11 @@ bool idImage::ReadLevelBytes( int level, idList<byte> &bytes, bool decodeRGBA8 )
 	return VK_Exec_ReadImageLevel( this, level, (int)levelBytes, bytes );
 }
 
+// The folders of the stock light images (R_IsQ4LightImageNamespace).
+static bool VK_Image_InLightNamespace( const char *name ) {
+	return idStr::Icmpn( name, "lights/", 7 ) == 0 || idStr::Icmpn( name, "gfx/lights/", 11 ) == 0;
+}
+
 /*
 ====================
 idImage::AllocImage
@@ -1500,6 +1505,20 @@ void idImage::AllocImage( void ) {
 	if ( isDepth && samples == VK_SAMPLE_COUNT_1_BIT && !isCube && !isVolume ) {
 		VK_Device_ApplyAsyncComputeImageSharing( ici, asyncComputeFamilies );
 	}
+	// What a light projects: its cookie, its falloff or a profile table, and
+	// the small generated images (white, no falloff) that stand in for them.
+	// Any other image may be in a light material as well: a "highquality" hint
+	// changes the usage of a cookie, which its name still gives away, and a map's
+	// own materials name block compressed images, which have no further
+	// compression that a GPU would drop when queues share them.
+	const bool lightImage = !isDepth && !isCube && !isLayered
+			&& ( info.blockDim > 1 || VK_Image_InLightNamespace( GetName() )
+				|| usage == TD_LIGHT || usage == TD_LOOKUP_TABLE_MONO || usage == TD_LOOKUP_TABLE_ALPHA
+				|| usage == TD_LOOKUP_TABLE_RGB1 || usage == TD_LOOKUP_TABLE_RGBA
+				|| ( !IsFileBacked() && opts.width * opts.height <= 64 * 64 ) );
+	if ( lightImage ) {
+		VK_Device_ApplyVolumetricImageSharing( ici, asyncComputeFamilies );
+	}
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
@@ -1602,6 +1621,7 @@ void idImage::AllocImage( void ) {
 	entry.numMips = (int)ici.mipLevels;
 	entry.droppedLevels = droppedLevels;
 	entry.numLayers = numLayers;
+	entry.sharedWithCompute = lightImage && VK_Device_ShadowMapsSharedWithCompute();
 	entry.isCube = isCube;
 	entry.viewType = viewType;
 	entry.depth = isVolume ? layeredDepth : 1;

@@ -54,6 +54,8 @@
 #include "VulkanFramePacing.h"
 #include "VulkanPipelineCacheStore.h"
 #include "VulkanPipelineReplay.h"
+#include "VulkanGpuFrameTiming.h"
+#include "vk_VolumetricCompute.h"
 #include "vk_ExecutorHooks.h"
 #include "../FrameStall.h"
 #include "vk_ParallelRecordBench.h"
@@ -105,6 +107,10 @@ static idCVar r_vkAsyncComputeSkinning( "r_vkAsyncComputeSkinning", "1", CVAR_RE
 	"dispatch Vulkan GPU skinning compute workloads on the dedicated async compute queue via timeline semaphores (VK-09)" );
 static idCVar r_vkAsyncComputeRT( "r_vkAsyncComputeRT", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
 	"dispatch Vulkan ray-tracing BLAS/TLAS builds/refits and light-grid compute on the dedicated async compute queue via timeline semaphores (VK-09)" );
+static idCVar r_vkAsyncComputeVolumetrics( "r_vkAsyncComputeVolumetrics", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
+	"march volumetric lighting on the async compute queue while the graphics queue shades the view (needs r_vkVolumetricCompute); turning it on takes effect at the next vid_restart" );
+static idCVar r_vkAsyncComputeLoopback( "r_vkAsyncComputeLoopback", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT,
+	"test the async compute paths without a compute queue, also on a GPU that has none: their work goes to the graphics queue in the order it was submitted" );
 
 static std::mutex vkProfilerStatsMutex;
 static vkParallelRecordStats_t vkParallelStats;
@@ -3575,7 +3581,12 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 			&& selected.hasDedicatedTransferQueue
 			&& vrDevice < 0
 			&& selected.transferQueueFamily != vkCtx.graphicsQueueFamily;
-	const bool wantDedicatedCompute = selected.hasDedicatedComputeQueue
+	// r_vkAsyncComputeLoopback: the graphics queue stands in for the compute
+	// queue. One thread submits to both, and every wait names a value whose
+	// signal was submitted before it, so sharing the queue cannot lock up.
+	const bool loopbackCompute = r_vkAsyncComputeLoopback.GetBool()
+			&& selected.hasTimelineSemaphore && vrDevice < 0;
+	const bool wantDedicatedCompute = !loopbackCompute && selected.hasDedicatedComputeQueue
 			&& selected.hasTimelineSemaphore
 			&& vrDevice < 0
 			&& selected.computeQueueFamily != vkCtx.graphicsQueueFamily
@@ -3960,7 +3971,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		common->Printf( "Vulkan: presented-frame timing %s\n", presentTiming ? "enabled (VK_KHR_present_wait)" : "unavailable on this device" );
 	}
 	const bool enableLowLatency2 = candidateLowLatency2 && enablePresentId;
-	const bool enableTimelineSemaphore = selected.hasTimelineSemaphore && ( enableLowLatency2 || wantDedicatedCompute );
+	const bool enableTimelineSemaphore = selected.hasTimelineSemaphore && ( enableLowLatency2 || wantDedicatedCompute || loopbackCompute );
 	if ( enableTimelineSemaphore ) {
 		features12.timelineSemaphore = VK_TRUE;
 	}
@@ -4363,9 +4374,10 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 			&& vkWaitSemaphores != NULL
 			&& vkGetSemaphoreCounterValue != NULL;
 	vkCtx.dedicatedComputeQueueActive = false;
-	if ( wantDedicatedCompute && vkCtx.timelineSemaphoreEnabled ) {
+	vkCtx.volumetricImageSharing = false;
+	if ( ( wantDedicatedCompute || loopbackCompute ) && vkCtx.timelineSemaphoreEnabled ) {
 		vkGetDeviceQueue( vkCtx.device, vkCtx.computeQueueFamily, 0, &vkCtx.computeQueue );
-		if ( vkCtx.computeQueue != VK_NULL_HANDLE ) {
+		if ( vkCtx.computeQueue != VK_NULL_HANDLE && !loopbackCompute ) {
 			VK_Debug_SetObjectName( VK_OBJECT_TYPE_QUEUE, (uint64_t)vkCtx.computeQueue, "openQ4.computeQueue" );
 		}
 	}
@@ -4471,7 +4483,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	}
 
 	// Dedicated async compute queue pools + Vulkan 1.2 timeline semaphores (VK-09).
-	if ( wantDedicatedCompute && vkCtx.computeQueue != VK_NULL_HANDLE && vkCtx.timelineSemaphoreEnabled ) {
+	if ( ( wantDedicatedCompute || loopbackCompute ) && vkCtx.computeQueue != VK_NULL_HANDLE && vkCtx.timelineSemaphoreEnabled ) {
 		bool computeOk = true;
 		VkSemaphoreTypeCreateInfo timelineType;
 		memset( &timelineType, 0, sizeof( timelineType ) );
@@ -4532,8 +4544,16 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		}
 		if ( computeOk ) {
 			vkCtx.dedicatedComputeQueueActive = true;
-			common->Printf( "Vulkan: dedicated async compute queue active (compute family %u <-> graphics family %u, timeline semaphores ready, r_vkAsyncCompute=%d)\n",
-					vkCtx.computeQueueFamily, vkCtx.graphicsQueueFamily, r_vkAsyncCompute.GetBool() ? 1 : 0 );
+			// An upload on the transfer queue hands the image over between two
+			// families, which an image shared between families does not allow.
+			vkCtx.volumetricImageSharing = r_vkAsyncComputeVolumetrics.GetBool() && !wantDedicatedTransfer;
+			if ( loopbackCompute ) {
+				common->Printf( "Vulkan: async compute looped back to the graphics queue (family %u, r_vkAsyncComputeLoopback=1); this tests the async paths and saves no time\n",
+						vkCtx.graphicsQueueFamily );
+			} else {
+				common->Printf( "Vulkan: dedicated async compute queue active (compute family %u <-> graphics family %u, timeline semaphores ready, r_vkAsyncCompute=%d)\n",
+						vkCtx.computeQueueFamily, vkCtx.graphicsQueueFamily, r_vkAsyncCompute.GetBool() ? 1 : 0 );
+			}
 		} else {
 			if ( vkCtx.ssaoTimeline != VK_NULL_HANDLE ) {
 				vkDestroySemaphore( vkCtx.device, vkCtx.ssaoTimeline, NULL );
@@ -6651,6 +6671,10 @@ bool VK_Device_AsyncComputeRTEnabled( void ) {
 	return VK_Device_AsyncComputeActive() && r_vkAsyncComputeRT.GetBool();
 }
 
+bool VK_Device_AsyncComputeVolumetricsEnabled( void ) {
+	return VK_Device_AsyncComputeActive() && vkCtx.volumetricImageSharing && r_vkAsyncComputeVolumetrics.GetBool();
+}
+
 void VK_Device_ApplyAsyncComputeBufferSharing( VkBufferCreateInfo &bci, uint32_t queueFamilies[ 2 ] ) {
 	if ( !vkCtx.dedicatedComputeQueueActive
 			|| vkCtx.computeQueueFamily == vkCtx.graphicsQueueFamily ) {
@@ -6675,6 +6699,19 @@ void VK_Device_ApplyAsyncComputeImageSharing( VkImageCreateInfo &ici, uint32_t q
 	ici.pQueueFamilyIndices = queueFamilies;
 }
 
+// The shadow maps and light images the volumetric march reads. Sharing may cost
+// a GPU the compression of a depth image, so they are shared only when the
+// march was to run on the compute queue as the device was created.
+bool VK_Device_ShadowMapsSharedWithCompute( void ) {
+	return vkCtx.volumetricImageSharing;
+}
+
+void VK_Device_ApplyVolumetricImageSharing( VkImageCreateInfo &ici, uint32_t queueFamilies[ 2 ] ) {
+	if ( vkCtx.volumetricImageSharing ) {
+		VK_Device_ApplyAsyncComputeImageSharing( ici, queueFamilies );
+	}
+}
+
 VkCommandBuffer VK_Device_BeginAsyncComputeCmd( int slot ) {
 	if ( !VK_Device_AsyncComputeActive() || vkCtx.presentationBlocked
 			|| slot < 0 || slot >= VK_FRAMES_IN_FLIGHT ) {
@@ -6697,6 +6734,7 @@ VkCommandBuffer VK_Device_BeginAsyncComputeCmd( int slot ) {
 	if ( vkBeginCommandBuffer( cmd, &cbbi ) != VK_SUCCESS ) {
 		return VK_NULL_HANDLE;
 	}
+	VK_AsyncComputeTiming_Begin( cmd, slot, state.computeCmdUsed );
 	state.computeCmdUsed++;
 	return cmd;
 }
@@ -6714,6 +6752,13 @@ uint64_t VK_Device_SubmitAsyncComputeCmd( int slot, VkCommandBuffer computeCmd,
 			? vkCtx.ssaoTimeline : vkCtx.asyncComputeTimelines[ slot ];
 	if ( targetTimeline == VK_NULL_HANDLE ) {
 		return 0;
+	}
+	for ( uint32_t batch = 0u; batch < vkCtx.asyncComputeSlots[ slot ].computeCmdUsed; ++batch ) {
+		if ( vkCtx.computeCommandBuffers[ slot ][ batch ] == computeCmd ) {
+			// with the value the submit below is going to signal
+			VK_AsyncComputeTiming_End( computeCmd, slot, batch, workloadTag, targetTimeline,
+					1u + ( useSSAOTimeline ? vkCtx.ssaoTimelineValue : vkCtx.asyncComputeTimelineValues[ slot ] ) );
+		}
 	}
 	const VkResult endRes = vkEndCommandBuffer( computeCmd );
 	if ( endRes != VK_SUCCESS ) {
@@ -6893,6 +6938,7 @@ void VK_Device_NoteAsyncComputeStat( int kind ) {
 		case 5: vkAsyncStats.timelineWaits++; break;
 		case 6: vkAsyncStats.timelineSignals++; break;
 		case 7: vkAsyncStats.clusteredBinDispatches++; break;
+		case 8: vkAsyncStats.volumetricDispatches++; break;
 		default: break;
 	}
 }
@@ -6987,7 +7033,7 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_DEPTH_FILL ] ),
 			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_INTERACTIONS ] ),
 			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_INTERACTIONS ] ) );
-	common->Printf( "Vulkan async compute: active=%d dedicatedQueue=%d family=%u (gfx=%u) timeline=%d cvars(all=%d ssao=%d skin=%d rt=%d) submits=%llu splits=%llu ssao=%llu(dirty=%llu) skin=%llu rt=%llu clusterBin=%llu timeline(sig=%llu wait=%llu) fallbacks(noq=%llu cap=%llu)\n",
+	common->Printf( "Vulkan async compute: active=%d dedicatedQueue=%d family=%u (gfx=%u) timeline=%d cvars(all=%d ssao=%d skin=%d rt=%d vol=%d) submits=%llu splits=%llu ssao=%llu(dirty=%llu) skin=%llu rt=%llu clusterBin=%llu volumetrics=%llu timeline(sig=%llu wait=%llu) fallbacks(noq=%llu cap=%llu)\n",
 			VK_Device_AsyncComputeActive() ? 1 : 0,
 			vkCtx.dedicatedComputeQueueActive ? 1 : 0,
 			vkCtx.computeQueueFamily,
@@ -6997,6 +7043,7 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			r_vkAsyncComputeSSAO.GetBool() ? 1 : 0,
 			r_vkAsyncComputeSkinning.GetBool() ? 1 : 0,
 			r_vkAsyncComputeRT.GetBool() ? 1 : 0,
+			r_vkAsyncComputeVolumetrics.GetBool() ? 1 : 0,
 			static_cast<unsigned long long>( asyncCopy.computeSubmits ),
 			static_cast<unsigned long long>( asyncCopy.splitGraphicsSubmits ),
 			static_cast<unsigned long long>( asyncCopy.ssaoDispatches ),
@@ -7004,10 +7051,13 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			static_cast<unsigned long long>( asyncCopy.skinningDispatches ),
 			static_cast<unsigned long long>( asyncCopy.rtPrepareDispatches ),
 			static_cast<unsigned long long>( asyncCopy.clusteredBinDispatches ),
+			static_cast<unsigned long long>( asyncCopy.volumetricDispatches ),
 			static_cast<unsigned long long>( asyncCopy.timelineSignals ),
 			static_cast<unsigned long long>( asyncCopy.timelineWaits ),
 			static_cast<unsigned long long>( asyncCopy.fallbacksNoQueue ),
 			static_cast<unsigned long long>( asyncCopy.fallbacksBudget ) );
+	VK_VolumetricCompute_PrintInfo( reset );
+	VK_AsyncComputeTiming_PrintInfo( reset );
 }
 
 void VK_Device_FillProfilerSnapshot( renderProfilerSnapshot_t &out ) {

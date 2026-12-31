@@ -245,6 +245,7 @@ void VK_PostProcess_BeginView( const viewDef_t *viewDef );
 // shadow maps, direct lighting, and ambient rasterization.
 bool VK_PostProcess_KickAsyncSSAO( const viewDef_t *viewDef );
 bool VK_PostProcess_ImageUsedByAsyncSSAO( const idImage *image );
+bool VK_PostProcess_KickVolumetrics( const viewDef_t *viewDef );
 // Portal-sky mask: pair each backdrop view with the main view it backs, once
 // per executed command list; then, at the backdrop's depth clear, draw the
 // main view's world depth and keep the backdrop to the pixels it leaves far.

@@ -146,6 +146,31 @@ void TestAsyncComputeTimelineAndQueueSelection( void ) {
 	Require( waitVal == 1 && waitStage == VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
 			"SSAO wait value or stage mask incorrect" );
 	Require( !VK_AsyncCompute_ConsumePendingGfxSSAOWait( slot, waitVal, waitStage ), "second SSAO consume should be empty" );
+
+	// 4. The volumetric march follows SSAO on ssaoTimeline and its composite
+	//    comes first: one wait for the later value, at every stage, covers both.
+	const uint64_t nextSSAO = VK_AsyncCompute_AdvanceTimeline( ssaoCounter );
+	VK_AsyncCompute_NoteSSAOSubmit( slot, nextSSAO, 0 );
+	const uint64_t march = VK_AsyncCompute_AdvanceTimeline( ssaoCounter );
+	VK_AsyncCompute_NoteSSAOSubmit( slot, march, 0 );
+	Require( march > nextSSAO && slot.submittedSSAOValue == march, "the slot must retire behind the later march" );
+	Require( !VK_AsyncCompute_ConsumePendingGfxSSAOWait( slot, waitVal, waitStage ), "a deferred march must not stall the shading" );
+	VK_AsyncCompute_NoteSSAOSubmit( slot, march, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT );
+	VK_AsyncCompute_NoteSSAOSubmit( slot, nextSSAO, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT );
+	Require( VK_AsyncCompute_ConsumePendingGfxSSAOWait( slot, waitVal, waitStage ), "march wait missing" );
+	Require( waitVal == march && ( waitStage & VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT ) != 0,
+			"an earlier value must not lower the wait for the march" );
+	++g_passed;
+
+	g_case = "graphics_split_budget";
+	vkAsyncComputeSlotState_t splits;
+	splits.Reset();
+	Require( VK_AsyncCompute_SplitsLeft( splits, VK_MAX_GFX_SPLIT_SEGMENTS ), "a new frame has every split" );
+	Require( !VK_AsyncCompute_SplitsLeft( splits, VK_MAX_GFX_SPLIT_SEGMENTS + 1u ), "more splits than command buffers" );
+	// two seats, each with SSAO and a march that start and are waited for
+	Require( VK_MAX_GFX_SPLIT_SEGMENTS >= 2u * 2u * 2u, "two splitscreen seats must fit" );
+	splits.gfxSplitUsed = VK_MAX_GFX_SPLIT_SEGMENTS - 1u;
+	Require( !VK_AsyncCompute_SplitsLeft( splits, 2u ), "a march without a split left for its wait must not start" );
 	++g_passed;
 
 	g_case = "queue_family_selection";

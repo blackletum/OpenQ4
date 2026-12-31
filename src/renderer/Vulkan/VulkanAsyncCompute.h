@@ -27,7 +27,9 @@
 // Maximum async compute command buffer submissions per frame slot.
 static const uint32_t VK_MAX_ASYNC_COMPUTE_BATCHES = 16u;
 // Maximum mid-frame primary graphics command buffer splits per frame slot.
-static const uint32_t VK_MAX_GFX_SPLIT_SEGMENTS = 4u;
+// Two for each async workload of a view that starts and is waited for in the
+// middle of the frame (SSAO, volumetrics), for two splitscreen views.
+static const uint32_t VK_MAX_GFX_SPLIT_SEGMENTS = 8u;
 
 struct vkAsyncComputeSlotState_t {
 	uint32_t	computeCmdUsed;
@@ -60,6 +62,7 @@ struct vkAsyncComputeStats_t {
 	uint64_t	skinningDispatches;
 	uint64_t	rtPrepareDispatches;
 	uint64_t	clusteredBinDispatches;
+	uint64_t	volumetricDispatches;
 	uint64_t	splitGraphicsSubmits;
 	uint64_t	timelineSignals;
 	uint64_t	timelineWaits;
@@ -73,6 +76,11 @@ struct vkAsyncComputeStats_t {
 
 static inline uint64_t VK_AsyncCompute_AdvanceTimeline( uint64_t &counter ) {
 	return ++counter;
+}
+
+// Does the frame have that many graphics splits left?
+static inline bool VK_AsyncCompute_SplitsLeft( const vkAsyncComputeSlotState_t &slot, uint32_t count ) {
+	return slot.gfxSplitUsed + count <= VK_MAX_GFX_SPLIT_SEGMENTS;
 }
 
 static inline void VK_AsyncCompute_NoteComputeSubmit( vkAsyncComputeSlotState_t &slot,

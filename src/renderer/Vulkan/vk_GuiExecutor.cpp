@@ -95,6 +95,7 @@
 #include "vk_GpuDriven.h"
 #include "vk_ParallelRecordBench.h"
 #include "vk_SurfaceBuffer.h"
+#include "vk_VolumetricCompute.h"
 #include "shaders/gui_shaders_spv.h"
 #include "shaders/shadow_layered_core_spv.h"
 #include "shaders/pbr_blend_spv.h"
@@ -291,6 +292,7 @@ bool VK_PostProcess_DrawSceneEffects( const viewDef_t *viewDef, bool lastOfView 
 bool VK_SceneEffects_DrawBakedLight( const viewDef_t *viewDef );
 bool VK_SceneEffects_DrawReadabilityOverlays( const viewDef_t *viewDef, int processed );
 void VK_PostProcess_DrawVolumetricLights( const viewDef_t *viewDef, const char *externalDecline );
+void VK_PostProcess_JoinVolumetrics( bool split );
 bool VK_PostProcess_CompositeVolumetrics( const viewDef_t *viewDef );
 bool VK_PostProcess_CompositeVolumetricFog( const viewDef_t *viewDef );
 bool VK_PostProcess_DrawUnderwater( const viewDef_t *viewDef );
@@ -7891,6 +7893,7 @@ void VK_GuiExecutor_Shutdown( void ) {
 	}
 	VK_GpuDriven_Shutdown();
 	VK_Clustered_Shutdown();
+	VK_VolumetricCompute_Shutdown();
 	VK_RayTracing_Shutdown();
 	VK_ShadowMap_Shutdown();
 	VK_GpuSkinning_DestroyResources();
@@ -8501,6 +8504,7 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 	VK_ShadowMap_BeginFrame();
 	VK_RayTracing_BeginFrame( slot );
 	VK_Clustered_BeginFrame( slot );
+	VK_VolumetricCompute_BeginFrame( slot );
 	VK_GpuDriven_BeginFrame( slot );
 	VK_Ring_MaybeGrowVertexRing( slot );
 	VK_Ring_MaybeGrowIndexRing( slot );
@@ -9150,6 +9154,10 @@ bool VK_Exec_FlushGraphicsSegmentForAsyncCompute( bool signalGfxTimeline,
 	}
 
 	VkCommandBuffer oldCmd = vkExec.cmd;
+	if ( nextSegmentWaitComputeValue > 0u ) {
+		VK_AsyncComputeTiming_Join( oldCmd, slot, nextSegmentWaitIsSSAO
+				? vkCtx.ssaoTimeline : vkCtx.asyncComputeTimelines[ slot ], nextSegmentWaitComputeValue );
+	}
 	VK_Debug_CloseOpenLabels( oldCmd );
 	const VkResult endRes = vkEndCommandBuffer( oldCmd );
 	if ( endRes != VK_SUCCESS ) {
@@ -13668,6 +13676,7 @@ bool VK_GuiExecutor_ReadPixels( int x, int y, int width, int height, void *pixel
 		}
 		VK_RayTracing_BeginFrame( submittedSlot );
 		VK_Clustered_BeginFrame( submittedSlot );
+		VK_VolumetricCompute_BeginFrame( submittedSlot );
 		VK_GpuDriven_BeginFrame( submittedSlot );
 		VK_Ring_MaybeGrowVertexRing( submittedSlot );
 		VK_Ring_MaybeGrowIndexRing( submittedSlot );
@@ -25167,6 +25176,12 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 	// has consumed its transient allocations but before the first interaction
 	// framebuffer write. A rejection leaves the complete classic light/shadow
 	// walker untouched.
+	// The light pass may hand the volumetric march to the compute queue. If the
+	// view then ends without a composite, what follows it still has to wait: it
+	// reuses the shadow maps and the depth copy the march reads.
+	struct volumetricJoin_t {
+		~volumetricJoin_t() { VK_PostProcess_JoinVolumetrics( false ); }
+	} volumetricJoin;
 	vkGpuPhaseScope lightTiming( cmd, VK_GPU_PHASE_WORLD_LIGHTS, profileMainView );
 	const bool sharedWorldInteractionOwned =
 		!rtViewReady
@@ -25209,6 +25224,7 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 		VK_Interactions_DrawLights( viewDef );
 	}
 	lightTiming.End();
+	cmd = vkExec.cmd;
 	// REN-09 / RT-13: every light's shadow map (or RT TLAS in Mode 1 / Mode 2)
 	// is resident; march them into the scattering target before anything else draws over the scene.
 	const char *volumetricExternalDecline = NULL;
@@ -25217,6 +25233,7 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 	}
 	{
 		vkDebugLabelScope volLabel( cmd, "VolumetricLights", 0.55f, 0.70f, 0.90f, 1.0f );
+		vkGpuPhaseScope marchTiming( cmd, VK_GPU_PHASE_VOLUMETRIC_MARCH, profileMainView && R_Volumetric_Requested() );
 		VK_PostProcess_DrawVolumetricLights( viewDef, volumetricExternalDecline );
 		VK_Exec_InvalidateStateCache();
 	}
@@ -25379,8 +25396,19 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 			}
 			// REN-09: the scattered light and the medium over the opaque
 			// scene, before fog, blend lights and translucent surfaces.
+			// A march on the compute queue has had until here.
+			VK_PostProcess_JoinVolumetrics( true );
+			if ( cmd != vkExec.cmd ) {
+				cmd = vkExec.cmd;
+				currentSpace = NULL;
+				weaponDepthRange = false;
+				viewport.maxDepth = 1.0f;
+				VK_Exec_InvalidateStateCache();
+				VK_Exec_CmdSetViewport( cmd, viewport );
+			}
 			{
 				vkDebugLabelScope volCompLabel( cmd, "VolumetricComposite", 0.55f, 0.70f, 0.90f, 1.0f );
+				vkGpuPhaseScope volCompTiming( cmd, VK_GPU_PHASE_VOLUMETRIC_COMPOSITE, profileMainView && R_Volumetric_Requested() );
 				if ( VK_PostProcess_CompositeVolumetrics( viewDef ) ) {
 					// Volumetric composite writes colour only (no depth), so any
 					// pre-fog depth capture (such as the light grid's) stays valid.
@@ -25404,7 +25432,10 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 				VK_Exec_InvalidateStateCache();
 			}
 			// REN-09: the light scattered inside the fog volumes, over the fog.
-			VK_PostProcess_CompositeVolumetricFog( viewDef );
+			{
+				vkGpuPhaseScope volFogTiming( cmd, VK_GPU_PHASE_VOLUMETRIC_FOG_COMPOSITE, profileMainView && R_Volumetric_Requested() );
+				VK_PostProcess_CompositeVolumetricFog( viewDef );
+			}
 			VK_Exec_InvalidateStateCache();
 			// Fog changes the colour after any earlier lazy capture. It
 			// writes no depth, so a depth capture made before it (the light

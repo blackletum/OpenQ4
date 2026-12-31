@@ -249,6 +249,7 @@ typedef struct vkDeviceContext_s {
 	vkAsyncComputeSlotState_t asyncComputeSlots[ VK_FRAMES_IN_FLIGHT ];
 	bool				timelineSemaphoreEnabled;
 	bool				dedicatedComputeQueueActive;
+	bool				volumetricImageSharing;		// shadow maps and light images are created for both queues
 
 	VkSwapchainKHR		swapchain;
 	// The format every frame is composed in: display-referred SDR, whatever is
@@ -623,8 +624,11 @@ bool	VK_Device_AsyncComputeActive( void );
 bool	VK_Device_AsyncComputeSSAOEnabled( void );
 bool	VK_Device_AsyncComputeSkinningEnabled( void );
 bool	VK_Device_AsyncComputeRTEnabled( void );
+bool	VK_Device_AsyncComputeVolumetricsEnabled( void );
 void	VK_Device_ApplyAsyncComputeBufferSharing( VkBufferCreateInfo &bci, uint32_t queueFamilies[ 2 ] );
 void	VK_Device_ApplyAsyncComputeImageSharing( VkImageCreateInfo &ici, uint32_t queueFamilies[ 2 ] );
+void	VK_Device_ApplyVolumetricImageSharing( VkImageCreateInfo &ici, uint32_t queueFamilies[ 2 ] );
+bool	VK_Device_ShadowMapsSharedWithCompute( void );
 VkCommandBuffer VK_Device_BeginAsyncComputeCmd( int slot );
 uint64_t VK_Device_SubmitAsyncComputeCmd( int slot, VkCommandBuffer computeCmd,
 			uint64_t waitGfxTimelineValue, VkPipelineStageFlags2 waitGfxStage,

@@ -6775,6 +6775,12 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 
 	VK_DetermineLightScale();
 
+	// VK-09: the shadow maps are drawn and nothing is shaded yet: from here to
+	// its composite the volumetric march can run on the compute queue.
+	(void)VK_PostProcess_KickVolumetrics( viewDef );
+	cmd = VK_Exec_ActiveCmd();
+	interPass.cmd = cmd;
+
 	// Native Vulkan Clustered Forward+ Phase 2: shade all admitted clustered
 	// lights in one pass directly into the native LDR/HDR/MSAA target.
 	bool needClassicLightLoop = true;

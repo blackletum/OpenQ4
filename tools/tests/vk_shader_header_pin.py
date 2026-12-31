@@ -176,7 +176,7 @@ EXTRA_HEADERS = [
         [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
          ("volumetric_inject.frag", "volumetric_inject_projected.frag",
           "volumetric_inject_point.frag", "volumetric_inject_point_split.frag",
-          "volumetric_composite.frag")],
+          "volumetric_composite.frag", "volumetric_depth.frag")],
         "__VK_VOLUMETRIC_SHADERS_SPV_H__",
     ),
     ( SCENE_COMMITTED, SCENE_SHADERS, SCENE_GUARD ),
@@ -295,6 +295,11 @@ CLUSTERED_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name i
      "clustered_interaction_pbr_hdr.frag")]
 CLUSTERED_OPTIONS = ["--target-env", "vulkan1.2"]
 
+# Every volumetric march of a view in one dispatch (vk_VolumetricCompute.cpp)
+VOLUMETRIC_COMPUTE_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/volumetric_compute_spv.h"
+VOLUMETRIC_COMPUTE_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders/volumetric_march.comp"]
+VOLUMETRIC_COMPUTE_OPTIONS = ["--target-env", "vulkan1.2"]
+
 GPU_DRIVEN_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/gpu_driven_shaders_spv.h"
 GPU_DRIVEN_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
     ("hiz_downsample.comp",
@@ -377,6 +382,8 @@ def main() -> int:
                       "__VK_RT_SHADERS_SPV_H__", RT_OPTIONS) and ok
     ok = check_header(CLUSTERED_COMMITTED, CLUSTERED_SHADERS,
                       "__VK_CLUSTERED_SHADERS_SPV_H__", CLUSTERED_OPTIONS) and ok
+    ok = check_header(VOLUMETRIC_COMPUTE_COMMITTED, VOLUMETRIC_COMPUTE_SHADERS,
+                      "__VK_VOLUMETRIC_COMPUTE_SPV_H__", VOLUMETRIC_COMPUTE_OPTIONS) and ok
     ok = check_header(GPU_DRIVEN_COMMITTED, GPU_DRIVEN_SHADERS,
                       "__VK_GPU_DRIVEN_SHADERS_SPV_H__", GPU_DRIVEN_OPTIONS) and ok
     if not ok:
