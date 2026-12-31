@@ -125,6 +125,7 @@ static VkExtent2D VK_Exec_DefaultExtent(){return vkCtx.swapchainExtent;}
 static bool VK_Exec_DefaultTransferSrc(){return vkExecVROutputActive||(!vkExec.windowless&&vkCtx.swapchainTransferSrc);}
 int queueIdles=0,pipelineDestroys=0;
 int vkQueueWaitIdle(int){++queueIdles;return VK_SUCCESS;}
+enum {RENDER_STALL_DEVICE_IDLE};struct frameStallScope_t {frameStallScope_t(int,const char*){}~frameStallScope_t(){}};
 void vkDestroyPipeline(int,VkPipeline,void*){++pipelineDestroys;}
 static void VK_Exec_PassTraceNoteDraw(){}
 struct CVar {float value=1;float GetFloat()const{return value;}bool GetBool()const{return value!=0.f;}} r_brightness,r_gamma,r_dither{0},r_ditherStrength{1};

@@ -13,11 +13,11 @@ Verifies without requiring a physical HDR monitor:
    - VK_Device_HDROutputLevels
    - VK_Device_UpdateHDRMetadata
    covering HDR10 / scRGB / SDR negotiation, live OS HDR toggles and monitor
-   moves, in-place SDR-off display-state refresh without redundant swapchain
-   recreation, VR SDR pinning, missing VK_EXT_swapchain_colorspace fallback,
-   driver-refusal retry on request change, hidden-window stand-in, displays
-   whose HDR state the window system cannot report (plain X11, gamescope),
-   Wayland's reference white, and
+   moves, in-place refresh of the display state while SDR and of the display's
+   levels while HDR, without redundant swapchain recreation, VR SDR pinning,
+   missing VK_EXT_swapchain_colorspace fallback, driver-refusal retry on request
+   change, hidden-window stand-in, displays whose HDR state the window system
+   cannot report (plain X11, gamescope), Wayland's reference white, and
    VK_EXT_hdr_metadata ST 2086 primaries + live peak & paper-white updates.
 """
 
@@ -403,6 +403,28 @@ int main() {{
         assert( Near( white, 203.0f, 0.01f ) && Near( peak, 1000.0f, 0.1f ) );
     }}
     g_display = {{ true, true, 3.0f, 4.0f, 6 }};
+    // 2b. The operating system's SDR brightness or the panel's headroom moving
+    // changes only the levels: they are read in place, and only the display's
+    // HDR switch asks for another swapchain.
+    vkCtx.hdrOutput = true;
+    g_display = {{ true, true, 2.0f, 5.0f, 5 }};
+    assert( !VK_Device_HDROutputChanged() );
+    assert( vkCtx.hdrDisplayGeneration == 5 );
+    assert( Near( vkCtx.hdrDisplayWhiteNits, 160.0f ) && Near( vkCtx.hdrDisplayPeakNits, 800.0f ) );
+    g_display = {{ true, false, 1.0f, 1.0f, 6 }};
+    assert( VK_Device_HDROutputChanged() );
+    // An HDR display whose request still presents SDR looks for a format again.
+    vkCtx.hdrOutput = false;
+    g_display = {{ true, true, 3.0f, 4.0f, 7 }};
+    assert( VK_Device_HDROutputChanged() );
+    assert( VK_Device_SelectHDROutput( present, false ) );
+    // Waiting for a display whose HDR stays off: nothing to rebuild.
+    g_display = {{ true, false, 1.0f, 1.0f, 8 }};
+    assert( !VK_Device_SelectHDROutput( present, false ) );
+    g_display = {{ true, false, 1.0f, 1.0f, 9 }};
+    assert( !VK_Device_HDROutputChanged() );
+    g_display = {{ true, true, 3.0f, 4.0f, 10 }};
+    assert( VK_Device_HDROutputChanged() );
     assert( VK_Device_SelectHDROutput( present, false ) );
 
     // 3. Explicit scRGB (r_hdrOutputFormat 2) and auto-fallback when surface only exposes scRGB.

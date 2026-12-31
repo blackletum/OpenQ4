@@ -388,6 +388,10 @@ typedef struct vkShadowMapState_s {
 	int					mappedUsedMsec;
 	int					projectedUsedMsec;
 	int					pointUsedMsec;
+	// frameSerial when the atlas was given back, 0 for never. Until the frames
+	// in flight then are done, their descriptor sets may not be written again.
+	unsigned int		atlasReleasedSerial;
+	int					frameBeganMsec;			// Sys_Milliseconds of the last VK_ShadowMap_BeginFrame
 
 	// r_shadowMapTranslucentMoments: the moment atlas (one RGBA16F image per
 	// color channel) and the cleared 1x1 placeholder that stands in for it.
@@ -747,11 +751,19 @@ void VK_ShadowMap_AbandonPreparedLights( void ) {
 Resources
 ====================
 */
-static void VK_ShadowMap_DestroyComposeTiles( void ) {
+// Destroying a whole class of shadow memory: outright with the device idle, or
+// deferred. As in VK_ShadowMap_DestroyPointCube, deferring covers the images
+// and views; the caller answers for no pending frame binding the sets.
+static void VK_ShadowMap_DestroyComposeTiles( bool deferDestroy ) {
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
 		for ( int i = 0 ; i < VK_SHADOW_MAX_COMPOSE_TILES ; i++ ) {
 			vkProjectedComposeTile_t &tile = vkShadow.composeTiles[ i ];
 			VK_Exec_FreeShadowCubeSets( tile.sets );
+			if ( deferDestroy ) {
+				VK_Device_DeferDestroy( tile.image, tile.attachmentView, VK_NULL_HANDLE,
+						tile.allocation, tile.sampleView );
+				continue;
+			}
 			if ( tile.sampleView != VK_NULL_HANDLE ) {
 				vkDestroyImageView( vkCtx.device, tile.sampleView, NULL );
 			}
@@ -766,10 +778,9 @@ static void VK_ShadowMap_DestroyComposeTiles( void ) {
 	memset( vkShadow.composeTiles, 0, sizeof( vkShadow.composeTiles ) );
 }
 
-// The device is idle whenever the atlas goes (VK_ShadowMap_DestroyAtlas), so
-// images, views and the records' descriptor sets are released outright.
-static void VK_ShadowMap_DestroyProjectedCaches( void ) {
-	VK_ShadowMap_DestroyComposeTiles();
+// Goes with the atlas (VK_ShadowMap_DestroyAtlas), or on its own.
+static void VK_ShadowMap_DestroyProjectedCaches( bool deferDestroy = false ) {
+	VK_ShadowMap_DestroyComposeTiles( deferDestroy );
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
 		for ( int i = 0 ; i < VK_SHADOW_MAX_CACHE_SLOTS ; i++ ) {
 			vkProjectedShadowCacheEntry_t &entry =
@@ -777,6 +788,10 @@ static void VK_ShadowMap_DestroyProjectedCaches( void ) {
 			// a record keeps its sets while its image is retired, so they are
 			// released whether or not it holds one now
 			VK_Exec_FreeShadowCubeSets( entry.sets );
+			if ( deferDestroy ) {
+				VK_Device_DeferDestroy( entry.image, entry.sampleView, VK_NULL_HANDLE, entry.allocation );
+				continue;
+			}
 			if ( entry.sampleView != VK_NULL_HANDLE ) {
 				vkDestroyImageView( vkCtx.device, entry.sampleView, NULL );
 			}
@@ -790,13 +805,21 @@ static void VK_ShadowMap_DestroyProjectedCaches( void ) {
 			sizeof( vkShadow.projectedCache ) );
 }
 
-static void VK_ShadowMap_DestroyAtlas( void ) {
+static void VK_ShadowMap_DestroyAtlas( bool deferDestroy = false ) {
 	// Reset class resource truth when the atlas disappears: the front-end
 	// elision gate must see false again until the resources prove out.
 	vkShadowProjectedResourcesOkGeneration = -1;
-	VK_ShadowMap_DestroyProjectedCaches();
+	VK_ShadowMap_DestroyProjectedCaches( deferDestroy );
 	if ( vkCtx.device == VK_NULL_HANDLE ) {
 		return;
+	}
+	if ( deferDestroy ) {
+		VK_Device_DeferDestroy( vkShadow.atlasImage, vkShadow.atlasAttachmentView, VK_NULL_HANDLE,
+				vkShadow.atlasAllocation, vkShadow.atlasSampleView );
+		vkShadow.atlasImage = VK_NULL_HANDLE;
+		vkShadow.atlasAttachmentView = VK_NULL_HANDLE;
+		vkShadow.atlasSampleView = VK_NULL_HANDLE;
+		vkShadow.atlasAllocation = NULL;
 	}
 	if ( vkShadow.atlasSampleView != VK_NULL_HANDLE ) {
 		vkDestroyImageView( vkCtx.device, vkShadow.atlasSampleView, NULL );
@@ -845,23 +868,23 @@ static void VK_ShadowMap_DestroyPointCube( vkPointShadowCube_t &cube, bool defer
 	memset( &cube, 0, sizeof( cube ) );
 }
 
-static void VK_ShadowMap_DestroyPointCaches( void ) {
+static void VK_ShadowMap_DestroyPointCaches( bool deferDestroy ) {
 	for ( int i = 0 ; i < VK_SHADOW_MAX_CACHE_SLOTS ; i++ ) {
-		VK_ShadowMap_DestroyPointCube( vkShadow.pointCache[ i ].cube, false );
+		VK_ShadowMap_DestroyPointCube( vkShadow.pointCache[ i ].cube, deferDestroy );
 		memset( &vkShadow.pointCache[ i ], 0,
 				sizeof( vkShadow.pointCache[ i ] ) );
 	}
 }
 
-static void VK_ShadowMap_DestroyPointCubes( void ) {
+static void VK_ShadowMap_DestroyPointCubes( bool deferDestroy = false ) {
 	vkShadowPointResourcesOkGeneration = -1;
 	if ( vkCtx.device == VK_NULL_HANDLE ) {
 		return;
 	}
 	for ( int i = 0 ; i < VK_SHADOW_MAX_POINT_CUBES ; i++ ) {
-		VK_ShadowMap_DestroyPointCube( vkShadow.pointCubes[ i ], false );
+		VK_ShadowMap_DestroyPointCube( vkShadow.pointCubes[ i ], deferDestroy );
 	}
-	VK_ShadowMap_DestroyPointCaches();
+	VK_ShadowMap_DestroyPointCaches( deferDestroy );
 	vkShadow.pointCubeFaceSize = 0;
 }
 
@@ -1333,7 +1356,7 @@ static void VK_ShadowMap_UpdateMomentAtlas( void ) {
 	VK_Device_FlushUploadBatch();
 	VK_Device_WaitUploadBatch();
 	{
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "shadow moment atlas" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow moment atlas idle wait" );
 			return;
@@ -1353,7 +1376,7 @@ static void VK_ShadowMap_UpdateMomentAtlas( void ) {
 				VK_Device_FlushUploadBatch();
 				VK_Device_WaitUploadBatch();
 				{
-					const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+					const VkResult waited = VK_Device_WaitIdle( "shadow moment atlas rollback" );
 					if ( waited != VK_SUCCESS ) {
 						VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow moment atlas rollback idle wait" );
 					}
@@ -1492,67 +1515,167 @@ static void VK_ShadowMap_TrimComposeTiles( void ) {
 
 static double VK_ShadowMap_ResidentBytes( void );
 
-// Shadow memory no view has used for half a minute goes back to the driver.
-// Nothing else ever released it short of a size change or a video restart:
-// stepping from Quality to Enhanced, which draws point shadows as stencil
-// volumes, left the point cube cache resident (up to 384 MiB at the default 64
-// slots of 512 cubes) on the tier meant for weaker cards, and r_useShadowMap 0
-// left the atlas and every resident tile behind it. A class that comes back
-// into use is created again as on first use. Called between frames with no
-// command buffer recording; the device is idled first, as for a resize.
+// Shadow memory no view has used for half a minute goes back to the driver, if
+// something else needs it or the settings turned its class off. Nothing else
+// ever released it short of a size change or a video restart: stepping from
+// Quality to Enhanced, which draws point shadows as stencil volumes, left the
+// point cube cache resident (up to 384 MiB at the default 64 slots of 512 cubes)
+// on the tier meant for weaker cards, and r_useShadowMap 0 left the atlas and
+// every resident tile behind it. With memory to spare it stays: a class that
+// comes back into use is created again inside a frame of play. Called between
+// frames with no command buffer recording. Frames in flight may still name the
+// atlas or a cube, so the images go when those are done; the device is not idled.
 static const int VK_SHADOW_IDLE_RELEASE_MSEC = 30000;
 
-static void VK_ShadowMap_ReleaseIdleResources( void ) {
-	const int now = Sys_Milliseconds();
-	bool havePointCubes = false;
-	for ( int i = 0 ; i < VK_SHADOW_MAX_POINT_CUBES && !havePointCubes ; i++ ) {
-		havePointCubes = vkShadow.pointCubes[ i ].image != VK_NULL_HANDLE;
+static idCVar r_vkShadowIdleRelease( "r_vkShadowIdleRelease", "1", CVAR_RENDERER | CVAR_INTEGER,
+	"Vulkan shadow map memory that no view has used for 30 seconds: 0 = keep it, 1 = give it back when video memory runs short or the settings no longer use it, 2 = always give it back", 0, 2 );
+
+static bool VK_ShadowMap_VideoMemoryIsShort( void ) {
+	VkDeviceSize usage = 0, limit = 0, budget = 0;
+	bool explicitLimit = false;
+	if ( !VK_Image_GetDeviceLocalBudget( usage, limit, budget, explicitLimit ) ) {
+		return true;	// unknown: weaker cards need it back more than stronger ones need it kept
 	}
-	bool haveProjectedTiles = false;
+	return usage > ( explicitLimit ? Min( limit, budget ) : budget ) / 20 * 17;	// 85%
+}
+
+static bool VK_ShadowMap_HavePointCubes( void ) {
+	for ( int i = 0 ; i < VK_SHADOW_MAX_POINT_CUBES ; i++ ) {
+		if ( vkShadow.pointCubes[ i ].image != VK_NULL_HANDLE ) {
+			return true;
+		}
+	}
 	for ( int i = 0 ; i < VK_SHADOW_MAX_CACHE_SLOTS ; i++ ) {
-		havePointCubes = havePointCubes || vkShadow.pointCache[ i ].cube.image != VK_NULL_HANDLE;
-		haveProjectedTiles = haveProjectedTiles || vkShadow.projectedCache[ i ].image != VK_NULL_HANDLE;
+		if ( vkShadow.pointCache[ i ].cube.image != VK_NULL_HANDLE ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool VK_ShadowMap_HaveProjectedTiles( void ) {
+	for ( int i = 0 ; i < VK_SHADOW_MAX_CACHE_SLOTS ; i++ ) {
+		if ( vkShadow.projectedCache[ i ].image != VK_NULL_HANDLE ) {
+			return true;
+		}
 	}
 	// compose tiles go with the projected caches (VK_ShadowMap_DestroyProjectedCaches)
 	for ( int i = 0 ; i < VK_SHADOW_MAX_COMPOSE_TILES ; i++ ) {
-		haveProjectedTiles = haveProjectedTiles || vkShadow.composeTiles[ i ].image != VK_NULL_HANDLE;
+		if ( vkShadow.composeTiles[ i ].image != VK_NULL_HANDLE ) {
+			return true;
+		}
 	}
-	const bool releasePoint = havePointCubes
-			&& now - vkShadow.pointUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC;
-	const bool releaseAtlas = vkShadow.atlasImage != VK_NULL_HANDLE
-			&& now - vkShadow.mappedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC;
-	// the atlas takes the resident tiles with it
-	const bool releaseProjected = !releaseAtlas && haveProjectedTiles
-			&& now - vkShadow.projectedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC;
-	if ( !releasePoint && !releaseAtlas && !releaseProjected ) {
+	return false;
+}
+
+static void VK_ShadowMap_ReleaseIdleResources( int now, int sinceLastFrame ) {
+	const int mode = r_vkShadowIdleRelease.GetInteger();
+	// The budget is a driver query and half a minute is no precise deadline.
+	// After a pause the last frame may be the one that used the memory, and it
+	// may still be in flight with the descriptor sets that are freed at once.
+	if ( mode == 0 || ( vkShadow.frameSerial % 30 ) != 0 || sinceLastFrame > 1000 ) {
 		return;
 	}
+	const bool pointIdle = now - vkShadow.pointUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC && VK_ShadowMap_HavePointCubes();
+	const bool atlasIdle = now - vkShadow.mappedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC && vkShadow.atlasImage != VK_NULL_HANDLE;
+	const bool tilesIdle = now - vkShadow.projectedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC && VK_ShadowMap_HaveProjectedTiles();
+	if ( !pointIdle && !atlasIdle && !tilesIdle ) {
+		return;
+	}
+	const bool wanted = r_useShadowMap.GetBool() && r_shadows.GetBool();
+	const bool needed = mode == 2 || !wanted || VK_ShadowMap_VideoMemoryIsShort();
 	const double before = VK_ShadowMap_ResidentBytes();
-	const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
-	if ( waited != VK_SUCCESS ) {
-		VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow idle release wait" );
-		return;
-	}
-	if ( releasePoint ) {
-		VK_ShadowMap_DestroyPointCubes();
+	const char *released;
+	// one class at a time: each may be hundreds of megabytes to free
+	if ( pointIdle && ( needed || !r_shadowMapPointLights.GetBool() ) ) {
+		released = "point cubes";
+		VK_ShadowMap_DestroyPointCubes( true );
 		vkShadow.pointCubeFaceSize = 0;
 		vkShadow.pointCubesUsed = 0;
 		vkShadow.pointCubesPeakFrame = 0;
 		vkShadow.pointCubesPeakRecent[ 0 ] = 0;
 		vkShadow.pointCubesPeakRecent[ 1 ] = 0;
-	}
-	if ( releaseAtlas ) {
+	} else if ( atlasIdle && needed ) {
+		released = "atlas and projected tiles";	// the atlas takes the resident tiles with it
 		VK_Exec_UpdateShadowAtlasDescriptors( VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE );
-		VK_ShadowMap_DestroyAtlas();
-	} else if ( releaseProjected ) {
-		VK_ShadowMap_DestroyProjectedCaches();
+		VK_ShadowMap_DestroyAtlas( true );
+		vkShadow.atlasReleasedSerial = vkShadow.frameSerial;
+	} else if ( tilesIdle && needed ) {
+		released = "projected tiles";
+		VK_ShadowMap_DestroyProjectedCaches( true );
+	} else {
+		return;
 	}
-	common->Printf( "Vulkan: released idle shadow memory (%s%s%s): %.1f MiB resident, was %.1f\n",
-			releasePoint ? "point cubes" : "",
-			releasePoint && ( releaseAtlas || releaseProjected ) ? ", " : "",
-			releaseAtlas ? "atlas and projected tiles" : ( releaseProjected ? "projected tiles" : "" ),
-			VK_ShadowMap_ResidentBytes() / ( 1024.0 * 1024.0 ),
-			before / ( 1024.0 * 1024.0 ) );
+	common->Printf( "Vulkan: released idle shadow memory (%s): %.1f MiB resident, was %.1f\n", released,
+			VK_ShadowMap_ResidentBytes() / ( 1024.0 * 1024.0 ), before / ( 1024.0 * 1024.0 ) );
+}
+
+static idCVar r_vkShadowCubeBlockMegs( "r_vkShadowCubeBlockMegs", "64", CVAR_RENDERER | CVAR_INTEGER,
+	"video memory in MiB asked of the driver at a time for point shadow maps, which then share it; 0 = every one has memory of its own", 0, 256 );
+
+// The driver prefers memory of its own for each depth image. But most lights
+// that come into view need a cube, and one request in about fifty took the
+// driver 36 to 54 ms. From a pool of large blocks there are few requests.
+// Outlives vkShadow: destroyed cubes may still wait for their frame.
+static VmaPool vkShadowCubePool = VK_NULL_HANDLE;
+static VkDeviceSize vkShadowCubePoolBlockBytes = 0;
+
+static double VK_ShadowMap_DepthBytesPerPixel( void );
+
+static VmaPool VK_ShadowMap_CubePool( const VkImageCreateInfo &image, const VmaAllocationCreateInfo &allocation ) {
+	const VkDeviceSize blockBytes = static_cast<VkDeviceSize>( r_vkShadowCubeBlockMegs.GetInteger() ) << 20;
+	const VkDeviceSize cubeBytes = static_cast<VkDeviceSize>( static_cast<double>( image.extent.width )
+			* image.extent.height * image.arrayLayers * VK_ShadowMap_DepthBytesPerPixel() );
+	// a block that holds one cube saves nothing
+	if ( blockBytes == 0 || cubeBytes * 2 > ( vkShadowCubePool != VK_NULL_HANDLE ? vkShadowCubePoolBlockBytes : blockBytes ) ) {
+		return VK_NULL_HANDLE;
+	}
+	if ( vkShadowCubePool == VK_NULL_HANDLE ) {
+		VmaPoolCreateInfo info;
+		memset( &info, 0, sizeof( info ) );
+		info.blockSize = blockBytes;
+		info.priority = 0.5f;
+		if ( vmaFindMemoryTypeIndexForImageInfo( vkCtx.allocator, &image, &allocation, &info.memoryTypeIndex ) != VK_SUCCESS
+				|| vmaCreatePool( vkCtx.allocator, &info, &vkShadowCubePool ) != VK_SUCCESS ) {
+			vkShadowCubePool = VK_NULL_HANDLE;
+			return VK_NULL_HANDLE;
+		}
+		vkShadowCubePoolBlockBytes = blockBytes;
+	}
+	return vkShadowCubePool;
+}
+
+// What the pool holds beyond its cubes.
+static double VK_ShadowMap_CubePoolSpareBytes( void ) {
+	if ( vkShadowCubePool == VK_NULL_HANDLE ) {
+		return 0.0;
+	}
+	VmaStatistics stats;
+	vmaGetPoolStatistics( vkCtx.allocator, vkShadowCubePool, &stats );
+	return static_cast<double>( stats.blockBytes - stats.allocationBytes );
+}
+
+// Also for the device's shutdown, once every deferred destroy is done.
+void VK_ShadowMap_DestroyCubePoolIfEmpty( void ) {
+	if ( vkShadowCubePool == VK_NULL_HANDLE ) {
+		return;
+	}
+	VmaStatistics stats;
+	vmaGetPoolStatistics( vkCtx.allocator, vkShadowCubePool, &stats );
+	if ( stats.allocationCount == 0 ) {
+		vmaDestroyPool( vkCtx.allocator, vkShadowCubePool );
+		vkShadowCubePool = VK_NULL_HANDLE;
+	}
+}
+
+// The pool keeps one empty block, which goes when no light has needed a cube for
+// as long as the other shadow memory is kept, or video memory is short.
+static void VK_ShadowMap_TrimCubePool( int now ) {
+	if ( vkShadowCubePool != VK_NULL_HANDLE && ( vkShadow.frameSerial % 30 ) == 0 && r_vkShadowIdleRelease.GetInteger() != 0
+			&& !VK_ShadowMap_HavePointCubes()
+			&& ( now - vkShadow.pointUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC || VK_ShadowMap_VideoMemoryIsShort() ) ) {
+		VK_ShadowMap_DestroyCubePoolIfEmpty();
+	}
 }
 
 static void VK_ShadowMap_PublishLiveVramSample( void ) {
@@ -1582,9 +1705,13 @@ void VK_ShadowMap_BeginFrame( void ) {
 	if ( vkCtx.device == VK_NULL_HANDLE || VK_GuiExecutor_FrameIsOpen() ) {
 		return;
 	}
+	const int now = Sys_Milliseconds();
+	const int sinceLastFrame = now - vkShadow.frameBeganMsec;
+	vkShadow.frameBeganMsec = now;
 	VK_ShadowMap_PublishLiveVramSample();
 	VK_ShadowMap_TrimScratchCubes();
 	VK_ShadowMap_TrimComposeTiles();
+	VK_ShadowMap_TrimCubePool( now );
 	VK_ShadowMap_UpdateMomentAtlas();
 	vkShadow.scratchSizesMixed = false;
 	vkShadow.scratchSizesMixed = VK_ShadowMap_MixedScratchSizes();
@@ -1617,13 +1744,13 @@ void VK_ShadowMap_BeginFrame( void ) {
 		}
 	}
 	if ( !vkShadow.resizePending ) {
-		VK_ShadowMap_ReleaseIdleResources();
+		VK_ShadowMap_ReleaseIdleResources( now, sinceLastFrame );
 		return;
 	}
 	vkShadow.resizePending = false;
 	// No command buffer is recording; idle the frames still in flight, then
 	// let the next shadow pass rebuild everything at the new sizes.
-	const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+	const VkResult waited = VK_Device_WaitIdle( "shadow resize" );
 	if ( waited != VK_SUCCESS ) {
 		VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow resize idle wait" );
 		return;
@@ -1717,7 +1844,7 @@ static bool VK_ShadowMap_EnsureResources( void ) {
 			vkShadow.resizePending = true;
 			return false;
 		}
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "shadow atlas resize" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow atlas resize idle wait" );
 			return false;
@@ -1725,6 +1852,18 @@ static bool VK_ShadowMap_EnsureResources( void ) {
 		VK_Exec_UpdateShadowAtlasDescriptors( VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE );
 		VK_ShadowMap_DestroyAtlas();
 	}
+
+	if ( vkShadow.atlasReleasedSerial != 0
+			&& vkShadow.frameSerial - vkShadow.atlasReleasedSerial <= static_cast<unsigned int>( VK_FRAMES_IN_FLIGHT ) ) {
+		// Wanted again at once after half a minute: the frame before the
+		// release may still bind the other slot's set, which is written below.
+		const VkResult waited = VK_Device_WaitIdle( "shadow atlas returns" );
+		if ( waited != VK_SUCCESS ) {
+			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow atlas idle wait" );
+			return false;
+		}
+	}
+	vkShadow.atlasReleasedSerial = 0;
 
 	VkImageCreateInfo ici;
 	memset( &ici, 0, sizeof( ici ) );
@@ -1870,7 +2009,7 @@ static bool VK_ShadowMap_EnsurePointConfiguration( void ) {
 			vkShadow.resizePending = true;
 			return false;
 		}
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "point shadow resize" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "point shadow resize idle wait" );
 			return false;
@@ -1928,8 +2067,15 @@ static bool VK_ShadowMap_CreatePointCube( vkPointShadowCube_t &cube, const int r
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
 	vaci.usage = VMA_MEMORY_USAGE_AUTO;
+	vaci.pool = VK_ShadowMap_CubePool( ici, vaci );
 
-	if ( vmaCreateImage( vkCtx.allocator, &ici, &vaci, &cube.image, &cube.allocation, NULL ) != VK_SUCCESS ) {
+	VkResult created = vmaCreateImage( vkCtx.allocator, &ici, &vaci, &cube.image, &cube.allocation, NULL );
+	if ( created != VK_SUCCESS && vaci.pool != VK_NULL_HANDLE ) {
+		// no room for another block
+		vaci.pool = VK_NULL_HANDLE;
+		created = vmaCreateImage( vkCtx.allocator, &ici, &vaci, &cube.image, &cube.allocation, NULL );
+	}
+	if ( created != VK_SUCCESS ) {
 		static bool warnedCube = false;
 		if ( !warnedCube ) {
 			warnedCube = true;
@@ -4651,6 +4797,7 @@ static double VK_ShadowMap_ResidentBytes( void ) {
 		}
 	}
 	bytes += VK_ShadowMap_ScratchCubeResidentBytes();
+	bytes += VK_ShadowMap_CubePoolSpareBytes();
 	return bytes;
 }
 

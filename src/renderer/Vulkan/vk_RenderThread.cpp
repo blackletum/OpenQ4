@@ -3,6 +3,7 @@
 #include "../../idlib/precompiled.h"
 #pragma hdrstop
 #include "../tr_local.h"
+#include "../FrameStall.h"
 #include "../RendererMetrics.h"
 
 #include <atomic>
@@ -302,7 +303,9 @@ void R_RenderThread_Sync( const char *reason ) {
 	// and applying queued world updates must take their immediate paths.
 	rt_inFlight.store( false, std::memory_order_release );
 	rt_framesCompleted++;
-	rt_syncWaitUsec += static_cast<long long>( R_RendererMetrics_CpuClock() - waitStart );	// microseconds
+	const unsigned long long syncWaitUsec = R_RendererMetrics_CpuClock() - waitStart;
+	rt_syncWaitUsec += static_cast<long long>( syncWaitUsec );
+	R_FrameStall_Add( RENDER_STALL_RENDER_THREAD, syncWaitUsec, reason );
 	if ( idStr::Cmp( reason, "frame" ) != 0 ) {
 		R_RenderThread_CountReason( reason );
 	}

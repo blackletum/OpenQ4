@@ -649,7 +649,7 @@ static void VK_RT_DestroyEyeTargets( vkRTEyeHistory_t &eye, int eyeIdx, bool def
 static void VK_RT_DestroyTargets( bool defer = false ) {
 	if ( !defer && vkCtx.device != VK_NULL_HANDLE
 			&& ( vkRTPass.width > 0 || !vkRTDeferredPassImgs.empty() || !vkRTDeferredPassBufs.empty() ) ) {
-		vkDeviceWaitIdle( vkCtx.device );
+		(void)VK_Device_WaitIdle( "ray tracing targets" );
 	}
 	VK_RT_DestroyEyeTargets( vkRTPass.eyes[ 0 ], 0, defer );
 	VK_RT_DestroyEyeTargets( vkRTPass.eyes[ 1 ], 1, defer );

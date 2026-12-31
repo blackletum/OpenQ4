@@ -312,6 +312,18 @@ if get_option('build_native_tests')
     files('tools/tests/native/FrameWorkProfileTest.cpp'),
     include_directories: root_include_dir, install: false)
   test('openq4-frame-work-profile', frame_work_profile_test, timeout: 30)
+  hitch_log_test = executable('openq4-hitch-log-test',
+    files('tools/tests/native/HitchLogTest.cpp'),
+    include_directories: root_include_dir, install: false)
+  test('openq4-hitch-log', hitch_log_test, timeout: 30)
+  vulkan_frame_pacing_test = executable('openq4-vulkan-frame-pacing-test',
+    files('tools/tests/native/VulkanFramePacingTest.cpp'),
+    include_directories: root_include_dir, install: false)
+  test('openq4-vulkan-frame-pacing', vulkan_frame_pacing_test, timeout: 30)
+  vulkan_pipeline_recipes_test = executable('openq4-vulkan-pipeline-recipes-test',
+    files('tools/tests/native/VulkanPipelineRecipesTest.cpp'),
+    include_directories: root_include_dir, install: false)
+  test('openq4-vulkan-pipeline-recipes', vulkan_pipeline_recipes_test, timeout: 30)
   bse_particle_order_test = executable('openq4-bse-particle-order-test',
     files('tools/tests/native/BSEParticleOrderTest.cpp'),
     include_directories: root_include_dir, install: false)

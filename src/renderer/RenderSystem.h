@@ -26,6 +26,40 @@ struct renderDebugHudStats_t {
 	float textureMiB	  = 0;
 };
 
+// What the renderer made the main loop wait for since the counters were last
+// taken (idRenderSystem::TakeFrameStalls, com_hitchLog; see FrameStall.h). A
+// swapchain rebuild contains the device wait it makes.
+enum renderStall_t {
+	RENDER_STALL_RENDER_THREAD = 0,	// the main thread waited for the render thread
+	RENDER_STALL_LATENCY_SLEEP,		// NVIDIA Reflex or AMD Anti-Lag held the frame's start
+	RENDER_STALL_FRAME_FENCE,		// the GPU still ran the frame whose resources come next
+	RENDER_STALL_UPLOAD,			// uploads had to finish before their memory was free
+	RENDER_STALL_DEVICE_IDLE,		// everything queued had to finish; detail: why
+	RENDER_STALL_SWAPCHAIN,			// swapchain or surface rebuild; detail: why
+	RENDER_STALL_ACQUIRE,			// the display system had no free image
+	RENDER_STALL_SUBMIT,
+	RENDER_STALL_PRESENT,
+	RENDER_STALL_PIPELINE,			// pipelines created at first use
+	RENDER_STALL_CACHE_WRITE,		// the pipeline cache was written to disk
+	RENDER_STALL_IMAGE_LOAD,		// textures loaded at first use; detail: the slowest
+	RENDER_STALL_ALLOCATION,		// buffers or shadow maps created or grown; detail: which
+	RENDER_STALL_READBACK,			// the GPU's results were read back (screenshots, previews)
+	RENDER_STALL_COUNT
+};
+static const int RENDER_STALL_DETAIL_CHARS = 48;
+
+// What BeginLowLatencyFrame did with the frame about to begin
+enum {
+	LOW_LATENCY_FRAME_HELD	= 1,	// it waited: the frame's time starts after it, not before
+	LOW_LATENCY_CAP_KEPT	= 2		// that wait also keeps the frame rate cap, so nothing else need wait for it
+};
+
+struct renderFrameStalls_t {
+	unsigned int		microseconds[ RENDER_STALL_COUNT ] = {};
+	unsigned int		counts[ RENDER_STALL_COUNT ] = {};
+	char				details[ RENDER_STALL_COUNT ][ RENDER_STALL_DETAIL_CHARS ] = {};
+};
+
 struct renderProfilerSubsystemResidency_t {
 	long long			residentBytes = 0;
 	long long			staticBytes = 0;
@@ -1036,7 +1070,9 @@ public:
 	// Sys_GenerateEvents polls input. On Vulkan this drives VK_NV_low_latency2
 	// sleep + simulation/input markers or VK_AMD_anti_lag input updates; other
 	// backends and test doubles keep the no-op default.
-	virtual void BeginLowLatencyFrame( void ) {}
+	// Render API 49: takes the frame rate cap in force (0 for none), and returns
+	// LOW_LATENCY_* bits for what it did.
+	virtual int BeginLowLatencyFrame( int presentationCap ) { (void)presentationCap; return 0; }
 
 	// Submit game timing before EndFrame. Read only the last retired sample.
 	virtual void SetDebugHudTimings( int gameMsec, int waitingMsec ) {
@@ -1063,6 +1099,11 @@ public:
 	// and CORE-13 unified asset/VRAM residency counters for the opt-in developer
 	// profiler overlay. Never called when com_showProfiler == 0.
 	virtual bool GetProfilerSnapshot( renderProfilerSnapshot_t &out ) const { (void)out; return false; }
+
+	// Appended slot, render API 49. Hands over what the renderer waited for
+	// since the last call and clears it. The engine calls it once per frame, for
+	// the hitch log (com_hitchLog); the counters behind it are always on.
+	virtual void TakeFrameStalls( renderFrameStalls_t &out ) { out = renderFrameStalls_t(); }
 };
 
 

@@ -152,7 +152,10 @@
 //      whether this renderer has the passes behind screen-space reflections,
 //      screen-space GI and volumetric lighting. Without them the game must not
 //      leave its direct route for one of those settings.
-#define RENDER_API_VERSION			48
+// 49 - idRenderSystem appends TakeFrameStalls: what the renderer made a frame
+//      wait for, for the hitch log (com_hitchLog). BeginLowLatencyFrame takes
+//      the frame rate cap and says whether it held the frame and kept the cap.
+#define RENDER_API_VERSION			49
 #define RENDER_API_ENTRY_POINT		"GetRenderAPI"
 
 class idSys;

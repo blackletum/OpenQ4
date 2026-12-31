@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "tr_local.h"
 #include "AssetResidency.h"
 #include "AutoPBR.h"
+#include "FrameStall.h"
 #include "GLDebugScope.h"
 #include "ImageDemandLoad.h"
 #include "Model_local.h"
@@ -840,10 +841,21 @@ static void R_CheckCvars( void ) {
 	GLimp_EnableLogging( r_logFile.GetInteger() != 0 );
 }
 
-void idRenderSystemLocal::BeginLowLatencyFrame( void ) {
+void idRenderSystemLocal::TakeFrameStalls( renderFrameStalls_t &out ) {
+	R_FrameStall_Take( out );
 #ifdef OPENQ4_RENDERER_VK_MODULE
-	extern void VK_LowLatency_BeginFrame( void );
-	VK_LowLatency_BeginFrame();
+	extern void VK_Device_ExplainLongWait( renderFrameStalls_t &stalls );
+	VK_Device_ExplainLongWait( out );
+#endif
+}
+
+int idRenderSystemLocal::BeginLowLatencyFrame( int presentationCap ) {
+#ifdef OPENQ4_RENDERER_VK_MODULE
+	extern int VK_LowLatency_BeginFrame( int presentationCap );
+	return VK_LowLatency_BeginFrame( presentationCap );
+#else
+	(void)presentationCap;
+	return 0;
 #endif
 }
 

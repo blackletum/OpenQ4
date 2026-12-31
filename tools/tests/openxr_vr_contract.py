@@ -109,7 +109,7 @@ def check_build() -> None:
 
 def check_abi() -> None:
     api = read("src/renderer/RenderModuleAPI.h")
-    require(api, "#define RENDER_API_VERSION\t\t\t48", "renderer module ABI version")
+    require(api, "#define RENDER_API_VERSION\t\t\t49", "renderer module ABI version")
     require(api, "void			( *RendererDeviceEvent )( int event );	// renderDeviceEvent_t",
             "the device lifetime service retains its signature")
     services = api[api.index("typedef struct renderModuleServices_s {"):api.index("} renderModuleServices_t;")]
@@ -139,7 +139,7 @@ def check_abi() -> None:
                              "SetUIViewportOverride", "GetUIViewportOverride",
                              "SetScenePresentViewport", "GetScenePresentViewport",
                              "SetSplitscreenActive",
-                             "GetProfilerSnapshot"]:
+                             "GetProfilerSnapshot", "TakeFrameStalls"]:
         raise AssertionError(f"the VR slots must retain their order before scaled presentation, GUI roots, checkpoint previews, the pure image-cache reload, region uploads, video capture and the depth-of-field request, found {slots}")
 
     # game modules call through idVRSystem too: its slots only ever grow at the end

@@ -208,7 +208,7 @@ def check_vulkan() -> None:
     device = read(RENDERER / "Vulkan" / "VulkanDevice.cpp")
     for signature in ("bool VK_Device_RecreateSwapchain(", "bool VK_Device_RecoverSurface("):
         recovery = function_body(device, signature)
-        require_order(recovery, "R_RenderThread_OnRenderThread()", "vkDeviceWaitIdle(",
+        require_order(recovery, "R_RenderThread_OnRenderThread()", "VK_Device_WaitIdle(",
                       "the worker defers recovery without window calls or device teardown")
         require(recovery, "vkThreadedRecreatePending = true;", "deferred recovery receipt")
     for signature in ("void VK_Device_WaitUploadBatch(", "void VK_Device_FlushUploadBatch(",

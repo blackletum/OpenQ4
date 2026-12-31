@@ -51,6 +51,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "ArenaCampaign.h"
 #include "CVarCompletionSnapshot.h"
 #include "GameModuleDiagnostics.h"
+#include "HitchLogLocal.h"
 #include "RenderDoc.h"
 #include "ParallelJobSystem.h"
 #include "LevelEditor.h"
@@ -896,8 +897,18 @@ float openQ4_GetDisplayRefreshHz( void ) {
 #endif
 }
 
+// Set while the renderer's low latency wait keeps the frame cap
+// (LOW_LATENCY_CAP_KEPT). Good for one frame: unless the next one says so again,
+// the limiter waits as ever, on the schedule Common_BeginLowLatencyFrame left.
+static bool commonRendererKeepsCap = false;
+
 static void Common_ThrottlePresentationFrame( void ) {
 	const int cap = Common_GetRequestedPresentationCap();
+	const bool capKept = commonRendererKeepsCap && cap == commonLastPresentationCap;
+	commonRendererKeepsCap = false;
+	if ( capKept ) {
+		return;
+	}
 
 	if ( cap <= 0 ) {
 		commonLastPresentationCap = cap;
@@ -1017,6 +1028,28 @@ static void Common_BeginPresentationFrame( bool throttle ) {
 void openQ4_BeginPresentationFrame( void ) {
 	Common_BeginPresentationFrame( true );
 }
+
+#ifndef ID_DEDICATED
+// The renderer's own waits before input is read: the driver's low latency sleep,
+// and the wait for a GPU that limits the frame rate.
+static void Common_BeginLowLatencyFrame( void ) {
+	const int cap = Common_GetRequestedPresentationCap();
+	const int result = renderSystem->BeginLowLatencyFrame( cap );
+	if ( ( result & LOW_LATENCY_FRAME_HELD ) == 0 ) {
+		return;
+	}
+	// the limiter stamped the frame before this wait
+	com_frameRealTime = Sys_Milliseconds();
+	commonPresentationFrameStartClock = Common_GetPresentationClockNow();
+	if ( ( result & LOW_LATENCY_CAP_KEPT ) != 0 && cap > 0 ) {
+		commonRendererKeepsCap = true;
+		commonLastPresentationCap = cap;
+		commonNextPresentationFrameClock = commonPresentationFrameStartClock
+				+ Common_GetPresentationClockUnitsPerSecond() / static_cast<double>( cap );
+		commonNextPresentationFrameValid = true;
+	}
+}
+#endif
 
 void openQ4_BeginPacedPresentationFrame( void ) {
 	// The loading-frame pacer already decided this frame is due; the limiter
@@ -2353,6 +2386,7 @@ idCommonLocal::WaitForJobCounter
 ==================
 */
 void idCommonLocal::WaitForJobCounter( jobCounter_t counter, bool releaseAfterWait ) {
+	const hitchJobScope_t jobs;
 	jobSystem.WaitForCounter( idJobCounter( counter.handle ), releaseAfterWait );
 }
 
@@ -2383,6 +2417,7 @@ void idCommonLocal::RunFrameParallelFor( int count, jobFrameFunction_t func, voi
 	if ( count <= 0 || func == NULL ) {
 		return;
 	}
+	const hitchJobScope_t jobs;
 	jobSystem.ParallelForFrame( count, func, userData, minGrain, Common_ToJobLane( lane ) );
 }
 
@@ -2424,6 +2459,7 @@ void idCommonLocal::RunFrameParallelForNamed( int count, jobFrameFunction_t func
 	if ( count <= 0 || func == NULL ) {
 		return;
 	}
+	const hitchJobScope_t jobs;
 	jobSystem.ParallelForFrame( count, func, userData, minGrain, Common_ToJobLane( lane ), debugName, traceCategory );
 }
 
@@ -8077,6 +8113,7 @@ idCommonLocal::InitCommands
 void idCommonLocal::InitCommands( void ) {
 	LevelEditor_InitCommands();
 	cmdSystem->AddCommand( "profileFrameWork", Com_ProfileFrameWork_f, CMD_FL_SYSTEM, "capture 1..60000 complete engine frames without per-frame logging into diagnostics/frame-work.csv or a named .csv; 0 stops early and writes the frames captured so far" );
+	cmdSystem->AddCommand( "listHitches", HitchLog_List_f, CMD_FL_SYSTEM, "list the last 32 long and the last 32 short hitches and what each frame spent its time on (com_hitchLog)" );
 	cmdSystem->AddCommand( "error", Com_Error_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "causes an error" );
 	cmdSystem->AddCommand( "crash", Com_Crash_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "causes a crash" );
 	cmdSystem->AddCommand( "freeze", Com_Freeze_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "freezes the game for a number of seconds" );
@@ -8620,7 +8657,9 @@ static void Com_ProfileFrameWork_f( const idCmdArgs &args ) {
 }
 
 static void Common_MarkFrameWork(openq4::FrameWorkPhase phase) {
-	if (commonFrameWorkProfile.Active()) commonFrameWorkProfile.Mark(phase,Common_FrameWorkNow());
+	const double now=Common_FrameWorkNow();
+	if (commonFrameWorkProfile.Active()) commonFrameWorkProfile.Mark(phase,now);
+	HitchLog_Mark(phase,now);
 }
 
 static void Common_EndFrameWork(int frame) {
@@ -8670,15 +8709,17 @@ void idCommonLocal::Frame( void ) {
 		commonProfilerLoadingResetPending = false;
 		const bool timelineActive = jobSystem.IsTimelineEnabled();
 		const uint64_t frameT0Us = ( timelineActive || profilerOverlayActive ) ? jobSystem.GetTimelineClockMicroseconds() : 0u;
-		if (commonFrameWorkProfile.Active()) commonFrameWorkProfile.Begin(Common_FrameWorkNow());
+		const double frameWorkStart=Common_FrameWorkNow();
+		if (commonFrameWorkProfile.Active()) commonFrameWorkProfile.Begin(frameWorkStart);
+		HitchLog_BeginFrame(frameWorkStart);
 		openQ4_BeginPresentationFrame();
 		Common_PresentationStallProbe();
 #ifndef ID_DEDICATED
 		if ( renderSystem != NULL && idAsyncNetwork::serverDedicated.GetInteger() != 1
 				&& ( vrSystem == NULL || !vrSystem->IsPacing() )
 				&& !idAsyncNetwork::multiViewDemo.IsTimeDemo()
-				&& Common_IsGameWindowShown() ) {
-			renderSystem->BeginLowLatencyFrame();
+				&& ( Common_IsGameWindowShown() || !com_hiddenWindowCap.GetBool() ) ) {
+			Common_BeginLowLatencyFrame();
 		}
 #endif
 		const uint64_t frameTWaitUs = ( timelineActive || profilerOverlayActive ) ? jobSystem.GetTimelineClockMicroseconds() : 0u;
@@ -8762,6 +8803,12 @@ void idCommonLocal::Frame( void ) {
 		}
 		Common_MarkFrameWork(openq4::FrameWorkPhase::Draw);
 
+		// A dedicated server sleeps out its tics here and draws nothing.
+		if ( idAsyncNetwork::serverDedicated.GetInteger() != 1 ) {
+			HitchLog_EndFrame( com_frameNumber, Common_FrameWorkNow(), commonProfilerLoadingResetPending,
+				time_gameFrame, time_frontend, time_backend );
+		}
+
 		if ( commonProfilerLoadingResetPending ) {
 			commonProfilerFrameHead = 0;
 			commonProfilerFrameCount = 0;
@@ -8824,6 +8871,7 @@ void idCommonLocal::Frame( void ) {
 	catch( idException & ) {
 		speedsTimer.Reset();
 		commonFrameWorkProfile.Abort();
+		HitchLog_AbortFrame();
 		return;			// an ERP_DROP was thrown
 	}
 }

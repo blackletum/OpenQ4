@@ -60,6 +60,8 @@ int R_ImagePolicyBorrowPreparedContent(const idImage*,const idBinaryImage*& out,
  ++borrowed;if(throwBorrow)throw std::bad_alloc();if(failBorrow)return -1;
  d.version=1;d.scope=IPC_DIRECT_SOURCE;std::memcpy(d.file.qpath,"textures/owned.dds",19);out=&binary;return 1;
 }
+// the stall counters behind com_hitchLog
+enum {RENDER_STALL_IMAGE_LOAD};struct frameStallScope_t{frameStallScope_t(int,const char*){}};
 '''
 MAIN=r'''
 static void Reset(){ordinary=borrowed=allocations=uploads=errors=observed=loaded=destructors=generators=0;

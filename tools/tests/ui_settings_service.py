@@ -346,7 +346,7 @@ struct FrameVRSystem {
     void BeginFrame(){} void DrawMenuPointer(){} void EndFrame(){}
 } frameVRSystem,*vrSystem=&frameVRSystem;
 struct idSessionLocal {
-    bool insideUpdateScreen=false,insideExecuteMapChange=false;
+    bool insideUpdateScreen=false,insideExecuteMapChange=false,loadingVSyncRestored=false;
     bool mapSpawned=false;
     struct {int lastWaitMsec=3;} framePacingStats;
     int time_frontend=0,time_backend=0;

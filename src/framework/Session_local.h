@@ -740,6 +740,8 @@ public:
 
 	bool				insideExecuteMapChange;	// draw loading screen and update
 												// screen on prints
+	bool				loadingVSyncRestored;	// the load is done and its last screens
+												// present with the player's V-Sync setting
 
 	// The sound world the session wants playing, before the unfocused-silence
 	// filter is applied. Kept so focus changes can be re-derived every frame

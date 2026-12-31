@@ -287,7 +287,7 @@ def verify_source_contracts() -> None:
 
 	for needle, ctx in (
 		('static idCVar r_vkShadowComposeDirtyRect( "r_vkShadowComposeDirtyRect", "1",', 'r_vkShadowComposeDirtyRect defaults on'),
-		('VK_ShadowMap_DestroyComposeTiles();', 'compose tiles torn down with projected cache'),
+		('VK_ShadowMap_DestroyComposeTiles( deferDestroy );', 'compose tiles torn down with projected cache'),
 		('VK_Exec_RefreshShadowMomentSets( vkShadow.composeTiles[ i ].sets );', 'compose tiles follow moment atlas'),
 		('VK_ShadowMap_CopyDepthRects(', 'dirty-rect restore uses batched image copy'),
 		('vkCmdSetScissor( cmd, 0, 1, &newCascadeRects[ c ] );', 'compose draw scissor matches recorded dirty rect'),

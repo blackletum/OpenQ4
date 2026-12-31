@@ -9093,7 +9093,7 @@ def validate_translucent_moment_contract() -> None:
                             "moment atlas lifecycle")
     require_order(lifecycle, (
         "VK_ShadowMap_EnsureMomentPlaceholder()",
-        "vkDeviceWaitIdle( vkCtx.device );",
+        'VK_Device_WaitIdle( "shadow moment atlas" );',
         "VK_ShadowMap_PublishMomentViews();",
         "VK_ShadowMap_DestroyMomentAtlas();",
         "VK_ShadowMap_CreateMomentAtlas( wantedSize )",
@@ -10589,16 +10589,34 @@ def validate_second_audit_followups_contract() -> None:
     require_order(
         idle,
         (
+            "sinceLastFrame > 1000",
             "now - vkShadow.pointUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC",
             "now - vkShadow.mappedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC",
             "now - vkShadow.projectedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC",
-            "vkDeviceWaitIdle( vkCtx.device );",
-            "VK_ShadowMap_DestroyPointCubes();",
+            "const bool needed = mode == 2 || !wanted || VK_ShadowMap_VideoMemoryIsShort();",
+            "if ( pointIdle && ( needed || !r_shadowMapPointLights.GetBool() ) ) {",
+            "VK_ShadowMap_DestroyPointCubes( true );",
+            "} else if ( atlasIdle && needed ) {",
             "VK_Exec_UpdateShadowAtlasDescriptors( VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE );",
-            "VK_ShadowMap_DestroyAtlas();",
-            "VK_ShadowMap_DestroyProjectedCaches();",
+            "VK_ShadowMap_DestroyAtlas( true );",
+            "vkShadow.atlasReleasedSerial = vkShadow.frameSerial;",
+            "} else if ( tilesIdle && needed ) {",
+            "VK_ShadowMap_DestroyProjectedCaches( true );",
         ),
-        "each class of shadow memory is released on wall time, device idle",
+        "one class of shadow memory at a time is released on wall time, when memory is short or its class is off",
+    )
+    if "WaitIdle" in idle:
+        raise AssertionError("releasing idle shadow memory must not wait for the device in play")
+    require(vulkan, "usage > ( explicitLimit ? Min( limit, budget ) : budget ) / 20 * 17;",
+            "idle shadow memory stays while video memory is not short")
+    ensure = braced_body(vulkan, "static bool VK_ShadowMap_EnsureResources(", "shadow atlas creation")
+    require_order(
+        ensure,
+        (
+            "vkShadow.frameSerial - vkShadow.atlasReleasedSerial <= static_cast<unsigned int>( VK_FRAMES_IN_FLIGHT )",
+            "VK_Exec_UpdateShadowAtlasDescriptors( vkShadow.atlasSampleView,",
+        ),
+        "a released atlas that returns at once waits before its descriptor sets are written again",
     )
     begin_frame = braced_body(vulkan, "void VK_ShadowMap_BeginFrame(", "shadow frame start")
     require_order(
@@ -10606,7 +10624,7 @@ def validate_second_audit_followups_contract() -> None:
         (
             "VK_GuiExecutor_FrameIsOpen()",
             "if ( !vkShadow.resizePending ) {",
-            "VK_ShadowMap_ReleaseIdleResources();",
+            "VK_ShadowMap_ReleaseIdleResources( now, sinceLastFrame );",
         ),
         "idle memory is released between frames, never under a recording one",
     )
@@ -11873,6 +11891,45 @@ def validate_scratch_cube_pool_contract() -> None:
         "vkShadow.frameSerial - vkShadow.pointCubes[ i ].lastUsedSerial "
         "> static_cast<unsigned int>( VK_FRAMES_IN_FLIGHT ) ) {",
         "the uniform trim waits out the frames in flight",
+    )
+    # cubes share large blocks, so that a light coming into view rarely makes the
+    # frame wait for the driver; one that finds no room there still gets memory
+    pool = braced_body(vk, "static VmaPool VK_ShadowMap_CubePool( const VkImageCreateInfo &image, const VmaAllocationCreateInfo &allocation ) {",
+                       "cube block pool")
+    require_order(
+        pool,
+        (
+            "blockBytes == 0 || cubeBytes * 2 >",
+            "return VK_NULL_HANDLE;",
+            "info.blockSize = blockBytes;",
+            "vmaCreatePool( vkCtx.allocator, &info, &vkShadowCubePool ) != VK_SUCCESS",
+        ),
+        "the block pool of shadow cubes",
+    )
+    require_order(
+        braced_body(vk, "static bool VK_ShadowMap_CreatePointCube( vkPointShadowCube_t &cube, const int requestedSize = 0 ) {",
+                    "cube creation"),
+        (
+            "vaci.pool = VK_ShadowMap_CubePool( ici, vaci );",
+            "vmaCreateImage(",
+            "if ( created != VK_SUCCESS && vaci.pool != VK_NULL_HANDLE ) {",
+            "vaci.pool = VK_NULL_HANDLE;",
+            "vmaCreateImage(",
+        ),
+        "a cube falls back to memory of its own",
+    )
+    # vmaDestroyPool asserts on what is still allocated from it: only when the
+    # deferred destroys are through, and before the allocator goes
+    require_order(
+        braced_body(vk, "void VK_ShadowMap_DestroyCubePoolIfEmpty( void ) {", "cube pool release"),
+        ("if ( stats.allocationCount == 0 ) {", "vmaDestroyPool( vkCtx.allocator, vkShadowCubePool );", "vkShadowCubePool = VK_NULL_HANDLE;"),
+        "only an empty pool is destroyed",
+    )
+    device_shutdown = braced_body(read("src/renderer/Vulkan/VulkanDevice.cpp"), "void VK_Device_Shutdown( void ) {", "device shutdown")
+    require_order(
+        device_shutdown,
+        ("VK_Device_ReleaseUploadHeldDestroys( true );", "VK_ShadowMap_DestroyCubePoolIfEmpty();", "vmaDestroyAllocator("),
+        "the cube pool goes after its cubes and before the allocator",
     )
     # compose tiles are given back between frames as well, after the cubes
     require_order(

@@ -60,6 +60,7 @@
 #include "vk_mem_alloc.h"
 
 #include "VulkanDevice.h"
+#include "VulkanPipelineCacheStore.h"
 #include "VulkanPassTrace.h"
 #include "VulkanRenderPassTrim.h"
 #include "VulkanStateCache.h"
@@ -74,9 +75,11 @@
 #include "../GpuSkinning.h"
 #include "../MaterialResourceTable.h"
 #include "../RendererContracts.h"
+#include "../FrameStall.h"
 #include "../RendererMetrics.h"
 #include "../ScenePackets.h"
 #include "../VolumetricLighting.h"
+#include "VulkanPipelineReplay.h"
 #include "vk_Image.h"
 #include "vk_ProbeSource.h"
 // vk_ShadowMap.h: VK_ShadowMap_Shutdown + the point cube pool size the
@@ -1777,6 +1780,7 @@ static bool VK_StaticGeo_EnsureBuffer( void ) {
 	VmaVirtualBlockCreateInfo vbci;
 	memset( &vbci, 0, sizeof( vbci ) );
 	vbci.size = (VkDeviceSize)capacity;
+	const unsigned long long createBegin = R_RendererMetrics_CpuClock();
 
 	if ( wantDeviceLocal ) {
 		VkBufferCreateInfo bci;
@@ -1796,7 +1800,8 @@ static bool VK_StaticGeo_EnsureBuffer( void ) {
 			vkStaticGeo.mapped = NULL;
 			vkStaticGeo.deviceLocal = true;
 			vkStaticGeo.capacity = capacity;
-			common->Printf( "Vulkan: resident static geometry buffer: %d MiB (device-local VRAM, staged)\n", megs );
+			common->Printf( "Vulkan: resident static geometry buffer: %d MiB (device-local VRAM, staged) in %.1f ms\n", megs,
+					( R_RendererMetrics_CpuClock() - createBegin ) / 1000.0 );
 			return true;
 		}
 		VK_StaticGeo_DestroyStaging();
@@ -1837,7 +1842,8 @@ static bool VK_StaticGeo_EnsureBuffer( void ) {
 	vkStaticGeo.mapped = (unsigned char *)info.pMappedData;
 	vkStaticGeo.deviceLocal = false;
 	vkStaticGeo.capacity = capacity;
-	common->Printf( "Vulkan: resident static geometry buffer: %d MiB (host-mapped)\n", megs );
+	common->Printf( "Vulkan: resident static geometry buffer: %d MiB (host-mapped) in %.1f ms\n", megs,
+			( R_RendererMetrics_CpuClock() - createBegin ) / 1000.0 );
 	return true;
 }
 
@@ -2571,6 +2577,67 @@ static void VK_Exec_DescribePipeline( VkShaderModule vertModule, VkShaderModule 
 	}
 }
 
+static idCVar r_vkPipelineLog( "r_vkPipelineLog", "0", CVAR_RENDERER | CVAR_INTEGER,
+	"diagnostic: 1 lists every graphics pipeline built for a draw with the time it took; 2 also makes each one new to the driver's own cache, as after a driver update (set it before launch)", 0, 2 );
+
+// r_vkPipelineLog 2: a value for a constant no shader reads, new each launch
+static int32_t VK_Exec_ColdPipelineSalt( void ) {
+	static const int32_t salt = static_cast<int32_t>( std::chrono::system_clock::now().time_since_epoch().count() / 1000 );
+	return salt;
+}
+
+static idCVar r_vkPipelineReplay( "r_vkPipelineReplay", "1", CVAR_RENDERER | CVAR_BOOL,
+	"remember which pipelines frames built, and build them again at the next launch on the pipeline warm-up's thread, before they are drawn (needs r_vkAsyncPipelineWarmup 1)" );
+
+// Remembers a pipeline a frame had to build, for the warm-up of later launches.
+static void VK_Exec_NotePipelineRecipe( VkShaderModule vertModule, VkShaderModule fragModule,
+		const VkPipelineVertexInputStateCreateInfo &vertexInput, int blendBits, VkPipelineLayout layout,
+		uint32_t flags, VkPrimitiveTopology topology, VkPolygonMode polygonMode,
+		const vkPipelineTarget_t &target, const vkPostSpecInfo_t *fragSpec ) {
+	static_assert( VK_RECIPE_MAX_COLORS == VK_MAX_COLOR_ATTACHMENTS, "a recipe holds every color attachment" );
+	const int constantCount = fragSpec != NULL ? fragSpec->count : 0;
+	if ( vertexInput.pNext != NULL || constantCount < 0 || constantCount > VK_RECIPE_MAX_CONSTANTS
+			|| vertexInput.vertexBindingDescriptionCount > static_cast<uint32_t>( VK_RECIPE_MAX_BINDINGS )
+			|| vertexInput.vertexAttributeDescriptionCount > static_cast<uint32_t>( VK_RECIPE_MAX_ATTRIBUTES ) ) {
+		return;
+	}
+	vkPipelineRecipe_t recipe;
+	memset( &recipe, 0, sizeof( recipe ) );
+	recipe.flags = flags | ( target.lowerOrigin ? VK_RECIPE_LOWER_ORIGIN : 0 )
+			| ( target.premultipliedAlpha ? VK_RECIPE_PREMULTIPLIED : 0 )
+			| ( target.hdrAccumulation ? VK_RECIPE_HDR_ACCUMULATION : 0 );
+	recipe.blendBits = blendBits;
+	recipe.topology = topology;
+	recipe.polygonMode = polygonMode;
+	recipe.colorCount = Min( target.colorCount, static_cast<uint32_t>( VK_RECIPE_MAX_COLORS ) );
+	for ( uint32_t i = 0; i < recipe.colorCount; ++i ) {
+		recipe.colorFormats[ i ] = target.colorFormats[ i ];
+	}
+	recipe.depthFormat = target.depthFormat;
+	recipe.stencilFormat = target.stencilFormat;
+	recipe.samples = target.samples;
+	recipe.bindingCount = vertexInput.vertexBindingDescriptionCount;
+	for ( uint32_t i = 0; i < recipe.bindingCount; ++i ) {
+		const VkVertexInputBindingDescription &binding = vertexInput.pVertexBindingDescriptions[ i ];
+		recipe.bindings[ i ][ 0 ] = binding.binding;
+		recipe.bindings[ i ][ 1 ] = binding.stride;
+		recipe.bindings[ i ][ 2 ] = binding.inputRate;
+	}
+	recipe.attributeCount = vertexInput.vertexAttributeDescriptionCount;
+	for ( uint32_t i = 0; i < recipe.attributeCount; ++i ) {
+		const VkVertexInputAttributeDescription &attribute = vertexInput.pVertexAttributeDescriptions[ i ];
+		recipe.attributes[ i ][ 0 ] = attribute.location;
+		recipe.attributes[ i ][ 1 ] = attribute.binding;
+		recipe.attributes[ i ][ 2 ] = attribute.format;
+		recipe.attributes[ i ][ 3 ] = attribute.offset;
+	}
+	recipe.constantCount = static_cast<uint32_t>( constantCount );
+	for ( int i = 0; i < constantCount; ++i ) {
+		recipe.constants[ i ] = fragSpec->values[ i ];
+	}
+	VK_PipelineReplay_Note( vertModule, fragModule, layout, recipe );
+}
+
 static VkPipeline VK_Exec_CreatePipeline( VkShaderModule vertModule, VkShaderModule fragModule,
 		const VkPipelineVertexInputStateCreateInfo *vertexInput, int blendBits, VkPipelineLayout layout,
 		bool depthOnly, bool colorWriteOff, const vkPipelineTarget_t &target,
@@ -2592,8 +2659,9 @@ static VkPipeline VK_Exec_CreatePipeline( VkShaderModule vertModule, VkShaderMod
 	stages[ 1 ].module = fragModule;
 	stages[ 1 ].pName = "main";
 	// constant_id 15 is lowerOrigin; optional fragSpec constants occupy constant_id 0..3.
-	VkSpecializationMapEntry specEntries[ 5 ];
-	int32_t specData[ 5 ];
+	// constant_id 14 is no shader's (r_vkPipelineLog 2).
+	VkSpecializationMapEntry specEntries[ 6 ];
+	int32_t specData[ 6 ];
 	uint32_t specEntryCount = 0;
 	if ( fragSpec != NULL && fragSpec->count > 0 ) {
 		const int extraCount = idMath::ClampInt( 0, 4, fragSpec->count );
@@ -2612,6 +2680,13 @@ static VkPipeline VK_Exec_CreatePipeline( VkShaderModule vertModule, VkShaderMod
 	static_assert( sizeof( VkBool32 ) == sizeof( int32_t ), "VkBool32 must match int32_t specialization slot" );
 	memcpy( &specData[ specEntryCount ], &lowerOrigin, sizeof( lowerOrigin ) );
 	specEntryCount++;
+	if ( r_vkPipelineLog.GetInteger() == 2 ) {
+		specEntries[ specEntryCount ].constantID = 14;
+		specEntries[ specEntryCount ].offset = specEntryCount * (uint32_t)sizeof( int32_t );
+		specEntries[ specEntryCount ].size = sizeof( int32_t );
+		specData[ specEntryCount ] = VK_Exec_ColdPipelineSalt();
+		specEntryCount++;
+	}
 	const VkSpecializationInfo specInfo = {
 		specEntryCount, specEntries, specEntryCount * sizeof( int32_t ), specData
 	};
@@ -2797,11 +2872,22 @@ static VkPipeline VK_Exec_CreatePipeline( VkShaderModule vertModule, VkShaderMod
 		}
 		return VK_NULL_HANDLE;
 	}
-	if ( !isWarmup && ( vkCtx.debugUtilsEnabled || diagFlags != 0 ) ) {
+	if ( !isWarmup && r_vkPipelineReplay.GetBool() ) {
+		VK_Exec_NotePipelineRecipe( vertModule, fragModule, *vertexInput, blendBits, layout,
+				( depthOnly ? VK_RECIPE_DEPTH_ONLY : 0 ) | ( colorWriteOff ? VK_RECIPE_NO_COLOR_WRITE : 0 )
+				| ( enableDepthClamp ? VK_RECIPE_DEPTH_CLAMP : 0 ) | ( alphaToCoverage ? VK_RECIPE_ALPHA_TO_COVERAGE : 0 ),
+				topology, polygonMode, target, fragSpec );
+	}
+	if ( !isWarmup && ( vkCtx.debugUtilsEnabled || diagFlags != 0 || r_vkPipelineLog.GetInteger() != 0 ) ) {
 		char pipeName[ 128 ];
 		VK_Exec_DescribePipeline( vertModule, fragModule, blendBits, depthOnly, colorWriteOff,
 				target, pipeName, sizeof( pipeName ) );
-		VK_PipelineExec_Capture( pipeline, pipeName, false, createUs, diagFlags );
+		if ( vkCtx.debugUtilsEnabled || diagFlags != 0 ) {
+			VK_PipelineExec_Capture( pipeline, pipeName, false, createUs, diagFlags );
+		}
+		if ( r_vkPipelineLog.GetInteger() != 0 ) {
+			common->Printf( "Vulkan: frame %d built %s in %.2f ms\n", backEnd.frameCount, pipeName, createUs / 1000.0 );
+		}
 	}
 	return pipeline;
 }
@@ -5971,6 +6057,7 @@ static void VK_Ring_MaybeGrowVertexRing( int slot ) {
 	if ( nextCapacity <= ring.capacity ) {
 		return;
 	}
+	const unsigned long long growBegin = R_RendererMetrics_CpuClock();
 	vkRing_t grown;
 	memset( &grown, 0, sizeof( grown ) );
 	if ( !VK_Ring_Create( grown, nextCapacity,
@@ -5986,7 +6073,8 @@ static void VK_Ring_MaybeGrowVertexRing( int slot ) {
 	ring.overflowFrames = prevOverflowFrames;
 	ring.label = prevLabel;
 	VK_GpuSkinning_BindVertexRingDescriptor( slot );
-	common->Printf( "Vulkan: grew frame slot %d vertex ring to %d MiB\n", slot, nextCapacity / ( 1024 * 1024 ) );
+	common->Printf( "Vulkan: grew frame slot %d vertex ring to %d MiB in %.1f ms\n", slot, nextCapacity / ( 1024 * 1024 ),
+			( R_RendererMetrics_CpuClock() - growBegin ) / 1000.0 );
 }
 
 static void VK_Ring_MaybeGrowIndexRing( int slot ) {
@@ -6877,11 +6965,13 @@ struct vkAsyncPipelineWarmupState_t {
 	VkPipelineCache		secondaryCache = VK_NULL_HANDLE;
 	int					warmedCount = 0;
 	int					elapsedMs = 0;
+	bool				grew = false;		// it holds something the pipeline cache did not
 };
 static vkAsyncPipelineWarmupState_t vkAsyncPipelineWarmup;
 
 struct vkAsyncWarmupSnapshot_t {
 	VkDevice			device;
+	VkPipelineCache		pipelineCache;
 	VkFormat			swapchainFormat;
 	VkFormat			depthFormat;
 	VkFormat			shadowDepthFormat;
@@ -6915,7 +7005,52 @@ struct vkAsyncWarmupSnapshot_t {
 	VkPipelineLayout	fogBlendPipelineLayout;
 	std::string			retainedBlurVertSrc;
 	std::string			retainedBlurFragSrc;
+	std::vector<vkPipelineReplayItem_t>	replay;		// what earlier launches built
 };
+
+static VkPipeline VK_Exec_ReplayPipeline( const vkPipelineReplayItem_t &item, VkPipelineCache cache ) {
+	const vkPipelineRecipe_t &recipe = item.recipe;
+	VkVertexInputBindingDescription bindings[ VK_RECIPE_MAX_BINDINGS ];
+	for ( uint32_t i = 0; i < recipe.bindingCount; ++i ) {
+		bindings[ i ].binding = recipe.bindings[ i ][ 0 ];
+		bindings[ i ].stride = recipe.bindings[ i ][ 1 ];
+		bindings[ i ].inputRate = static_cast<VkVertexInputRate>( recipe.bindings[ i ][ 2 ] );
+	}
+	VkVertexInputAttributeDescription attributes[ VK_RECIPE_MAX_ATTRIBUTES ];
+	for ( uint32_t i = 0; i < recipe.attributeCount; ++i ) {
+		attributes[ i ].location = recipe.attributes[ i ][ 0 ];
+		attributes[ i ].binding = recipe.attributes[ i ][ 1 ];
+		attributes[ i ].format = static_cast<VkFormat>( recipe.attributes[ i ][ 2 ] );
+		attributes[ i ].offset = recipe.attributes[ i ][ 3 ];
+	}
+	VkPipelineVertexInputStateCreateInfo vertexInput = {};
+	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+	vertexInput.vertexBindingDescriptionCount = recipe.bindingCount;
+	vertexInput.pVertexBindingDescriptions = bindings;
+	vertexInput.vertexAttributeDescriptionCount = recipe.attributeCount;
+	vertexInput.pVertexAttributeDescriptions = attributes;
+	vkPipelineTarget_t target = {};
+	target.hdrAccumulation = ( recipe.flags & VK_RECIPE_HDR_ACCUMULATION ) != 0;
+	target.lowerOrigin = ( recipe.flags & VK_RECIPE_LOWER_ORIGIN ) != 0;
+	target.premultipliedAlpha = ( recipe.flags & VK_RECIPE_PREMULTIPLIED ) != 0;
+	target.colorCount = recipe.colorCount;
+	for ( uint32_t i = 0; i < recipe.colorCount; ++i ) {
+		target.colorFormats[ i ] = static_cast<VkFormat>( recipe.colorFormats[ i ] );
+	}
+	target.depthFormat = static_cast<VkFormat>( recipe.depthFormat );
+	target.stencilFormat = static_cast<VkFormat>( recipe.stencilFormat );
+	target.samples = static_cast<VkSampleCountFlagBits>( recipe.samples );
+	vkPostSpecInfo_t spec = {};
+	spec.count = static_cast<int>( recipe.constantCount );
+	for ( int i = 0; i < spec.count; ++i ) {
+		spec.values[ i ] = recipe.constants[ i ];
+	}
+	return VK_Exec_CreatePipeline( item.vertModule, item.fragModule, &vertexInput, recipe.blendBits, item.layout,
+			( recipe.flags & VK_RECIPE_DEPTH_ONLY ) != 0, ( recipe.flags & VK_RECIPE_NO_COLOR_WRITE ) != 0, target,
+			( recipe.flags & VK_RECIPE_DEPTH_CLAMP ) != 0, static_cast<VkPrimitiveTopology>( recipe.topology ),
+			( recipe.flags & VK_RECIPE_ALPHA_TO_COVERAGE ) != 0, static_cast<VkPolygonMode>( recipe.polygonMode ),
+			cache, &spec );
+}
 
 static void VK_GuiExecutor_StartAsyncPipelineWarmup( void ) {
 	if ( !r_vkAsyncPipelineWarmup.GetBool() || vkCtx.device == VK_NULL_HANDLE
@@ -6927,6 +7062,7 @@ static void VK_GuiExecutor_StartAsyncPipelineWarmup( void ) {
 	}
 	vkAsyncWarmupSnapshot_t snap = {};
 	snap.device = vkCtx.device;
+	snap.pipelineCache = vkCtx.pipelineCache;
 	snap.swapchainFormat = vkCtx.swapchainFormat;
 	snap.depthFormat = vkCtx.depthFormat;
 	snap.shadowDepthFormat = vkCtx.shadowDepthFormat;
@@ -6963,6 +7099,14 @@ static void VK_GuiExecutor_StartAsyncPipelineWarmup( void ) {
 		(void)R_FindGLSLSourcePair( "glsl/retained_blur.glsl", vpPath, fpPath,
 				snap.retainedBlurVertSrc, snap.retainedBlurFragSrc );
 	}
+	if ( r_vkPipelineReplay.GetBool() ) {
+		// Only VK_GuiExecutor_Init has made shader modules by now. They go in
+		// VK_GuiExecutor_Shutdown, which stops the worker first.
+		int unresolved = 0;
+		VK_PipelineReplay_Resolve( snap.replay, unresolved );
+		common->Printf( "Vulkan: rebuilding %d pipelines of earlier launches in the background (%d more name shaders not loaded yet)\n",
+				static_cast<int>( snap.replay.size() ), unresolved );
+	}
 
 	vkAsyncPipelineWarmup.cancel.store( false );
 	vkAsyncPipelineWarmup.ready.store( false );
@@ -6976,12 +7120,50 @@ static void VK_GuiExecutor_StartAsyncPipelineWarmup( void ) {
 			vkAsyncPipelineWarmup.running.store( false );
 			return;
 		}
+		// Start from what earlier launches saved: a pipeline it holds costs next
+		// to nothing to build again, and a warm-up that adds nothing need not be
+		// merged back or written. Only a cache merged into has to be ours alone.
+		size_t seededBytes = 0;
+		const bool seeded = vkMergePipelineCaches( snap.device, localCache, 1, &snap.pipelineCache ) == VK_SUCCESS
+				&& vkGetPipelineCacheData( snap.device, localCache, &seededBytes, NULL ) == VK_SUCCESS;
 
 		int built = 0;
+		std::atomic<size_t> nextReplay( 0 );
+		std::atomic<int> replayed( 0 );
+		const auto replayItems = [&]() {
+			for ( size_t i = nextReplay++; i < snap.replay.size(); i = nextReplay++ ) {
+				if ( vkAsyncPipelineWarmup.cancel.load( std::memory_order_relaxed ) ) {
+					break;
+				}
+				const VkPipeline pipe = VK_Exec_ReplayPipeline( snap.replay[ i ], localCache );
+				if ( pipe != VK_NULL_HANDLE ) {
+					vkDestroyPipeline( snap.device, pipe, NULL );
+					replayed++;
+				}
+			}
+		};
+		// Nearly all of the time goes into the three shadowed and plain light
+		// pipelines, so with cores to spare they are built side by side.
+		std::vector<std::thread> replayHelpers;
+		const int numHelpers = snap.replay.empty() ? 0
+				: idMath::ClampInt( 0, 2, static_cast<int>( std::thread::hardware_concurrency() ) / 4 - 1 );
+		for ( int i = 0; i < numHelpers; ++i ) {
+			replayHelpers.emplace_back( replayItems );
+		}
+		replayItems();
+		for ( std::thread &helper : replayHelpers ) {
+			helper.join();
+		}
+		built += replayed;
+
+		// What follows is guesses at what a frame may need. After a driver update
+		// they took 8 seconds and helped little, so a launch that knows better
+		// leaves them out: its own list has to be done when the level is.
+		bool guess = snap.replay.empty();
 		auto warmOne = [&]( VkShaderModule v, VkShaderModule f, const VkPipelineVertexInputStateCreateInfo *vi,
 				int blendBits, VkPipelineLayout layout, bool depthOnly, bool colorWriteOff,
 				const vkPipelineTarget_t &target ) {
-			if ( vkAsyncPipelineWarmup.cancel.load( std::memory_order_relaxed ) ) {
+			if ( !guess || vkAsyncPipelineWarmup.cancel.load( std::memory_order_relaxed ) ) {
 				return;
 			}
 			if ( v == VK_NULL_HANDLE || f == VK_NULL_HANDLE || layout == VK_NULL_HANDLE ) {
@@ -7161,6 +7343,7 @@ static void VK_GuiExecutor_StartAsyncPipelineWarmup( void ) {
 						auto warmAuthored = [&]( const oq4material::CompileRequest &req, int blendBits,
 								const vkPipelineTarget_t &targetA, const vkPipelineTarget_t *targetB ) {
 							if ( vkAsyncPipelineWarmup.cancel.load( std::memory_order_relaxed ) ) { return; }
+							guess = true;	// no list names these: their shaders are loaded when first drawn
 							oq4material::CompileResult compiled;
 							if ( !oq4material::CompileGLSL( req, compiled ) ) { return; }
 							VkShaderModule vm = VK_NULL_HANDLE, fm = VK_NULL_HANDLE;
@@ -7237,6 +7420,10 @@ static void VK_GuiExecutor_StartAsyncPipelineWarmup( void ) {
 			warmOne( snap.skyVertModule, snap.skyFragModule, &skyVi, 0, snap.pipelineLayout, false, false, sceneTarget );
 		}
 
+		size_t warmedBytes = 0;
+		const bool grew = !seeded
+				|| vkGetPipelineCacheData( snap.device, localCache, &warmedBytes, NULL ) != VK_SUCCESS
+				|| warmedBytes != seededBytes;
 		const int elapsedMs = static_cast<int>( std::chrono::duration_cast<std::chrono::milliseconds>(
 				std::chrono::steady_clock::now() - t0 ).count() );
 		{
@@ -7244,6 +7431,7 @@ static void VK_GuiExecutor_StartAsyncPipelineWarmup( void ) {
 			vkAsyncPipelineWarmup.secondaryCache = localCache;
 			vkAsyncPipelineWarmup.warmedCount = built;
 			vkAsyncPipelineWarmup.elapsedMs = elapsedMs;
+			vkAsyncPipelineWarmup.grew = grew;
 		}
 		vkAsyncPipelineWarmup.ready.store( true, std::memory_order_release );
 		vkAsyncPipelineWarmup.running.store( false, std::memory_order_release );
@@ -7251,18 +7439,21 @@ static void VK_GuiExecutor_StartAsyncPipelineWarmup( void ) {
 }
 
 void VK_GuiExecutor_PollAsyncPipelineWarmup( void ) {
-	if ( !vkAsyncPipelineWarmup.ready.load( std::memory_order_acquire ) ) {
+	// a background write reads the cache this would merge into; try next frame
+	if ( !vkAsyncPipelineWarmup.ready.load( std::memory_order_acquire ) || VK_PipelineCacheStore_Busy() ) {
 		return;
 	}
 	VkPipelineCache cacheToMerge = VK_NULL_HANDLE;
 	int warmedCount = 0;
 	int elapsedMs = 0;
+	bool grew = false;
 	{
 		std::lock_guard<std::mutex> lock( vkAsyncPipelineWarmup.mutex );
 		cacheToMerge = vkAsyncPipelineWarmup.secondaryCache;
 		vkAsyncPipelineWarmup.secondaryCache = VK_NULL_HANDLE;
 		warmedCount = vkAsyncPipelineWarmup.warmedCount;
 		elapsedMs = vkAsyncPipelineWarmup.elapsedMs;
+		grew = vkAsyncPipelineWarmup.grew;
 	}
 	vkAsyncPipelineWarmup.ready.store( false, std::memory_order_release );
 	if ( vkAsyncPipelineWarmup.worker.joinable() ) {
@@ -7271,7 +7462,11 @@ void VK_GuiExecutor_PollAsyncPipelineWarmup( void ) {
 	if ( cacheToMerge == VK_NULL_HANDLE ) {
 		return;
 	}
-	if ( vkCtx.device != VK_NULL_HANDLE && vkCtx.pipelineCache != VK_NULL_HANDLE && warmedCount > 0 ) {
+	if ( !grew ) {
+		common->Printf( "Vulkan: the pipeline cache already held the %d pre-warmed pipelines (%d msec background)\n",
+				warmedCount, elapsedMs );
+	} else if ( vkCtx.device != VK_NULL_HANDLE && vkCtx.pipelineCache != VK_NULL_HANDLE && warmedCount > 0 ) {
+		frameStallScope_t stall( RENDER_STALL_PIPELINE );
 		const VkResult mergeRes = vkMergePipelineCaches( vkCtx.device, vkCtx.pipelineCache, 1, &cacheToMerge );
 		if ( mergeRes == VK_SUCCESS ) {
 			vkCtx.pipelineCreationsSincePersist += warmedCount;
@@ -7885,7 +8080,7 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 	}
 	// swapchain format changes (rare) invalidate the pipeline set
 	if ( windowUsable && vkExec.pipelineTargetFormat != vkCtx.swapchainFormat ) {
-		const VkResult idle = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult idle = VK_Device_WaitIdle( "swapchain format change" );
 		if ( idle != VK_SUCCESS ) { VK_Device_BlockPresentation( RDP_WAIT_FAILED, idle, "pipeline retirement" ); return false; }
 		for ( int i = 0; i < vkExec.numPipelines; i++ ) {
 			vkDestroyPipeline( vkCtx.device, vkExec.pipelines[ i ].pipeline, NULL );
@@ -7962,8 +8157,15 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 
 	const bool timingEnabled = r_rendererMetrics.GetInteger() > 0;
 	const unsigned long long fenceWaitBegin = timingEnabled ? R_RendererMetrics_CpuClock() : 0;
-	const VkResult frameFenceResult = vkWaitForFences( vkCtx.device, 1,
-		&vkCtx.frameFences[ slot ], VK_TRUE, UINT64_MAX );
+	VkResult frameFenceResult;
+	{
+		// most of it is made before input is read (VK_Device_WaitFrameSlotBeforeInput)
+		frameStallScope_t stall( RENDER_STALL_FRAME_FENCE );
+		const unsigned long long slotWaitBegin = R_RendererMetrics_CpuClock();
+		frameFenceResult = vkWaitForFences( vkCtx.device, 1,
+			&vkCtx.frameFences[ slot ], VK_TRUE, UINT64_MAX );
+		VK_Device_NoteFrameSlotWait( R_RendererMetrics_CpuClock() - slotWaitBegin );
+	}
 	R_RendererMetrics_EndWaitPhase( RENDERER_WAIT_FRAME_FENCE, fenceWaitBegin );
 	if ( frameFenceResult != VK_SUCCESS ) {
 		VK_Device_BlockPresentation( RDP_WAIT_FAILED, frameFenceResult, "frame fence wait" );
@@ -7985,8 +8187,8 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 	VK_ConsumeSavePreview( slot );
 	VK_ConsumeVideoFrames( slot );
 	// Retire any completed upload batch without stalling CPU-GPU overlap when
-	// the previous frame's upload is still executing; if this slot actually has
-	// deferred destroys, VK_Device_FlushDeferredDestroys waits for it first.
+	// the previous frame's upload is still executing. What an upload may still
+	// name stays allocated until it is done (VK_Device_FlushDeferredDestroys).
 	VK_Device_PollUploadBatch();
 	if ( vkCtx.presentationBlocked ) return false;
 	VK_Device_FlushDeferredDestroys( slot );
@@ -8013,7 +8215,7 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 	// HDR output follows its request and the display the same way: the
 	// operating system's HDR switch or a move to another monitor arrives as a
 	// new display state, and the next swapchain is created for it.
-	const bool swapIntervalChanged = VK_Device_RequestedSwapInterval() != vkCtx.swapInterval;
+	const bool swapIntervalChanged = VK_Device_PresentModeChanged();
 	const bool hdrOutputChanged = VK_Device_HDROutputChanged();
 	const bool lowLatencyChanged = VK_Device_LowLatencySwapchainChanged();
 	if ( windowUsable && ( swapIntervalChanged || hdrOutputChanged || lowLatencyChanged ) ) {
@@ -8056,6 +8258,7 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 		const uint64_t acquireTimeout = mayGoWithoutWindow ? 0ull : 1000000000ull;
 		const unsigned long long acquireBegin = timingEnabled ? R_RendererMetrics_CpuClock() : 0;
 		{
+			frameStallScope_t stall( RENDER_STALL_ACQUIRE );
 			vkSwapchainUseLock_t swapLock;
 			res = vkAcquireNextImageKHR( vkCtx.device, vkCtx.swapchain, acquireTimeout,
 					vkCtx.acquireSemaphores[ slot ], VK_NULL_HANDLE, &imageIndex );
@@ -8070,6 +8273,7 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 			} else {
 				const unsigned long long retryBegin = timingEnabled ? R_RendererMetrics_CpuClock() : 0;
 				{
+					frameStallScope_t stall( RENDER_STALL_ACQUIRE );
 					vkSwapchainUseLock_t swapLock;
 					res = vkAcquireNextImageKHR( vkCtx.device, vkCtx.swapchain, acquireTimeout,
 							vkCtx.acquireSemaphores[ slot ], VK_NULL_HANDLE, &imageIndex );
@@ -12462,6 +12666,7 @@ static VkPipeline VK_DisplayColorMapping_GetPipeline( void ) {
 				if ( pipeline != VK_NULL_HANDLE ) {
 					// a new session's swapchains have another format; the frame
 					// draws all its targets in one, so only earlier frames used it
+					frameStallScope_t stall( RENDER_STALL_DEVICE_IDLE, "VR colour pipeline" );
 					(void)vkQueueWaitIdle( vkCtx.graphicsQueue );
 					vkDestroyPipeline( vkCtx.device, pipeline, NULL );
 					pipeline = VK_NULL_HANDLE;
@@ -12904,6 +13109,7 @@ int RB_PollVideoFrame( renderVideoFrame_t &frame, bool wait ) {
 	const int index = vkVideoHead;
 	if ( vkVideoSlots[index].state == 1 ) {
 		if ( !wait ) return 0;
+		frameStallScope_t stall( RENDER_STALL_READBACK, "video frame" );
 		const VkResult waited = vkWaitForFences( vkCtx.device, 1, &vkCtx.frameFences[ vkVideoSlots[index].frameSlot ],
 			VK_TRUE, 2000000000ULL );
 		if ( waited == VK_TIMEOUT ) return -1;
@@ -13048,6 +13254,7 @@ bool VK_GuiExecutor_ReadPixels( int x, int y, int width, int height, void *pixel
 		VK_Device_DeferDestroy( VK_NULL_HANDLE, VK_NULL_HANDLE, readbackBuffer, readbackAllocation );
 		return false;
 	}
+	frameStallScope_t readbackStall( RENDER_STALL_READBACK, "pixels" );
 	const VkResult readbackFenceResult = vkWaitForFences( vkCtx.device, 1,
 		&vkCtx.frameFences[ submittedSlot ], VK_TRUE, UINT64_MAX );
 	if ( readbackFenceResult != VK_SUCCESS ) {
@@ -13306,7 +13513,7 @@ static bool VK_HDROutput_RetirePipeline( void ) {
 			|| vkHDROut.pipelineFormat == vkCtx.presentFormat ) {
 		return true;
 	}
-	const VkResult idle = vkDeviceWaitIdle( vkCtx.device );
+	const VkResult idle = VK_Device_WaitIdle( "HDR output pipeline" );
 	if ( idle != VK_SUCCESS ) {
 		VK_Device_BlockPresentation( RDP_WAIT_FAILED, idle, "HDR output pipeline retirement" );
 		return false;
@@ -13942,7 +14149,11 @@ static bool VK_GuiExecutor_SubmitFrame( bool present ) {
 	}
 	if ( r_vkResourceProfile.GetBool() ) { ++vkResourceProfile.submissions; }
 	const unsigned long long queueSubmitBegin = r_rendererMetrics.GetInteger() > 0 ? R_RendererMetrics_CpuClock() : 0;
-	const VkResult submitted = vkQueueSubmit2( vkCtx.graphicsQueue, 1, &si, vkCtx.frameFences[ slot ] );
+	VkResult submitted;
+	{
+		frameStallScope_t stall( RENDER_STALL_SUBMIT );
+		submitted = vkQueueSubmit2( vkCtx.graphicsQueue, 1, &si, vkCtx.frameFences[ slot ] );
+	}
 	if ( lowLatencyId != 0 ) {
 		VK_LowLatency_EndRenderSubmit( lowLatencyId );
 	}
@@ -14001,6 +14212,7 @@ static bool VK_GuiExecutor_SubmitFrame( bool present ) {
 	VK_LowLatency_BeginPresent( lowLatencyId );
 	VkResult res;
 	{
+		frameStallScope_t stall( RENDER_STALL_PRESENT );
 		vkSwapchainUseLock_t swapLock;
 		res = vkQueuePresentKHR( vkCtx.graphicsQueue, &pi );
 	}
@@ -16181,6 +16393,7 @@ bool VK_Exec_QueueHDRExposureReadback( idImage *image, unsigned int generation, 
 		if ( !VK_GuiExecutor_SubmitFrame( false ) ) {
 			return false;
 		}
+		frameStallScope_t stall( RENDER_STALL_READBACK, "HDR exposure" );
 		const VkResult waited = vkWaitForFences( vkCtx.device, 1, &vkCtx.frameFences[ slot ], VK_TRUE, UINT64_MAX );
 		if ( waited != VK_SUCCESS ) {
 			VK_Exec_DiscardHDRReadback( slot );
@@ -25432,7 +25645,7 @@ static bool VK_Exec_TestCubeTargets( bool sharedDepth, bool depthOnly, int sampl
 		// Successful readback already waited for this diagnostic's frame; an
 		// early failure can still leave a submitted draw using the pipeline.
 		if ( !passed ) {
-			vkDeviceWaitIdle( vkCtx.device );
+			(void)VK_Device_WaitIdle( "cube capture check" );
 		}
 		vkDestroyPipeline( vkCtx.device, depthPipeline, NULL );
 	}
@@ -26101,6 +26314,7 @@ static bool VK_Exec_ReadImage( idImage *image, idList<float> *values, idList<byt
 		VK_Device_DeferDestroy( VK_NULL_HANDLE, VK_NULL_HANDLE, buffer, allocation );
 		return false;
 	}
+	frameStallScope_t stall( RENDER_STALL_READBACK, "image" );
 	const VkResult waited = vkWaitForFences( vkCtx.device, 1, &vkCtx.frameFences[slot], VK_TRUE, UINT64_MAX );
 	if ( waited != VK_SUCCESS ) {
 		VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "image readback fence wait" );
@@ -26216,6 +26430,7 @@ bool VK_Exec_ReadImageLevel( idImage *image, int level, int levelBytes, idList<b
 		VK_Device_DeferDestroy( VK_NULL_HANDLE, VK_NULL_HANDLE, buffer, allocation );
 		return false;
 	}
+	frameStallScope_t stall( RENDER_STALL_READBACK, "image" );
 	const VkResult waited = vkWaitForFences( vkCtx.device, 1, &vkCtx.frameFences[slot], VK_TRUE, UINT64_MAX );
 	if ( waited != VK_SUCCESS ) {
 		VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "image level readback fence wait" );

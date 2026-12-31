@@ -56,6 +56,12 @@ struct Cvar {
     bool IsModified(){return modified;} void ClearModified(){modified=false;}
     int GetInteger()const{return value;} bool GetBool()const{return value!=0;}
 } r_swapInterval,r_vrr,r_rendererMetrics,r_hiddenWindow;
+static Cvar r_vkPresentMode{false,0};
+// The stall counters behind com_hitchLog are not this double's business.
+enum renderStall_t {RENDER_STALL_FRAME_FENCE,RENDER_STALL_ACQUIRE,RENDER_STALL_SUBMIT,RENDER_STALL_PRESENT,RENDER_STALL_SWAPCHAIN,RENDER_STALL_UPLOAD};
+struct frameStallScope_t { explicit frameStallScope_t(renderStall_t,const char* cause=nullptr){(void)cause;} };
+static unsigned long long slotWaits=0;
+static void VK_Device_NoteFrameSlotWait(uint64_t){++slotWaits;}
 static Cvar r_vkResourceProfile{false,0};
 static struct { unsigned long long frames=0, barriers=0, submissions=0; } vkResourceProfile;
 enum {RENDERER_WAIT_FRAME_FENCE,RENDERER_WAIT_SWAPCHAIN_IMAGE,RENDERER_PRESENT_WINDOW_STATE,RENDERER_PRESENT_CONTEXT,RENDERER_PRESENT_SWAP,RENDERER_PRESENT_SUBMIT};
@@ -140,7 +146,7 @@ struct Context {
     int numUploadBatchPending=0,numUploadBatchInFlight=0;
     VkDeviceSize uploadBatchPendingBytes=0;
     uint64_t uploadBatchSerial=1,uploadBatchCompletedSerial=0;
-    int frameSlot=0,recordingSlot=0,swapInterval=1;
+    int frameSlot=0,recordingSlot=0,swapInterval=1,presentModePreference=0;
     bool strictSwapInterval=false; int strictSwapIntervalValue=0,strictSwapIntervalCvar=0;
     bool strictVrrCvar=false;
     uint64_t imagesAcquired=0,imagesPresented=0;
@@ -264,6 +270,7 @@ static void VK_GpuFrameTiming_SubmitFailed(int){++timingFailures;}
 static bool VK_GuiExecutor_Init(){calls.emplace_back("executor-init");return executorOkay;}
 static void VK_Device_FlushDeferredDestroys(int){calls.emplace_back("destroy-deferred");}
 static VkResult vkDeviceWaitIdle(VkDevice){calls.emplace_back("idle");return idleResult;}
+static VkResult VK_Device_WaitIdle(const char* reason){assert(reason&&*reason);return vkDeviceWaitIdle(vkCtx.device);}
 static void vkDestroyPipeline(VkDevice,VkPipeline,const void*){calls.emplace_back("destroy-pipeline");}
 static VkResult vkFreeDescriptorSets(VkDevice,VkDescriptorPool,uint32_t,const VkDescriptorSet*){return VK_SUCCESS;}
 static VkResult vkWaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t){++waitCalls;return waitResult;}
@@ -316,6 +323,7 @@ static bool VK_Device_CreateSwapchain(){
         mode=VK_PRESENT_MODE_FIFO_KHR;
     }
     VK_Device_RecordSwapInterval(interval);
+    vkCtx.presentModePreference=r_vkPresentMode.GetInteger();
     R_DisplayPresentationParameters(0,mode==VK_PRESENT_MODE_FIFO_RELAXED_KHR?-1:mode==VK_PRESENT_MODE_FIFO_KHR?1:0,mode,7);
     return true;
 }
@@ -600,6 +608,34 @@ int main(){
         VkPresentModeKHR mode=VK_PRESENT_MODE_IMMEDIATE_KHR;
         assert(VK_Device_SelectPresentMode(-1,false,mode) && mode==VK_PRESENT_MODE_FIFO_KHR);
     }
+    // r_vkPresentMode 1 asks for mailbox where V-Sync is off, and only there.
+    // Without it, or without the mode, IMMEDIATE stays first as before.
+    {
+        struct { int preference,interval; std::vector<VkPresentModeKHR> offered; VkPresentModeKHR expected; } table[]={
+            {0, 0,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_IMMEDIATE_KHR,VK_PRESENT_MODE_MAILBOX_KHR},VK_PRESENT_MODE_IMMEDIATE_KHR},
+            {0, 0,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_MAILBOX_KHR},VK_PRESENT_MODE_MAILBOX_KHR},
+            {0, 0,{VK_PRESENT_MODE_FIFO_KHR},VK_PRESENT_MODE_FIFO_KHR},
+            {1, 0,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_IMMEDIATE_KHR,VK_PRESENT_MODE_MAILBOX_KHR},VK_PRESENT_MODE_MAILBOX_KHR},
+            {1, 0,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_IMMEDIATE_KHR},VK_PRESENT_MODE_IMMEDIATE_KHR},
+            {1, 1,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_MAILBOX_KHR},VK_PRESENT_MODE_FIFO_KHR},
+            {1,-1,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_MAILBOX_KHR,VK_PRESENT_MODE_FIFO_RELAXED_KHR},VK_PRESENT_MODE_FIFO_RELAXED_KHR},
+        };
+        for(const auto& row:table){
+            r_vkPresentMode.value=row.preference;supportedModes=row.offered;
+            VkPresentModeKHR mode=VK_PRESENT_MODE_MAX_ENUM_KHR;
+            assert(VK_Device_SelectPresentMode(row.interval,false,mode) && mode==row.expected);
+        }
+        // a strict request still fails where only FIFO is left
+        r_vkPresentMode.value=1;supportedModes={VK_PRESENT_MODE_FIFO_KHR};
+        VkPresentModeKHR mode=VK_PRESENT_MODE_MAX_ENUM_KHR;
+        assert(!VK_Device_SelectPresentMode(0,true,mode));
+        // The choice applies live, and only while it decides anything.
+        reset();r_swapInterval.value=0;vkCtx.swapInterval=0;vkCtx.presentModePreference=0;r_vkPresentMode.value=0;
+        assert(!VK_Device_PresentModeChanged());
+        r_vkPresentMode.value=1;assert(VK_Device_PresentModeChanged());
+        r_swapInterval.value=1;vkCtx.swapInterval=1;assert(!VK_Device_PresentModeChanged());
+        r_vkPresentMode.value=0;
+    }
     // Non-blocking upload poll retires completed batches in FIFO serial order without waiting when still in flight.
     reset();
     vkCtx.uploadSlots[0].inFlight=true;vkCtx.uploadSlots[0].serial=1;
@@ -644,6 +680,7 @@ def main():
     source += method(device, "int VK_Device_RequestedSwapInterval( void )")
     source += method(device, "static void VK_Device_RecordSwapInterval( int interval )")
     source += method(device, "static bool VK_Device_SelectPresentMode( int requestedInterval, bool strict, VkPresentModeKHR &selected )")
+    source += method(device, "bool VK_Device_PresentModeChanged( void )")
     source += method(device, "static bool VK_Device_WindowHidden( void )")
     source += SWAPCHAIN_SUPPORT
     source += method(device, "void VK_Device_BlockPresentation( renderDisplayOutcome_t outcome, VkResult error, const char *operation )")
@@ -670,7 +707,7 @@ def main():
     failed_submit = readback.split("if ( !VK_GuiExecutor_SubmitFrame( !resumeAfterReadback ) ) {", 1)[1].split("return false;", 1)[0]
     assert "VK_Device_DeferDestroy" in failed_submit and "vmaDestroyBuffer" not in failed_submit
     recreate = function_body(device, "bool VK_Device_RecreateSwapchain(")
-    assert recreate.index("presentationBlocked") < recreate.index("vkDeviceWaitIdle")
+    assert recreate.index("presentationBlocked") < recreate.index("VK_Device_WaitIdle(")
     # No acquisition may wait forever: a presentation engine that withholds
     # images (the display off, an unmapped surface) would hang the frame loop.
     for path in sorted((RENDERER / "Vulkan").glob("*.cpp")):

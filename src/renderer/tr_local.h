@@ -1164,6 +1164,7 @@ public:
 	void SetDebugHudTimings( int gameMsec, int waitingMsec ) override;
 	void GetDebugHudStats( renderDebugHudStats_t &stats ) const override;
 	bool GetProfilerSnapshot( renderProfilerSnapshot_t &out ) const override;
+	void TakeFrameStalls( renderFrameStalls_t &out ) override;
 	virtual void			UnCrop();
 	virtual void			GetCardCaps( bool &oldCard, bool &nv10or20 );
 	virtual bool			UploadImage( const char *imageName, const byte *data, int width, int height );
@@ -1207,7 +1208,7 @@ public:
 	virtual bool			SetVRRenderTarget( int eye );
 	virtual void			GetVRFrameResult( renderVRFrameResult_t &result ) const;
 	virtual bool			PresentScaledScene( idRenderTexture *sceneColorTarget );
-	virtual void			BeginLowLatencyFrame( void );
+	virtual int				BeginLowLatencyFrame( int presentationCap );
 	virtual void			SetActiveViewSlot( int slot );
 	virtual int				GetActiveViewSlot( void ) const;
 	virtual void			SetUIViewportOverride( int x, int y, int width, int height );

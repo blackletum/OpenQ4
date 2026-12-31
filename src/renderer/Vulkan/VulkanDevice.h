@@ -77,6 +77,7 @@ typedef struct vkDeferredDestroy_s {
 	VkImageView			secondaryView;
 	VkBuffer			buffer;
 	VmaAllocation		allocation;
+	uint64_t			uploadSerial;	// the newest upload batch that may name it, 0 for none
 } vkDeferredDestroy_t;
 
 static const int VK_MAX_DEFERRED_DESTROYS = 512;
@@ -292,7 +293,8 @@ typedef struct vkDeviceContext_s {
 	bool				presentIdEnabled;
 	bool				lowLatency2Supported;
 	bool				antiLagSupported;
-	bool				lowLatencySwapchainActive;
+	bool				lowLatencySwapchainCreated;	// the swapchain was made for VK_NV_low_latency2
+	bool				lowLatencySwapchainActive;	// and the driver took a sleep mode for it
 	int					lowLatencyAppliedMode;		// 0=off, 1=on, 2=on+boost (applied to active swapchain)
 	bool				antiLagActive;				// true after an ON update; cleared after OFF update
 	VkSemaphore			latencySleepSemaphore;		// Vulkan 1.2 timeline semaphore for vkLatencySleepNV
@@ -359,6 +361,7 @@ typedef struct vkDeviceContext_s {
 	// requested swap interval the swapchain was created with; a change
 	// triggers recreation at the next present
 	int					swapInterval;
+	int					presentModePreference;	// and the r_vkPresentMode it was created with
 	// A typed device request owns its interval until the configured CVar value
 	// changes. Loading-screen invalidation is not an explicit configuration edit.
 	bool				strictSwapInterval;
@@ -454,6 +457,10 @@ void	VK_Device_Shutdown( void );
 // writing its pipeline cache, so the next candidate starts from a clean slate.
 void	VK_Device_AbandonAdapter( void );
 
+// Every device wait outside shutdown goes through here: it stalls the frame for
+// all the work in flight, so the hitch log (com_hitchLog) names its reason.
+VkResult	VK_Device_WaitIdle( const char *reason );
+
 // recreates the swapchain (resize / OUT_OF_DATE / swap-interval change);
 // reads the current window pixel size through the services
 bool	VK_Device_RecreateSwapchainForReason( vkRecreateReason_t reason );
@@ -469,6 +476,7 @@ void	VK_Device_ServicePresentationRecovery( void );
 // The surface's current extent differs from the swapchain's.
 bool	VK_Device_SurfaceExtentChanged( void );
 int		VK_Device_RequestedSwapInterval( void );
+bool	VK_Device_PresentModeChanged( void );
 // HDR display output: the request (r_hdrOutput, r_hdrOutputFormat) or the
 // display's HDR state differs from what the swapchain was created for.
 bool	VK_Device_HDROutputChanged( void );
@@ -528,6 +536,7 @@ struct vkSwapchainUseLock_t {
 };
 void		VK_LowLatency_PublishAvailabilityCVars( void );
 bool		VK_Device_LowLatencySwapchainChanged( void );
+void		VK_Device_NoteFrameSlotWait( uint64_t microseconds );
 void		VK_LowLatency_BeginFrame( void );
 void		VK_LowLatency_MarkSimulationEnd( void );
 void		VK_LowLatency_PrepareSubmit( void );

@@ -96,6 +96,7 @@ CVarInt r_vkStaticGeometry{ 1 }, r_vkStaticGeometryMegs{ 8 }, r_vkStaticGeometry
 CVarBool r_vkStaticShadowVolumes{ true }, r_vkStaticSurfaceIndexes{ true }, r_vkStaticInteractionIndexes{ true };
 int clockMsec = 1000;
 int Sys_Milliseconds() { return clockMsec; }
+unsigned long long R_RendererMetrics_CpuClock() { return 0; }
 
 // the device double
 struct { int allocator = 1; bool largeHostVisibleDeviceLocal = true; bool presentationBlocked = false; } vkCtx;

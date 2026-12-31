@@ -94,6 +94,10 @@ static unsigned long long R_RendererMetrics_CpuClock(){
 static int Sys_Milliseconds(){return int(R_RendererMetrics_CpuClock()/1000);}
 static int recorded=0,completed=0,prepared=0,recovered=0;
 static void R_RendererMetrics_RecordSubmitMsec(int){++recorded;}
+// every completed frame's wait is counted for the hitch log, on the main thread
+enum renderStall_t { RENDER_STALL_RENDER_THREAD };
+static int stallsCounted=0;
+static void R_FrameStall_Add(renderStall_t,unsigned long long,const char* reason){assert(reason&&*reason);++stallsCounted;}
 void VK_Backend_PrepareThreadedFrame(){++prepared;}
 void VK_Backend_CompleteThreadedFrame(){++recovered;}
 bool R_RenderThread_InFlight();
@@ -230,7 +234,7 @@ int main(){
     r_vkRenderThread.value=true;cmd={1004,false};assert(R_RenderThread_Begin(&cmd));
     R_RenderThread_Shutdown();assert(completed==1004 && recovered==1004);
     assert(prepared==1004 && rt_framesThreaded==1004 && rt_framesInline==3);
-    assert(rt_framesCompleted==1004 && rt_syncWaits<1004);
+    assert(rt_framesCompleted==1004 && rt_syncWaits<1004 && stallsCounted==1004);
     // Map shutdown calls FreeDefs directly, before FreeWorld. It must retire
     // even an already-finished worker before freeing/clearing the handle tables.
     idRenderWorldLocal world;

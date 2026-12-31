@@ -1232,7 +1232,7 @@ void VK_RayTracing_OnImagesReloaded( void ) {
 		return;
 	}
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "ray tracing image reload" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "ray tracing image reload idle wait" );
 			return;
@@ -1278,7 +1278,7 @@ void VK_RayTracing_OnWorldChanged( void ) {
 		return;
 	}
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "ray tracing world change" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "ray tracing world change idle wait" );
 			return;
