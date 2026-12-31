@@ -186,11 +186,11 @@ def validate_runtime_gate() -> None:
 
 
 def require_ci_case(case_id: str) -> None:
-    """Linux and FreeBSD CI name the Vulkan cases as one group, which the matrix derives from its case table."""
+    """Linux CI names the Vulkan cases as one group, which the matrix derives from its case table."""
     group = matrix.expand_case_groups((matrix.VULKAN_CASE_GROUP,), matrix.build_safe_cases(("auto",)))
     if case_id not in group:
         raise AssertionError(f"{case_id} left the Vulkan case group that CI runs")
-    for workflow in ("push-verification.yml", "commit-validation.yml", "freebsd-build.yml"):
+    for workflow in ("push-verification.yml", "commit-validation.yml"):
         require(read(f".github/workflows/{workflow}"), matrix.VULKAN_CASE_GROUP, f"{workflow} Vulkan runtime cases")
 
 

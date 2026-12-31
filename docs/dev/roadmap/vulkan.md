@@ -922,4 +922,6 @@ and untested drivers remain open, with no tolerance or support-tier change.
     shadows is too bright with clustered lighting; split-screen seats keep SSAO
     on the graphics queue until two seats are qualified there; repeat the
     validation runs on Linux and FreeBSD, because three harnesses did not count
-    messages without a VUID, synchronization hazards included.
+    messages without a VUID, synchronization hazards included. FreeBSD CI does
+    not run the Vulkan cases yet: the first attempt broke the shell script that
+    its virtual machine reads, so it was taken out.

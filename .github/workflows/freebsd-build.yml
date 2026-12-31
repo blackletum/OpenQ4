@@ -35,7 +35,6 @@ on:
       - "tools/validation/openq4_validate.py"
       - "tools/tests/freebsd_platform_contract.py"
       - "tools/tests/linux_dedicated_server_smoke.py"
-      - "tools/tests/renderer_validation_matrix.py"
       - "tools/tests/native/**"
       - "tools/tests/parallel_job_system.py"
       - "tools/tests/multithreading_parity_gate.py"
@@ -89,12 +88,9 @@ jobs:
               sdl3 \
               openal-soft \
               mesa-libs \
-              mesa-dri \
               libglvnd \
               vulkan-headers \
               vulkan-loader \
-              vulkan-validation-layers \
-              xorg-vfbserver \
               libX11 \
               libXext \
               git
@@ -109,29 +105,5 @@ jobs:
             python3 tools/tests/multithreading_parity_gate.py
             python3 tools/validation/openq4_validate.py push --skip-python-tests --skip-build --install
             python3 tools/tests/linux_dedicated_server_smoke.py
-
-            # The Vulkan renderer loads, presents and recovers on Mesa's software
-            # driver, with the same cases as on the Linux runners. That driver must
-            # be the only one; a missing package is a failure, not a skipped test.
-            set -- /usr/local/share/vulkan/icd.d/lvp_icd*.json
-            test $# -eq 1
-            test -f "$1"
-            Xvfb :99 -screen 0 1280x1024x24 &
-            xvfb_pid=$!
-            for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-              test -S /tmp/.X11-unix/X99 && break
-              sleep 1
-            done
-            test -S /tmp/.X11-unix/X99
-            env DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEO_DRIVER=x11 SDL_VIDEODRIVER=x11 \
-              VK_DRIVER_FILES="$1" VK_ICD_FILENAMES="$1" \
-              python3 tools/tests/renderer_validation_matrix.py \
-              --cases vulkan-software \
-              --tiers auto \
-              --timeout 300 \
-              --basepath "" \
-              --skip-official-pak-validation
-            kill "${xvfb_pid}"
-
             # Linux already covers the repeated non-English settings tests.
             meson test -C builddir --no-rebuild --print-errorlogs --no-suite locales
