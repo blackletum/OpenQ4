@@ -24,7 +24,8 @@ static const char *vkGpuPhaseNames[] = { "ssaoDepth", "ssaoColor", "ssaoDraw", "
 	"rtIrradResolve", "rtSVGFTemporal", "rtSVGFAtrous", "rtCompositeUpscale",
 	"hdrOutputRef", "hdrOutput",
 	"occlusionDepth", "occlusionPyramid", "occlusionCull", "occlusionRescue",
-	"surfaceFill", "surfaceDepth", "surfaceOcclusion", "surfaceReflection" };
+	"surfaceFill", "surfaceDepth", "surfaceOcclusion", "surfaceReflection",
+	"clusteredBin", "clusteredDraw", "classicInteractions", "volumetricMarch", "volumetricComposite" };
 static_assert( sizeof( vkGpuPhaseNames ) / sizeof( vkGpuPhaseNames[0] ) == VK_GPU_PHASE_COUNT, "GPU phase names must match query pairs" );
 static_assert( VK_GPU_PHASE_COUNT <= 64, "GPU phase masks must contain every query pair" );
 // Result order follows increasing VkQueryPipelineStatisticFlagBits values.

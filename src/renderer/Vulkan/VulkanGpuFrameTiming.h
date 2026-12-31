@@ -59,6 +59,12 @@ enum vkGpuPhase_t {
 	VK_GPU_PHASE_SURFACE_DEPTH,			// linear depth and its levels
 	VK_GPU_PHASE_SURFACE_OCCLUSION,		// occlusion, history, filter and field
 	VK_GPU_PHASE_SURFACE_REFLECTION,	// scene copy, rays, history, filter and composite
+	// What worldLights and worldComposition hold besides (VK-09)
+	VK_GPU_PHASE_CLUSTERED_BIN,			// light binning on the graphics queue
+	VK_GPU_PHASE_CLUSTERED_DRAW,		// the clustered single pass
+	VK_GPU_PHASE_CLASSIC_INTERACTIONS,	// the per-light loop after the shadow maps
+	VK_GPU_PHASE_VOLUMETRIC_MARCH,		// light shafts and fog volumes into their half-size targets
+	VK_GPU_PHASE_VOLUMETRIC_COMPOSITE,	// both volumetric composites
 	VK_GPU_PHASE_COUNT
 };
 bool VK_GpuPhaseTiming_Begin( VkCommandBuffer commandBuffer, vkGpuPhase_t phase );
