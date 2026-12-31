@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Bloom bright pass into pyramid level 0. A port of
 // content/baseoq4/pak0/glprogs/bloom_extract.fs (RB_STD_Bloom). fragUV is
@@ -8,6 +9,7 @@ layout(set = 0, binding = 0) uniform sampler2D Scene;
 
 layout(std140, set = 6, binding = 0) uniform BloomExtractBlock {
     vec4 params;			// xy: invTexSize, z: threshold, w: soft knee
+    vec4 target;			// x: packed target
 } block;
 
 #define invTexSize			block.params.xy
@@ -16,6 +18,8 @@ layout(std140, set = 6, binding = 0) uniform BloomExtractBlock {
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
+
+#include "bloom_stored.glsl"
 
 vec3 SceneReferredBloomColor( vec3 color ) {
 	return max( color, vec3( 0.0 ) );
@@ -70,5 +74,5 @@ vec3 FilteredScene( vec2 uv ) {
 void main() {
 	vec2 uv = fragUV;
 	vec3 color = SceneReferredBloomColor( FilteredScene( uv ) );
-	outColor = vec4( color * BrightContribution( color ), 1.0 );
+	outColor = vec4( BloomStored( color * BrightContribution( color ), block.target.x ), 1.0 );
 }

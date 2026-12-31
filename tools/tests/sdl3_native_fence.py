@@ -54,14 +54,14 @@ def main():
  type_end=events_source.index(';',type_end)+1
  write('queue-types.inc',events_source[type_start:type_end])
  state_start=events_source.index('/* openQ4 private queue guard.')
- state_end=events_source.index('static void SDL_CleanupTemporaryMemory',state_start)
+ state_end=events_source.index('SDL_Mutex *SDL_event_lock = NULL;',state_start)
  queue_state=events_source[state_start:state_end].rstrip()
  assert queue_state.endswith('#endif');queue_state=queue_state[:-len('#endif')]
  write('queue-state.inc',queue_state)
- signatures=['void SDL_StopEventLoop(void)','bool SDL_StartEventLoop(void)','static int SDL_AddEvent(SDL_Event *event)','static void SDL_CutEvent(SDL_EventEntry *entry)','int OQ4_WindowsNativeFencePoll(SDL_Event *event, OQ4_NativeQueueRecord *record)','static int SDL_PeepEventsInternal(SDL_Event *events, int numevents, SDL_EventAction action,','void SDL_FlushEvents(Uint32 minType, Uint32 maxType)','void SDL_SetEventFilter(SDL_EventFilter filter, void *userdata)','void SDL_FilterEvents(SDL_EventFilter filter, void *userdata)']
+ signatures=['void SDL_StopEventLoop(void)','bool SDL_StartEventLoop(void)','static int SDL_AddEvent(SDL_Event *event)','static void SDL_CutEvent(SDL_EventEntry *entry)','int OQ4_WindowsNativeFencePoll(SDL_Event *event, OQ4_NativeQueueRecord *record)','static int SDL_PeepEventsInternal(SDL_Event *events, int numevents, SDL_EventAction action,','void SDL_FlushEvents(Uint32 minType, Uint32 maxType)','static void SDL_FilterQueuedEvents(SDL_EventFilter filter, void *userdata)','void SDL_SetEventFilter(SDL_EventFilter filter, void *userdata)','void SDL_FilterEvents(SDL_EventFilter filter, void *userdata)']
  write('queue-methods.inc','\n'.join(helper.body(events_source,signature) for signature in signatures))
  write('admission.inc',helper.body(decoded[FILES[0]],'bool SDL_PushEvent(SDL_Event *event)'))
- write('wait.inc',helper.body(decoded[FILES[0]],'static int SDL_WaitEventTimeout_Device(SDL_VideoDevice *_this, SDL_Window *wakeup_window, SDL_Event *event, Uint64 start, Sint64 timeoutNS)'))
+ write('wait.inc',helper.body(decoded[FILES[0]],'static int SDL_WaitEventTimeout_Device(SDL_Event *event, Uint64 start, Sint64 timeoutNS)'))
  assert decoded[FILES[0]].count('if (OQ4_WIN_NativeFenceBlocked()) return false;')==2
  windows=decoded[FILES[3]]
  write('window-scope.inc',helper.body(windows,'LRESULT CALLBACK WIN_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)'))
@@ -81,7 +81,7 @@ def main():
   includes=[PACKAGE/'include',private.parent,args.sdl_config,source,source/'include',source/'src',source/'src/video/windows',source/'src/events']
   native_paths=[implementation]+[projection/n for n in [FILES[0],FILES[3],FILES[4],FILES[5]]]
   for path in native_paths:
-   native_command=[args.native_compiler,'/nologo','/TC','/std:c17','/Zs','/W3','/WX','/showIncludes','/DUSING_GENERATED_CONFIG_H','/DSDL_BUILD_MAJOR_VERSION=3','/DSDL_BUILD_MINOR_VERSION=4','/DSDL_BUILD_MICRO_VERSION=10']+['/I'+str(p) for p in includes]+[str(path)]
+   native_command=[args.native_compiler,'/nologo','/TC','/std:c17','/Zs','/W3','/WX','/showIncludes','/DUSING_GENERATED_CONFIG_H','/DSDL_BUILD_MAJOR_VERSION=3','/DSDL_BUILD_MINOR_VERSION=7','/DSDL_BUILD_MICRO_VERSION=0']+['/I'+str(p) for p in includes]+[str(path)]
    native_result=run(native_command,path.name+'-syntax.log')
    if native_result.returncode:raise RuntimeError(native_result.stdout)
    headers={str(Path(line.split('including file:',1)[1].strip())) for line in native_result.stdout.splitlines() if 'including file:' in line}

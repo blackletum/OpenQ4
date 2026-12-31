@@ -31,7 +31,9 @@ If you have questions concerning this license or the applicable additional terms
 #include "tr_local.h"
 #include "AssetResidency.h"
 #include "AutoPBR.h"
+#include "FrameStall.h"
 #include "GLDebugScope.h"
+#include "ImageDemandLoad.h"
 #include "Model_local.h"
 #include "ModernGLExecutor.h"
 #include "RendererBootstrap.h"
@@ -528,6 +530,10 @@ static bool R_IssueRenderCommandsOnRenderThread( void ) {
 		return false;
 	}
 	if ( R_RenderThread_OverlapRequested() ) R_PrepareRenderFrameResources( frameData->cmdHead );
+	// Textures the last frame's draws found missing, and those the preparation
+	// just queued. The back end is joined and has not begun this frame, so what
+	// loads now is drawn by it, whichever thread draws it.
+	R_ImageDemand_Service();
 	if ( !R_RenderThread_Begin( frameData->cmdHead ) ) return false;
 	// Only advance producer history once a worker owns this frame. Inline
 	// reconstruction still needs the previous history until command retirement.
@@ -835,10 +841,21 @@ static void R_CheckCvars( void ) {
 	GLimp_EnableLogging( r_logFile.GetInteger() != 0 );
 }
 
-void idRenderSystemLocal::BeginLowLatencyFrame( void ) {
+void idRenderSystemLocal::TakeFrameStalls( renderFrameStalls_t &out ) {
+	R_FrameStall_Take( out );
 #ifdef OPENQ4_RENDERER_VK_MODULE
-	extern void VK_LowLatency_BeginFrame( void );
-	VK_LowLatency_BeginFrame();
+	extern void VK_Device_ExplainLongWait( renderFrameStalls_t &stalls );
+	VK_Device_ExplainLongWait( out );
+#endif
+}
+
+int idRenderSystemLocal::BeginLowLatencyFrame( int presentationCap ) {
+#ifdef OPENQ4_RENDERER_VK_MODULE
+	extern int VK_LowLatency_BeginFrame( int presentationCap );
+	return VK_LowLatency_BeginFrame( presentationCap );
+#else
+	(void)presentationCap;
+	return 0;
 #endif
 }
 

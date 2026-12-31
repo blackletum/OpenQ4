@@ -876,6 +876,8 @@ def validate_validation_wiring() -> None:
         "renderer_pbr_showcase.py",
         "renderer_declined_features.py",
         "renderer_render_thread_parity.py",
+        "renderer_image_residency_runtime.py",
+        "renderer_vulkan_parallel_record_bench.py",
         "renderer_transparency_batch.py",
         # The update core's committed fixtures, and the helper test the
         # openq4-updater-helper-apply Meson test runs against the built helper.
@@ -1278,7 +1280,7 @@ def validate_validation_wiring() -> None:
 
 
 def wrap_tree_stem(directory: str) -> str:
-    return re.sub(r"-[0-9][0-9A-Za-z.]*$", "", directory)
+    return re.sub(r"-(?:[0-9][0-9A-Za-z.]*|[0-9a-f]{40})$", "", directory)
 
 
 def validate_workflow_wrap_paths() -> None:
@@ -1294,8 +1296,10 @@ def validate_workflow_wrap_paths() -> None:
             directory = config[section].get("directory")
             if directory:
                 pinned[wrap_tree_stem(directory)] = directory
-    if "SDL3" not in pinned:
-        raise AssertionError("subprojects/sdl3.wrap does not pin an SDL3 directory")
+    if "SDL-SZ" not in pinned:
+        raise AssertionError("subprojects/sdl3.wrap does not pin an SDL-SZ directory")
+    # A step still reading an upstream SDL release tree is just as stale.
+    pinned["SDL3"] = pinned["SDL-SZ"]
 
     for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
         text = workflow.read_text(encoding="utf-8")

@@ -115,8 +115,8 @@ def validate_linux_ime_support() -> None:
     for token in (
         "cdata.set('HAVE_FCITX', 1)",
         "cdata.set('SDL_USE_IME', 1)",
-        "dependency('ibus-1.0', required: false)",
-        "cdata.set('HAVE_IBUS_IBUS_H', 1)",
+        "cc.has_header('sys/inotify.h')",
+        "cdata.set('HAVE_IBUS', 1)",
     ):
         require(source, token, "SDL Linux IBus/Fcitx support")
 

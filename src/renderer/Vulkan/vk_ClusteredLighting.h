@@ -57,6 +57,7 @@ struct vkClusteredFallbackSurf_t {
 	const struct viewLight_s *	vLight;
 	const struct drawSurf_s *	surf;
 	int							chainKind; // 0 = local, 1 = global, 2 = translucent
+	int							lightIndex; // into ownedViewLights
 };
 
 struct vkClusteredViewPlan_t {
@@ -72,7 +73,12 @@ struct vkClusteredViewPlan_t {
 	int							lightStageIndices[ VK_CLUSTERED_MAX_LIGHTS ];
 	bool						lightStageActive[ VK_CLUSTERED_MAX_LIGHTS ];
 	idList<const struct viewLight_s *> ownedViewLights;
+	// Light-surface pairs of owned lights that the classic pass still draws,
+	// grouped by light and chain once GroupResiduals has run: the pairs of
+	// owned light L and chain K are residualFirst[ L * 3 + K ] up to the next.
 	idList<vkClusteredFallbackSurf_t>  residualSurfaces;
+	idList<vkClusteredFallbackSurf_t>  residualScratch;
+	idList<int>					residualFirst;
 
 	void Reset( void ) {
 		active = false;
@@ -88,15 +94,43 @@ struct vkClusteredViewPlan_t {
 		memset( lightStageActive, 0, sizeof( lightStageActive ) );
 		ownedViewLights.SetNum( 0, false );
 		residualSurfaces.SetNum( 0, false );
+		residualFirst.SetNum( 0, false );
+	}
+
+	int OwnedLightIndex( const struct viewLight_s *vLight ) const {
+		for ( int i = 0; i < ownedViewLights.Num(); ++i ) {
+			if ( ownedViewLights[ i ] == vLight ) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	bool OwnsLight( const struct viewLight_s *vLight ) const {
-		for ( int i = 0; i < ownedViewLights.Num(); ++i ) {
-			if ( ownedViewLights[ i ] == vLight ) {
-				return true;
-			}
+		return OwnedLightIndex( vLight ) >= 0;
+	}
+
+	// A counting sort: the order within a light's chain stays that of the chain.
+	void GroupResiduals( void ) {
+		const int keys = ownedViewLights.Num() * 3;
+		const int count = residualSurfaces.Num();
+		residualFirst.SetNum( keys + 1, false );
+		memset( residualFirst.Ptr(), 0, static_cast<size_t>( keys + 1 ) * sizeof( int ) );
+		for ( int i = 0; i < count; ++i ) {
+			++residualFirst[ residualSurfaces[ i ].lightIndex * 3 + residualSurfaces[ i ].chainKind ];
 		}
-		return false;
+		int total = 0;
+		for ( int k = 0; k < keys; ++k ) {
+			total += residualFirst[ k ];
+			residualFirst[ k ] = total;
+		}
+		residualFirst[ keys ] = count;
+		residualScratch.SetNum( count, false );
+		for ( int i = count - 1; i >= 0; --i ) {
+			const vkClusteredFallbackSurf_t &fb = residualSurfaces[ i ];
+			residualScratch[ --residualFirst[ fb.lightIndex * 3 + fb.chainKind ] ] = fb;
+		}
+		residualSurfaces.Swap( residualScratch );
 	}
 
 	void DropLight( const struct viewLight_s *vLight ) {
@@ -122,6 +156,7 @@ void	VK_Clustered_BeginFrame( int slot );
 void	VK_Clustered_Shutdown( void );
 bool	VK_Clustered_Available( void );
 bool	VK_Clustered_ViewRequested( const struct viewDef_s *viewDef );
+void	VK_Clustered_WarmAutomatic( const struct viewDef_s *viewDef );
 
 // Phase 1: called after VK_ShadowMap_PrepareViewLights and BEFORE
 // VK_ShadowMap_RenderAtlas so async compute light binning overlaps shadow map

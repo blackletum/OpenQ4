@@ -93,6 +93,7 @@ int BitsForFormat( textureFormat_t format ) {
 		case FMT_SRGBA8:		return 32;
 		case FMT_XRGB8:		return 32;
 		case FMT_RGBA16F:	return 64;
+		case FMT_R11G11B10F:	return 32;
 		case FMT_RGB565:	return 16;
 		case FMT_L8A8:		return 16;
 		case FMT_ALPHA:		return 8;

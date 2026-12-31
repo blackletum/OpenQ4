@@ -16,12 +16,13 @@ continue to define completion.
 
 ## Dependency and ownership
 
-RmlUi **6.3** is pinned by the [Meson wrap](../../../subprojects/rmlui.wrap).
-The release archive SHA-256 is
-`d977298bb6147610e5984d5db85ddf284020d655a8713913f6982074f1dbdede`.
+**[RmlUi-SZ](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ)**, a fork of RmlUi 6.4 development sources, is pinned by the
+[Meson wrap](../../../subprojects/rmlui.wrap) at commit `e876aad4f83c`.
+The source archive SHA-256 is
+`f826cdcea9e8b1d3689a3827498c224b007bbf8c865515f5eed687b04122eb9f`.
 Its [MIT licence](../../../LICENSES/RmlUi.txt) permits this GPLv3 integration; the
 notice is retained in source, credited in README and installed into the runtime
-package's `licenses/` directory. The native Meson overlay compiles 184 core,
+package's `licenses/` directory. The native Meson overlay compiles 185 core,
 element and layout sources from that archive. It does not invoke CMake or add a
 second dependency workflow.
 

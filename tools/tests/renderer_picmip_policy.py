@@ -454,8 +454,13 @@ def test_reload_decodes_on_workers_from_recorded_reads():
     step = body(image_manager, "bool idImageManager::ContinueReductionReloads( double budgetMsec ) {")
     assert_true(step.index("reductionInFlight.front()") < step.index("image->ReloadOrDefer( job )"),
                 "each frame publishes finished decodes, oldest first, before it starts new ones")
-    assert_true("imageDecodeWorkers.WaitFor(" in step and "imageDecodeWorkers.Stop();" in step,
+    assert_true("imageDecodeWorkers.WaitFor(" in step and step.count("R_ImageDecodeWorkers_StopIfIdle();") == 2
+                and "imageDecodeWorkers.Stop();" not in step,
                 "finishing waits for the workers, and a drained queue stops them")
+    # Textures that draws found missing use the same workers (ImageDemandLoad.h).
+    assert_true("if ( reductionInFlight.empty() && R_ImageDemand_DecodesInFlight() == 0 ) {\n\t\timageDecodeWorkers.Stop();"
+                in body(image_manager, "void R_ImageDecodeWorkers_StopIfIdle( void ) {"),
+                "neither user stops the workers under a decode the other waits for")
     assert_true("bool		ReloadOrDefer( std::shared_ptr<imageDecodeJob_t> &job );" in image_h, "the route is part of idImage")
 
 

@@ -8,4 +8,11 @@ else
   subdir('vulkan')
 endif
 
-sources += files('SDL_gpu.c')
+subdir('xr')
+
+sources += files(
+  'SDL_gpu.c',
+  'SDL_gpu_hotreload.c',
+  'SDL_gpu_io.c',
+  'SDL_gpu_tier2.c',
+)

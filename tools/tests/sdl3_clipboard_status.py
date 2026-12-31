@@ -139,7 +139,7 @@ def main() -> int:
         raise RuntimeError("A C++17 compiler is required")
     wrap = configparser.ConfigParser()
     wrap.read(WRAP, encoding="utf-8")
-    if wrap["wrap-file"]["directory"] != "SDL3-3.4.18" or "sdl3/clipboard-status.patch" not in wrap["wrap-file"].get("diff_files", "").split(", "):
+    if wrap["wrap-file"]["directory"] != "SDL-SZ-7cf6060f87b60a0ed46a5962a2d8011e051eb083" or "sdl3/clipboard-status.patch" not in wrap["wrap-file"].get("diff_files", "").split(", "):
         raise RuntimeError("The tested pinned SDL clipboard patch must be registered")
     if b"\r" in PATCH.read_bytes():
         raise RuntimeError("Package patch must remain LF for archive application")
@@ -195,13 +195,13 @@ def main() -> int:
                 raise RuntimeError("Production insertion marker is not unique")
             combined = support.replace(marker, methods)
             mutations = [
-                ("retry-error", '    WIN_SetError("Couldn\'t open clipboard");', "    (void)0;"),
+                ("retry-error", '    SetLastError(last_error);\n    WIN_SetError("Couldn\'t open clipboard");', "    SetLastError(last_error);\n    (void)0;"),
                 ("retry-error-identity", "    SetLastError(last_error);", "    SetLastError(0);\n    (void)last_error;"),
-                ("lock-false-success", '                result = WIN_SetError("Couldn\'t lock clipboard data");', "                result = true;"),
-                ("transfer-leak", '                result = WIN_SetError("Couldn\'t set clipboard data");\n                GlobalFree(hMem);',
-                 '                result = WIN_SetError("Couldn\'t set clipboard data");'),
+                ("lock-false-success", '                result = WIN_SetError("Couldn\'t lock clipboard data");\n                GlobalFree(hMem);', "                GlobalFree(hMem);"),
+                ("transfer-leak", '                    result = WIN_SetError("Couldn\'t set clipboard data");\n                    GlobalFree(hMem);',
+                 '                    result = WIN_SetError("Couldn\'t set clipboard data");'),
                 ("empty-false-success", "        if (!EmptyClipboard()) {", "        if ((EmptyClipboard(), false)) {"),
-                ("copy-false-success", "        if (!copy) {", "        if (false) {"),
+                ("copy-false-success", "        if (!text_copy) {", "        if (false) {"),
                 ("read-null-fallback", "        *size = text ? SDL_strlen(text) : 0;", "        *size = SDL_strlen(text);"),
                 ("read-raw-ansi", "                hMem = GetClipboardData(CF_UNICODETEXT);", "                hMem = GetClipboardData(CF_TEXT);"),
                 ("read-conversion-false-success", '                            SDL_SetError("Couldn\'t convert clipboard text to UTF-8");', "                            (void)0;"),

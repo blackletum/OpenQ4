@@ -1,0 +1,12 @@
+--- a/android-project/app/src/main/java/org/libsdl/app/SDLSurface.java
++++ b/android-project/app/src/main/java/org/libsdl/app/SDLSurface.java
+@@ -454,7 +454,8 @@
+             }
+ 
+             if (Build.VERSION.SDK_INT >= 36 /* Android 16 */ && mDisplay.isHdrSdrRatioAvailable()) {
+-                float highest = mDisplay.getHighestHdrSdrRatio();
++                // Display.getHighestHdrSdrRatio() needs compileSdk 36; openQ4 builds against 35.
++                float highest = (Float)Display.class.getMethod("getHighestHdrSdrRatio").invoke(mDisplay);
+                 if (highest > 1.0f) {
+                     if (headroom > 1.0f) {
+                         // Use the minimum of our estimate and the highest possible headroom

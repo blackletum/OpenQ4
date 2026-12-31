@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from vk_interaction_variants import as_uniforms
+
 ROOT = Path(__file__).resolve().parents[2]
 RENDERER = ROOT / "src" / "renderer"
 SHADERS = RENDERER / "Vulkan" / "shaders"
@@ -89,7 +91,7 @@ def test_off_is_the_old_sampling() -> None:
 
 def test_every_pass_traces() -> None:
     for name in ("interaction.frag", "interaction_shadow.frag", "interaction_shadow_point.frag"):
-        require(read(SHADERS / name), "PBRParallaxBegin(pc.d.x > 0.5);", name)
+        require(as_uniforms(read(SHADERS / name)), "PBRParallaxBegin(pc.d.x > 0.5);", name)
         require(read(SHADERS / name), "vec2 offset = RetailParallaxOffset();", name)
     require(read(SHADERS / "pbr_probe_environment.frag"), "PBRParallaxBegin(true);", "probe environment")
     require(read(SHADERS / "pbr_baked_pass.glsl"), "PBRParallaxBegin(pc.d.x < 5.5);", "baked environment")

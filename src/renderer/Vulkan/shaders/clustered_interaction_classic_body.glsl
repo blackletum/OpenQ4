@@ -81,10 +81,7 @@ void main() {
     if (kSpecDebugMode != 0u && view.enhancedParams.w > 0.5) {
 #ifdef VK_CLUSTERED_INDIRECT
         if (!inScissor) {
-            outColor = vec4(0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-            outPBRColor = vec4(0.0);
-#endif
+            ClusteredWriteUnlit();
             return;
         }
 #endif
@@ -121,10 +118,7 @@ void main() {
 #endif
     if ((kSpecFlags & kSpecBitUseSubgroup) != 0u) {
         if (subgroupOr(anyWordMask) == 0u) {
-            outColor = vec4(0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-            outPBRColor = vec4(0.0);
-#endif
+            ClusteredWriteUnlit();
             return;
         }
     }
@@ -135,10 +129,7 @@ void main() {
     vec3 diffuseSample = texture(diffuseMap, vDiffuseTexCoord).rgb;
     vec3 specularSample = texture(specularMap, vSpecularTexCoord).rgb;
     if (anyWordMask == 0u) {
-        outColor = vec4(0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-        outPBRColor = vec4(0.0);
-#endif
+        ClusteredWriteUnlit();
         return;
     }
 
@@ -158,14 +149,14 @@ void main() {
     bool extrasAllowed = (kSpecFlags & kSpecBitHasExtras) != 0u;
     bool enhanced = extrasAllowed && (dFlags & kDrawFlagEnhanced) != 0u;
     bool translucent = (dFlags & kDrawFlagTranslucent) != 0u;
-    bool skinSSS = extrasAllowed && (dFlags & kDrawFlagSkinSSS) != 0u && view.sssParams.x > 0.001;
+    bool lightShaping = extrasAllowed && (kSpecFlags & kSpecBitLightShaping) != 0u;
+    bool skinSSS = lightShaping && (dFlags & kDrawFlagSkinSSS) != 0u && view.sssParams.x > 0.001;
     bool decalActive = extrasAllowed && (dFlags & kDrawFlagDecalSurface) != 0u && view.decalParams.x > 0.5;
     bool contactViewOn = ((kSpecFlags & kSpecBitHasContactShadows) != 0u)
         && (dFlags & kDrawFlagContactShadows) != 0u && view.csParams0.x > 0.001;
     bool includeBackFaces = (dFlags & kDrawFlagBacksides) != 0u;
-    bool isNonOrtho = (dFlags & kDrawFlagNonOrtho) != 0u;
     bool flatDiffuse = extrasAllowed && (dFlags & kDrawFlagFlatDiffuse) != 0u;
-    bool celBanded = extrasAllowed && (dFlags & kDrawFlagCelBanded) != 0u;
+    bool celBanded = lightShaping && (dFlags & kDrawFlagCelBanded) != 0u;
 
     vec3 localNormal = enhanced ? ClusteredEnhancedLocalNormal(bumpSample)
         : (vec3(bumpSample.a, bumpSample.g, bumpSample.b) * 2.0 - 1.0);
@@ -183,24 +174,14 @@ void main() {
         }
     }
 
-    vec4 celParams = (extrasAllowed && celBanded) ? drawBuf.draws[CL_DRAW_INDEX].celParams : vec4(0.0);
+    vec4 celParams = celBanded ? drawBuf.draws[CL_DRAW_INDEX].celParams : vec4(0.0);
     vec4 flatParams = (extrasAllowed && flatDiffuse) ? drawBuf.draws[CL_DRAW_INDEX].flatDiffuseParams : vec4(0.0);
     float weaponScale = ((kSpecFlags & kSpecBitHasContactShadows) != 0u)
         ? drawBuf.draws[CL_DRAW_INDEX].vcAndSurfaceParams.z : 1.0;
     bool transShadowOn = view.globalFlags.x != 0u;
 
     vec4 worldPos4 = vec4(vWorldPos, 1.0);
-    vec4 nonOrthoRow0 = isNonOrtho ? drawBuf.draws[CL_DRAW_INDEX].modelRow0 : vec4(0.0);
-    vec4 nonOrthoRow1 = isNonOrtho ? drawBuf.draws[CL_DRAW_INDEX].modelRow1 : vec4(0.0);
-    vec4 nonOrthoRow2 = isNonOrtho ? drawBuf.draws[CL_DRAW_INDEX].modelRow2 : vec4(0.0);
-    vec3 toViewSpace = isNonOrtho
-        ? (ClusteredGlobalPointToLocal(view.viewOriginFb.xyz, nonOrthoRow0, nonOrthoRow1, nonOrthoRow2) - vLocalPos)
-        : toViewWorld;
-    vec3 toViewDir = SafeNormalize(toViewSpace);
-    vec3 viewDirTangent = enhanced ? SafeNormalize(vec3(
-        dot(vWorldTangent0, toViewSpace),
-        dot(vWorldTangent1, toViewSpace),
-        dot(vWorldNormal, toViewSpace))) : vec3(0.0, 0.0, 1.0);
+    vec3 viewDirTangent = enhanced ? SafeNormalize(vToViewTangent) : vec3(0.0, 0.0, 1.0);
 
     vec3 accum = vec3(0.0);
 
@@ -243,22 +224,17 @@ void main() {
                 }
             }
 
-            vec3 toLightSpace = isNonOrtho
-                ? (ClusteredGlobalPointToLocal(lightOriginWorld, nonOrthoRow0, nonOrthoRow1, nonOrthoRow2) - vLocalPos)
-                : toLightWorld;
-            vec3 lightDirTangent;
-            if (isAmbient) {
-                lightDirTangent = view.ambientDirAndFlags.xyz;
-            } else {
-                lightDirTangent = SafeNormalize(vec3(
-                    dot(vWorldTangent0, toLightSpace),
-                    dot(vWorldTangent1, toLightSpace),
-                    dot(vWorldNormal, toLightSpace)));
-            }
+            // The classic pass's interpolated light vector; see clustered_interaction.vert.
+            vec3 eyeToLight = lightOriginWorld - view.viewOriginFb.xyz;
+            vec3 toLightTangent = vToViewTangent + vec3(
+                dot(vWorldTangent0, eyeToLight),
+                dot(vWorldTangent1, eyeToLight),
+                dot(vWorldNormal, eyeToLight));
+            vec3 lightDirTangent = isAmbient ? view.ambientDirAndFlags.xyz : SafeNormalize(toLightTangent);
 
             float rawNdotL = dot(lightDirTangent, localNormal);
             float ndotl = max(rawNdotL, 0.0);
-            bool sssOn = extrasAllowed && (!isAmbient) && skinSSS;
+            bool sssOn = !isAmbient && skinSSS;
             vec3 diffuseNdotL = sssOn ? ClusteredEvaluateSkinSSSDiffuse(rawNdotL) : vec3(ndotl);
             if (!sssOn && ndotl <= 0.0) {
                 continue;
@@ -271,6 +247,36 @@ void main() {
 
             vec3 lightTerm = diffuseNdotL * falloffProj;
             if (max(lightTerm.r, max(lightTerm.g, lightTerm.b)) <= 0.0) {
+                continue;
+            }
+
+            vec3 lightColor = lightBuf.lights[lIdx].colorAndFlags.rgb;
+            vec3 diffCol = baseDiffuse * lightColor;
+            if (extrasAllowed && flatDiffuse) {
+                diffCol = ClusteredApplyFlatDiffuseSweep(diffCol, flatParams, vDepthAndLocalZ.y);
+            }
+
+            vec3 specCol = vec3(0.0);
+            if (!isAmbient && (lightFlags & kLightFlagNoSpecular) == 0u) {
+                vec3 halfTangent = SafeNormalize(vViewDirTangent + SafeNormalize(toLightTangent));
+                float specularTerm;
+                if (extrasAllowed && enhanced) {
+                    specularTerm = ClusteredEnhancedSpecularTerm(halfTangent, viewDirTangent, localNormal, specularSample);
+                } else {
+                    float specDot = clamp(dot(halfTangent, localNormal), 0.0, 1.0);
+                    specularTerm = textureLod(specularTableMap, vec2(specDot, 0.5), 0.0).r * 2.0;
+                }
+                if (celBanded) {
+                    specularTerm = ClusteredCelSpecularTerm(specularTerm, celParams);
+                }
+                specCol = baseSpecular * lightColor * specularTerm;
+            }
+
+            // A light too faint to change the picture needs no shadow, the costliest part.
+            // Without skin or bands, which bend the light itself, all that has to be
+            // kept while the shadow is filtered is one colour.
+            vec3 unshadowed = (diffCol + specCol) * lightTerm * vVertexColor;
+            if (!sssOn && !celBanded && ClusteredLostInRounding(unshadowed)) {
                 continue;
             }
 
@@ -309,54 +315,29 @@ void main() {
                 continue;
             }
 
-            vec3 lightColor = lightBuf.lights[lIdx].colorAndFlags.rgb;
-            vec3 diffCol = baseDiffuse * lightColor;
-            if (extrasAllowed && flatDiffuse) {
-                diffCol = ClusteredApplyFlatDiffuseSweep(diffCol, flatParams, vDepthAndLocalZ.y);
-            }
-
-            vec3 specCol = vec3(0.0);
-            if (!isAmbient && (lightFlags & kLightFlagNoSpecular) == 0u) {
-                vec3 halfSpace = SafeNormalize(toLightSpace) + toViewDir;
-                vec3 halfTangent = SafeNormalize(vec3(
-                    dot(vWorldTangent0, halfSpace),
-                    dot(vWorldTangent1, halfSpace),
-                    dot(vWorldNormal, halfSpace)));
-                float specularTerm;
-                if (extrasAllowed && enhanced) {
-                    specularTerm = ClusteredEnhancedSpecularTerm(halfTangent, viewDirTangent, localNormal, specularSample);
-                } else {
-                    float specDot = clamp(dot(halfTangent, localNormal), 0.0, 1.0);
-                    specularTerm = textureLod(specularTableMap, vec2(specDot, 0.5), 0.0).r * 2.0;
-                }
-                if (extrasAllowed && celBanded) {
-                    specularTerm = ClusteredCelSpecularTerm(specularTerm, celParams);
-                }
-                specCol = baseSpecular * lightColor * specularTerm;
-            }
-
-            if (extrasAllowed && sssOn) {
+            if (sssOn) {
                 vec3 dLight = diffuseNdotL * falloffProj * ClusteredEvaluateSkinSSSShadow(shadowVis) * transVis;
                 vec3 sLight = vec3(ndotl) * falloffProj * shadowVis * transVis;
                 if (celBanded) {
                     dLight = ClusteredCelQuantizeLight(dLight, celParams);
                     sLight = ClusteredCelQuantizeLight(sLight, celParams);
                 }
-                accum += (diffCol * dLight + specCol * sLight);
+                accum += ClusteredPassContribution((diffCol * dLight + specCol * sLight) * vVertexColor);
+            } else if (celBanded) {
+                vec3 visLight = ClusteredCelQuantizeLight(lightTerm * (shadowVis * transVis), celParams);
+                accum += ClusteredPassContribution((diffCol + specCol) * visLight * vVertexColor);
             } else {
-                vec3 visLight = ((kSpecFlags & kSpecBitHasMoments) != 0u)
-                    ? (lightTerm * (shadowVis * transVis))
-                    : (lightTerm * shadowVis);
-                if (extrasAllowed && celBanded) {
-                    visLight = ClusteredCelQuantizeLight(visLight, celParams);
-                }
-                accum += (diffCol + specCol) * visLight;
+                accum += ClusteredPassContribution(((kSpecFlags & kSpecBitHasMoments) != 0u)
+                    ? unshadowed * (shadowVis * transVis) : unshadowed * shadowVis);
             }
         }
     }
 
-    vec3 finalRgb = accum * vVertexColor;
-    outColor = vec4(finalRgb, 0.0);
+    if (max(accum.r, max(accum.g, accum.b)) <= 0.0) {
+        ClusteredWriteUnlit();
+        return;
+    }
+    outColor = vec4(accum, 0.0);
 #ifdef VK_HDR_DOMAIN_MRT
     outPBRColor = vec4(0.0);
 #endif

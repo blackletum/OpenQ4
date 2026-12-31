@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "AssetResidency.h"
 #include "AutoPBR.h"
 #include "GLStateCache.h"
+#include "ImageDemandLoad.h"
 #include "RendererResourceSettings.h"
 #include "DisplayPresentation.h"
 #include "../imagetools/LegacyScopeMask.h"
@@ -1736,7 +1737,7 @@ idImage	*idImageManager::ImageFromFile( const char *_name, textureFilter_t filte
 				if ( !insideLevelLoad && !preloadingMapImages ) {
 					image->referencedOutsideLevelLoad = true;
 				}
-				image->ActuallyLoadImage( false );	// load is from front end
+				R_ImageDemand_FrontEndLoad( image );
 				declManager->MediaPrint( "%ix%i %s (reload for mixed referneces)\n", image->GetUploadWidth(), image->GetUploadHeight(), image->GetName() );
 			} else if ( insideLevelLoad && !preloadingMapImages && allowDownSizeChanged && image->IsLoaded() && !image->referencedOutsideLevelLoad ) {
 				image->ClearResidencyTracking();
@@ -1767,7 +1768,7 @@ idImage	*idImageManager::ImageFromFile( const char *_name, textureFilter_t filte
 	// load it if we aren't in a level preload
 	if ( !insideLevelLoad || preloadingMapImages ) {
 		image->referencedOutsideLevelLoad = ( !insideLevelLoad && !preloadingMapImages );
-		image->ActuallyLoadImage( false );	// load is from front end
+		R_ImageDemand_FrontEndLoad( image );
 		declManager->MediaPrint( "%ix%i %s\n", image->GetUploadWidth(), image->GetUploadHeight(), image->GetName() );
 	} else {
 		declManager->MediaPrint( "%s\n", image->GetName() );
@@ -2014,6 +2015,7 @@ void idImageManager::PurgeAllImages() {
 	ClearMipStreaming();
 	// the reload after a purge rebuilds every image under the settings in effect
 	ClearReductionReloads();
+	R_ImageDemand_Clear();
 	R_StopImageDecodeWorkers();
 	int		i;
 	idImage	*image;
@@ -2391,6 +2393,7 @@ void idImageManager::Init() {
 	cmdSystem->AddCommand( "listAssetResidency", R_ListAssetResidency_f, CMD_FL_RENDERER, "reports unified texture, model, and audio residency, LRU retention, and mip-streaming stats" );
 	cmdSystem->AddCommand( "imageDDSSelfTest", R_ImageDDSSelfTest_f, CMD_FL_RENDERER, "validates DDS naming, BC7 and BC6H metadata handling and DXT3 decoding" );
 	cmdSystem->AddCommand( "combineCubeImages", R_CombineCubeImages_f, CMD_FL_RENDERER, "combines six images for roq compression" );
+	R_ImageDemand_Init();
 	cmdSystem->AddCommand( "testLayeredImages", R_TestLayeredImages_f, CMD_FL_RENDERER, "uploads volumes and texture arrays and reads every level back from the GPU" );
 
 	// swallow the born-modified state of the reduction cvars so the first
@@ -2410,6 +2413,7 @@ void idImageManager::Shutdown() {
 	earlyLevelImagePrefetch.Abort();
 	ClearMipStreaming();
 	ClearReductionReloads();
+	R_ImageDemand_Clear();
 	R_StopImageDecodeWorkers();
 	images.DeleteContents( true );
 	imageHash.Clear();
@@ -2427,6 +2431,9 @@ void idImageManager::BeginLevelLoad() {
 	R_RenderThread_Sync( "image registry" );
 	insideLevelLoad = true;
 	ClearMipStreaming();
+	// the load itself brings in what the new level references
+	R_ImageDemand_ReportPlay();
+	R_ImageDemand_Clear();
 	levelTransitionSeq++;
 	currentLevelTextureLruHits = 0;
 
@@ -2456,6 +2463,7 @@ void idImageManager::BeginLevelLoad() {
 					image->lruTransitionSeq = levelTransitionSeq;
 				}
 				image->retainedInLru = true;
+				retainedImagesExist = true;
 			} else {
 				image->ClearResidencyTracking();
 				image->PurgeImage();
@@ -2588,9 +2596,10 @@ static void R_AddPhaseDelta( imageLoadPhaseTimings_t &total, const imageLoadPhas
 ===============
 idImageDecodeWorkers
 
-The threads that run imageDecodeJob_t for the settings reload. Started when a
-reload first defers a decode and stopped when its queue drains, at shutdown and
-by PurgeAllImages, so no thread idles through play. A job holds no image
+The threads that run imageDecodeJob_t for the settings reload and for textures
+that draws found missing (ImageDemandLoad.h). Started when either first defers
+a decode and stopped when neither has one left, at shutdown and by
+PurgeAllImages, so no thread idles through play. A job holds no image
 pointer; the main thread publishes or drops it. Each worker takes the main
 thread's floating-point control word, so its resampling and compression round
 as an inline decode would.
@@ -2746,6 +2755,24 @@ static int R_ReductionWorkerCount() {
 	return Min( requested, available );
 }
 
+// The same workers for ImageDemandLoad.cpp.
+int R_ImageDecodeWorkers_Count( void ) {
+	return R_ReductionWorkerCount();
+}
+
+bool R_ImageDecodeWorkers_Submit( const std::shared_ptr<imageDecodeJob_t> &job ) {
+	imageDecodeWorkers.EnsureStarted( R_ReductionWorkerCount() );
+	imageDecodeWorkers.Submit( job );
+	return true;
+}
+
+// Stopping drops queued jobs, so neither user may still wait for one.
+void R_ImageDecodeWorkers_StopIfIdle( void ) {
+	if ( reductionInFlight.empty() && R_ImageDemand_DecodesInFlight() == 0 ) {
+		imageDecodeWorkers.Stop();
+	}
+}
+
 static size_t R_ReductionInFlightBytes() {
 	size_t bytes = 0;
 	for ( const reductionInFlight_t &entry : reductionInFlight ) {
@@ -2843,7 +2870,7 @@ bool idImageManager::ContinueReductionReloads( double budgetMsec ) {
 	if ( R_RendererDeviceAwaitsRestart() ) {
 		common->Printf( "Texture reduction: %d queued textures left for the renderer restart\n", PendingReductionReloads() );
 		ClearReductionReloads();
-		imageDecodeWorkers.Stop();
+		R_ImageDecodeWorkers_StopIfIdle();
 		return false;
 	}
 	R_RenderThread_Sync( "image registry" );
@@ -2979,7 +3006,7 @@ bool idImageManager::ContinueReductionReloads( double budgetMsec ) {
 	if ( PendingReductionReloads() > 0 ) {
 		return true;
 	}
-	imageDecodeWorkers.Stop();
+	R_ImageDecodeWorkers_StopIfIdle();
 	const double totalMsec = R_ReductionReloadClockMsec() - reductionReloadStats.startMsec;
 	common->Printf( "Texture reduction applied: reloaded %d textures over %d frames in %.0f ms "
 		"(%.0f ms of loading, at most %.1f ms in one frame), %d already current, %d unaffected\n",
@@ -3255,9 +3282,22 @@ void idImageManager::ClearCheckedImagePolicyChanges() {
 
 static const int MAX_RESIDENT_IMAGES_WITH_LRU = 3328; // 768-slot safety margin below VK_MAX_IMAGES (4096)
 
+// What textures may fill video memory to: r_vkTextureMemoryLimit, or without it
+// the share of the driver's budget Vulkan stops at. 0 when nothing says.
 static int64 R_TextureVramLimitBytes() {
+	int64 usedBytes, limitBytes;
+	if ( R_ImageVideoMemory( usedBytes, limitBytes ) ) {
+		return limitBytes;
+	}
 	const int limitMiB = cvarSystem->GetCVarInteger( "r_vkTextureMemoryLimit" );
 	return limitMiB > 0 ? ( static_cast<int64>( limitMiB ) << 20 ) : 0;
+}
+
+// What counts against that limit. Vulkan reports all video memory in use, which
+// is also what it compares with the limit when it allocates a texture.
+static int64 R_TextureVramUsedBytes( int64 residentTextureBytes ) {
+	int64 usedBytes, limitBytes;
+	return R_ImageVideoMemory( usedBytes, limitBytes ) ? usedBytes : residentTextureBytes;
 }
 
 static int64 R_TextureLruBudgetBytes() {
@@ -3389,14 +3429,16 @@ void idImageManager::ContinueMipStreaming() {
 	const int64 budgetBytes = static_cast<int64>( idMath::ClampInt( 256, 65536, image_mipStreamingBudgetKBPerFrame.GetInteger() ) ) * 1024;
 	const int64 vramLimitBytes = R_TextureVramLimitBytes();
 
-	int64 totalTextureBytes = 0;
-	if ( vramLimitBytes > 0 ) {
+	const auto residentTextureBytes = [this]() {
+		int64 bytes = 0;
 		for ( int i = 0; i < images.Num(); ++i ) {
 			if ( images[ i ] != NULL && images[ i ]->IsLoaded() ) {
-				totalTextureBytes += Max( static_cast<int64>( 0 ), static_cast<int64>( images[ i ]->StorageSize() ) );
+				bytes += Max( static_cast<int64>( 0 ), static_cast<int64>( images[ i ]->StorageSize() ) );
 			}
 		}
-	}
+		return bytes;
+	};
+	int64 usedBytes = vramLimitBytes > 0 ? R_TextureVramUsedBytes( residentTextureBytes() ) : 0;
 
 	bool syncedRenderThread = false;
 	bool evictedLruForHeadroom = false;
@@ -3437,20 +3479,17 @@ void idImageManager::ContinueMipStreaming() {
 			const double ratio = Min( 64.0, Max( 1.0, ( static_cast<double>( targetW ) * static_cast<double>( targetH ) ) /
 				( static_cast<double>( curW ) * static_cast<double>( curH ) ) ) );
 			const int64 estimatedDelta = Max( static_cast<int64>( 0 ), static_cast<int64>( beforeBytes * ( ratio - 1.0 ) ) );
-			if ( totalTextureBytes + estimatedDelta > vramLimitBytes ) {
+			if ( usedBytes + estimatedDelta > vramLimitBytes ) {
 				if ( !evictedLruForHeadroom ) {
 					evictedLruForHeadroom = true;
 					// the residency this frame reached before the eviction lowers it
-					texturePeakResidentBytes = Max( texturePeakResidentBytes, totalTextureBytes );
+					const int64 residentBytes = residentTextureBytes();
+					texturePeakResidentBytes = Max( texturePeakResidentBytes, residentBytes );
 					EvictRetainedLruImages( "mip streaming VRAM headroom" );
-					totalTextureBytes = 0;
-					for ( int i = 0; i < images.Num(); ++i ) {
-						if ( images[ i ] != NULL && images[ i ]->IsLoaded() ) {
-							totalTextureBytes += Max( static_cast<int64>( 0 ), static_cast<int64>( images[ i ]->StorageSize() ) );
-						}
-					}
+					// the driver counts them until this frame's slot comes round again
+					usedBytes -= residentBytes - residentTextureBytes();
 				}
-				if ( totalTextureBytes + estimatedDelta > vramLimitBytes ) {
+				if ( usedBytes + estimatedDelta > vramLimitBytes ) {
 					image->ClearResidencyTracking();
 					mipStreamSessionBudgetSkipped++;
 					continue;
@@ -3466,7 +3505,7 @@ void idImageManager::ContinueMipStreaming() {
 		image->ActuallyLoadImage( false );
 		const int64 afterBytes = Max( static_cast<int64>( 0 ), static_cast<int64>( image->StorageSize() ) );
 		const int64 deltaBytes = Max( static_cast<int64>( 0 ), afterBytes - beforeBytes );
-		totalTextureBytes += deltaBytes;
+		usedBytes += deltaBytes;
 		uploadedThisFrame += afterBytes;
 		promotedThisFrame++;
 		mipStreamSessionPromoted++;
@@ -3506,7 +3545,12 @@ void idImageManager::ContinueMipStreaming() {
 }
 
 int idImageManager::EvictRetainedLruImages( const char *reason ) {
+	// asked by every allocation while video memory is short
+	if ( !retainedImagesExist ) {
+		return 0;
+	}
 	R_RenderThread_Sync( "image lru eviction" );
+	retainedImagesExist = false;
 	int evicted = 0;
 	int64 evictedBytes = 0;
 	for ( int i = 0; i < images.Num(); ++i ) {
@@ -3576,6 +3620,8 @@ void idImageManager::EnforceTextureLruBudget( bool beforeLevelLoad ) {
 
 	int evictedCount = 0;
 	int64 evictedBytes = 0;
+	bool evictedForVram = false;
+	const int64 vramUsedBytes = R_TextureVramUsedBytes( activeBytes + lruBytes );
 	if ( lruEntries.Num() > 0 ) {
 		// Sort oldest-first (lowest lruTransitionSeq first, largest size first on tie) for LRU eviction.
 		std::sort( lruEntries.Ptr(), lruEntries.Ptr() + lruEntries.Num(),
@@ -3591,10 +3637,11 @@ void idImageManager::EnforceTextureLruBudget( bool beforeLevelLoad ) {
 		for ( int i = 0; i < lruEntries.Num(); ++i ) {
 			const bool overLruBudget = ( lruBudgetBytes <= 0 ) || ( lruBytes > lruBudgetBytes );
 			const bool overSlotCap = ( loadedCount + pendingLevelLoads ) > MAX_RESIDENT_IMAGES_WITH_LRU;
-			const bool overVramLimit = ( vramLimitBytes > 0 ) && ( activeBytes + estimatedPendingBytes + lruBytes > vramLimitBytes );
+			const bool overVramLimit = ( vramLimitBytes > 0 ) && ( vramUsedBytes - evictedBytes + estimatedPendingBytes > vramLimitBytes );
 			if ( !overLruBudget && !overSlotCap && !overVramLimit ) {
 				break;
 			}
+			evictedForVram |= overVramLimit;
 			lruImageEntry_t &victim = lruEntries[ i ];
 			victim.image->ClearResidencyTracking();
 			victim.image->PurgeImage();
@@ -3604,6 +3651,11 @@ void idImageManager::EnforceTextureLruBudget( bool beforeLevelLoad ) {
 			evictedBytes += victim.bytes;
 			textureLruEvictions++;
 		}
+	}
+
+	if ( beforeLevelLoad && evictedForVram ) {
+		// or the load would still see it in use
+		R_ImageReclaimVideoMemory();
 	}
 
 	const int64 totalResident = activeBytes + lruBytes;

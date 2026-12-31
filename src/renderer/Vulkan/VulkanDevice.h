@@ -77,6 +77,7 @@ typedef struct vkDeferredDestroy_s {
 	VkImageView			secondaryView;
 	VkBuffer			buffer;
 	VmaAllocation		allocation;
+	uint64_t			uploadSerial;	// the newest upload batch that may name it, 0 for none
 } vkDeferredDestroy_t;
 
 static const int VK_MAX_DEFERRED_DESTROYS = 512;
@@ -160,6 +161,7 @@ typedef struct vkDeviceContext_s {
 	VkSampleCountFlags sampleLocationCounts;
 	bool				depthClampSupported;
 	bool				shaderViewportIndexLayer;	// a vertex shader may write gl_Layer
+	bool				shaderOutputLayerCore;		// ... through the Vulkan 1.2 feature alone, without the extension
 	// Clip-space z follows OpenGL's [-w, w] in hardware
 	// (VK_EXT_depth_clip_control negativeOneToOne on every graphics pipeline):
 	// projections are then used unmodified, and window depth rounds exactly as
@@ -247,6 +249,7 @@ typedef struct vkDeviceContext_s {
 	vkAsyncComputeSlotState_t asyncComputeSlots[ VK_FRAMES_IN_FLIGHT ];
 	bool				timelineSemaphoreEnabled;
 	bool				dedicatedComputeQueueActive;
+	bool				volumetricImageSharing;		// shadow maps and light images are created for both queues
 
 	VkSwapchainKHR		swapchain;
 	// The format every frame is composed in: display-referred SDR, whatever is
@@ -254,6 +257,8 @@ typedef struct vkDeviceContext_s {
 	VkFormat			swapchainFormat;
 	VkExtent2D			swapchainExtent;
 	VkPresentModeKHR	presentMode;
+	uint64_t			imagesAcquired;			// for frames, since the device started
+	uint64_t			imagesPresented;
 	uint32_t			swapchainImageCount;
 	VkImage				swapchainImages[ VK_MAX_SWAPCHAIN_IMAGES ];
 	VkImageView			swapchainViews[ VK_MAX_SWAPCHAIN_IMAGES ];
@@ -289,7 +294,8 @@ typedef struct vkDeviceContext_s {
 	bool				presentIdEnabled;
 	bool				lowLatency2Supported;
 	bool				antiLagSupported;
-	bool				lowLatencySwapchainActive;
+	bool				lowLatencySwapchainCreated;	// the swapchain was made for VK_NV_low_latency2
+	bool				lowLatencySwapchainActive;	// and the driver took a sleep mode for it
 	int					lowLatencyAppliedMode;		// 0=off, 1=on, 2=on+boost (applied to active swapchain)
 	bool				antiLagActive;				// true after an ON update; cleared after OFF update
 	VkSemaphore			latencySleepSemaphore;		// Vulkan 1.2 timeline semaphore for vkLatencySleepNV
@@ -356,6 +362,7 @@ typedef struct vkDeviceContext_s {
 	// requested swap interval the swapchain was created with; a change
 	// triggers recreation at the next present
 	int					swapInterval;
+	int					presentModePreference;	// and the r_vkPresentMode it was created with
 	// A typed device request owns its interval until the configured CVar value
 	// changes. Loading-screen invalidation is not an explicit configuration edit.
 	bool				strictSwapInterval;
@@ -451,6 +458,10 @@ void	VK_Device_Shutdown( void );
 // writing its pipeline cache, so the next candidate starts from a clean slate.
 void	VK_Device_AbandonAdapter( void );
 
+// Every device wait outside shutdown goes through here: it stalls the frame for
+// all the work in flight, so the hitch log (com_hitchLog) names its reason.
+VkResult	VK_Device_WaitIdle( const char *reason );
+
 // recreates the swapchain (resize / OUT_OF_DATE / swap-interval change);
 // reads the current window pixel size through the services
 bool	VK_Device_RecreateSwapchainForReason( vkRecreateReason_t reason );
@@ -466,6 +477,7 @@ void	VK_Device_ServicePresentationRecovery( void );
 // The surface's current extent differs from the swapchain's.
 bool	VK_Device_SurfaceExtentChanged( void );
 int		VK_Device_RequestedSwapInterval( void );
+bool	VK_Device_PresentModeChanged( void );
 // HDR display output: the request (r_hdrOutput, r_hdrOutputFormat) or the
 // display's HDR state differs from what the swapchain was created for.
 bool	VK_Device_HDROutputChanged( void );
@@ -525,6 +537,7 @@ struct vkSwapchainUseLock_t {
 };
 void		VK_LowLatency_PublishAvailabilityCVars( void );
 bool		VK_Device_LowLatencySwapchainChanged( void );
+void		VK_Device_NoteFrameSlotWait( uint64_t microseconds );
 void		VK_LowLatency_BeginFrame( void );
 void		VK_LowLatency_MarkSimulationEnd( void );
 void		VK_LowLatency_PrepareSubmit( void );
@@ -598,6 +611,10 @@ int		VK_Device_ParallelRecordMaxWorkers( void );
 bool	VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandBuffer *outCmds );
 void	VK_Device_ResetWorkerCommandPools( int slot );
 void	VK_Device_RecordParallelPassStats( vkParallelPassKind_t kind, int secondaryCount, int drawCount );
+// The three R_RendererMetrics_CpuClock readings of one parallel pass.
+void	VK_Device_RecordParallelPassTimes( vkParallelPassKind_t kind, unsigned long long begin,
+			unsigned long long recorded, unsigned long long executed );
+vkParallelRecordStats_t VK_Device_ParallelRecordStats( void );
 void	VK_Device_NoteParallelFallback( bool capacity );
 void	VK_Device_SeedSecondaryDynamicState( VkCommandBuffer cmd, VkFrontFace frontFace,
 			VkCullModeFlags cullMode, VkBool32 depthTest, VkBool32 depthWrite, VkCompareOp depthCompare );
@@ -607,8 +624,11 @@ bool	VK_Device_AsyncComputeActive( void );
 bool	VK_Device_AsyncComputeSSAOEnabled( void );
 bool	VK_Device_AsyncComputeSkinningEnabled( void );
 bool	VK_Device_AsyncComputeRTEnabled( void );
+bool	VK_Device_AsyncComputeVolumetricsEnabled( void );
 void	VK_Device_ApplyAsyncComputeBufferSharing( VkBufferCreateInfo &bci, uint32_t queueFamilies[ 2 ] );
 void	VK_Device_ApplyAsyncComputeImageSharing( VkImageCreateInfo &ici, uint32_t queueFamilies[ 2 ] );
+void	VK_Device_ApplyVolumetricImageSharing( VkImageCreateInfo &ici, uint32_t queueFamilies[ 2 ] );
+bool	VK_Device_ShadowMapsSharedWithCompute( void );
 VkCommandBuffer VK_Device_BeginAsyncComputeCmd( int slot );
 uint64_t VK_Device_SubmitAsyncComputeCmd( int slot, VkCommandBuffer computeCmd,
 			uint64_t waitGfxTimelineValue, VkPipelineStageFlags2 waitGfxStage,

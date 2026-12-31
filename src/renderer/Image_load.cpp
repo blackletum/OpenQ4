@@ -29,6 +29,7 @@ If you have questions concerning this license or the applicable additional terms
 
 
 #include "tr_local.h"
+#include "FrameStall.h"
 #include "RendererResourceSettings.h"
 #include "../imagetools/LegacyScopeMask.h"
 #include "OpenGL/FramebufferSamples.h"
@@ -1091,6 +1092,18 @@ void idImage::ActuallyLoadImage( bool fromBackEnd ) {
 		return;
 	}
 
+	// Whichever path below fills the image: one that could not be filled gives
+	// its storage back, so draws use a stand-in and ask for it again instead of
+	// sampling undefined memory until the next level.
+	struct uploadCheck_t {
+		idImage *image;
+		~uploadCheck_t() {
+			if ( image->UploadFailed() ) {
+				image->PurgeImage();
+			}
+		}
+	} uploadCheck = { this };
+
 	// ScratchImage can adopt an intrinsic placeholder (for example the forward
 	// resolve images). Its current owner supplies the storage configuration;
 	// the original generator must not reset it to the placeholder on reload.
@@ -1107,6 +1120,8 @@ void idImage::ActuallyLoadImage( bool fromBackEnd ) {
 		return;
 	}
 
+	// In play this is a texture loaded where it is first drawn (com_hitchLog).
+	frameStallScope_t loadStall( RENDER_STALL_IMAGE_LOAD, GetName() );
 	imageConsumedLoad_t consumedLoad(*this);
 	// The settings this load reads; they cannot change while it runs. A
 	// prepared recovery candidate below was built before teardown, maybe under

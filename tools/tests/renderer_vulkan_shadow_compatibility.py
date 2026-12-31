@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 from types import ModuleType
 
+from vk_interaction_variants import as_uniforms
+
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_PATH = "tools/tests/renderer_vulkan_shadow_compatibility.py"
@@ -22,11 +24,15 @@ def read(relative_path: str) -> str:
     return (ROOT / relative_path).read_text(encoding="utf-8")
 
 
+def read_projected_receiver() -> str:
+    return as_uniforms(read("src/renderer/Vulkan/shaders/interaction_shadow.frag"))
+
+
 def read_point_receiver() -> str:
     """The ordinary point receiver: its source with the four lookup macros
     written out. The split variant (r_shadowMapPointSplit) defines them
     otherwise and is compiled to modules of its own."""
-    source = read("src/renderer/Vulkan/shaders/interaction_shadow_point.frag")
+    source = as_uniforms(read("src/renderer/Vulkan/shaders/interaction_shadow_point.frag"))
     _, _, rest = source.partition("#define POINT_SHADOW_TEXEL_BIAS gPointShadowTexelDepthBias\n#else\n")
     definitions = rest.partition("#endif\n")[0]
     expected = {
@@ -1024,9 +1030,9 @@ def validate_runtime_failure_gates() -> None:
     signature_lines = {
         "binaryImageCacheWrite": "^3WARNING: ^1idBinaryImage: Could not open generated cache 'generated/images/fixture.bimage' or compact fallback 'generated/images/_compact/v1/fixture.bimage'",
         "expandedLoadscreenUpload": "^3WARNING: ^1Could not upload expanded loading background '_expandedLoadingBackground_1820x1024'; using the source levelshot",
-        "vulkanValidation": "Vulkan validation: descriptor binding mismatch",
+        "vulkanValidation": "^3WARNING: ^1Vulkan validation: Validation Error: [ SYNC-HAZARD-WRITE-AFTER-WRITE ] ...",
         "vulkanVuid": "Validation ID VUID-vkCmdDrawIndexed-commandBuffer-recording",
-        "vulkanCallFailed": "Vulkan: vkCreateGraphicsPipelines failed (-3)",
+        "vulkanCallFailed": "^3WARNING: ^1Vulkan: vkCreateGraphicsPipelines failed (-3)",
         "vulkanDrawFailure": "^3WARNING: ^1Vulkan: descriptor retirement budget exhausted; image draw skipped",
         "fatal": "Fatal Error: renderer bootstrap stopped",
         "errorLine": "ERROR: render target creation stopped",
@@ -1905,7 +1911,7 @@ def validate_csm_atlas_and_receiver_contract() -> None:
     if "vViewDepth = max(" in gl_vertex_shader:
         raise AssertionError("OpenGL projected receiver view depth is clamped per vertex")
 
-    fragment_shader = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    fragment_shader = read_projected_receiver()
     coord_select = braced_body(
         fragment_shader,
         "vec4 ShadowCoordByIndex(",
@@ -2188,7 +2194,7 @@ def validate_shadow_descriptor_abi() -> None:
         "point cube resources require compare and raw samplers",
     )
 
-    projected_shader = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    projected_shader = read_projected_receiver()
     point_shader = read_point_receiver()
     for shader, sampler_type, raw_type, context in (
         (projected_shader, "sampler2DShadow", "sampler2D", "projected shadow receiver"),
@@ -2452,7 +2458,7 @@ def validate_shadow_filtering_contract() -> None:
         "shared projected and point runtime filter upload",
     )
 
-    projected = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    projected = read_projected_receiver()
     # FPS-08 hoists the receiver bias, the atlas size and the ownership-union
     # test out of the PCF loops: a tap takes its biased depth and both
     # hoisted values, and makes the same compare/raw selection.
@@ -3228,7 +3234,7 @@ def validate_projected_footprint_bias_contract() -> None:
             f"OpenGL projected tap o{tap_index} footprint bias",
         )
 
-    vulkan = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    vulkan = read_projected_receiver()
     validate_hoisted_tap_lengths(vulkan, "Vulkan projected receiver")
     vulkan_bias = braced_body(vulkan, "void ShadowBiases(", "Vulkan projected receiver bias")
     require_order(
@@ -6654,9 +6660,14 @@ def validate_fail_closed_target_and_stencil_behavior() -> None:
     if compact(interactions).count(compact("VK_DrawInteractionChain( vLight->translucentInteractions, false, false );")) != 2             or "VK_DrawInteractionChain( vLight->translucentInteractions );" in interactions:
         raise AssertionError("Every translucent receiver chain must be drawn as a non-opaque chain")
     require_compact(
-        braced_body(interactions, "static void VK_DrawInteractionChain(", "interaction chain walk"),
+        braced_body(interactions, "static void VK_Inter_BeginChainDepthBounds(", "chain depth bounds"),
         "if ( opaqueChain && vkCtx.depthBoundsSupported",
         "only opaque chains may use the light depth bounds",
+    )
+    require_compact(
+        braced_body(interactions, "static void VK_DrawInteractionChain(", "interaction chain walk"),
+        "VK_Inter_BeginChainDepthBounds( opaqueChain );",
+        "the chain walk sets its depth bounds up by whether the chain is opaque",
     )
     for forbidden in ("requiredStencilMask", "stencilShadowLight"):
         if forbidden in draw_lights:
@@ -7674,7 +7685,7 @@ def validate_shadow_debug_mode_contract() -> None:
     both receiver classes through the shadow ABI, the views run after
     sampling, and every debug branch is gated behind an explicit mode test.
     """
-    projected = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    projected = read_projected_receiver()
     point = read_point_receiver()
     interactions = read("src/renderer/Vulkan/vk_Interactions.cpp")
     shadow_map = read("src/renderer/Vulkan/vk_ShadowMap.cpp")
@@ -9093,7 +9104,7 @@ def validate_translucent_moment_contract() -> None:
                             "moment atlas lifecycle")
     require_order(lifecycle, (
         "VK_ShadowMap_EnsureMomentPlaceholder()",
-        "vkDeviceWaitIdle( vkCtx.device );",
+        'VK_Device_WaitIdle( "shadow moment atlas" );',
         "VK_ShadowMap_PublishMomentViews();",
         "VK_ShadowMap_DestroyMomentAtlas();",
         "VK_ShadowMap_CreateMomentAtlas( wantedSize )",
@@ -9161,7 +9172,7 @@ def validate_translucent_moment_contract() -> None:
                     "GL moment layout")
     resolve = read("src/renderer/Vulkan/shaders/shadow_moment_resolve.glsl")
     require_compact(resolve, "return exp(-min(tau * max(params.x, 0.0), 16.0));", "GL moment resolve")
-    projected = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    projected = read_projected_receiver()
     point = read_point_receiver()
     require(projected, "layout(set = 7, binding = 5) uniform sampler2D shadowMomentMapB;", "projected moments")
     require_order(projected, ("translucentVis = SampleTranslucentShadow();", "light *= directVis * translucentVis;"),
@@ -9463,7 +9474,7 @@ def validate_point_cache_parity_and_receiver_cost_contract() -> None:
     gl_point = read("content/baseoq4/pak0/glprogs/shadow_point_interaction.fs")
     gl_projected = read("content/baseoq4/pak0/glprogs/shadow_interaction.fs")
     vk_point = read_point_receiver()
-    vk_projected = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    vk_projected = read_projected_receiver()
     require_order(
         gl_point,
         (
@@ -10589,16 +10600,34 @@ def validate_second_audit_followups_contract() -> None:
     require_order(
         idle,
         (
+            "sinceLastFrame > 1000",
             "now - vkShadow.pointUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC",
             "now - vkShadow.mappedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC",
             "now - vkShadow.projectedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC",
-            "vkDeviceWaitIdle( vkCtx.device );",
-            "VK_ShadowMap_DestroyPointCubes();",
+            "const bool needed = mode == 2 || !wanted || VK_ShadowMap_VideoMemoryIsShort();",
+            "if ( pointIdle && ( needed || !r_shadowMapPointLights.GetBool() ) ) {",
+            "VK_ShadowMap_DestroyPointCubes( true );",
+            "} else if ( atlasIdle && needed ) {",
             "VK_Exec_UpdateShadowAtlasDescriptors( VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE );",
-            "VK_ShadowMap_DestroyAtlas();",
-            "VK_ShadowMap_DestroyProjectedCaches();",
+            "VK_ShadowMap_DestroyAtlas( true );",
+            "vkShadow.atlasReleasedSerial = vkShadow.frameSerial;",
+            "} else if ( tilesIdle && needed ) {",
+            "VK_ShadowMap_DestroyProjectedCaches( true );",
         ),
-        "each class of shadow memory is released on wall time, device idle",
+        "one class of shadow memory at a time is released on wall time, when memory is short or its class is off",
+    )
+    if "WaitIdle" in idle:
+        raise AssertionError("releasing idle shadow memory must not wait for the device in play")
+    require(vulkan, "usage > ( explicitLimit ? Min( limit, budget ) : budget ) / 20 * 17;",
+            "idle shadow memory stays while video memory is not short")
+    ensure = braced_body(vulkan, "static bool VK_ShadowMap_EnsureResources(", "shadow atlas creation")
+    require_order(
+        ensure,
+        (
+            "vkShadow.frameSerial - vkShadow.atlasReleasedSerial <= static_cast<unsigned int>( VK_FRAMES_IN_FLIGHT )",
+            "VK_Exec_UpdateShadowAtlasDescriptors( vkShadow.atlasSampleView,",
+        ),
+        "a released atlas that returns at once waits before its descriptor sets are written again",
     )
     begin_frame = braced_body(vulkan, "void VK_ShadowMap_BeginFrame(", "shadow frame start")
     require_order(
@@ -10606,7 +10635,7 @@ def validate_second_audit_followups_contract() -> None:
         (
             "VK_GuiExecutor_FrameIsOpen()",
             "if ( !vkShadow.resizePending ) {",
-            "VK_ShadowMap_ReleaseIdleResources();",
+            "VK_ShadowMap_ReleaseIdleResources( now, sinceLastFrame );",
         ),
         "idle memory is released between frames, never under a recording one",
     )
@@ -10996,7 +11025,7 @@ def validate_sun_penumbra_contract() -> None:
         "block.pcssParams[ 3 ] = VK_Inter_PcssFlagAndSun( mapPass.projected.receiverPlaneBias, mapPass.projected.filter.sunPenumbraTan );",
         "Vulkan domain block upload",
     )
-    vulkan = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    vulkan = read_projected_receiver()
     require_order(
         braced_body(vulkan, "float ShadowSunTan(", "Vulkan sun tangent"),
         ("return shadow.pcssParams.w - (shadow.pcssParams.w > 0.5 ? 1.0 : 0.0);",),
@@ -11874,6 +11903,45 @@ def validate_scratch_cube_pool_contract() -> None:
         "> static_cast<unsigned int>( VK_FRAMES_IN_FLIGHT ) ) {",
         "the uniform trim waits out the frames in flight",
     )
+    # cubes share large blocks, so that a light coming into view rarely makes the
+    # frame wait for the driver; one that finds no room there still gets memory
+    pool = braced_body(vk, "static VmaPool VK_ShadowMap_CubePool( const VkImageCreateInfo &image, const VmaAllocationCreateInfo &allocation ) {",
+                       "cube block pool")
+    require_order(
+        pool,
+        (
+            "blockBytes == 0 || cubeBytes * 2 >",
+            "return VK_NULL_HANDLE;",
+            "info.blockSize = blockBytes;",
+            "vmaCreatePool( vkCtx.allocator, &info, &vkShadowCubePool ) != VK_SUCCESS",
+        ),
+        "the block pool of shadow cubes",
+    )
+    require_order(
+        braced_body(vk, "static bool VK_ShadowMap_CreatePointCube( vkPointShadowCube_t &cube, const int requestedSize = 0 ) {",
+                    "cube creation"),
+        (
+            "vaci.pool = VK_ShadowMap_CubePool( ici, vaci );",
+            "vmaCreateImage(",
+            "if ( created != VK_SUCCESS && vaci.pool != VK_NULL_HANDLE ) {",
+            "vaci.pool = VK_NULL_HANDLE;",
+            "vmaCreateImage(",
+        ),
+        "a cube falls back to memory of its own",
+    )
+    # vmaDestroyPool asserts on what is still allocated from it: only when the
+    # deferred destroys are through, and before the allocator goes
+    require_order(
+        braced_body(vk, "void VK_ShadowMap_DestroyCubePoolIfEmpty( void ) {", "cube pool release"),
+        ("if ( stats.allocationCount == 0 ) {", "vmaDestroyPool( vkCtx.allocator, vkShadowCubePool );", "vkShadowCubePool = VK_NULL_HANDLE;"),
+        "only an empty pool is destroyed",
+    )
+    device_shutdown = braced_body(read("src/renderer/Vulkan/VulkanDevice.cpp"), "void VK_Device_Shutdown( void ) {", "device shutdown")
+    require_order(
+        device_shutdown,
+        ("VK_Device_ReleaseUploadHeldDestroys( true );", "VK_ShadowMap_DestroyCubePoolIfEmpty();", "vmaDestroyAllocator("),
+        "the cube pool goes after its cubes and before the allocator",
+    )
     # compose tiles are given back between frames as well, after the cubes
     require_order(
         braced_body(vk, "void VK_ShadowMap_BeginFrame(", "frame begin"),
@@ -12373,8 +12441,18 @@ def validate_layered_point_cube_contract() -> None:
         executor,
         """vkExec.pointCasterLayeredVertModule = VK_NULL_HANDLE;
         if ( vkCtx.shaderViewportIndexLayer ) {
-            smci.codeSize = vk_shadow_point_caster_layered_vert_spv_size;""",
-        "the layered module is only created with the extension",
+            smci.codeSize = vk_shadow_point_caster_layered_vert_spv_size;
+            smci.pCode = (const uint32_t *)vk_shadow_point_caster_layered_vert_spv;
+            if ( vkCtx.shaderOutputLayerCore ) {
+                smci.codeSize = vk_core_shadow_point_caster_layered_vert_spv_size;
+                smci.pCode = (const uint32_t *)vk_core_shadow_point_caster_layered_vert_spv; }""",
+        "the layered module is only created with the extension or the core feature, and declares the one in use",
+    )
+    require_compact(
+        device,
+        """if ( enableCoreShaderOutputLayer ) { vkCtx.shaderViewportIndexLayer = true; }
+        vkCtx.shaderOutputLayerCore = enableCoreShaderOutputLayer;""",
+        "the core feature picks the module built for it",
     )
     layered_pipeline = braced_body(executor, "VkPipeline VK_Exec_PointCasterLayeredPipeline( void ) {",
                                    "layered point caster pipeline")
@@ -12553,7 +12631,7 @@ def validate_adaptive_resolution_and_vram_budget_contract() -> None:
     vk_inter = read("src/renderer/Vulkan/vk_Interactions.cpp")
     gl_proj = read("content/baseoq4/pak0/glprogs/shadow_interaction.fs")
     gl_point = read("content/baseoq4/pak0/glprogs/shadow_point_interaction.fs")
-    vk_proj = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    vk_proj = read_projected_receiver()
     vk_point = read_point_receiver()
 
     for cvar in (

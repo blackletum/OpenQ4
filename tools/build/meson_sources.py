@@ -128,6 +128,7 @@ RENDERER_VK_REQUIRED_SOURCES = (
     "renderer/Vulkan/vk_RayTracing.cpp",
     "renderer/Vulkan/vk_RayTracingPasses.cpp",
     "renderer/Vulkan/vk_SurfaceBuffer.cpp",
+    "renderer/Vulkan/vk_VolumetricCompute.cpp",
 )
 
 RENDERER_VK_EXCLUDED_SOURCES = (

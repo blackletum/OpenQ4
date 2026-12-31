@@ -1,4 +1,5 @@
 diff --git a/src/video/uikit/SDL_uikitappdelegate.h b/src/video/uikit/SDL_uikitappdelegate.h
+index 902197b..7eb6e83 100644
 --- a/src/video/uikit/SDL_uikitappdelegate.h
 +++ b/src/video/uikit/SDL_uikitappdelegate.h
 @@ -30,7 +30,7 @@
@@ -11,6 +12,7 @@ diff --git a/src/video/uikit/SDL_uikitappdelegate.h b/src/video/uikit/SDL_uikita
  + (NSString *)getSceneDelegateClassName;
  
 diff --git a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikitappdelegate.m
+index 10a1318..b851850 100644
 --- a/src/video/uikit/SDL_uikitappdelegate.m
 +++ b/src/video/uikit/SDL_uikitappdelegate.m
 @@ -52,7 +52,7 @@ int SDL_RunApp(int argc, char *argv[], SDL_main_func mainFunction, void *reserve
@@ -22,16 +24,16 @@ diff --git a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikita
          }
          if (!name) {
              name = [SDLUIKitDelegate getAppDelegateClassName];
-@@ -340,7 +340,7 @@ - (NSUInteger)supportedInterfaceOrientations
- 
+@@ -371,7 +371,7 @@ static bool UIKit_IsExternalDisplayScene(UIScene *scene)
+ }
  
  API_AVAILABLE(ios(13.0))
 -@implementation SDLUIKitSceneDelegate
 +@implementation SDLUIKitSceneShim
  {
+     UIWindowScene *connectedScene;
      UIWindow *launchWindow;
-     NSMutableArray<NSURL *> *launchURLs;
-@@ -348,7 +348,7 @@ @implementation SDLUIKitSceneDelegate
+@@ -380,7 +380,7 @@ API_AVAILABLE(ios(13.0))
  
  + (NSString *)getSceneDelegateClassName
  {
@@ -39,8 +41,8 @@ diff --git a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikita
 +    return @"SDLUIKitSceneShim";
  }
  
- - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions
-@@ -480,6 +480,13 @@ - (void)hideLaunchScreen
+ - (UIWindow *)window
+@@ -643,6 +643,13 @@ API_AVAILABLE(ios(13.0))
  
  - (void)postFinishLaunch
  {
@@ -54,7 +56,7 @@ diff --git a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikita
      [self performSelector:@selector(hideLaunchScreen) withObject:nil afterDelay:0.0];
      [self performSelector:@selector(processLaunchURLs) withObject:nil afterDelay:0.0];
  
-@@ -505,11 +512,11 @@ - (UISceneConfiguration *)application:(UIApplication *)application configuration
+@@ -676,11 +683,11 @@ API_AVAILABLE(ios(13.0))
  {
      // This doesn't appear to be called, but it needs to be implemented to signal that we support the UIScene life cycle
      UISceneConfiguration *config = [[UISceneConfiguration alloc] initWithName:@"SDLSceneConfiguration" sessionRole:connectingSceneSession.role];
@@ -68,7 +70,7 @@ diff --git a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikita
  
  
  @implementation SDLUIKitDelegate
-@@ -556,6 +563,13 @@ - (void)hideLaunchScreen
+@@ -727,6 +734,13 @@ API_AVAILABLE(ios(13.0))
  
  - (void)postFinishLaunch
  {

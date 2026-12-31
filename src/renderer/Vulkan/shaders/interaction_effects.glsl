@@ -12,6 +12,7 @@
 #ifndef VK_RT_SHADOW_SHADER
 #include "framebuffer_coords.glsl"
 #endif
+#include "interaction_variant.glsl"
 
 layout(set = 6, binding = 1, std140) uniform InteractionEffectsBlock {
     vec4 csLightView;   // xyz = eye-space light pos (w=1) or unit dir toward light (w=0)
@@ -29,13 +30,13 @@ layout(set = 6, binding = 2) uniform sampler2D sceneDepthMap;
 layout(set = 6, binding = 3) uniform sampler2D decalSurfaceMap;
 
 bool DecalSurfaceActive() {
-    return fx.decalParams.x > 0.5;
+    return INTER_HAS(INTER_DECAL, fx.decalParams.x > 0.5);
 }
 
 // Returns vec2(wet, matte) in [0, 1] at the current framebuffer pixel;
 // exact vec2(0.0) when disabled or outside reactive decals.
 vec2 SampleDecalSurfaceClass() {
-    if (fx.decalParams.x <= 0.5) {
+    if (!DecalSurfaceActive()) {
         return vec2(0.0);
     }
     ivec2 sz = textureSize(decalSurfaceMap, 0);
@@ -52,7 +53,7 @@ vec2 SampleDecalSurfaceClass() {
 }
 
 void ApplyDecalSurfaceClassic(inout vec3 diffuse, inout vec3 specular) {
-    if (fx.decalParams.x <= 0.5) {
+    if (!DecalSurfaceActive()) {
         return;
     }
     vec2 wm = SampleDecalSurfaceClass();
@@ -66,7 +67,7 @@ void ApplyDecalSurfaceClassic(inout vec3 diffuse, inout vec3 specular) {
 }
 
 bool SkinSubsurfaceActive() {
-    return fx.sssParams.x > 0.001;
+    return INTER_HAS(INTER_SKIN, fx.sssParams.x > 0.001);
 }
 
 vec3 EvaluateSkinSubsurfaceDiffuse(float rawNdotL) {
@@ -105,7 +106,7 @@ float EvaluateContactShadow() {
 }
 #else
 bool ContactShadowsActive() {
-    return fx.csParams0.x > 0.001;
+    return INTER_HAS(INTER_CONTACT, fx.csParams0.x > 0.001);
 }
 
 float ContactShadowViewZ(float depth01) {

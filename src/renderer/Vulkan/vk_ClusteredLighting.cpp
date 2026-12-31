@@ -38,24 +38,53 @@
 #include "vk_ShadowMap.h"
 #include "vk_HDRScene.h"
 #include "vk_GpuDriven.h"
+#include "vk_RayTracing.h"
+#include "VulkanGpuFrameTiming.h"
 #include "vk_ClusteredLighting.h"
+#include "VulkanClusteredCost.h"
 #include "shaders/clustered_shaders_spv.h"
 
 extern idCVar r_vkShadowFallbackTest;
 extern idCVar r_vkPBRSpecularAA;
 
 idCVar r_vkClusteredForwardPlus( "r_vkClusteredForwardPlus", "0",
-		CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
-		"use native Vulkan Clustered Forward+ single-pass direct lighting (0 = classic multipass, 1 = clustered single-pass)" );
+		CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE,
+		"native Vulkan Clustered Forward+ lighting, which draws a surface once for all its lights instead of once per light: "
+		"0 = off, 1 = automatic, in the views where it is expected to be faster, 2 = in every view", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
 static idCVar r_vkClusteredAsyncCompute( "r_vkClusteredAsyncCompute", "1",
 		CVAR_RENDERER | CVAR_BOOL,
 		"execute Vulkan Clustered Forward+ light binning on the VK-09 dedicated async compute queue when available" );
 static idCVar r_vkClusteredDebug( "r_vkClusteredDebug", "0",
 		CVAR_RENDERER | CVAR_INTEGER,
 		"Vulkan Clustered Forward+ visualization: 0 = off, 1 = per-pixel active cluster light count heatmap", 0, 1 );
-static idCVar r_vkClusteredSubgroup( "r_vkClusteredSubgroup", "1",
-		CVAR_RENDERER | CVAR_BOOL,
-		"use subgroup-uniform light loop scalarization in Vulkan Clustered Forward+ shaders" );
+static idCVar r_vkClusteredSubgroup( "r_vkClusteredSubgroup", "-1",
+		CVAR_RENDERER | CVAR_INTEGER,
+		"let neighbouring pixels walk the lights of clustered lighting together: 0 = no, 1 = yes, -1 = not on NVIDIA, where it is slower", -1, 1 );
+static idCVar r_vkClusteredTuning( "r_vkClusteredTuning", "127",
+		CVAR_RENDERER | CVAR_INTEGER,
+		"parts of the clustered lighting pass, added up: 1 = draw only where a surface's lights reach, "
+		"2 = discard unlit pixels, 4 = shadow filters per draw, 8 = one light's own triangles for a surface with one light, 16 = point shadow kernels of their own for 5 and 13 taps, "
+		"32 = round every light like the classic pass, whose draws go into 8 bits one by one, and skip those too faint to count, "
+		"64 = depth slices only as far as the surfaces of the view", 0, 127 );
+
+static idCVar r_vkClusteredMinOverlap( "r_vkClusteredMinOverlap", "1",
+		CVAR_RENDERER | CVAR_FLOAT,
+		"how often a surface has to be lit on average before clustered lighting draws it once for all its lights; "
+		"surfaces at or below this keep one draw per light (0 = draw every surface once)", 0.0f, 16.0f );
+
+enum {
+	VK_CLUSTERED_TUNE_LINK_BOUNDS		= 1,
+	VK_CLUSTERED_TUNE_DISCARD_UNLIT		= 2,
+	VK_CLUSTERED_TUNE_DRAW_FILTERS		= 4,
+	VK_CLUSTERED_TUNE_SOLE_LINK_GEO		= 8,
+	VK_CLUSTERED_TUNE_POINT_KERNELS		= 16,
+	VK_CLUSTERED_TUNE_PASS_ROUNDING		= 32,
+	VK_CLUSTERED_TUNE_DEPTH_SPAN		= 64
+};
+
+static bool VK_Clustered_Tuned( int part ) {
+	return ( r_vkClusteredTuning.GetInteger() & part ) != 0;
+}
 
 /*
 ===============================================================================
@@ -83,6 +112,8 @@ struct vkClusteredStats_t {
 	uint64_t	multipassLinksReplaced;
 	uint64_t	residualSurfacesTotal;
 	uint64_t	parallelPasses;
+	uint64_t	surfacesByLinks[ 4 ];		// lit surfaces with 1, 2, 3 to 4 and more lights
+	uint64_t	surfacesToClassic;			// of those, left to the classic pass by r_vkClusteredMinOverlap
 	uint32_t	peakLightsPerView;
 	uint32_t	peakDrawsPerView;
 	uint32_t	peakCookiesPerView;
@@ -156,6 +187,20 @@ struct vkClusteredState_t {
 };
 
 static vkClusteredState_t vkClustered;
+
+// r_vkClusteredForwardPlus 1. A frame gets one answer, because the passes that
+// ask for it skip work the other kind of lighting needs.
+struct vkClusteredAutomatic_t {
+	bool					decided;		// this frame has its answer
+	bool					wanted;			// it would pay
+	bool					running;		// and nothing has to be built first
+	bool					pipelinesReady;	// the general pipelines exist, so no draw waits for a compile
+	float					saving;			// the frame's estimate, in the cost model's pixels
+	float					cost;
+	vkClusteredSurfaceCost_t	total;		// what it was made from
+	vkClusteredGovernor_t	governor;
+};
+static vkClusteredAutomatic_t vkClusteredAutomatic;
 static vkClusteredStats_t vkClusteredStats;
 static std::mutex vkClusteredStatsMutex;
 
@@ -163,6 +208,13 @@ static std::mutex vkClusteredStatsMutex;
 static float VK_Clustered_ShadowDebugModeValue( void ) {
 	const int mode = r_shadowMapDebugMode.GetInteger();
 	return ( mode > 0 ) ? static_cast<float>( mode ) : 0.0f;
+}
+
+// The GPU phases time the main view only, as worldLights does, and the
+// automatic mode decides for it only.
+static bool VK_Clustered_MainView( const viewDef_t *viewDef ) {
+	return !viewDef->isSubview && viewDef->superView == NULL
+			&& ( viewDef->renderFlags & RF_PORTAL_SKY ) == 0;
 }
 
 static VkDeviceSize VK_Clustered_AlignUp( VkDeviceSize value, VkDeviceSize alignment ) {
@@ -237,14 +289,26 @@ bool VK_Clustered_Available( void ) {
 			&& vkCtx.device != VK_NULL_HANDLE
 			&& vkCtx.descriptorIndexingEnabled
 			&& vkCtx.maxBindlessSampledImages >= VK_CLUSTERED_MIN_BINDLESS_BUDGET
+			// Its fragment shaders declare GroupNonUniformArithmetic, also where the loop does not use it.
+			&& vkCtx.fragmentSubgroupArithmeticSupported
+			&& vkCtx.deviceProperties.limits.maxUniformBufferRange >= VK_CLUSTERED_MAX_LIGHTS * sizeof( vkClusteredLightGpu_t )
+			&& vkCtx.deviceProperties.limits.maxUniformBufferRange >= VK_CLUSTERED_MAX_SHADOWS * sizeof( vkClusteredShadowGpu_t )
 			&& !vkClustered.initFailed;
 }
 
+static bool VK_Clustered_AutomaticWants( const viewDef_t *viewDef );
+
 bool VK_Clustered_ViewRequested( const viewDef_t *viewDef ) {
-	if ( !r_vkClusteredForwardPlus.GetBool() || viewDef == NULL || viewDef->viewLights == NULL ) {
+	const int mode = r_vkClusteredForwardPlus.GetInteger();
+	if ( mode <= 0 || viewDef == NULL || viewDef->viewLights == NULL ) {
 		return false;
 	}
 	if ( !VK_Clustered_Available() ) {
+		static bool reported = false;
+		if ( vkCtx.initialized && !vkCtx.fragmentSubgroupArithmeticSupported && !reported ) {
+			reported = true;
+			common->Printf( "Vulkan: Clustered Forward+ needs subgroup arithmetic in fragment shaders, which this device does not offer; lights are drawn one by one\n" );
+		}
 		return false;
 	}
 	if ( r_skipInteractions.GetBool() || r_showOverDraw.GetBool()
@@ -252,7 +316,7 @@ bool VK_Clustered_ViewRequested( const viewDef_t *viewDef ) {
 			|| VK_Clustered_ShadowDebugModeValue() >= 0.5f ) {
 		return false;
 	}
-	return true;
+	return mode >= 2 || VK_Clustered_AutomaticWants( viewDef );
 }
 
 static bool VK_Clustered_EnsureInit( void ) {
@@ -350,20 +414,20 @@ static bool VK_Clustered_EnsureInit( void ) {
 		VK_Debug_SetObjectName( VK_OBJECT_TYPE_PIPELINE, (uint64_t)vkClustered.computePipeline, "ClusteredLightBin" );
 	}
 
-	// Graphics Set 4 layout: per-view UBO + 4 SSBOs + 6 fixed auxiliary samplers.
+	// Graphics Set 4 layout: per-view UBO + light and shadow UBOs + 2 SSBOs + 6 fixed auxiliary samplers.
 	{
 		VkDescriptorSetLayoutBinding bindings[ 11 ];
 		memset( bindings, 0, sizeof( bindings ) );
 		bindings[ 0 ].binding = 0u;
 		bindings[ 0 ].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		bindings[ 0 ].descriptorCount = 1u;
-		bindings[ 0 ].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+		bindings[ 0 ].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 		bindings[ 1 ].binding = 1u;
-		bindings[ 1 ].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		bindings[ 1 ].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		bindings[ 1 ].descriptorCount = 1u;
 		bindings[ 1 ].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 		bindings[ 2 ].binding = 2u;
-		bindings[ 2 ].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		bindings[ 2 ].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		bindings[ 2 ].descriptorCount = 1u;
 		bindings[ 2 ].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 		bindings[ 3 ].binding = 3u;
@@ -470,9 +534,9 @@ static bool VK_Clustered_EnsureInit( void ) {
 	vkClustered.clusterBitsSliceStride = VK_Clustered_AlignUp( bitsRawBytes, ssboAlign );
 	vkClustered.viewUboSliceStride = VK_Clustered_AlignUp( sizeof( vkClusteredViewParams_t ), uboAlign );
 	vkClustered.lightsSliceStride = VK_Clustered_AlignUp(
-			VK_CLUSTERED_MAX_LIGHTS * sizeof( vkClusteredLightGpu_t ), ssboAlign );
+			VK_CLUSTERED_MAX_LIGHTS * sizeof( vkClusteredLightGpu_t ), uboAlign );
 	vkClustered.shadowsSliceStride = VK_Clustered_AlignUp(
-			VK_CLUSTERED_MAX_SHADOWS * sizeof( vkClusteredShadowGpu_t ), ssboAlign );
+			VK_CLUSTERED_MAX_SHADOWS * sizeof( vkClusteredShadowGpu_t ), uboAlign );
 
 	for ( int s = 0; s < VK_FRAMES_IN_FLIGHT; ++s ) {
 		if ( !VK_Clustered_CreateBuffer( vkClustered.binInputBuffers[ s ],
@@ -492,12 +556,12 @@ static bool VK_Clustered_EnsureInit( void ) {
 		}
 		if ( !VK_Clustered_CreateBuffer( vkClustered.lightsBuffers[ s ],
 				vkClustered.lightsSliceStride * VK_CLUSTERED_MAX_VIEWS_PER_FRAME,
-				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, false, "ClusteredLights" ) ) {
+				VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true, false, "ClusteredLights" ) ) {
 			return failInit( "lights buffer" );
 		}
 		if ( !VK_Clustered_CreateBuffer( vkClustered.shadowsBuffers[ s ],
 				vkClustered.shadowsSliceStride * VK_CLUSTERED_MAX_VIEWS_PER_FRAME,
-				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, false, "ClusteredShadows" ) ) {
+				VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true, false, "ClusteredShadows" ) ) {
 			return failInit( "shadows buffer" );
 		}
 		if ( !VK_Clustered_CreateBuffer( vkClustered.drawsBuffers[ s ],
@@ -511,9 +575,9 @@ static bool VK_Clustered_EnsureInit( void ) {
 	{
 		VkDescriptorPoolSize poolSizes[ 3 ];
 		poolSizes[ 0 ].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-		poolSizes[ 0 ].descriptorCount = totalSlices;
+		poolSizes[ 0 ].descriptorCount = totalSlices * 3u; // the view, its lights and their shadows
 		poolSizes[ 1 ].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-		poolSizes[ 1 ].descriptorCount = totalSlices * 6u; // 2 compute + 4 graphics
+		poolSizes[ 1 ].descriptorCount = totalSlices * 4u; // 2 compute + 2 graphics
 		poolSizes[ 2 ].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		poolSizes[ 2 ].descriptorCount = totalSlices * 6u;
 
@@ -587,12 +651,12 @@ static bool VK_Clustered_EnsureInit( void ) {
 			VkDescriptorBufferInfo lightsInfo = {
 				vkClustered.lightsBuffers[ s ].buffer,
 				v * vkClustered.lightsSliceStride,
-				vkClustered.lightsSliceStride
+				VK_CLUSTERED_MAX_LIGHTS * sizeof( vkClusteredLightGpu_t )
 			};
 			VkDescriptorBufferInfo shadowsInfo = {
 				vkClustered.shadowsBuffers[ s ].buffer,
 				v * vkClustered.shadowsSliceStride,
-				vkClustered.shadowsSliceStride
+				VK_CLUSTERED_MAX_SHADOWS * sizeof( vkClusteredShadowGpu_t )
 			};
 			VkDescriptorBufferInfo drawsInfo = {
 				vkClustered.drawsBuffers[ s ].buffer,
@@ -627,14 +691,14 @@ static bool VK_Clustered_EnsureInit( void ) {
 			writes[ 3 ].dstSet = vkClustered.viewDataSets[ s ][ v ];
 			writes[ 3 ].dstBinding = 1u;
 			writes[ 3 ].descriptorCount = 1u;
-			writes[ 3 ].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+			writes[ 3 ].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			writes[ 3 ].pBufferInfo = &lightsInfo;
 
 			writes[ 4 ].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			writes[ 4 ].dstSet = vkClustered.viewDataSets[ s ][ v ];
 			writes[ 4 ].dstBinding = 2u;
 			writes[ 4 ].descriptorCount = 1u;
-			writes[ 4 ].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+			writes[ 4 ].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			writes[ 4 ].pBufferInfo = &shadowsInfo;
 
 			writes[ 5 ].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -837,9 +901,11 @@ void VK_Clustered_BeginFrame( int slot ) {
 		vkClustered.viewsUsedInSlot[ slot ] = 0u;
 		vkClustered.drawsUsedInSlot[ slot ] = 0u;
 	}
+	vkClusteredAutomatic.decided = false;
 }
 
 void VK_Clustered_Shutdown( void ) {
+	vkClusteredAutomatic = vkClusteredAutomatic_t();
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
 		if ( vkClustered.computePipeline != VK_NULL_HANDLE ) {
 			vkDestroyPipeline( vkCtx.device, vkClustered.computePipeline, NULL );
@@ -999,6 +1065,24 @@ static bool VK_Clustered_LightNeedsStencil( const viewLight_t *vLight,
 	return localStencil || globalStencil;
 }
 
+// How far from the eye the lit surfaces of a view reach, with some room for an
+// animated one that leaves its bounds.
+static float VK_Clustered_FarthestSurface( const viewDef_t *viewDef ) {
+	float farthest = 0.0f;
+	for ( int i = 0; i < viewDef->numDrawSurfs; ++i ) {
+		const drawSurf_t *surf = viewDef->drawSurfs[ i ];
+		if ( surf == NULL || surf->geo == NULL || surf->space == NULL || surf->geo->bounds.IsCleared()
+				|| surf->material == NULL || !surf->material->ReceivesLighting() ) {
+			continue;
+		}
+		float eyeMin = 0.0f, eyeMax = 0.0f;
+		VK_Clustered_ComputeWorldBoxEyeDepthBounds( surf->space->modelViewMatrix,
+				surf->geo->bounds[ 0 ].ToFloatPtr(), surf->geo->bounds[ 1 ].ToFloatPtr(), eyeMin, eyeMax );
+		farthest = Max( farthest, eyeMax );
+	}
+	return farthest + 64.0f;
+}
+
 bool VK_Clustered_PrepareAndKickBinning( const viewDef_t *viewDef,
 		bool stencilFallbackAvailable, bool rtShadowsActive,
 		vkClusteredViewPlan_t &plan ) {
@@ -1040,6 +1124,7 @@ bool VK_Clustered_PrepareAndKickBinning( const viewDef_t *viewDef,
 			binBase + sizeof( vkClusteredBinParams_t ) );
 
 	float maxLightDepth = 2048.0f;
+	float farthestLight = 0.0f;
 	int admittedStages = 0;
 	int fallbackLights = 0;
 
@@ -1125,6 +1210,7 @@ bool VK_Clustered_PrepareAndKickBinning( const viewDef_t *viewDef,
 			if ( eyeMax > maxLightDepth && eyeMax < 65536.0f ) {
 				maxLightDepth = eyeMax;
 			}
+			farthestLight = Max( farthestLight, eyeMax );
 			for ( int p = 0; p < 6; ++p ) {
 				VK_Clustered_TransformWorldPlaneToEye( invModelView,
 						vLight->lightDef->frustum[ p ].ToFloatPtr(),
@@ -1134,6 +1220,7 @@ bool VK_Clustered_PrepareAndKickBinning( const viewDef_t *viewDef,
 			bl.eyeDepthAndFlags[ 0 ] = -1.0e6f;
 			bl.eyeDepthAndFlags[ 1 ] = 1.0e6f;
 			bl.eyeDepthAndFlags[ 2 ] = 1.0f; // fullVolume
+			farthestLight = 1.0e6f;
 		}
 
 		plan.ownedViewLights.Append( vLight );
@@ -1153,8 +1240,11 @@ bool VK_Clustered_PrepareAndKickBinning( const viewDef_t *viewDef,
 		return false;
 	}
 
-	const float nearZ = 2.0f;
-	const float farZ = idMath::ClampFloat( 2048.0f, 32768.0f, maxLightDepth + 128.0f );
+	float nearZ = 2.0f;
+	float farZ = idMath::ClampFloat( 2048.0f, 32768.0f, maxLightDepth + 128.0f );
+	if ( VK_Clustered_Tuned( VK_CLUSTERED_TUNE_DEPTH_SPAN ) ) {
+		VK_Clustered_ChooseDepthSpan( farthestLight, VK_Clustered_FarthestSurface( viewDef ), nearZ, farZ );
+	}
 
 	memset( binParams, 0, sizeof( *binParams ) );
 	binParams->gridDims[ 0 ] = VK_CLUSTERED_TILES_X;
@@ -1261,6 +1351,7 @@ bool VK_Clustered_PrepareAndKickBinning( const viewDef_t *viewDef,
 		vkCmdPipelineBarrier2( gfxCmd, &depIn );
 
 		{
+			vkGpuPhaseScope binTiming( gfxCmd, VK_GPU_PHASE_CLUSTERED_BIN, VK_Clustered_MainView( viewDef ) );
 			vkDebugLabelScope binLabel( gfxCmd, "Clustered.LightBin", 0.35f, 0.80f, 0.95f, 1.0f );
 			vkCmdBindPipeline( gfxCmd, VK_PIPELINE_BIND_POINT_COMPUTE, vkClustered.computePipeline );
 			vkCmdBindDescriptorSets( gfxCmd, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -1350,6 +1441,10 @@ struct vkClusteredBindlessTable_t {
 	}
 
 	int RegisterCookie( idImage *img ) {
+		// Loads an image whose file has not been read yet, as the draw path
+		// does for a surface's maps. Without one the light goes to the classic
+		// pass, which draws it the same way.
+		img = VK_Exec_ResidentImage( img, NULL );
 		if ( img == NULL ) {
 			return -1;
 		}
@@ -1362,7 +1457,7 @@ struct vkClusteredBindlessTable_t {
 		if ( cookieCount >= VK_CLUSTERED_MAX_COOKIES ) {
 			return -1;
 		}
-		// Ensure lazy upload / device residency through the executor's 2D descriptor path.
+		// A plain 2D image the executor can sample; the check never loads.
 		if ( VK_Exec_ImageDescriptor( handle, true ) == VK_NULL_HANDLE ) {
 			return -1;
 		}
@@ -1432,8 +1527,7 @@ static int VK_Clustered_PackShadowRecord( const viewDef_t *viewDef,
 		const vkShadowLightState_t *state, const vkShadowPassState_t *passState,
 		vkClusteredBindlessTable_t &bindless,
 		vkClusteredShadowGpu_t *shadowRecords, uint32_t &shadowCount,
-		bool &outHasMoments, uint32_t &outProjModeMask,
-		bool &outPointFilterGeneral ) {
+		vkClusteredShadowTraits_t *shadowTraits ) {
 	if ( state == NULL || passState == NULL || !passState->valid ) {
 		return -1;
 	}
@@ -1477,24 +1571,19 @@ static int VK_Clustered_PackShadowRecord( const viewDef_t *viewDef,
 		if ( passState->momentValid ) {
 			memcpy( rec.shadowRow1[ 0 ], passState->momentAtlas, sizeof( rec.shadowRow1[ 0 ] ) );
 			VK_Clustered_FillMomentParams( rec.shadowRow1[ 1 ], rec.shadowRow0[ 2 ][ 0 ] );
-			outHasMoments = true;
-		}
-		const float ptRadius = rec.shadowRow0[ 2 ][ 0 ];
-		const float ptTaps = rec.shadowRow0[ 2 ][ 1 ];
-		const float ptMode = rec.shadowRow0[ 2 ][ 2 ];
-		const float ptTexel = rec.shadowRow0[ 2 ][ 3 ];
-		const bool ptFastGrid = ( rec.shadowRow0[ 3 ][ 0 ] > 0.5f )
-				&& ( ptMode < 0.5f )
-				&& ( ptTaps > 5.0f && ptTaps <= 9.0f )
-				&& ( std::fabs( ptRadius - 1.0f ) < 0.01f )
-				&& ( ptTexel > 0.0f );
-		if ( !ptFastGrid ) {
-			outPointFilterGeneral = true;
 		}
 		rec.meta[ 0 ] = VK_CLUSTERED_SHADOW_KIND_POINT;
 		rec.meta[ 1 ] = static_cast<uint32_t>( cubeSlot );
 		const uint32_t outIdx = shadowCount++;
 		shadowRecords[ outIdx ] = rec;
+		shadowTraits[ outIdx ].kind = VK_CLUSTERED_SHADOW_KIND_POINT;
+		shadowTraits[ outIdx ].filter = VK_Clustered_ClassifyPointFilter( rec.shadowRow0[ 3 ][ 0 ] > 0.5f,
+				rec.shadowRow0[ 2 ][ 0 ], rec.shadowRow0[ 2 ][ 1 ], rec.shadowRow0[ 2 ][ 2 ], rec.shadowRow0[ 2 ][ 3 ] );
+		if ( !VK_Clustered_Tuned( VK_CLUSTERED_TUNE_POINT_KERNELS )
+				&& shadowTraits[ outIdx ].filter != VK_CLUSTERED_POINT_FILTER_GRID ) {
+			shadowTraits[ outIdx ].filter = VK_CLUSTERED_POINT_FILTER_GENERAL;
+		}
+		shadowTraits[ outIdx ].moments = passState->momentValid;
 		return static_cast<int>( outIdx );
 	}
 
@@ -1559,21 +1648,23 @@ static int VK_Clustered_PackShadowRecord( const viewDef_t *viewDef,
 	if ( passState->momentValid ) {
 		memcpy( rec.momentAtlas, passState->momentAtlas, sizeof( rec.momentAtlas ) );
 		VK_Clustered_FillMomentParams( rec.momentParams, filterSettings.filterRadius );
-		outHasMoments = true;
 	}
 	const bool hasUnion = ( rec.unionAndFade[ 2 ] != 0.0f || rec.unionAndFade[ 3 ] != 0.0f );
+	uint32_t projFilter = VK_CLUSTERED_PROJ_FILTER_GENERAL;
 	if ( filterSettings.filterMode == 2 && rec.filterParams[ 3 ] > 1.5f ) {
-		outProjModeMask |= ( !hasUnion && filterSettings.filterTaps <= 9 ) ? 2u : 4u;
+		projFilter = ( !hasUnion && filterSettings.filterTaps > 5 && filterSettings.filterTaps <= 9 )
+				? VK_CLUSTERED_PROJ_FILTER_PCSS9 : VK_CLUSTERED_PROJ_FILTER_PCSS13;
 	} else if ( filterSettings.filterMode < 2 && rec.filterParams[ 3 ] > 0.5f && rec.filterParams[ 3 ] < 1.5f && !hasUnion ) {
-		outProjModeMask |= 1u;
-	} else {
-		outProjModeMask |= 8u;
+		projFilter = VK_CLUSTERED_PROJ_FILTER_POISSON;
 	}
 	rec.meta[ 0 ] = VK_CLUSTERED_SHADOW_KIND_PROJECTED;
 	rec.meta[ 1 ] = static_cast<uint32_t>( projSlot );
 
 	const uint32_t outIdx = shadowCount++;
 	shadowRecords[ outIdx ] = rec;
+	shadowTraits[ outIdx ].kind = VK_CLUSTERED_SHADOW_KIND_PROJECTED;
+	shadowTraits[ outIdx ].filter = projFilter;
+	shadowTraits[ outIdx ].moments = passState->momentValid;
 	return static_cast<int>( outIdx );
 }
 
@@ -1587,11 +1678,15 @@ struct vkClusteredSurfEntry_t {
 	bool					touched;
 	bool					isTranslucent;
 	bool					hasShadowedLight;
-	bool					hasProjShadow;
-	bool					hasPointShadow;
+	bool					hasMoments;
 	bool					hasAmbientLight;
 	bool					hasDirectLight;
 	bool					anyClippedLink;
+	uint32_t				projFilters;	// bit per VK_CLUSTERED_PROJ_FILTER_* its lights use
+	uint32_t				pointFilters;	// bit per VK_CLUSTERED_POINT_FILTER_* its lights use
+	vkClusteredLinkBounds_t	bounds;
+	const drawSurf_t *		soleLink;		// the light's own surface while it is the only one
+	int						firstLink;		// into vkClusteredLinks, -1 = none
 	uint32_t				lightMask[ VK_CLUSTERED_MASK_WORDS ];
 	uint32_t				localShadowMask[ VK_CLUSTERED_MASK_WORDS ];
 };
@@ -1616,11 +1711,23 @@ struct vkClusteredDrawItem_t {
 	bool				mirrored;
 	bool				depthBiasEnable;
 	float				depthBiasConst;
+	bool				depthBoundsEnable;
+	float				depthBoundsMin;
+	float				depthBoundsMax;
 	bool				isNativePBR;
 	bool				isShadowed;
 	vkClusteredPush_t	push;
 };
 
+// One light on one surface, chained per surface.
+struct vkClusteredLink_t {
+	const drawSurf_t *	surf;
+	int					lightIndex;		// into the plan's ownedViewLights
+	int					chainKind;
+	int					next;
+};
+
+static idList<vkClusteredLink_t> vkClusteredLinks;
 static idList<vkClusteredSurfEntry_t> vkClusteredSurfTable;
 static idList<int> vkClusteredSurfGeoBuckets;
 static idList<int> vkClusteredSurfBuckets;
@@ -1636,6 +1743,201 @@ static uint32_t VK_Clustered_HashSurfPtrKey( const viewEntity_t *space, const vo
 	h *= 0xbf58476d1ce4e5b9ULL;
 	h ^= ( h >> 27 );
 	return static_cast<uint32_t>( h );
+}
+
+/*
+====================
+VK_Clustered_EstimateSaving
+
+What the lights of a view would save if their surfaces were drawn once each, in
+the pixels of the cost model. It has to answer before the depth pass, so it
+works from the light chains alone: the rectangles and triangle counts the
+classic pass would draw with. Surfaces that KeepMultipassSurfaces would hand
+back count for nothing.
+====================
+*/
+struct vkClusteredEstimate_t {
+	const viewEntity_t *	space;
+	const void *			vertices;
+	const idMaterial *		material;
+	int						rect[ 4 ];
+	float					linkPixels;
+	float					loopPixels;
+	int						links;
+};
+static idList<vkClusteredEstimate_t> vkClusteredEstimates;
+static idList<int> vkClusteredEstimateBuckets;
+
+static float VK_Clustered_EstimateSaving( const viewDef_t *viewDef, vkClusteredSurfaceCost_t &total ) {
+	total = vkClusteredSurfaceCost_t();
+	int links = 0;
+	auto forEachLink = [&]( auto &&visit ) {
+		for ( const viewLight_t *vLight = viewDef->viewLights; vLight != NULL; vLight = vLight->next ) {
+			if ( vLight->lightShader == NULL || vLight->lightShader->IsFogLight()
+					|| vLight->lightShader->IsBlendLight() || vLight->falloffImage == NULL ) {
+				continue;
+			}
+			const drawSurf_t *chains[ 3 ] = { vLight->localInteractions, vLight->globalInteractions,
+					r_skipTranslucent.GetBool() ? NULL : vLight->translucentInteractions };
+			for ( const drawSurf_t *chain : chains ) {
+				for ( const drawSurf_t *ls = chain; ls != NULL; ls = ls->nextOnLight ) {
+					if ( ls->geo != NULL && ls->geo->numIndexes > 0 && ls->geo->ambientCache != NULL
+							&& !ls->scissorRect.IsEmpty() ) {
+						visit( ls );
+					}
+				}
+			}
+		}
+	};
+	forEachLink( [&]( const drawSurf_t * ) { ++links; } );
+	if ( links < 2 ) {
+		return 0.0f;
+	}
+	int buckets = 64;
+	while ( buckets < links * 2 ) {
+		buckets *= 2;
+	}
+	vkClusteredEstimates.SetNum( 0, false );
+	vkClusteredEstimateBuckets.SetNum( buckets, false );
+	memset( vkClusteredEstimateBuckets.Ptr(), 0xFF, buckets * sizeof( int ) );
+
+	forEachLink( [&]( const drawSurf_t *ls ) {
+		uint32_t slot = VK_Clustered_HashSurfPtrKey( ls->space, ls->geo->ambientCache, ls->material ) & ( buckets - 1 );
+		int index;
+		while ( ( index = vkClusteredEstimateBuckets[ slot ] ) >= 0 ) {
+			const vkClusteredEstimate_t &seen = vkClusteredEstimates[ index ];
+			if ( seen.space == ls->space && seen.vertices == ls->geo->ambientCache && seen.material == ls->material ) {
+				break;
+			}
+			slot = ( slot + 1u ) & ( buckets - 1 );
+		}
+		const idScreenRect &r = ls->scissorRect;
+		if ( index < 0 ) {
+			vkClusteredEstimate_t added = {};
+			added.space = ls->space;
+			added.vertices = ls->geo->ambientCache;
+			added.material = ls->material;
+			added.rect[ 0 ] = r.x1;
+			added.rect[ 1 ] = r.y1;
+			added.rect[ 2 ] = r.x2;
+			added.rect[ 3 ] = r.y2;
+			index = vkClusteredEstimates.Append( added );
+			vkClusteredEstimateBuckets[ slot ] = index;
+		}
+		vkClusteredEstimate_t &e = vkClusteredEstimates[ index ];
+		e.rect[ 0 ] = Min( e.rect[ 0 ], static_cast<int>( r.x1 ) );
+		e.rect[ 1 ] = Min( e.rect[ 1 ], static_cast<int>( r.y1 ) );
+		e.rect[ 2 ] = Max( e.rect[ 2 ], static_cast<int>( r.x2 ) );
+		e.rect[ 3 ] = Max( e.rect[ 3 ], static_cast<int>( r.y2 ) );
+		const float pixels = static_cast<float>( r.x2 - r.x1 + 1 ) * static_cast<float>( r.y2 - r.y1 + 1 );
+		const srfTriangles_t *whole = ls->geo->ambientSurface;
+		const float share = whole != NULL && whole->numIndexes > ls->geo->numIndexes
+				? static_cast<float>( ls->geo->numIndexes ) / static_cast<float>( whole->numIndexes ) : 1.0f;
+		e.linkPixels += pixels * share;
+		e.loopPixels += pixels;
+		++e.links;
+	} );
+
+	const float minOverlap = r_vkClusteredMinOverlap.GetFloat();
+	float saving = 0.0f;
+	for ( int i = 0; i < vkClusteredEstimates.Num(); ++i ) {
+		const vkClusteredEstimate_t &e = vkClusteredEstimates[ i ];
+		vkClusteredSurfaceCost_t cost;
+		cost.litPixels = static_cast<float>( e.rect[ 2 ] - e.rect[ 0 ] + 1 ) * static_cast<float>( e.rect[ 3 ] - e.rect[ 1 ] + 1 );
+		cost.linkPixels = e.linkPixels;
+		cost.loopPixels = e.loopPixels;
+		cost.links = e.links;
+		total.litPixels += cost.litPixels;
+		total.linkPixels += cost.linkPixels;
+		total.loopPixels += cost.loopPixels;
+		total.links += cost.links;
+		if ( minOverlap > 0.0f && cost.linkPixels <= minOverlap * cost.litPixels ) {
+			continue;
+		}
+		saving += VK_Clustered_SurfaceSaving( VK_CLUSTERED_COST_MODEL, cost );
+	}
+	return saving;
+}
+
+static bool VK_Clustered_AutomaticWants( const viewDef_t *viewDef ) {
+	if ( !VK_Clustered_MainView( viewDef ) || VK_RayTracing_ActiveMode() > 0 ) {
+		return false;
+	}
+	vkClusteredAutomatic_t &automatic = vkClusteredAutomatic;
+	if ( !automatic.decided ) {
+		automatic.decided = true;
+		automatic.cost = VK_CLUSTERED_COST_MODEL.view;
+		automatic.saving = VK_Clustered_EstimateSaving( viewDef, automatic.total );
+		automatic.wanted = automatic.governor.Frame( automatic.cost, automatic.saving );
+		automatic.running = automatic.wanted && automatic.pipelinesReady;
+	}
+	return automatic.running;
+}
+
+static bool VK_Clustered_UseSubgroups( void ) {
+	const int wanted = r_vkClusteredSubgroup.GetInteger();
+	return wanted > 0 || ( wanted < 0 && vkCtx.deviceProperties.vendorID != 0x10DEu );
+}
+
+// The specialization every draw of a view shares.
+static uint32_t VK_Clustered_ViewSpecFlags( bool contactShadows, bool debugView ) {
+	const VkFormat colorFormat = VK_Exec_ActiveColorFormat();
+	const bool eightBits = colorFormat == VK_FORMAT_B8G8R8A8_UNORM || colorFormat == VK_FORMAT_R8G8B8A8_UNORM;
+	return ( ( eightBits && VK_Clustered_Tuned( VK_CLUSTERED_TUNE_PASS_ROUNDING ) ) ? VK_CLUSTERED_SPEC_PASS_ROUNDING : 0u )
+			| ( contactShadows ? VK_CLUSTERED_SPEC_CONTACT_SHADOWS : 0u )
+			| ( ( !debugView && VK_Clustered_Tuned( VK_CLUSTERED_TUNE_DISCARD_UNLIT ) )
+				? VK_CLUSTERED_SPEC_DISCARD_UNLIT : 0u )
+			| ( VK_Clustered_UseSubgroups() ? VK_CLUSTERED_SPEC_USE_SUBGROUP : 0u );
+}
+
+// The variant that draws every surface: each filter and effect chosen at run time.
+static const uint32_t VK_CLUSTERED_SPEC_GENERAL = VK_CLUSTERED_SPEC_PROJ_SHADOW | VK_CLUSTERED_SPEC_POINT_SHADOW
+		| VK_CLUSTERED_SPEC_MOMENTS | VK_CLUSTERED_SPEC_CONTACT_SHADOWS | VK_CLUSTERED_SPEC_EXTRAS
+		| VK_CLUSTERED_SPEC_LIGHT_SHAPING;
+
+static VkPipeline VK_Clustered_Pipeline( bool usePBR, bool indirect, uint32_t flags,
+		uint32_t projFilter, uint32_t pointFilter, uint32_t debugMode, bool background ) {
+	if ( indirect ) {
+		return VK_Exec_CreateClusteredInteractionPipeline(
+				VK_GpuDriven_GetClusteredIndirectVert(),
+				usePBR ? VK_GpuDriven_GetClusteredPBRIndirectFrag( false ) : VK_GpuDriven_GetClusteredClassicIndirectFrag( false ),
+				usePBR ? VK_GpuDriven_GetClusteredPBRIndirectFrag( true ) : VK_GpuDriven_GetClusteredClassicIndirectFrag( true ),
+				vkClustered.indirectGraphicsPipelineLayout, usePBR,
+				flags, projFilter, pointFilter, debugMode, true, background );
+	}
+	return VK_Exec_CreateClusteredInteractionPipeline(
+			vkClustered.vertModule,
+			usePBR ? vkClustered.pbrFragModule : vkClustered.classicFragModule,
+			usePBR ? vkClustered.pbrHdrFragModule : vkClustered.classicHdrFragModule,
+			vkClustered.graphicsPipelineLayout, usePBR,
+			flags, projFilter, pointFilter, debugMode, false, background );
+}
+
+/*
+====================
+VK_Clustered_WarmAutomatic
+
+The automatic mode may not cost a hitch when it starts. So once it would pay,
+the general pipelines for the view's target are built in the background, and it
+starts when they are ready; where it never pays it allocates nothing. Called
+with that target active, from every main view that lights classically.
+====================
+*/
+void VK_Clustered_WarmAutomatic( const viewDef_t *viewDef ) {
+	vkClusteredAutomatic_t &automatic = vkClusteredAutomatic;
+	if ( r_vkClusteredForwardPlus.GetInteger() != 1 || !automatic.decided || !automatic.wanted
+			|| !VK_Clustered_MainView( viewDef ) || !VK_Clustered_EnsureInit() ) {
+		return;
+	}
+	const uint32_t flags = VK_CLUSTERED_SPEC_GENERAL
+			| VK_Clustered_ViewSpecFlags( true, false );
+	const bool indirect = VK_GpuDriven_Active() && VK_Clustered_EnsureIndirectInit();
+	bool ready = true;
+	for ( int variant = 0; variant < ( indirect ? 4 : 2 ); ++variant ) {
+		ready = VK_Clustered_Pipeline( ( variant & 1 ) != 0, variant >= 2, flags, VK_CLUSTERED_PROJ_FILTER_GENERAL,
+				VK_CLUSTERED_POINT_FILTER_GENERAL, 0u, true ) != VK_NULL_HANDLE && ready;
+	}
+	automatic.pipelinesReady = ready;
 }
 
 static bool VK_Clustered_ResolveFallbackBlackEntry( VkDescriptorImageInfo &outInfo ) {
@@ -1654,6 +1956,72 @@ static bool VK_Clustered_ResolveFallbackBlackEntry( VkDescriptorImageInfo &outIn
 	outInfo.imageView = entry->view;
 	outInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	return true;
+}
+
+// Where a surface may be drawn at all, in the view's own pixels.
+static idScreenRect VK_Clustered_SurfaceRect( const viewDef_t *viewDef, const drawSurf_t *surf ) {
+	return ( r_useScissor.GetBool() && !surf->scissorRect.IsEmpty() ) ? surf->scissorRect : viewDef->scissor;
+}
+
+/*
+====================
+VK_Clustered_KeepMultipassSurfaces
+
+One draw for all the lights of a surface pays where their areas overlap: the
+surface is shaded once instead of once per light. Where they do not, the shared
+draw covers the same pixels with a costlier shader, so those surfaces go back
+to the classic pass, light by light. Returns the number of links moved.
+====================
+*/
+static int VK_Clustered_KeepMultipassSurfaces( const viewDef_t *viewDef, vkClusteredViewPlan_t &plan, int &surfaces ) {
+	surfaces = 0;
+	const float minOverlap = r_vkClusteredMinOverlap.GetFloat();
+	if ( minOverlap <= 0.0f || r_vkClusteredDebug.GetInteger() > 0 ) {
+		return 0;
+	}
+	int moved = 0;
+	int kept = 0;
+	for ( int ti = 0; ti < vkClusteredTouchedSurfs.Num(); ++ti ) {
+		vkClusteredSurfEntry_t &ent = vkClusteredSurfTable[ vkClusteredTouchedSurfs[ ti ] ];
+		bool classic = ent.bounds.count == 1 && minOverlap >= 1.0f;
+		if ( !classic && ent.bounds.count > 1 ) {
+			const idScreenRect surfRect = VK_Clustered_SurfaceRect( viewDef, ent.surf );
+			int rect[ 4 ] = { surfRect.x1, surfRect.y1, surfRect.x2, surfRect.y2 };
+			if ( VK_Clustered_LinkBoundsNarrow( ent.bounds, rect ) ) {
+				const float litPixels = VK_Clustered_SharedPixels( rect, rect[ 0 ], rect[ 1 ], rect[ 2 ], rect[ 3 ] );
+				float linkPixels = 0.0f;
+				for ( int li = ent.firstLink; li >= 0; li = vkClusteredLinks[ li ].next ) {
+					const drawSurf_t *ls = vkClusteredLinks[ li ].surf;
+					float pixels = ( !r_useScissor.GetBool() || ls->scissorRect.IsEmpty() ) ? litPixels
+							: VK_Clustered_SharedPixels( rect, ls->scissorRect.x1, ls->scissorRect.y1,
+								ls->scissorRect.x2, ls->scissorRect.y2 );
+					if ( ls->pbrLightGeo == NULL && ls->geo->numIndexes < ent.surf->geo->numIndexes ) {
+						pixels *= static_cast<float>( ls->geo->numIndexes ) / static_cast<float>( ent.surf->geo->numIndexes );
+					}
+					linkPixels += pixels;
+				}
+				classic = linkPixels <= minOverlap * litPixels;
+			}
+		}
+		if ( !classic ) {
+			vkClusteredTouchedSurfs[ kept++ ] = vkClusteredTouchedSurfs[ ti ];
+			continue;
+		}
+		ent.touched = false;
+		++surfaces;
+		for ( int li = ent.firstLink; li >= 0; li = vkClusteredLinks[ li ].next ) {
+			const vkClusteredLink_t &link = vkClusteredLinks[ li ];
+			vkClusteredFallbackSurf_t fb;
+			fb.vLight = plan.ownedViewLights[ link.lightIndex ];
+			fb.surf = link.surf;
+			fb.chainKind = link.chainKind;
+			fb.lightIndex = link.lightIndex;
+			plan.residualSurfaces.Append( fb );
+			++moved;
+		}
+	}
+	vkClusteredTouchedSurfs.SetNum( kept, false );
+	return moved;
 }
 
 bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
@@ -1733,12 +2101,12 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 	bindless.Reset();
 	uint32_t shadowCount = 0u;
 	bool viewHasAmbientLight = false;
-	bool viewHasMoments = false;
-	uint32_t viewProjModeMask = 0u;
-	bool viewPointFilterGeneral = false;
-	uint8_t lightShadowMask[ VK_CLUSTERED_MAX_LIGHTS ]; // bit 0 = proj, bit 1 = point
+	// What the fragment shader needs for each shadow record, and the records of
+	// each light, kept here because the mapped record buffer is write-combined.
+	vkClusteredShadowTraits_t shadowTraits[ VK_CLUSTERED_MAX_SHADOWS ];
+	int lightLocalShadow[ VK_CLUSTERED_MAX_LIGHTS ];
+	int lightGlobalShadow[ VK_CLUSTERED_MAX_LIGHTS ];
 	bool lightIsAmbient[ VK_CLUSTERED_MAX_LIGHTS ];
-	memset( lightShadowMask, 0, sizeof( lightShadowMask ) );
 	memset( lightIsAmbient, 0, sizeof( lightIsAmbient ) );
 
 	// Process lights grouped by unique viewLight_t owner so shadow descriptors
@@ -1755,14 +2123,11 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		}
 
 		// Verify final post-RenderAtlas shadow state for this light.
-		// Snapshot bindless/shadow/spec state so a partial lightDrop rolls back atomically.
+		// Snapshot bindless/shadow state so a partial lightDrop rolls back atomically.
 		const uint32_t savedShadowCount = shadowCount;
 		const uint32_t savedCookieCount = bindless.cookieCount;
 		const uint32_t savedProjCount = bindless.projCount;
 		const uint32_t savedPointCount = bindless.pointCount;
-		const bool savedHasMoments = viewHasMoments;
-		const uint32_t savedProjModeMask = viewProjModeMask;
-		const bool savedPointFilterGeneral = viewPointFilterGeneral;
 
 		int localShadowIdx = -1;
 		int globalShadowIdx = -1;
@@ -1792,8 +2157,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 					lightDrop = true;
 				} else {
 					localShadowIdx = VK_Clustered_PackShadowRecord( viewDef, shState, localPass,
-							bindless, shadowsDst, shadowCount,
-							viewHasMoments, viewProjModeMask, viewPointFilterGeneral );
+							bindless, shadowsDst, shadowCount, shadowTraits );
 					if ( localShadowIdx < 0 ) {
 						lightDrop = true;
 					}
@@ -1808,8 +2172,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 					globalShadowIdx = localShadowIdx;
 				} else {
 					globalShadowIdx = VK_Clustered_PackShadowRecord( viewDef, shState, globalPass,
-							bindless, shadowsDst, shadowCount,
-							viewHasMoments, viewProjModeMask, viewPointFilterGeneral );
+							bindless, shadowsDst, shadowCount, shadowTraits );
 					if ( globalShadowIdx < 0 ) {
 						lightDrop = true;
 					}
@@ -1846,9 +2209,6 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 			bindless.cookieCount = savedCookieCount;
 			bindless.projCount = savedProjCount;
 			bindless.pointCount = savedPointCount;
-			viewHasMoments = savedHasMoments;
-			viewProjModeMask = savedProjModeMask;
-			viewPointFilterGeneral = savedPointFilterGeneral;
 			plan.DropLight( vLight );
 			i = groupEnd;
 			continue;
@@ -1911,13 +2271,6 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		const float *lightRegs = vLight->shaderRegisters;
 		const uint32_t shPacked = static_cast<uint32_t>( localShadowIdx + 1 )
 				| ( static_cast<uint32_t>( globalShadowIdx + 1 ) << 16u );
-		uint8_t shKindBits = 0u;
-		if ( localShadowIdx >= 0 ) {
-			shKindBits |= ( shadowsDst[ localShadowIdx ].meta[ 0 ] == VK_CLUSTERED_SHADOW_KIND_POINT ) ? 2u : 1u;
-		}
-		if ( globalShadowIdx >= 0 ) {
-			shKindBits |= ( shadowsDst[ globalShadowIdx ].meta[ 0 ] == VK_CLUSTERED_SHADOW_KIND_POINT ) ? 2u : 1u;
-		}
 
 		for ( int k = i; k < groupEnd; ++k ) {
 			const shaderStage_t *st = vLight->lightShader->GetStage( plan.lightStageIndices[ k ] );
@@ -1957,7 +2310,8 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 			lg.meta[ 2 ] = stageLightFlags;
 			lg.meta[ 3 ] = static_cast<uint32_t>( vLight->lightShader->Spectrum() );
 
-			lightShadowMask[ k ] = shKindBits;
+			lightLocalShadow[ k ] = localShadowIdx;
+			lightGlobalShadow[ k ] = globalShadowIdx;
 			lightIsAmbient[ k ] = isAmbient;
 		}
 		i = groupEnd;
@@ -1983,6 +2337,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 	memset( vkClusteredSurfBuckets.Ptr(), 0xff, static_cast<size_t>( bucketCap ) * sizeof( int ) );
 	vkClusteredSurfTable.SetNum( 0, false );
 	vkClusteredTouchedSurfs.SetNum( 0, false );
+	vkClusteredLinks.SetNum( 0, false );
 
 	for ( int si = 0; si < numDrawSurfs; ++si ) {
 		const drawSurf_t *ds = drawSurfs[ si ];
@@ -2026,6 +2381,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				memset( &ent, 0, sizeof( ent ) );
 				ent.surf = ds;
 				ent.baseGeo = baseGeo;
+				ent.firstLink = -1;
 				ent.isTranslucent = ( ds->material->Coverage() == MC_TRANSLUCENT );
 				vkClusteredSurfGeoBuckets[ geoSlot ] = entryIdx;
 				break;
@@ -2112,6 +2468,22 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		return -1;
 	};
 
+	// Without per-draw filters every shadowed draw compiles for all the
+	// records of the view.
+	uint32_t viewProjFilters = 0u;
+	uint32_t viewPointFilters = 0u;
+	bool viewHasMoments = false;
+	for ( uint32_t s = 0u; s < shadowCount; ++s ) {
+		if ( shadowTraits[ s ].kind == VK_CLUSTERED_SHADOW_KIND_POINT ) {
+			viewPointFilters |= 1u << shadowTraits[ s ].filter;
+		} else {
+			viewProjFilters |= 1u << shadowTraits[ s ].filter;
+		}
+		viewHasMoments = viewHasMoments || shadowTraits[ s ].moments;
+	}
+	const bool perDrawFilters = VK_Clustered_Tuned( VK_CLUSTERED_TUNE_DRAW_FILTERS );
+	const bool translucentShadows = r_shadowMapTranslucentReceivers.GetBool();
+
 	uint64_t multipassLinksReplaced = 0u;
 	for ( int i = 0; i < plan.lightCount; ) {
 		const viewLight_t *vLight = plan.lightStageOwners[ i ];
@@ -2124,6 +2496,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 			continue;
 		}
 
+		const int ownedIndex = plan.OwnedLightIndex( vLight );
 		auto linkChain = [&]( const drawSurf_t *chain, int chainKind ) {
 			const bool wantTrans = ( chainKind == 2 );
 			for ( const drawSurf_t *ls = chain; ls != NULL; ls = ls->nextOnLight ) {
@@ -2133,6 +2506,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 					fb.vLight = vLight;
 					fb.surf = ls;
 					fb.chainKind = chainKind;
+					fb.lightIndex = ownedIndex;
 					plan.residualSurfaces.Append( fb );
 					continue;
 				}
@@ -2144,18 +2518,36 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				if ( ls->geo->numIndexes < ent.surf->geo->numIndexes ) {
 					ent.anyClippedLink = true;
 				}
+				vkClusteredLink_t link;
+				link.surf = ls;
+				link.lightIndex = ownedIndex;
+				link.chainKind = chainKind;
+				link.next = ent.firstLink;
+				ent.firstLink = vkClusteredLinks.Append( link );
+				ent.soleLink = ent.bounds.count == 0 ? ls : NULL;
+				VK_Clustered_LinkBoundsAdd( ent.bounds,
+						ls->scissorRect.x1, ls->scissorRect.y1, ls->scissorRect.x2, ls->scissorRect.y2,
+						vLight->scissorRect.zmin, vLight->scissorRect.zmax );
+				// Every stage of a light shares its records, and the surface
+				// reads the one for its ownership class.
+				const int shadowIdx = chainKind == 0 ? lightLocalShadow[ i ]
+						: ( chainKind == 1 || translucentShadows ) ? lightGlobalShadow[ i ] : -1;
+				if ( shadowIdx >= 0 ) {
+					const vkClusteredShadowTraits_t &traits = shadowTraits[ shadowIdx ];
+					ent.hasShadowedLight = true;
+					ent.hasMoments = ent.hasMoments || traits.moments;
+					if ( traits.kind == VK_CLUSTERED_SHADOW_KIND_POINT ) {
+						ent.pointFilters |= 1u << traits.filter;
+					} else {
+						ent.projFilters |= 1u << traits.filter;
+					}
+				}
 				for ( int k = i; k < groupEnd; ++k ) {
 					const uint32_t word = static_cast<uint32_t>( k ) >> 5u;
 					const uint32_t bitMask = 1u << ( static_cast<uint32_t>( k ) & 31u );
 					ent.lightMask[ word ] |= bitMask;
 					if ( chainKind == 0 ) {
 						ent.localShadowMask[ word ] |= bitMask;
-					}
-					const uint8_t shKind = lightShadowMask[ k ];
-					if ( shKind != 0u ) {
-						ent.hasShadowedLight = true;
-						if ( ( shKind & 1u ) != 0u ) { ent.hasProjShadow = true; }
-						if ( ( shKind & 2u ) != 0u ) { ent.hasPointShadow = true; }
 					}
 					if ( lightIsAmbient[ k ] ) { ent.hasAmbientLight = true; }
 					else { ent.hasDirectLight = true; }
@@ -2172,6 +2564,16 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		i = groupEnd;
 	}
 
+	uint64_t surfacesByLinks[ 4 ] = { 0u, 0u, 0u, 0u };
+	for ( int ti = 0; ti < vkClusteredTouchedSurfs.Num(); ++ti ) {
+		const int links = vkClusteredSurfTable[ vkClusteredTouchedSurfs[ ti ] ].bounds.count;
+		surfacesByLinks[ links <= 2 ? links - 1 : links <= 4 ? 2 : 3 ]++;
+	}
+	int surfacesToClassic = 0;
+	multipassLinksReplaced -= static_cast<uint64_t>(
+			VK_Clustered_KeepMultipassSurfaces( viewDef, plan, surfacesToClassic ) );
+	plan.GroupResiduals();
+
 	// 3. Emit per-surface clustered draw records (decomposing multi-stage
 	//    classic bump/diffuse/specular tuples identically to VK_CreateSingleDrawInteractions).
 	vkClusteredDrawGpu_t *drawsBase = reinterpret_cast<vkClusteredDrawGpu_t *>(
@@ -2187,93 +2589,72 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 	const bool pbrSpecAA = r_vkPBRSpecularAA.GetBool();
 	const bool pbrDebugActive = ( r_pbrDebug.GetInteger() != 0 );
 
-	const uint32_t baseSpecViewFlags =
-			( viewHasMoments ? VK_CLUSTERED_SPEC_MOMENTS : 0u )
-			| ( contactShadowsViewActive ? VK_CLUSTERED_SPEC_CONTACT_SHADOWS : 0u )
-			| ( ( vkCtx.fragmentSubgroupArithmeticSupported && r_vkClusteredSubgroup.GetBool() )
-				? VK_CLUSTERED_SPEC_USE_SUBGROUP : 0u );
-	uint32_t specProjFilterMode = 0u;
-	if ( ( viewProjModeMask & 8u ) != 0u
-			|| ( ( viewProjModeMask & 1u ) != 0u && ( viewProjModeMask & 6u ) != 0u ) ) {
-		specProjFilterMode = 3u;
-	} else if ( ( viewProjModeMask & 4u ) != 0u ) {
-		specProjFilterMode = 2u;
-	} else if ( ( viewProjModeMask & 2u ) != 0u ) {
-		specProjFilterMode = 1u;
-	}
-	const uint32_t specPointFilterMode = viewPointFilterGeneral ? 1u : 0u;
 	const uint32_t specDebugMode = ( r_vkClusteredDebug.GetInteger() > 0 ) ? 1u : 0u;
+	const uint32_t baseSpecViewFlags = VK_Clustered_ViewSpecFlags( contactShadowsViewActive, specDebugMode != 0u );
+	const bool automaticMode = r_vkClusteredForwardPlus.GetInteger() == 1;
 	const bool wantIndirect = VK_GpuDriven_Active()
 			&& !viewDef->isSubview && !viewDef->isMirror && !viewDef->obliqueNearPlane
 			&& ( viewDef->renderFlags & ( RF_PORTAL_SKY | RF_INDEPENDENT_VIEW ) ) == 0
 			&& !vkCtx.pipelineStatisticsEnabled
 			&& VK_Clustered_EnsureIndirectInit();
 
-	VkPipeline classicPipeCache[ 8 ];
-	VkPipeline pbrPipeCache[ 8 ];
-	VkPipeline classicIndirectPipeCache[ 8 ];
-	VkPipeline pbrIndirectPipeCache[ 8 ];
-	memset( classicPipeCache, 0, sizeof( classicPipeCache ) );
-	memset( pbrPipeCache, 0, sizeof( pbrPipeCache ) );
-	memset( classicIndirectPipeCache, 0, sizeof( classicIndirectPipeCache ) );
-	memset( pbrIndirectPipeCache, 0, sizeof( pbrIndirectPipeCache ) );
+	// Pipelines this view has already resolved. A view uses a handful, so a
+	// linear search beats a keyed table; past the limit, further draws take the
+	// general filters, which one pipeline per shadow kind covers.
+	struct vkClusteredPipeEntry_t {
+		uint32_t	flags;
+		uint32_t	projFilter;
+		uint32_t	pointFilter;
+		bool		usePBR;
+		bool		indirect;
+		VkPipeline	pipeline;
+	};
+	static const int MAX_VIEW_VARIANTS = 24;
+	static const int MAX_TIGHT_VARIANTS = 14;
+	vkClusteredPipeEntry_t viewPipes[ MAX_VIEW_VARIANTS ];
+	int viewPipeCount = 0;
 
-	auto resolveSpecializedPipeline = [&]( bool usePBR, bool hasProj, bool hasPoint, bool hasExtras ) -> VkPipeline {
-		const int idx = ( hasProj ? 1 : 0 ) | ( hasPoint ? 2 : 0 ) | ( hasExtras ? 4 : 0 );
-		VkPipeline *cache = usePBR ? pbrPipeCache : classicPipeCache;
-		if ( cache[ idx ] != VK_NULL_HANDLE ) {
-			return cache[ idx ];
+	auto resolvePipeline = [&]( bool usePBR, bool indirect, uint32_t flags,
+			uint32_t projFilter, uint32_t pointFilter ) -> VkPipeline {
+		for ( int pass = 0; pass < 2; ++pass ) {
+			for ( int i = 0; i < viewPipeCount; ++i ) {
+				const vkClusteredPipeEntry_t &e = viewPipes[ i ];
+				if ( e.flags == flags && e.projFilter == projFilter && e.pointFilter == pointFilter
+						&& e.usePBR == usePBR && e.indirect == indirect ) {
+					return e.pipeline;
+				}
+			}
+			if ( viewPipeCount < MAX_TIGHT_VARIANTS ) {
+				break;
+			}
+			if ( ( flags & VK_CLUSTERED_SPEC_PROJ_SHADOW ) != 0u ) { projFilter = VK_CLUSTERED_PROJ_FILTER_GENERAL; }
+			if ( ( flags & VK_CLUSTERED_SPEC_POINT_SHADOW ) != 0u ) { pointFilter = VK_CLUSTERED_POINT_FILTER_GENERAL; }
 		}
-		uint32_t sFlags = baseSpecViewFlags;
-		if ( hasProj ) { sFlags |= VK_CLUSTERED_SPEC_PROJ_SHADOW; }
-		if ( hasPoint ) { sFlags |= VK_CLUSTERED_SPEC_POINT_SHADOW; }
-		if ( hasExtras ) { sFlags |= VK_CLUSTERED_SPEC_EXTRAS; }
-		if ( !hasProj && !hasPoint ) {
-			sFlags &= ~VK_CLUSTERED_SPEC_MOMENTS;
+		VkPipeline pipe = VK_Clustered_Pipeline( usePBR, indirect, flags, projFilter, pointFilter,
+				specDebugMode, automaticMode );
+		if ( pipe == VK_NULL_HANDLE && automaticMode ) {
+			// The worker has it now; the general one draws the same picture meanwhile.
+			pipe = VK_Clustered_Pipeline( usePBR, indirect,
+					VK_CLUSTERED_SPEC_GENERAL | VK_Clustered_ViewSpecFlags( true, specDebugMode != 0u ),
+					VK_CLUSTERED_PROJ_FILTER_GENERAL, VK_CLUSTERED_POINT_FILTER_GENERAL, specDebugMode, false );
 		}
-		VkPipeline pipe = VK_Exec_CreateClusteredInteractionPipeline(
-				vkClustered.vertModule,
-				usePBR ? vkClustered.pbrFragModule : vkClustered.classicFragModule,
-				usePBR ? vkClustered.pbrHdrFragModule : vkClustered.classicHdrFragModule,
-				vkClustered.graphicsPipelineLayout, usePBR,
-				sFlags,
-				hasProj ? specProjFilterMode : 0u,
-				hasPoint ? specPointFilterMode : 0u,
-				specDebugMode,
-				false );
-		cache[ idx ] = pipe;
+		if ( pipe != VK_NULL_HANDLE && viewPipeCount < MAX_VIEW_VARIANTS ) {
+			vkClusteredPipeEntry_t &e = viewPipes[ viewPipeCount++ ];
+			e.flags = flags;
+			e.projFilter = projFilter;
+			e.pointFilter = pointFilter;
+			e.usePBR = usePBR;
+			e.indirect = indirect;
+			e.pipeline = pipe;
+		}
 		return pipe;
 	};
 
-	auto resolveSpecializedIndirectPipeline = [&]( bool usePBR, bool hasProj, bool hasPoint, bool hasExtras ) -> VkPipeline {
-		if ( !wantIndirect ) {
-			return VK_NULL_HANDLE;
-		}
-		const int idx = ( hasProj ? 1 : 0 ) | ( hasPoint ? 2 : 0 ) | ( hasExtras ? 4 : 0 );
-		VkPipeline *cache = usePBR ? pbrIndirectPipeCache : classicIndirectPipeCache;
-		if ( cache[ idx ] != VK_NULL_HANDLE ) {
-			return cache[ idx ];
-		}
-		uint32_t sFlags = baseSpecViewFlags;
-		if ( hasProj ) { sFlags |= VK_CLUSTERED_SPEC_PROJ_SHADOW; }
-		if ( hasPoint ) { sFlags |= VK_CLUSTERED_SPEC_POINT_SHADOW; }
-		if ( hasExtras ) { sFlags |= VK_CLUSTERED_SPEC_EXTRAS; }
-		if ( !hasProj && !hasPoint ) {
-			sFlags &= ~VK_CLUSTERED_SPEC_MOMENTS;
-		}
-		VkPipeline pipe = VK_Exec_CreateClusteredInteractionPipeline(
-				VK_GpuDriven_GetClusteredIndirectVert(),
-				usePBR ? VK_GpuDriven_GetClusteredPBRIndirectFrag( false ) : VK_GpuDriven_GetClusteredClassicIndirectFrag( false ),
-				usePBR ? VK_GpuDriven_GetClusteredPBRIndirectFrag( true ) : VK_GpuDriven_GetClusteredClassicIndirectFrag( true ),
-				vkClustered.indirectGraphicsPipelineLayout, usePBR,
-				sFlags,
-				hasProj ? specProjFilterMode : 0u,
-				hasPoint ? specPointFilterMode : 0u,
-				specDebugMode,
-				true );
-		cache[ idx ] = pipe;
-		return pipe;
-	};
+	const bool linkBounds = VK_Clustered_Tuned( VK_CLUSTERED_TUNE_LINK_BOUNDS );
+	const bool soleLinkGeo = VK_Clustered_Tuned( VK_CLUSTERED_TUNE_SOLE_LINK_GEO );
+	const bool depthBoundsWanted = linkBounds && vkCtx.depthBoundsSupported
+			&& r_useDepthBoundsTest.GetBool() && r_interactionDepthBounds.GetBool()
+			&& !viewDef->obliqueNearPlane;
 
 	auto appendSurfaceDraws = [&]( bool translucentPass ) -> bool {
 		for ( int ti = 0; ti < vkClusteredTouchedSurfs.Num(); ++ti ) {
@@ -2292,19 +2673,45 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				isPBR = VK_Interactions_ExtractClusteredPBR( surf, pbr, true ) && pbr.eligible;
 			}
 
+			const bool weaponRange = VK_UsesWeaponDepthRange( surf->space );
+			idScreenRect surfRect = VK_Clustered_SurfaceRect( viewDef, surf );
+			// The weapon keeps its own scissor: it projects with another field
+			// of view than the one the light rectangles were made with.
+			if ( linkBounds && r_useScissor.GetBool() && !weaponRange ) {
+				int rect[ 4 ] = { surfRect.x1, surfRect.y1, surfRect.x2, surfRect.y2 };
+				if ( !VK_Clustered_LinkBoundsNarrow( ent.bounds, rect ) ) {
+					continue;
+				}
+				surfRect.x1 = static_cast<short>( rect[ 0 ] );
+				surfRect.y1 = static_cast<short>( rect[ 1 ] );
+				surfRect.x2 = static_cast<short>( rect[ 2 ] );
+				surfRect.y2 = static_cast<short>( rect[ 3 ] );
+			}
+			float boundsMin = 0.0f, boundsMax = 1.0f;
+			const bool depthBounds = depthBoundsWanted && !translucentPass
+					&& ent.bounds.depthUsable
+					&& !surf->space->weaponDepthHack && surf->space->modelDepthHack == 0.0f
+					&& VK_Clustered_InteractionDepthBounds( ent.bounds.depthMin, ent.bounds.depthMax,
+						boundsMin, boundsMax );
+
+			// With one light, its own triangles are the ones the front end found
+			// in that light. A native PBR surface may carry a second list that
+			// keeps triangles its normal map can still light, so it stays whole.
+			const srfTriangles_t *drawGeo = surf->geo;
+			if ( soleLinkGeo && ent.soleLink != NULL && ent.soleLink->geo->numIndexes > 0
+					&& ent.soleLink->pbrLightGeo == NULL
+					&& ( ent.soleLink->geo->indexes != NULL || ent.soleLink->geo->indexCache != NULL ) ) {
+				drawGeo = ent.soleLink->geo;
+			}
 			VkBuffer vb = VK_NULL_HANDLE, ib = VK_NULL_HANDLE;
 			VkDeviceSize vbo = 0, ibo = 0;
-			if ( !VK_Exec_ResolveTriGeometry( slot, surf->geo, vb, vbo, ib, ibo ) ) {
+			if ( !VK_Exec_ResolveTriGeometry( slot, drawGeo, vb, vbo, ib, ibo ) ) {
 				continue;
 			}
 
 			float mvp[ 16 ];
 			VK_BuildSurfMVP( viewDef, surf, mvp );
-			const bool weaponRange = VK_UsesWeaponDepthRange( surf->space );
-			const VkRect2D scissor = VK_Exec_ComputeScissorRect( viewDef,
-					( r_useScissor.GetBool() && !surf->scissorRect.IsEmpty() )
-						? surf->scissorRect : viewDef->scissor,
-					fbHeight, lowerOrigin );
+			const VkRect2D scissor = VK_Exec_ComputeScissorRect( viewDef, surfRect, fbHeight, lowerOrigin );
 			const bool mirrored = VK_Exec_SurfaceMirrored( surf );
 
 			VkCullModeFlags cullMode;
@@ -2350,7 +2757,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 					&& ( entDef->parms.noSelfShadow || entDef->parms.noShadow );
 			if ( r_lightAllBackFaces.GetBool() || mat->ReceivesLightingOnBackSides()
 					|| mat->GetCullType() == CT_TWO_SIDED || entityIncludesBackFaces
-					|| weaponRange || !ent.anyClippedLink ) {
+					|| weaponRange || !ent.anyClippedLink || drawGeo != surf->geo ) {
 				baseFlags |= VK_CLUSTERED_DRAW_FLAG_BACKSIDES;
 			}
 			if ( isPBR && pbrDebugActive ) { baseFlags |= VK_CLUSTERED_DRAW_FLAG_PBR_DEBUG; }
@@ -2499,16 +2906,25 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 
 				const bool tupleHasExtras = enhanced || skinSSS || decalViewOn || celBanded
 						|| ( tup.flatDiffuseParams[ 0 ] > 0.0f );
-				const bool tupleHasProj = ent.hasProjShadow
-						&& ( !translucentPass || r_shadowMapTranslucentReceivers.GetBool() );
-				const bool tupleHasPoint = ent.hasPointShadow
-						&& ( !translucentPass || r_shadowMapTranslucentReceivers.GetBool() );
-				VkPipeline chosenPipe = resolveSpecializedPipeline( usePBR, tupleHasProj, tupleHasPoint, tupleHasExtras );
+				uint32_t specFlags = baseSpecViewFlags;
+				if ( tupleHasExtras ) { specFlags |= VK_CLUSTERED_SPEC_EXTRAS; }
+				if ( skinSSS || celBanded ) { specFlags |= VK_CLUSTERED_SPEC_LIGHT_SHAPING; }
+				if ( ent.projFilters != 0u ) { specFlags |= VK_CLUSTERED_SPEC_PROJ_SHADOW; }
+				if ( ent.pointFilters != 0u ) { specFlags |= VK_CLUSTERED_SPEC_POINT_SHADOW; }
+				if ( ( ent.projFilters | ent.pointFilters ) != 0u
+						&& ( perDrawFilters ? ent.hasMoments : viewHasMoments ) ) {
+					specFlags |= VK_CLUSTERED_SPEC_MOMENTS;
+				}
+				const uint32_t projFilter = ent.projFilters == 0u ? 0u
+						: VK_Clustered_ResolveProjFilter( perDrawFilters ? ent.projFilters : viewProjFilters );
+				const uint32_t pointFilter = ent.pointFilters == 0u ? 0u
+						: VK_Clustered_ResolvePointFilter( perDrawFilters ? ent.pointFilters : viewPointFilters );
+				VkPipeline chosenPipe = resolvePipeline( usePBR, false, specFlags, projFilter, pointFilter );
 				if ( chosenPipe == VK_NULL_HANDLE ) {
 					return false;
 				}
 				VkPipeline chosenIndirectPipe = ( wantIndirect && !translucentPass && !weaponRange && !polyOffset )
-						? resolveSpecializedIndirectPipeline( usePBR, tupleHasProj, tupleHasPoint, tupleHasExtras )
+						? resolvePipeline( usePBR, true, specFlags, projFilter, pointFilter )
 						: VK_NULL_HANDLE;
 
 				const uint32_t drawIdx = drawsCursor++;
@@ -2530,9 +2946,9 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				item.vertOff = vbo;
 				item.idxBuf = ib;
 				item.idxOff = ibo;
-				item.drawIndexCount = VK_Device_DrawIndexCount( surf->geo->numIndexes );
-				item.rawIndexCount = surf->geo->numIndexes;
-				item.rawVertCount = surf->geo->numVerts;
+				item.drawIndexCount = VK_Device_DrawIndexCount( drawGeo->numIndexes );
+				item.rawIndexCount = drawGeo->numIndexes;
+				item.rawVertCount = drawGeo->numVerts;
 				item.scissor = scissor;
 				item.cullMode = cullMode;
 				item.depthCompareOp = translucentPass ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_EQUAL;
@@ -2540,6 +2956,9 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 				item.mirrored = mirrored;
 				item.depthBiasEnable = polyOffset;
 				item.depthBiasConst = biasConst;
+				item.depthBoundsEnable = depthBounds;
+				item.depthBoundsMin = boundsMin;
+				item.depthBoundsMax = boundsMax;
 				item.isNativePBR = usePBR;
 				item.isShadowed = ent.hasShadowedLight;
 				memcpy( item.push.mvp, mvp, sizeof( item.push.mvp ) );
@@ -2804,6 +3223,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 	//        draws using Set 0 bindless surface textures + current-frame Hi-Z culling.
 	//    5b. Parallel secondary command buffers (or inline primary) for remaining draws
 	//        (weapon, translucents, tight scissors, polygon offset, or overflow).
+	vkGpuPhaseScope drawTiming( VK_Exec_ActiveCmd(), VK_GPU_PHASE_CLUSTERED_DRAW, VK_Clustered_MainView( viewDef ) );
 	int mdiDrawCount = 0;
 	int mdiShadowDrawCount = 0;
 	int mdiNativePBRDrawCount = 0;
@@ -3194,6 +3614,8 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 			VkCompareOp boundDepthOp = (VkCompareOp)~0u;
 			bool boundBiasEnable = false;
 			float boundBiasConst = 0.0f;
+			bool boundBoundsEnable = false;
+			float boundBoundsMin = 0.0f, boundBoundsMax = 1.0f;
 			VkDescriptorSet boundMatSets[ 4 ] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
 
 			locDraws = 0; locIndexes = 0; locVerts = 0; locPBR = 0; locShadow = 0;
@@ -3246,6 +3668,18 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 					}
 				}
 
+				// depthBoundsEnable is only ever set on a device that has it.
+				if ( d.depthBoundsEnable != boundBoundsEnable ) {
+					boundBoundsEnable = d.depthBoundsEnable;
+					vkCmdSetDepthBoundsTestEnable( targetCmd, boundBoundsEnable ? VK_TRUE : VK_FALSE );
+				}
+				if ( boundBoundsEnable && ( d.depthBoundsMin != boundBoundsMin
+						|| d.depthBoundsMax != boundBoundsMax ) ) {
+					boundBoundsMin = d.depthBoundsMin;
+					boundBoundsMax = d.depthBoundsMax;
+					vkCmdSetDepthBounds( targetCmd, boundBoundsMin, boundBoundsMax );
+				}
+
 				// Bind only the contiguous changed range of material sets 0..3.
 				int firstDiff = 0;
 				while ( firstDiff < 4 && boundMatSets[ firstDiff ] == d.sets[ firstDiff ] ) {
@@ -3278,6 +3712,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 			if ( !isSecondary ) {
 				if ( boundMirrored ) vkCmdSetFrontFace( targetCmd, canonicalFront );
 				if ( boundBiasEnable ) vkCmdSetDepthBiasEnable( targetCmd, VK_FALSE );
+				if ( boundBoundsEnable ) vkCmdSetDepthBoundsTestEnable( targetCmd, VK_FALSE );
 				if ( boundWeaponRange ) {
 					vp.maxDepth = 1.0f;
 					vkCmdSetViewport( targetCmd, 0, 1, &vp );
@@ -3401,6 +3836,7 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		}
 		VK_Exec_InvalidateStateCache();
 	}
+	drawTiming.End();
 
 	outDrawCount += mdiDrawCount;
 	outShadowDrawCount += mdiShadowDrawCount;
@@ -3413,6 +3849,10 @@ bool VK_Clustered_DrawPreparedView( const viewDef_t *viewDef,
 		vkClusteredStats.clusteredDrawsTotal += static_cast<uint64_t>( outDrawCount );
 		vkClusteredStats.multipassLinksReplaced += multipassLinksReplaced;
 		vkClusteredStats.residualSurfacesTotal += static_cast<uint64_t>( plan.residualSurfaces.Num() );
+		for ( int b = 0; b < 4; ++b ) {
+			vkClusteredStats.surfacesByLinks[ b ] += surfacesByLinks[ b ];
+		}
+		vkClusteredStats.surfacesToClassic += static_cast<uint64_t>( surfacesToClassic );
 		if ( static_cast<uint32_t>( plan.lightCount ) > vkClusteredStats.peakLightsPerView ) {
 			vkClusteredStats.peakLightsPerView = static_cast<uint32_t>( plan.lightCount );
 		}
@@ -3456,11 +3896,21 @@ void VK_Clustered_PrintInfo( bool reset ) {
 			? ( static_cast<double>( copy.multipassLinksReplaced ) / static_cast<double>( copy.clusteredDrawsTotal ) )
 			: 0.0;
 	common->Printf(
-			"Vulkan Clustered Forward+: enabled=%d available=%d init=%d asyncCvar=%d dedicatedQueue=%d bindlessCap=%u\n"
+			"Vulkan Clustered Forward+: mode=%d automatic(running=%d ready=%d links=%d surfaces=%d megapixels=%.1f/%.1f/%.1f saving=%.0f cost=%.0f) available=%d init=%d asyncCvar=%d dedicatedQueue=%d bindlessCap=%u\n"
 			"  views(clustered=%llu fallback=%llu) bin(async=%llu inline=%llu) parallelPasses=%llu\n"
 			"  lights(clustered=%llu fallback=%llu peak=%u) draws=%llu replacedLinks=%llu (%.2fx draw reduction) residual=%llu\n"
+			"  litSurfaces(1 light=%llu 2=%llu 3-4=%llu 5+=%llu keptMultipass=%llu)\n"
 			"  peaks(draws=%u cookies=%u/%u projMaps=%u/%u pointCubes=%u/%u)\n",
-			r_vkClusteredForwardPlus.GetBool() ? 1 : 0,
+			r_vkClusteredForwardPlus.GetInteger(),
+			vkClusteredAutomatic.running ? 1 : 0,
+			vkClusteredAutomatic.pipelinesReady ? 1 : 0,
+			vkClusteredAutomatic.total.links,
+			vkClusteredEstimates.Num(),
+			vkClusteredAutomatic.total.litPixels * 1.0e-6f,
+			vkClusteredAutomatic.total.linkPixels * 1.0e-6f,
+			vkClusteredAutomatic.total.loopPixels * 1.0e-6f,
+			vkClusteredAutomatic.saving,
+			vkClusteredAutomatic.cost,
 			VK_Clustered_Available() ? 1 : 0,
 			vkClustered.initialized ? 1 : 0,
 			r_vkClusteredAsyncCompute.GetBool() ? 1 : 0,
@@ -3478,6 +3928,11 @@ void VK_Clustered_PrintInfo( bool reset ) {
 			static_cast<unsigned long long>( copy.multipassLinksReplaced ),
 			avgReduction,
 			static_cast<unsigned long long>( copy.residualSurfacesTotal ),
+			static_cast<unsigned long long>( copy.surfacesByLinks[ 0 ] ),
+			static_cast<unsigned long long>( copy.surfacesByLinks[ 1 ] ),
+			static_cast<unsigned long long>( copy.surfacesByLinks[ 2 ] ),
+			static_cast<unsigned long long>( copy.surfacesByLinks[ 3 ] ),
+			static_cast<unsigned long long>( copy.surfacesToClassic ),
 			copy.peakDrawsPerView,
 			copy.peakCookiesPerView, VK_CLUSTERED_MAX_COOKIES,
 			copy.peakProjMapsPerView, VK_CLUSTERED_MAX_PROJ_MAPS,

@@ -51,6 +51,38 @@ after each shot and takes shells at its gate, up to four from one handful.
 - **Not checked.** No real headset has run it: reach, comfort and vibration
   strength are [checklist](vr-headset-qualification.md) 3.27 to 3.32.
 
+## Unreleased — SDL-SZ and RmlUi-SZ replace SDL and RmlUi
+
+The bundled SDL 3.4.18 and RmlUi 6.3 give way to two optimized forks,
+[SDL-SZ](https://github.com/Zerg-Institute-for-Superior-Software/SDL-SZ) at
+`7cf6060f8` (SDL 3.7.0 development sources) and
+[RmlUi-SZ](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ) at
+`e876aad4f` (RmlUi 6.4 development sources). Both wraps pin a commit archive and
+its hash, and both libraries keep their original licences.
+
+- **Patches.** openQ4's SDL patches for checked clipboard access, text
+  provenance, the dispatch fence, the event queue and WGL contexts are ported to
+  the fork's reworked event loop, and so are the four Apple patches and the six
+  RmlUi ones. `x11-core-keymap-count.patch` is gone because the fork has the
+  same fix. `android-sdk35.patch` is new: SDL-SZ calls an Android API 36 method,
+  and openQ4 compiles against API 35.
+- **Windows controllers.** SDL 3.4.18 left its GameInput driver off on desktop
+  Windows, and the fork turns it on. Xbox-type controllers can now be read
+  through GameInput when its runtime is installed, and through XInput otherwise.
+  DirectInput still handles the rest. `SDL_JOYSTICK_GAMEINPUT=0` in the
+  environment restores the old choice. The fork also drops the
+  Windows.Gaming.Input and raw input drivers, which openQ4 never turned on.
+- **Linux.** Building with IBus or Fcitx input methods no longer needs the IBus
+  development package.
+- **Speed.** Against SDL 3.4.18 on one Windows PC, SDL-SZ took 10 to 37% less
+  time in small tests of single SDL calls and used about 0.9 MB more memory.
+  Frame rates in the game were the same. RmlUi-SZ was not compared.
+- **Checked.** Windows x64 builds and links in full. Both libraries also build
+  and run on Linux x64, and SDL-SZ builds with the Android NDK. The scripts
+  that pin or compile parts of either library pass.
+- **Not checked.** The game was not played on the ported build, no controller
+  was tried, and macOS and iOS were not compiled.
+
 ## Unreleased — The Lightning Gun holds one light (#344)
 
 The Lightning Gun flashes on every game tic while its beam burns, and each
@@ -114,6 +146,18 @@ same build (`GAME_API_VERSION` 73).
 Switching away from the game while a level loads no longer leaves walls, models
 and weapons black. A texture the load missed is now loaded when it is needed.
 Exclusive fullscreen has not been tested.
+
+## Unreleased — Vulkan lighting, pacing and textures (VK-01, VK-08, VK-09, #258)
+
+Light shaders fitted to each surface, fewer full-screen passes, input read after
+the wait for the graphics card, shader cache writes outside the frame, a log of
+what long frames waited for (`com_hitchLog`, `listHitches`), and textures that a
+draw finds missing loaded between frames. Off by default because their gain is
+unproven: `r_vkShadowCubeBlockMegs`, `r_vkPipelineReplay`, `r_vkDestroyMsec`,
+`r_vkVolumetricStoredDepth`, `r_vkVolumetricCompute`,
+`r_vkAsyncComputeVolumetrics` and `r_vkClusteredForwardPlus`.
+`RENDER_API_VERSION` is 49, so the engine and both renderers must come from the
+same build. The #258 reporter has not confirmed an improvement.
 
 ## Unreleased — Drag the console's size
 

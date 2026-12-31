@@ -7023,7 +7023,7 @@ static void SDL3_GetWindowPositionOnDisplay(SDL_DisplayID display, int width, in
 	}
 }
 
-// Since SDL 3.4.18, SDL_SetWindowBordered fails on video drivers without border
+// SDL_SetWindowBordered fails on video drivers without border
 // control (Android, KMSDRM, offscreen, dummy) even when nothing would change.
 // Ask SDL only for a real change, as earlier releases effectively did.
 static bool SDL3_SetWindowBorderedCompat(bool bordered) {
@@ -7331,6 +7331,7 @@ static int SDL3_ClampViewportPixel(double value, int minValue, int maxValue) {
 // stable, odd = update in progress), so SDL is only asked on the main thread
 // and readers always observe a consistent triple.
 static std::atomic<unsigned int> s_displayHDRGeneration{ 2 };
+static std::atomic<bool> s_displayHDRKnown{ false };
 static std::atomic<bool> s_displayHDREnabled{ false };
 static std::atomic<float> s_displayHDRWhiteLevel{ 1.0f };
 static std::atomic<float> s_displayHDRHeadroom{ 1.0f };
@@ -7348,6 +7349,9 @@ static void SDL3_RefreshDisplayHDRState( void ) {
 	}
 	if (!std::isfinite(whiteLevel) || whiteLevel <= 0.0f) whiteLevel = 1.0f;
 	if (!std::isfinite(headroom) || headroom < 1.0f) headroom = 1.0f;
+	const openq4::sdl3::VideoDriverKind driver = openq4::sdl3::ParseVideoDriverName(SDL_GetCurrentVideoDriver());
+	whiteLevel = openq4::sdl3::DisplayWhiteLevel(driver, enabled, whiteLevel);
+	s_displayHDRKnown.store(s_sdlWindow != nullptr && openq4::sdl3::ReportsDisplayHDR(driver), std::memory_order_release);
 	if (enabled == s_displayHDREnabled.load(std::memory_order_relaxed) &&
 			whiteLevel == s_displayHDRWhiteLevel.load(std::memory_order_relaxed) &&
 			headroom == s_displayHDRHeadroom.load(std::memory_order_relaxed)) {
@@ -7382,7 +7386,7 @@ static bool SDL3_WindowServices_QueryDisplayHDRState(renderDisplayHDRState_t *ou
 		}
 	}
 	outState->generation = generation;
-	return true;
+	return s_displayHDRKnown.load(std::memory_order_acquire);
 }
 
 // The window's safe area (SDL_GetWindowSafeArea, in window coordinates) as
@@ -11502,11 +11506,11 @@ static void SDL3_QueryDisplayViewport(renderWindowState_t &state) {
 }
 
 // SDL's Wayland driver emulates exclusive modes per window: it never switches
-// the output, so SDL_GetCurrentDisplayMode keeps the desktop, and the window's
-// buffer and viewport follow its own fullscreen mode, which
-// SDL_GetWindowFullscreenMode returns while it is fullscreen. Every other
-// driver, XWayland included, switches the display, whose current mode stays
-// authoritative.
+// the output, and SDL_GetCurrentDisplayMode reports either the desktop or, in
+// newer SDL, a visible fullscreen window's mode. The window's buffer and
+// viewport follow its own fullscreen mode, which SDL_GetWindowFullscreenMode
+// returns while it is fullscreen. Every other driver, XWayland included,
+// switches the display, whose current mode stays authoritative.
 static const SDL_DisplayMode *SDL3_StrictObservedMode(const renderWindowState_t &state) {
 	if (SDL3_IsNativeWaylandVideoDriver() && state.fullscreen && !state.fullscreenDesktop) {
 		const SDL_DisplayMode *applied = SDL_GetWindowFullscreenMode(s_sdlWindow);

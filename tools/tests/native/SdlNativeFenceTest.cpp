@@ -48,6 +48,9 @@ using SDL_EventAction=int;
 #define VK_MENU 18
 #define SDL_TICKS_PASSED(a,b) ((Sint32)((b)-(a))<=0)
 #define SDL_NS_TO_MS(x) ((x)/1000000)
+#define SDL_NS_PER_MS 1000000
+#define SDL_EVENT_KEY_DOWN 0x300u
+#define SDL_XRAY_ON_KEY_EVENT(scancode,mod,down) ((void)(scancode),(void)(mod))
 #define INFINITE 0xffffffffu
 #define FALSE 0
 #define QS_ALLINPUT 0xff
@@ -79,15 +82,19 @@ struct SDL_AtomicInt { std::atomic<int> value{0}; };
 static int SDL_GetAtomicInt(SDL_AtomicInt*p){return p->value.load();}
 static int SDL_AddAtomicInt(SDL_AtomicInt*p,int v){return p->value.fetch_add(v);}
 static void SDL_SetAtomicInt(SDL_AtomicInt*p,int v){p->value=v;}
+static int SDL_AtomicLoadIntAcquire(SDL_AtomicInt*p){return p->value.load();}
+using SDL_AtomicU32=std::atomic<Uint32>;
+static void SDL_SetAtomicU32(SDL_AtomicU32*p,Uint32 v){*p=v;}
 struct SDL_UserEvent {Uint32 type,reserved; Uint64 timestamp; Uint32 windowID; Sint32 code; void*data1;void*data2;};
-union SDL_Event {Uint32 type;SDL_UserEvent user;SDL_UserEvent common;Uint64 padding[16];};
+struct SDL_KeyboardEvent {Uint32 type,reserved;Uint64 timestamp;int scancode;Uint32 mod;};
+union SDL_Event {Uint32 type;SDL_KeyboardEvent key;SDL_UserEvent user;SDL_UserEvent common;Uint64 padding[16];};
 struct MSG {HWND hwnd{};UINT message{};WPARAM wParam{};LPARAM lParam{};DWORD time{};};
 struct POINT {long x{},y{};};
 struct SDL_Window;
 struct SDL_WindowData {HWND hwnd{};bool clipcursor_queued{},postpone_clipcursor{},mouse_tracked{};SDL_Window*window{};};
 struct SDL_Window {int flags{};SDL_WindowData*internal{};SDL_Window*next{};};
 struct SDL_VideoData {void*gameinput_context{};};
-struct SDL_VideoDevice {SDL_VideoData*internal{};SDL_Window*windows{};void*wakeup_window{};int(*WaitEventTimeout)(SDL_VideoDevice*,Sint64){};};
+struct SDL_VideoDevice {SDL_VideoData*internal{};SDL_Window*windows{};void*wakeup_window{};int(*WaitEventTimeout)(SDL_VideoDevice*,Sint64){};void(*SendWakeupEvent)(SDL_VideoDevice*,SDL_Window*){};};
 struct OQ4_TextScope {int placeholder{};};
 static int checks=0;
 #define CHECK(x) do{++checks;if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::exit(1);}}while(0)
@@ -97,6 +104,7 @@ static bool SDL_IsMainThread(){return mainThread&&std::this_thread::get_id()==in
 static bool SDL_SetError(const char*s,...){error=s;return false;}
 static void SDL_ClearError(){error.clear();}
 static Uint64 SDL_GetTicksNS(){return 11;}
+static Uint64 SDL_GetTicksNS_Raw(){return SDL_GetTicksNS();}
 static Uint32 nextType=0x9000;
 static Uint32 SDL_RegisterEvents(int){return nextType++;}
 static bool SDL_PushEvent(SDL_Event*);
@@ -109,11 +117,18 @@ struct {SDL_Mutex*lock=nullptr;struct{SDL_EventFilter callback=nullptr;void*user
 static SDL_Mutex*SDL_CreateMutex(){return new SDL_Mutex;}
 static void SDL_LockMutex(SDL_Mutex*m){if(m)m->mutex.lock();}
 static void SDL_UnlockMutex(SDL_Mutex*m){if(m)m->mutex.unlock();}
-static void SDL_DestroyMutex(SDL_Mutex*m){delete m;}
+static bool SDL_TryLockMutex(SDL_Mutex*m){return !m||m->mutex.try_lock();}
+static SDL_Mutex*SDL_event_lock=nullptr;
+static void*SDL_wakeup_device=nullptr;
+static void*SDL_AtomicLoadPtrRelaxed(void**p){return *p;}
+static void SDL_CancelRunningMainThreadCallbacks(){}
+static bool SDL_HasMainThreadCallbacks(){return false;}
+static void SDL_RemoveOutdatedEventWatches(){}
+static void SDL_UpdateEventWatchersActive(){}
+static bool SDL_FlightRecorder_IsRecordingEvents(){return false;}
 static SDL_AtomicInt SDL_sentinel_pending;
-static Uint64 SDL_last_event_id=0;
 static int SDL_EventLoggingVerbosity=0;
-static void*SDL_disabled_events[4]{};
+static struct{SDL_AtomicU32 bits[8];}SDL_disabled_events[4];
 static bool queueFails=false;
 static std::function<void()> admissionCallback,transferCallback;
 static void*SDL_malloc(size_t n){if(admissionCallback){auto c=std::move(admissionCallback);admissionCallback={};c();}return queueFails?nullptr:std::malloc(n);}
@@ -124,19 +139,20 @@ static void SDL_Log(const char*,...){}
 static void SDL_LogEvent(SDL_Event*){}
 static bool SDL_InvalidParamError(const char*p){return SDL_SetError(p);}
 static bool SDL_InitEventWatchList(decltype(SDL_event_watchers)*){return true;}
-static void SDL_QuitEventWatchList(decltype(SDL_event_watchers)*){SDL_event_watchers.filter={};}
 static void SDL_InitWindowEventWatch(){}
-static void SDL_QuitWindowEventWatch(){}
 #include "queue-types.inc"
-static void SDL_TransferTemporaryMemoryToEvent(SDL_EventEntry*){}
-static void SDL_TransferTemporaryMemoryFromEvent(SDL_EventEntry*){if(transferCallback){auto c=std::move(transferCallback);transferCallback={};c();}}
+// Every entry carries memory, so removal always reaches the reentrant callback below.
+static SDL_TemporaryMemory eventMemory;
+static void SDL_TransferTemporaryMemoryToEvent(SDL_EventEntry*e){e->memory=&eventMemory;}
+static void SDL_TransferTemporaryMemoryFromEvent(SDL_EventEntry*e){e->memory=nullptr;if(transferCallback){auto c=std::move(transferCallback);transferCallback={};c();}}
 static void SDL_SendWakeupEvent(){}
+static void SDL_FlightRecorder_OnEventAdded(SDL_Event*){}
 #include "queue-state.inc"
 #include "fence.inc"
 #include "queue-methods.inc"
 static int SDL_PeepEvents(SDL_Event*e,int n,SDL_EventAction a,Uint32 lo,Uint32 hi){return SDL_PeepEventsInternal(e,n,a,lo,hi,false);}
 struct EventsView {
- size_t size()const{return size_t(SDL_GetAtomicInt(&SDL_EventQ.count));}
+ size_t size()const{return size_t(SDL_EventQ.count);}
  bool empty()const{return !SDL_EventQ.head;}
  SDL_Event&back(){CHECK(SDL_EventQ.tail);return SDL_EventQ.tail->event;}
  SDL_Event&operator[](size_t i){auto*p=SDL_EventQ.head;while(i--&&p)p=p->next;CHECK(p);return p->event;}
@@ -184,6 +200,7 @@ static int GetAsyncKeyState(int){return 0;}
 static Uint64 WIN_GetEventTimestamp(){return 0;}
 static void SDL_SendMouseMotion(Uint64,SDL_Window*,SDL_MouseID,bool,float,float){Emit(602);}
 static void SDL_SendMouseButton(Uint64,SDL_Window*,SDL_MouseID,int,bool){Emit(603);}
+static void WIN_FlushKeyboardAndMouseHotplug(){}
 static void WIN_UpdateIMECandidates(SDL_VideoDevice*){++tailUpdates;if(inHousekeeping)inHousekeeping();}
 static OQ4_TextScope OQ4_WIN_BeginTextAdmission(SDL_Event*){return {};}
 static bool OQ4_WIN_ValidateTextMarker(SDL_Event*){return true;}
@@ -194,10 +211,13 @@ static bool SDL_CallEventWatchers(SDL_Event*e){return (!filter||filter(e))&&(!SD
 #include "pump.inc"
 static Sint64 SDL_events_get_polling_interval(){return 10;}
 static void SDL_PumpEventsInternal(bool){WIN_PumpEvents(&video);}
-static void SDL_SetAtomicPointer(void**p,void*v){*p=v;}
+static SDL_VideoDevice*SDL_GetVideoDevice(){return &video;}
+static SDL_Window wakeupWindow;
+static SDL_Window*SDL_find_active_window(SDL_VideoDevice*){return &wakeupWindow;}
+static void SDL_SetWakeupWindow(SDL_VideoDevice*device,SDL_Window*window){device->wakeup_window=window;SDL_wakeup_device=window?device:nullptr;}
 #include "wait.inc"
 static void Reset(){
- mainThread=true;OQ4_WindowsNativeFenceRetire();admissionCallback={};transferCallback={};SDL_StopEventLoop();CHECK(SDL_StartEventLoop());oq4_fence_in_pump=oq4_fence_emitting=false;oq4_fence_admission=nullptr;
+ mainThread=true;OQ4_WindowsNativeFenceRetire();admissionCallback={};transferCallback={};SDL_StopEventLoop();SDL_event_watchers.filter={};/* SDL_QuitEvents() retires the filter, not the loop */CHECK(SDL_StartEventLoop());oq4_fence_in_pump=oq4_fence_emitting=false;oq4_fence_admission=nullptr;
  CHECK(!oq4_fence_callback_depth&&!oq4_fence_prepare_attempted&&!oq4_fence_context_active);CHECK(OQ4_WindowsNativeFenceRegisterHooks(nullptr));
  nativeQueue.clear();events.clear();inPeek={};inDispatch={};inHousekeeping={};filter={};queueFails=false;g_WindowsMessageHook=nullptr;
  peeks=dispatches=translations=waits=gameUpdates=tailUpdates=queueAttempts=0;g_WindowsEnableMessageLoop=true;SDL_processing_messages=false;
@@ -267,10 +287,11 @@ static void ReentryAndLifecycle(){
 static void HeldWait(){
  Reset();CHECK(OQ4_WindowsNativeFenceEnable(true));Posted();WIN_PumpEvents(&video);
  const auto f=Current();SDL_Event event=ConsumeFence();video.WaitEventTimeout=[](SDL_VideoDevice*,Sint64){++waits;if(waits>1)return -1;return 0;};
- CHECK(SDL_WaitEventTimeout_Device(&video,nullptr,&event,0,-1)==0);CHECK(waits==0&&peeks==1);
+ video.SendWakeupEvent=[](SDL_VideoDevice*,SDL_Window*){};
+ CHECK(SDL_WaitEventTimeout_Device(&event,0,-1)==0);CHECK(waits==0&&peeks==1);
  OQ4_NativeFence copy{};CHECK(OQ4_WindowsNativeFenceCopy(&event,&copy));CHECK(OQ4_WindowsNativeFenceAck(f.dispatch,f.sequence));
  Reset();CHECK(OQ4_WindowsNativeFenceEnable(true));Posted();queueFails=true;WIN_PumpEvents(&video);CHECK(!OQ4_WindowsNativeFenceHealthy());
- CHECK(SDL_WaitEventTimeout_Device(&video,nullptr,&event,0,-1)==0);CHECK(waits==0&&peeks==1);
+ CHECK(SDL_WaitEventTimeout_Device(&event,0,-1)==0);CHECK(waits==0&&peeks==1);
 }
 static void QueueStream(){
  Reset();Emit(701);Emit(SDL_EVENT_POLL_SENTINEL);CHECK(OQ4_WindowsNativeFenceEnable(true));
@@ -318,7 +339,7 @@ static void QueueLoss(){
  Reset();Emit(740);Emit(741);SDL_FilterEvents([](void*,SDL_Event*e){return e->type!=740;},nullptr);CHECK(events.size()==1);CHECK(SDL_PeepEvents(&peek,1,SDL_GETEVENT,0,65535)==1&&peek.type==741);
  // Disabled guard must preserve SDL's existing error, including allocator failure.
  Reset();queueFails=true;error="allocator failure";peek.type=742;CHECK(SDL_PeepEvents(&peek,1,SDL_ADDEVENT,0,0)==0);CHECK(error=="allocator failure");
- queueFails=false;SDL_SetAtomicInt(&SDL_EventQ.count,SDL_MAX_QUEUED_EVENTS);CHECK(SDL_PeepEvents(&peek,1,SDL_ADDEVENT,0,0)==0);CHECK(error=="Event queue is full (%d events)");SDL_SetAtomicInt(&SDL_EventQ.count,0);
+ queueFails=false;SDL_EventQ.count=SDL_MAX_QUEUED_EVENTS;CHECK(SDL_PeepEvents(&peek,1,SDL_ADDEVENT,0,0)==0);CHECK(error=="Event queue is full (%d events)");SDL_EventQ.count=0;
 }
 static void QueueForgeryAndLifecycle(){
  Reset();CHECK(OQ4_WindowsNativeFenceEnable(true));Posted();filter=[](SDL_Event*e){if(e->type==OQ4_WindowsNativeFenceEventType())CHECK(SDL_PeepEvents(e,1,SDL_ADDEVENT,0,0)==0);return true;};WIN_PumpEvents(&video);CHECK(!OQ4_WindowsNativeFenceHealthy()&&events.empty());
@@ -328,7 +349,7 @@ static void QueueForgeryAndLifecycle(){
  // An admission allocator may add another ordinary record first; ordinals follow actual link order.
  Reset();CHECK(OQ4_WindowsNativeFenceEnable(true));Posted();inDispatch=[](){admissionCallback=[](){Emit(761);};Emit(760);};WIN_PumpEvents(&video);CHECK(events[0].type==761&&events[1].type==760&&Current().event_count==2);Ack();
  // Reentrant checked Poll cannot reorder an outside prefix while its Cut is in flight.
- Reset();Emit(770);Emit(771);CHECK(OQ4_WindowsNativeFenceEnable(true));transferCallback=[](){SDL_Event e{};OQ4_NativeQueueRecord r{};CHECK(OQ4_WindowsNativeFencePoll(&e,&r)==-1);};SDL_Event e{};OQ4_NativeQueueRecord r{};CHECK(OQ4_WindowsNativeFencePoll(&e,&r)==1&&e.type==770);CHECK(OQ4_WindowsNativeFencePoll(&e,&r)==1&&e.type==771);
+ Reset();Emit(770);Emit(771);CHECK(OQ4_WindowsNativeFenceEnable(true));transferCallback=[](){SDL_Event e{};OQ4_NativeQueueRecord r{};CHECK(OQ4_WindowsNativeFencePoll(&e,&r)==-1);};SDL_Event e{};OQ4_NativeQueueRecord r{};CHECK(OQ4_WindowsNativeFencePoll(&e,&r)==1&&e.type==770);CHECK(!transferCallback);CHECK(OQ4_WindowsNativeFencePoll(&e,&r)==1&&e.type==771);
  // A nested foreign discard poisons the outer checked removal before output publication.
  Reset();Emit(780);Emit(781);CHECK(OQ4_WindowsNativeFenceEnable(true));e.type=999;r={1,2,3,4,5,6,7,8};auto saved=e;auto prior=r;transferCallback=[](){SDL_FlushEvents(781,781);};CHECK(OQ4_WindowsNativeFencePoll(&e,&r)==-1);CHECK(!OQ4_WindowsNativeFenceHealthy());CHECK(std::memcmp(&e,&saved,sizeof(e))==0&&std::memcmp(&r,&prior,sizeof(r))==0);
 }

@@ -31,7 +31,7 @@ def main():
     args = parser.parse_args()
     repository = args.repository.resolve()
     candidate=(args.document or ROOT/'content/baseoq4/pak0/guis/menu/settings/system.rui').resolve()
-    rml = repository / 'subprojects/RmlUi-6.3'
+    rml = repository / 'subprojects/RmlUi-SZ-e876aad4f83c2a244ac8ddfe37125e63e1fea3c5'
     scratch = ROOT / '.tmp'
     scratch.mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix='popup-placement-runtime-', dir=scratch))
@@ -44,7 +44,7 @@ def main():
     json_include = repository / 'subprojects/jsoncpp-1.9.8/include'
     tess_include = repository / 'subprojects/libtess2-8dbd6483e920311a58c9af10a10beb278efebc36/Include'
     includes = [ROOT, ROOT / 'src/ui/retained', rml / 'Include', rml / 'Source/Core', json_include, tess_include]
-    libraries = [repository / 'builddir/subprojects/RmlUi-6.3/librmlui-core.a',
+    libraries = [repository / 'builddir/subprojects/RmlUi-SZ-e876aad4f83c2a244ac8ddfe37125e63e1fea3c5/librmlui-core.a',
                  repository / 'builddir/subprojects/jsoncpp-1.9.8/libjsoncpp.a',
                  repository / 'builddir/subprojects/libtess2-8dbd6483e920311a58c9af10a10beb278efebc36/libtess2.a']
     headers = [path for base in [ROOT / 'src', rml / 'Include', rml / 'Source', json_include, tess_include]

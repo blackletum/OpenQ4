@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Shadowed volumetric lighting (REN-09): lays the scattering target over the
 // opaque scene before fog and translucent surfaces, scene * transmittance +
@@ -9,6 +10,8 @@
 // fragUV is OpenGL's texture coordinate of the scene (VK_Post_DrawSceneRect);
 // the depth capture and the scattering target both store rows bottom-up.
 
+#include "volumetric_depth.glsl"
+
 layout(set = 0, binding = 0) uniform sampler2D uDepth;
 layout(set = 1, binding = 0) uniform sampler2D uScatter;
 
@@ -17,21 +20,15 @@ layout(std140, set = 6, binding = 0) uniform VolumetricCompositeBlock {
     vec4 rayScale;      // invProj (ip0, ip12, ip5, ip13) for Euclidean distance
     vec4 sceneInfo;     // scene width/height, target width/height
     vec4 params0;       // extinction, scattering, anisotropy, max distance
-    vec4 params1;       // x: hasScatter (>0.5), y: totalLimit, z: debug/additive (>0.5), w: divisor
+    vec4 params1;       // x: hasScatter (>0.5, >1.5 with view depth in uScatter's alpha),
+                        // y: totalLimit, z: debug/additive (>0.5), w: divisor
 } comp;
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
 
 float ViewZFromDepth(vec2 uv, float d) {
-    if (d >= 0.99999) {
-        return comp.params0.w;
-    }
-    float denom = dot(comp.depthRow, vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0));
-    if (denom <= 1.0e-6) {
-        return comp.params0.w;
-    }
-    return min(1.0 / denom, comp.params0.w);
+    return VolumetricViewZ(comp.depthRow, comp.params0.w, uv, d);
 }
 
 float ViewZ(vec2 uv) {
@@ -62,9 +59,11 @@ void main() {
         for (int y = -1; y <= 1; y++) {
             for (int x = -1; x <= 1; x++) {
                 vec2 texel = clamp(base + vec2(float(x), float(y)), vec2(0.0), comp.sceneInfo.zw - 1.0);
-                vec3 sampleScatter = textureLod(uScatter, (texel + 0.5) / comp.sceneInfo.zw, 0.0).rgb;
-                float sampleZ = ViewZ(clamp((texel * divisor + 0.5) / comp.sceneInfo.xy,
-                    vec2(0.0), vec2(1.0)));
+                vec4 stored = textureLod(uScatter, (texel + 0.5) / comp.sceneInfo.zw, 0.0);
+                vec3 sampleScatter = stored.rgb;
+                // the target's clear or march left this very value in the alpha
+                float sampleZ = comp.params1.x > 1.5 ? stored.a
+                    : ViewZ(clamp((texel * divisor + 0.5) / comp.sceneInfo.xy, vec2(0.0), vec2(1.0)));
                 vec2 offset = texel + halfTexel - targetPos;
                 float spatial = exp(-0.5 * dot(offset, offset));
                 float range = exp(-abs(sampleZ - centerZ) / (0.03 * centerZ + 2.0));

@@ -34,6 +34,7 @@
 #pragma hdrstop
 
 #include "../tr_local.h"
+#include "../FrameStall.h"
 #include "../TemporalPresentation.h"
 #include "volk.h"
 #include "vk_mem_alloc.h"
@@ -352,6 +353,7 @@ its images has completed.
 */
 void R_VR_BackendReleaseImages( void ) {
 	if ( VK_VR_DeviceUsable() ) {
+		frameStallScope_t stall( RENDER_STALL_DEVICE_IDLE, "VR swapchain release" );
 		const VkResult result = vkQueueWaitIdle( vkCtx.graphicsQueue );
 		if ( result != VK_SUCCESS ) {
 			common->Warning( "Vulkan: waiting for the VR swapchain images failed (%d)", (int)result );

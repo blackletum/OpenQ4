@@ -1,7 +1,6 @@
 sources += files(
   'SDL_appid.c',
   'SDL_fribidi.c',
-  'SDL_gtk.c',
   'SDL_libthai.c',
   'SDL_poll.c',
 )

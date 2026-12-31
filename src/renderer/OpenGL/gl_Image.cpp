@@ -402,6 +402,24 @@ void idImage::UploadWholeImage( const idBinaryImage &im ) const {
 	}
 }
 
+// An OpenGL driver moves textures that do not fit by itself and says nothing.
+bool R_ImageVideoMemory( int64 &usedBytes, int64 &limitBytes ) {
+	return false;
+}
+
+bool R_ImageReclaimVideoMemory() {
+	return false;
+}
+
+// The driver keeps the data it is handed; there is no staging memory to run out of.
+bool idImage::UploadFailed() const {
+	return false;
+}
+
+bool idImage::StoredReduced() const {
+	return false;
+}
+
 /*
 ========================
 idImage::SetPixel

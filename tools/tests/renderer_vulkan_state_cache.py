@@ -13,6 +13,7 @@ native C++ test binary and verifies:
 """
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -30,6 +31,8 @@ HARNESS = r'''
 typedef uint32_t VkBool32;
 static const VkBool32 VK_FALSE = 0;
 static const VkBool32 VK_TRUE = 1;
+typedef uint64_t VkDeviceSize;
+typedef uintptr_t VkBuffer;
 typedef uintptr_t VkPipeline;
 typedef uintptr_t VkPipelineLayout;
 typedef uintptr_t VkDescriptorSet;
@@ -233,11 +236,58 @@ static void TestSeparateStencilFacesAndRollback() {
 	assert( offStats.imgMemoHits == 0 );
 }
 
+// Whatever is bound and drawn, a surface must read the bytes its streams start at.
+static void TestTriStreamBinds() {
+	const VkBuffer ring = 0x501, resident = 0x502, ringIndexes = 0x503, residentIndexes = 0x504;
+	struct { VkBuffer vb; VkDeviceSize vbo; VkBuffer ib; VkDeviceSize ibo; } surfs[] = {
+		{ resident, 0, residentIndexes, 0 },
+		{ resident, 6400, residentIndexes, 1200 },
+		{ resident, 6400, residentIndexes, 1200 },			// the next stage of the same surface
+		{ resident, 64, ringIndexes, 36 },					// streamed indexes over a resident stream
+		{ ring, 128, ringIndexes, 4 },
+		{ ring, 100, ringIndexes, 6 },						// off the vertex and index grids
+		{ ring, 192, ringIndexes, 8 },
+		{ resident, 64ull * 0x80000000ull, residentIndexes, 4ull * 0x100000000ull },	// out of the draw's range
+		{ resident, 64ull * 0x7FFFFFFFull, residentIndexes, 4ull * 0xFFFFFFFFull },
+	};
+	int binds[ 2 ] = { 0, 0 };
+	for ( int rebase = 0; rebase < 2; ++rebase ) {
+		vkTriStreamBinds_t streams( rebase != 0 );
+		VkBuffer vb = 0, ib = 0;
+		VkDeviceSize vbo = ~0ull, ibo = ~0ull;
+		for ( const auto &surf : surfs ) {
+			const int need = streams.Next( surf.vb, surf.vbo, 64, surf.ib, surf.ibo, 4 );
+			if ( need & vkTriStreamBinds_t::BIND_VERTEX ) {
+				vb = streams.vertexBuffer;
+				vbo = streams.vertexBindOffset;
+				++binds[ rebase ];
+			}
+			if ( need & vkTriStreamBinds_t::BIND_INDEX ) {
+				ib = streams.indexBuffer;
+				ibo = streams.indexBindOffset;
+				++binds[ rebase ];
+			}
+			assert( vb == surf.vb && vbo + 64ull * streams.vertexOffset == surf.vbo && streams.vertexOffset >= 0 );
+			assert( ib == surf.ib && ibo + 4ull * streams.firstIndex == surf.ibo );
+			assert( rebase || ( streams.vertexOffset == 0 && streams.firstIndex == 0 ) );
+		}
+	}
+	assert( binds[ 0 ] == 16 && binds[ 1 ] == 12 );
+	// A row of resident surfaces costs one bind of each buffer.
+	vkTriStreamBinds_t row( true );
+	int rowBinds = 0;
+	for ( int i = 0; i < 100; ++i ) {
+		rowBinds += row.Next( resident, i * 640ull, 64, residentIndexes, i * 60ull, 4 ) != 0;
+	}
+	assert( rowBinds == 1 && row.vertexOffset == 990 && row.firstIndex == 1485 );
+}
+
 int main() {
+	TestTriStreamBinds();
 	TestHierarchyAndBaseline();
 	TestPipelineDescriptorsAndImageMemo();
 	TestSeparateStencilFacesAndRollback();
-	std::printf( "VulkanStateCache native tests: hierarchy, baseline, descriptors, stencil faces, rollback passed\n" );
+	std::printf( "VulkanStateCache native tests: hierarchy, baseline, descriptors, stencil faces, stream binds, rollback passed\n" );
 	return 0;
 }
 '''
@@ -260,6 +310,39 @@ def verify_source_contracts() -> None:
 		if needle not in executor:
 			raise AssertionError(f'Missing {needle!r} ({ctx}) in vk_GuiExecutor.cpp')
 
+	# The wrappers run several thousand times a frame: they take both cvars as
+	# the frame began instead of reading them again.
+	for needle in ('vkExec.stateCacheOn = r_vkStateCache.GetBool();', 'vkExec.resourceProfileOn = r_vkResourceProfile.GetBool();'):
+		if needle not in executor:
+			raise AssertionError(f'Missing {needle!r} at frame begin in vk_GuiExecutor.cpp')
+	for first, last in (
+		('static ID_INLINE void VK_Exec_CmdBindVertexBuffer(', 'bool VK_Exec_BindTriGeometry('),
+		('void VK_Exec_SetScissorClampedCached(', 'VkRect2D VK_Exec_ComputeScissorRect('),
+	):
+		wrappers = executor[executor.index(first):executor.index(last)]
+		if 'GetBool()' in wrappers:
+			raise AssertionError(f'a wrapper between {first!r} and {last!r} reads a cvar')
+
+	# A base vertex moves every per-vertex stream, so only the item recorders,
+	# which bind one, may use it. Each draws with what the streams ask for.
+	for source, name in (
+		(executor, 'static void VK_Exec_RecordDepthItems('),
+		(interactions, 'static void VK_Inter_RecordItems('),
+		(shadow, 'static void VK_ShadowMap_RecordProjectedItems('),
+		(shadow, 'static void VK_ShadowMap_RecordPointCasters('),
+	):
+		body = source[source.index(name):]
+		body = body[:body.index('\n}\n')]
+		if 'VK_Exec_CmdBindTriStreams( cmd, streams,' not in body or 'vkCmdBindVertexBuffers' in body:
+			raise AssertionError(f'{name} must bind through VK_Exec_CmdBindTriStreams')
+		if body.count('vkCmdDrawIndexed(') != 1 or 'streams.firstIndex, streams.vertexOffset, 0 );' not in body:
+			raise AssertionError(f'{name} must draw from the place VK_Exec_CmdBindTriStreams gave')
+
+	# The caster is culled before its geometry is resolved, which can stream it.
+	staging = shadow[shadow.index('auto appendProjChain = [&]('):]
+	if not 0 < staging.index('VK_ShadowMap_CasterOutsideCascade(') < staging.index('VK_Exec_ResolveTriGeometry('):
+		raise AssertionError('projected casters must be culled before their geometry is resolved')
+
 	for needle, ctx in (
 		('VK_Exec_CmdBindDescriptorSetsStaticPrefix(', 'interactions use static-prefix descriptor cache'),
 		('VK_Exec_ImageDescriptorMemoized(', 'interactions memoize material image descriptors'),
@@ -272,22 +355,25 @@ def verify_source_contracts() -> None:
 	# The chain's closing depth-bounds disable must reach the cache that its
 	# per-surface enable went through; a raw disable leaves the cache believing
 	# the test is on, so the next chain's and shadow pass's enable are skipped.
-	chain_start = interactions.find('static void VK_DrawInteractionChain(')
+	# The chain walk and the clustered pass's leftovers share that ending.
+	if interactions.count('VK_Inter_BeginChainDepthBounds( ') != 3 or interactions.count('VK_Inter_EndChainDepthBounds();') != 2:
+		raise AssertionError('every walk that sets depth bounds up must end through VK_Inter_EndChainDepthBounds')
+	chain_start = interactions.find('static void VK_Inter_EndChainDepthBounds( void ) {')
 	chain_end = interactions.find('\n}\n', chain_start)
 	if chain_start < 0 or chain_end < 0:
-		raise AssertionError('VK_DrawInteractionChain not found in vk_Interactions.cpp')
+		raise AssertionError('VK_Inter_EndChainDepthBounds not found in vk_Interactions.cpp')
 	chain = interactions[chain_start:chain_end]
 	if 'vkCmdSetDepthBoundsTestEnable(' in chain:
-		raise AssertionError('VK_DrawInteractionChain must not bypass the state cache with a raw depth-bounds enable')
+		raise AssertionError('VK_Inter_EndChainDepthBounds must not bypass the state cache with a raw depth-bounds enable')
 	if 'VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );' not in chain:
-		raise AssertionError('VK_DrawInteractionChain must disable depth bounds through VK_Exec_CmdSetDepthBoundsTestEnable')
+		raise AssertionError('VK_Inter_EndChainDepthBounds must disable depth bounds through VK_Exec_CmdSetDepthBoundsTestEnable')
 
 	if 'VK_Exec_CmdSetFrontFace( cmd,' not in hooks:
 		raise AssertionError('vkSurfaceWinding_t must route front face through VK_Exec_CmdSetFrontFace')
 
 	for needle, ctx in (
 		('static idCVar r_vkShadowComposeDirtyRect( "r_vkShadowComposeDirtyRect", "1",', 'r_vkShadowComposeDirtyRect defaults on'),
-		('VK_ShadowMap_DestroyComposeTiles();', 'compose tiles torn down with projected cache'),
+		('VK_ShadowMap_DestroyComposeTiles( deferDestroy );', 'compose tiles torn down with projected cache'),
 		('VK_Exec_RefreshShadowMomentSets( vkShadow.composeTiles[ i ].sets );', 'compose tiles follow moment atlas'),
 		('VK_ShadowMap_CopyDepthRects(', 'dirty-rect restore uses batched image copy'),
 		('vkCmdSetScissor( cmd, 0, 1, &newCascadeRects[ c ] );', 'compose draw scissor matches recorded dirty rect'),
@@ -296,8 +382,69 @@ def verify_source_contracts() -> None:
 			raise AssertionError(f'Missing {needle!r} ({ctx}) in vk_ShadowMap.cpp')
 
 
+def verify_recording_contracts() -> None:
+	"""Rules of the parallel recording (VK-09) that no picture would show broken."""
+	def body(path: str, signature: str) -> str:
+		text = (ROOT / 'src/renderer/Vulkan' / path).read_text(encoding='utf-8')
+		start = text.index(signature)
+		return text[start:text.index('\n}\n', start)]
+
+	def require(condition: bool, message: str) -> None:
+		if not condition:
+			raise AssertionError(message)
+
+	# r_vkParallelRecord 0 has to reach every pass, the GPU-driven one included.
+	flush = body('vk_ShadowMap.cpp', 'static void VK_ShadowMap_FlushProjectedSegmentParallel(')
+	require('VK_Device_ParallelRecordActive()' in flush[flush.index('const bool useParallel ='):],
+		'the projected caster flush must record inline while r_vkParallelRecord is 0')
+	workers = body('VulkanDevice.cpp', 'int VK_Device_ParallelRecordMaxWorkers(')
+	require('if ( !VK_Device_ParallelRecordActive() ) {\n\t\treturn 0;' in workers,
+		'no pass gets workers while r_vkParallelRecord is 0')
+	require('GetParallelWorkerCountForLane( JOB_LANE_FOREGROUND ) + 1' in workers,
+		'a pass must not get more buckets than there are threads to record them')
+
+	# Other threads read the counters, and a declined pass counts once.
+	acquire = body('VulkanDevice.cpp', 'bool VK_Device_AcquireWorkerSecondaryCmds(')
+	lock = acquire.index('std::lock_guard<std::mutex> lock( vkProfilerStatsMutex );')
+	require('vkParallelStats.' not in acquire[:lock], 'recording counters must be written under their lock')
+	require('fallbacksCapacity' not in acquire, 'the caller counts a capacity fallback, not the pool')
+	for signature in ('void VK_Device_RecordParallelPassStats(', 'void VK_Device_RecordParallelPassTimes(',
+			'void VK_Device_NoteParallelFallback('):
+		note = body('VulkanDevice.cpp', signature)
+		require(note.index('vkProfilerStatsMutex') < note.index('vkParallelStats.'), f'{signature} must take the lock first')
+
+	# Interactions are captured per run of lights between two stencil lights.
+	lights = body('vk_Interactions.cpp', 'void VK_Interactions_DrawLights(')
+	require(lights.count('interPass.parallelCapture = captureLight( vLight );') == 2
+		and 'interPass.parallelCapture = parallelInteractionsEnabled' not in lights,
+		'every light must ask whether its run is long enough to be captured')
+
+	# The prepass gate looks at the phase it is about to record.
+	depth = body('vk_GuiExecutor.cpp', 'static bool VK_Exec_FillDepthPhaseParallel(')
+	require('if ( phaseSurfs < minDraws ) {' in depth and 'numDrawSurfs < minDraws' not in depth,
+		"the depth fill must compare the phase's own surfaces with the threshold")
+
+	# A shared light block is only good while its slice of the ring is: every
+	# place that rewinds the ring forgets it.
+	executor = (ROOT / 'src/renderer/Vulkan/vk_GuiExecutor.cpp').read_text(encoding='utf-8')
+	rewinds = re.findall(r'uniformRings\[[^\]]*\]\.cursor = [^;]*;\s*([^;]*;)', executor)
+	require(len(rewinds) == 3 and all(line == 'vkExec.sharedUniformBytes = 0;' for line in rewinds),
+		'a uniform ring rewind must drop the shared light block')
+
+	# Materials without custom lighting never walk their stages for it, and no
+	# draw takes the lock around the program names.
+	single = body('vk_Interactions.cpp', 'static void VK_CreateSingleDrawInteractions(')
+	require(single.count('HasActiveCustomGLSLLighting(') == 1 and '\t\tif ( hasCustomLighting ) {' in single,
+		'the custom-lighting stage walk must be skipped for materials without any')
+	for path in ('vk_Interactions.cpp', 'vk_GuiExecutor.cpp'):
+		source = (ROOT / 'src/renderer/Vulkan' / path).read_text(encoding='utf-8')
+		require('VK_MaterialPrograms_StageFamily( newStage )' in source and 'R_GetGLSLProgramFamily(' not in source,
+			f'{path} must take the program family from the validated stage')
+
+
 def main() -> None:
 	verify_source_contracts()
+	verify_recording_contracts()
 	compiler = next((path for name in ('clang++', 'g++', 'c++') if (path := shutil.which(name))), None)
 	if not compiler:
 		raise RuntimeError('C++ compiler required')

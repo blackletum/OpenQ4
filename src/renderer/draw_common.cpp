@@ -188,8 +188,6 @@ static bool RB_MaterialUsesCurrentRender( const idMaterial *material ) {
 	return false;
 }
 
-static idCVar r_postProcessCaptureOnDemand( "r_postProcessCaptureOnDemand", "1", CVAR_RENDERER | CVAR_BOOL,
-	"copy the view into _currentRender for a post-process pass only when a material in the pass samples it; 0 = copy it for every post-process pass" );
 static idCVar r_lightGridDepthOnDemand( "r_lightGridDepthOnDemand", "1", CVAR_RENDERER | CVAR_BOOL,
 	"copy the depth buffer for the light grid pass only in a 3D view of a world with a light grid, and keep that copy across the fog pass; 0 = copy it in every view and again after fog" );
 

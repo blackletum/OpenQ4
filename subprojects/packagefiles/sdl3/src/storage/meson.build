@@ -1,3 +1,3 @@
 subdir('generic')
 
-sources += files('SDL_storage.c')
+sources += files('SDL_jailedstorage.c', 'SDL_storage.c')

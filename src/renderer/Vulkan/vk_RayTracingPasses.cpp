@@ -21,6 +21,7 @@
 #pragma hdrstop
 
 #include "../tr_local.h"
+#include "../ImageDemandLoad.h"
 
 #undef snprintf
 #undef vsnprintf
@@ -648,7 +649,7 @@ static void VK_RT_DestroyEyeTargets( vkRTEyeHistory_t &eye, int eyeIdx, bool def
 static void VK_RT_DestroyTargets( bool defer = false ) {
 	if ( !defer && vkCtx.device != VK_NULL_HANDLE
 			&& ( vkRTPass.width > 0 || !vkRTDeferredPassImgs.empty() || !vkRTDeferredPassBufs.empty() ) ) {
-		vkDeviceWaitIdle( vkCtx.device );
+		(void)VK_Device_WaitIdle( "ray tracing targets" );
 	}
 	VK_RT_DestroyEyeTargets( vkRTPass.eyes[ 0 ], 0, defer );
 	VK_RT_DestroyEyeTargets( vkRTPass.eyes[ 1 ], 1, defer );
@@ -2610,6 +2611,9 @@ bool VK_RT_RenderGBuffer( const viewDef_t *viewDef ) {
 					|| mc.weaponDepthHack != ds->space->weaponDepthHack
 					|| mc.isDecal != isDecalDraw ) {
 				VK_RT_ExtractGBufMaterial( ds, mat, isDecalDraw, mc );
+				for ( idImage *image : { mc.diffImg, mc.bumpImg, mc.specImg, mc.emisImg, mc.blendDiffImg, mc.blendBumpImg } ) {
+					R_ImageDemand_Resolve( image, viewDef );
+				}
 				mc.sets[ 0 ] = ( mc.diffImg == globalImages->whiteImage ) ? whiteSet
 					: VK_Exec_ImageDescriptor( mc.diffImg->GetDeviceHandle(), true );
 				mc.sets[ 1 ] = ( mc.bumpImg == globalImages->flatNormalMap ) ? flatNormSet

@@ -84,7 +84,7 @@ FATAL_PATTERNS = {
     "fatal": re.compile(r"\bFatal Error\b|^[ \t]*(?:\*+[ \t]*)?FATAL[ \t]*:", re.IGNORECASE | re.MULTILINE),
     "engineError": re.compile(r"^[ \t]*(?:\*+[ \t]*)?ERROR(?:[ \t]*:|[ \t]*$)", re.MULTILINE),
     "shaderFailure": re.compile(r"(shader compile|program link).*(failed|error)|failed to compile", re.IGNORECASE),
-    "vulkanValidation": re.compile(r"\bVulkan validation:|\bVUID-[A-Za-z0-9_.-]+\b", re.IGNORECASE),
+    "vulkanValidation": re.compile(r"Vulkan validation:|\bVUID-[A-Za-z0-9_.-]+\b", re.IGNORECASE),
     "graphicsError": re.compile(r"\bGL_(?:INVALID_[A-Z_]+|OUT_OF_MEMORY|CONTEXT_LOST)\b|OpenGL\s+error", re.IGNORECASE),
 }
 RUNTIME_WINDOW_MODE_PATTERN = re.compile(

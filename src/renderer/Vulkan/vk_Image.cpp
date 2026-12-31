@@ -80,6 +80,10 @@ Image table
 ====================
 */
 static vkImageEntry_t vkImages[ VK_MAX_IMAGES ];
+// Every slot below this one is taken, so the search for the lowest free slot
+// starts here. A level load would otherwise walk all its earlier images again
+// for each new one.
+static int vkImageFirstFree = 0;
 static std::atomic<unsigned int> vkImageGenerationCounter( 1 );
 static bool vkImageTableWarned = false;
 
@@ -121,6 +125,12 @@ static void VK_Image_InitSplitResizeCache( void ) {
 
 static void VK_Image_ReleaseCubeAttachmentViews( vkImageEntry_t &entry, bool defer );
 
+// The only way a slot in use becomes free again.
+static void VK_Image_FreeSlot( vkImageEntry_t &entry ) {
+	memset( &entry, 0, sizeof( entry ) );
+	vkImageFirstFree = Min( vkImageFirstFree, static_cast<int>( &entry - vkImages ) );
+}
+
 static void VK_Image_EvictSplitResizeSlot( int idx ) {
 	vkSplitResizeSlot_t &slot = vkSplitResizeCache[ idx ];
 	if ( slot.texnum != VK_SPLIT_RESIZE_NONE && slot.texnum < VK_MAX_IMAGES && vkImages[ slot.texnum ].inUse ) {
@@ -128,7 +138,8 @@ static void VK_Image_EvictSplitResizeSlot( int idx ) {
 		VK_Image_ReleaseCubeAttachmentViews( entry, true );
 		VK_Device_DeferDestroy( entry.image, entry.view, VK_NULL_HANDLE, entry.allocation,
 				entry.attachmentView != entry.view ? entry.attachmentView : VK_NULL_HANDLE );
-		memset( &entry, 0, sizeof( entry ) );
+		VK_Image_FreeSlot( entry );
+		vkImageTableWarned = false;
 	}
 	slot.owner = NULL;
 	slot.texnum = VK_SPLIT_RESIZE_NONE;
@@ -251,9 +262,10 @@ bool VK_Image_TableExhausted( void ) {
 }
 
 static int VK_Image_AllocSlot( void ) {
-	for ( int i = 0; i < VK_MAX_IMAGES; i++ ) {
+	for ( int i = vkImageFirstFree; i < VK_MAX_IMAGES; i++ ) {
 		if ( !vkImages[ i ].inUse ) {
 			vkImageTableWarned = false;
+			vkImageFirstFree = i;	// the caller may still fail and leave it free
 			return i;
 		}
 	}
@@ -369,6 +381,10 @@ static bool VK_Image_GetFormatInfo( const idImageOpts &opts,
 		case FMT_RGBA16F:
 			info.format = VK_FORMAT_R16G16B16A16_SFLOAT;
 			info.bytesPerBlock = 8;
+			break;
+		case FMT_R11G11B10F:
+			info.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+			info.bytesPerBlock = 4;
 			break;
 		case FMT_DEPTH:
 			info.format = VK_FORMAT_D32_SFLOAT;
@@ -1014,7 +1030,7 @@ void VK_Image_ShutdownAll( void ) {
 		if ( vkImages[ i ].image != VK_NULL_HANDLE && vkCtx.allocator != NULL ) {
 			vmaDestroyImage( vkCtx.allocator, vkImages[ i ].image, vkImages[ i ].allocation );
 		}
-		memset( &vkImages[ i ], 0, sizeof( vkImages[ i ] ) );
+		VK_Image_FreeSlot( vkImages[ i ] );
 	}
 	VK_Image_ReleaseResolveScratch( false );
 	VK_Image_ReleaseDepthResolveScratch( false );
@@ -1046,7 +1062,7 @@ void idImage::PurgeImage( void ) {
 		VK_Image_ReleaseCubeAttachmentViews( *entry, true );
 		VK_Device_DeferDestroy( entry->image, entry->view, VK_NULL_HANDLE, entry->allocation,
 				entry->attachmentView != entry->view ? entry->attachmentView : VK_NULL_HANDLE );
-		memset( entry, 0, sizeof( *entry ) );
+		VK_Image_FreeSlot( *entry );
 		vkImageTableWarned = false;
 	}
 	texnum = TEXTURE_NOT_LOADED;
@@ -1181,8 +1197,11 @@ static int VK_Image_ChooseDroppedLevels( VkDeviceSize usage, VkDeviceSize limit,
 // The largest device-local heap, which is where VMA places sampled images.
 // With VK_EXT_memory_budget the usage and budget come from the driver and
 // count every allocation the process made; without it VMA reports its own
-// allocations against 80% of the heap.
-static bool VK_Image_DeviceLocalBudget( VkDeviceSize &usage, VkDeviceSize &limit, VkDeviceSize &budget ) {
+// allocations against 80% of the heap. Usage counts whole memory blocks; spare
+// is the free space inside them, which an allocation can take without the
+// process using any more memory.
+static bool VK_Image_DeviceLocalBudget( VkDeviceSize &usage, VkDeviceSize &limit, VkDeviceSize &budget,
+		VkDeviceSize *spare = NULL ) {
 	const VkPhysicalDeviceMemoryProperties *properties = NULL;
 	if ( vkCtx.allocator == NULL ) {
 		return false;
@@ -1206,6 +1225,10 @@ static bool VK_Image_DeviceLocalBudget( VkDeviceSize &usage, VkDeviceSize &limit
 	}
 	usage = budgets[ heap ].usage;
 	budget = budgets[ heap ].budget;
+	if ( spare != NULL ) {
+		const VmaStatistics &held = budgets[ heap ].statistics;
+		*spare = Min( usage, held.blockBytes - Min( held.blockBytes, held.allocationBytes ) );
+	}
 	const int limitMiB = r_vkTextureMemoryLimit.GetInteger();
 	limit = limitMiB > 0 ? (VkDeviceSize)limitMiB << 20 : budget / 10 * 9;
 	return true;
@@ -1216,12 +1239,65 @@ bool VK_Image_GetDeviceLocalBudget( VkDeviceSize &usage, VkDeviceSize &limit, Vk
 	return VK_Image_DeviceLocalBudget( usage, limit, budget );
 }
 
-static int VK_Image_BudgetDroppedLevels( const vkFormatInfo_t &info, int width, int height, int levels, int layers ) {
-	VkDeviceSize usage = 0, limit = 0, budget = 0;
-	if ( !VK_Image_DeviceLocalBudget( usage, limit, budget ) ) {
+bool R_ImageVideoMemory( int64 &usedBytes, int64 &limitBytes ) {
+	VkDeviceSize usage = 0, limit = 0, budget = 0, spare = 0;
+	if ( !vkCtx.initialized || !VK_Image_DeviceLocalBudget( usage, limit, budget, &spare ) || limit == 0 ) {
+		return false;
+	}
+	// what purging a texture lowers, whether or not its block goes with it
+	usedBytes = (int64)( usage - spare );
+	limitBytes = (int64)limit;
+	return true;
+}
+
+/*
+====================
+R_ImageReclaimVideoMemory
+
+The memory of purged images comes back when the frame slot they were purged in
+comes round again. Where nothing is being recorded (a level load) that can
+happen now. Returns false inside a frame.
+====================
+*/
+bool R_ImageReclaimVideoMemory( void ) {
+	R_RenderThread_Sync( "image" );
+	if ( !vkCtx.initialized || vkCtx.presentationBlocked || VK_GuiExecutor_FrameIsOpen() ) {
+		return false;
+	}
+	VK_Device_FlushUploadBatch();
+	VK_Device_WaitUploadBatch();
+	extern void VK_Device_WaitIdleForTiming( void );	// VulkanDevice.cpp
+	VK_Device_WaitIdleForTiming();
+	if ( vkCtx.presentationBlocked ) {
+		return false;
+	}
+	for ( int i = 0; i < VK_FRAMES_IN_FLIGHT; i++ ) {
+		VK_Device_FlushDeferredDestroys( i );
+	}
+	return true;
+}
+
+// Textures kept from an earlier level (com_levelLoadAssetRetentionMB) are the
+// first to go when video memory or the image table runs out. Returns whether
+// that freed memory for an allocation made now.
+static bool VK_Image_ReleaseRetained( const char *reason ) {
+	return globalImages->EvictRetainedLruImages( reason ) > 0 && R_ImageReclaimVideoMemory();
+}
+
+// Levels to drop from a texture that finds room in the memory blocks already
+// held, and from one that needs a new block. An earlier level leaves its blocks
+// partly empty when its textures go, and they stay allocated: counting them as
+// full took the detail from every texture of the next level while hundreds of
+// megabytes in them were free.
+static int VK_Image_BudgetDroppedLevels( const vkFormatInfo_t &info, int width, int height, int levels, int layers,
+		int &droppedInNewBlock ) {
+	VkDeviceSize usage = 0, limit = 0, budget = 0, spare = 0;
+	droppedInNewBlock = 0;
+	if ( !VK_Image_DeviceLocalBudget( usage, limit, budget, &spare ) ) {
 		return 0;
 	}
-	return VK_Image_ChooseDroppedLevels( usage, limit, info, width, height, levels, layers );
+	droppedInNewBlock = VK_Image_ChooseDroppedLevels( usage, limit, info, width, height, levels, layers );
+	return VK_Image_ChooseDroppedLevels( usage - spare, limit, info, width, height, levels, layers );
 }
 
 static void VK_Image_NoteBudgetReduction( const vkFormatInfo_t &info, int width, int height, int levels,
@@ -1243,13 +1319,13 @@ static void VK_Image_NoteBudgetReduction( const vkFormatInfo_t &info, int width,
 }
 
 void VK_Image_PrintTextureBudget( void ) {
-	VkDeviceSize usage = 0, limit = 0, budget = 0;
-	if ( !VK_Image_DeviceLocalBudget( usage, limit, budget ) ) {
+	VkDeviceSize usage = 0, limit = 0, budget = 0, spare = 0;
+	if ( !VK_Image_DeviceLocalBudget( usage, limit, budget, &spare ) ) {
 		return;
 	}
-	common->Printf( "Vulkan textures: device-local %.1f of %.1f MiB limit (%s, budget %.1f MiB); %d reduced to fit "
-			"video memory (%.1f MiB instead of %.1f MiB)\n",
-			(double)usage / ( 1024.0 * 1024.0 ), (double)limit / ( 1024.0 * 1024.0 ),
+	common->Printf( "Vulkan textures: device-local %.1f (%.1f free in its blocks) of %.1f MiB limit (%s, budget %.1f MiB); "
+			"%d reduced to fit video memory (%.1f MiB instead of %.1f MiB)\n",
+			(double)usage / ( 1024.0 * 1024.0 ), (double)spare / ( 1024.0 * 1024.0 ), (double)limit / ( 1024.0 * 1024.0 ),
 			r_vkTextureMemoryLimit.GetInteger() > 0 ? "r_vkTextureMemoryLimit" : "90% of budget",
 			(double)budget / ( 1024.0 * 1024.0 ), vkTextureBudgetStats.reducedImages,
 			(double)vkTextureBudgetStats.allocatedBytes / ( 1024.0 * 1024.0 ),
@@ -1292,6 +1368,11 @@ bool idImage::ReadLevelBytes( int level, idList<byte> &bytes, bool decodeRGBA8 )
 		return false;
 	}
 	return VK_Exec_ReadImageLevel( this, level, (int)levelBytes, bytes );
+}
+
+// The folders of the stock light images (R_IsQ4LightImageNamespace).
+static bool VK_Image_InLightNamespace( const char *name ) {
+	return idStr::Icmpn( name, "lights/", 7 ) == 0 || idStr::Icmpn( name, "gfx/lights/", 11 ) == 0;
 }
 
 /*
@@ -1398,8 +1479,12 @@ void idImage::AllocImage( void ) {
 			&& numMips > 1 && ( opts.textureType == TT_2D || opts.textureType == TT_CUBIC )
 			&& ( usage == TD_DIFFUSE || usage == TD_SPECULAR || usage == TD_BUMP || usage == TD_DEFAULT
 				|| usage == TD_HIGH_QUALITY || usage == TD_PBR_COLOR || usage == TD_MATERIAL_DATA );
+	int droppedInNewBlock = 0;
 	int droppedLevels = budgetReducible
-			? VK_Image_BudgetDroppedLevels( info, opts.width, opts.height, numMips, numLayers ) : 0;
+			? VK_Image_BudgetDroppedLevels( info, opts.width, opts.height, numMips, numLayers, droppedInNewBlock ) : 0;
+	if ( droppedLevels > 0 && VK_Image_ReleaseRetained( "texture memory limit" ) ) {
+		droppedLevels = VK_Image_BudgetDroppedLevels( info, opts.width, opts.height, numMips, numLayers, droppedInNewBlock );
+	}
 
 	VkImageCreateInfo ici;
 	memset( &ici, 0, sizeof( ici ) );
@@ -1420,12 +1505,29 @@ void idImage::AllocImage( void ) {
 	if ( isDepth && samples == VK_SAMPLE_COUNT_1_BIT && !isCube && !isVolume ) {
 		VK_Device_ApplyAsyncComputeImageSharing( ici, asyncComputeFamilies );
 	}
+	// What a light projects: its cookie, its falloff or a profile table, and
+	// the small generated images (white, no falloff) that stand in for them.
+	// Any other image may be in a light material as well: a "highquality" hint
+	// changes the usage of a cookie, which its name still gives away, and a map's
+	// own materials name block compressed images, which have no further
+	// compression that a GPU would drop when queues share them.
+	const bool lightImage = !isDepth && !isCube && !isLayered
+			&& ( info.blockDim > 1 || VK_Image_InLightNamespace( GetName() )
+				|| usage == TD_LIGHT || usage == TD_LOOKUP_TABLE_MONO || usage == TD_LOOKUP_TABLE_ALPHA
+				|| usage == TD_LOOKUP_TABLE_RGB1 || usage == TD_LOOKUP_TABLE_RGBA
+				|| ( !IsFileBacked() && opts.width * opts.height <= 64 * 64 ) );
+	if ( lightImage ) {
+		VK_Device_ApplyVolumetricImageSharing( ici, asyncComputeFamilies );
+	}
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
 	vaci.usage = VMA_MEMORY_USAGE_AUTO;
 
-	const int slot = VK_Image_AllocSlot();
+	int slot = VK_Image_AllocSlot();
+	if ( slot < 0 && globalImages->EvictRetainedLruImages( "image table full" ) > 0 ) {
+		slot = VK_Image_AllocSlot();
+	}
 	if ( slot < 0 ) {
 		return;
 	}
@@ -1433,6 +1535,7 @@ void idImage::AllocImage( void ) {
 	memset( &entry, 0, sizeof( entry ) );
 
 	VkResult imageResult;
+	bool releasedRetained = false;
 	while ( true ) {
 		if ( droppedLevels > 0 ) {
 			// A reduced texture is only ever sampled: it is never a render
@@ -1442,10 +1545,20 @@ void idImage::AllocImage( void ) {
 			ici.extent.height = (uint32_t)Max( 1, opts.height >> droppedLevels );
 			ici.mipLevels = (uint32_t)( numMips - droppedLevels );
 		}
+		// More detail than the limit has room for in a new block: only where the
+		// blocks already held have room.
+		const bool withinHeldBlocks = droppedLevels < droppedInNewBlock;
+		vaci.flags = withinHeldBlocks ? VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT : 0;
 		imageResult = vmaCreateImage( vkCtx.allocator, &ici, &vaci, &entry.image, &entry.allocation, NULL );
+		if ( imageResult == VK_ERROR_OUT_OF_DEVICE_MEMORY && !releasedRetained ) {
+			releasedRetained = true;
+			if ( VK_Image_ReleaseRetained( "out of video memory" ) ) {
+				continue;
+			}
+		}
 		// Out of memory: a reducible texture tries again one level smaller.
 		if ( imageResult == VK_SUCCESS || !budgetReducible || droppedLevels + 1 >= numMips
-				|| ( imageResult != VK_ERROR_OUT_OF_DEVICE_MEMORY && imageResult != VK_ERROR_OUT_OF_HOST_MEMORY ) ) {
+				|| ( !withinHeldBlocks && imageResult != VK_ERROR_OUT_OF_DEVICE_MEMORY && imageResult != VK_ERROR_OUT_OF_HOST_MEMORY ) ) {
 			break;
 		}
 		droppedLevels++;
@@ -1508,6 +1621,7 @@ void idImage::AllocImage( void ) {
 	entry.numMips = (int)ici.mipLevels;
 	entry.droppedLevels = droppedLevels;
 	entry.numLayers = numLayers;
+	entry.sharedWithCompute = lightImage && VK_Device_ShadowMapsSharedWithCompute();
 	entry.isCube = isCube;
 	entry.viewType = viewType;
 	entry.depth = isVolume ? layeredDepth : 1;
@@ -1805,6 +1919,82 @@ static void VK_Image_RecordUpload( VkCommandBuffer cmd, void *user ) {
 	vkCmdPipelineBarrier2( cmd, &dep );
 }
 
+static idCVar r_vkStagingFailureTest( "r_vkStagingFailureTest", "0", CVAR_RENDERER | CVAR_INTEGER,
+	"diagnostic: fails the next N attempts to get staging memory for a texture upload, as a machine out of memory does",
+	0, 1000000 );
+
+/*
+====================
+VK_Image_AllocStaging
+
+Staging memory for one copy: a piece of the upload ring, or a buffer of its own
+(allocation is not NULL) when the copy is larger than the ring. Uploads that
+are already recorded own buffers of the second kind until the GPU is done with
+them, so an attempt that fails submits those, waits, and tries once more.
+====================
+*/
+static bool VK_Image_AllocStaging( VkDeviceSize bytes, VkDeviceSize alignment, VkBuffer &buffer,
+		VmaAllocation &allocation, VkDeviceSize &offset, void *&mapped, VkResult &result ) {
+	buffer = VK_NULL_HANDLE;
+	allocation = NULL;
+	offset = 0;
+	mapped = NULL;
+	result = VK_ERROR_OUT_OF_HOST_MEMORY;
+	for ( int attempt = 0; attempt < 2; attempt++ ) {
+		if ( attempt > 0 ) {
+			VK_Device_FlushUploadBatch();
+			VK_Device_WaitUploadBatch();
+			if ( vkCtx.presentationBlocked ) {
+				return false;	// the wait found the device lost
+			}
+		}
+		const int failures = r_vkStagingFailureTest.GetInteger();
+		if ( failures > 0 ) {
+			r_vkStagingFailureTest.SetInteger( failures - 1 );
+			continue;
+		}
+		if ( VK_Device_AllocUploadStaging( bytes, alignment, buffer, offset, mapped ) ) {
+			return true;
+		}
+		VkBufferCreateInfo bci;
+		memset( &bci, 0, sizeof( bci ) );
+		bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+		bci.size = bytes;
+		bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+		VmaAllocationCreateInfo vaci;
+		memset( &vaci, 0, sizeof( vaci ) );
+		vaci.usage = VMA_MEMORY_USAGE_AUTO;
+		vaci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+		VmaAllocationInfo stagingInfo;
+		result = vmaCreateBuffer( vkCtx.allocator, &bci, &vaci, &buffer, &allocation, &stagingInfo );
+		if ( result == VK_SUCCESS ) {
+			mapped = stagingInfo.pMappedData;
+			return true;
+		}
+		buffer = VK_NULL_HANDLE;
+		allocation = NULL;
+	}
+	return false;
+}
+
+// A copy that could not be made leaves undefined memory in the image. A device
+// that waits for its restart is not counted: the restart loads every image.
+static void VK_Image_NoteFailedUpload( vkImageEntry_t *entry ) {
+	if ( !vkCtx.presentationBlocked ) {
+		entry->uploadFailed = true;
+	}
+}
+
+bool idImage::UploadFailed() const {
+	const vkImageEntry_t *entry = VK_Image_GetEntry( texnum );
+	return entry != NULL && entry->uploadFailed;
+}
+
+bool idImage::StoredReduced() const {
+	const vkImageEntry_t *entry = VK_Image_GetEntry( texnum );
+	return entry != NULL && entry->droppedLevels > 0;
+}
+
 void idImage::SubImageUpload( int mipLevel, int x, int y, int z, int width, int height, const void *pic, int pixelPitch ) const {
 	renderImageOperation_t imageOperation( this, true, mipLevel, z, x == 0 && y == 0 ? width : 0, height );
 	if ( !imageOperation.Allowed() ) return;
@@ -1897,29 +2087,15 @@ void idImage::SubImageUpload( int mipLevel, int x, int y, int z, int width, int 
 	VmaAllocation stagingAlloc = NULL;
 	VkDeviceSize stagingBaseOffset = 0;
 	void *stagingMapped = NULL;
-	const bool usedRing = VK_Device_AllocUploadStaging( (VkDeviceSize)dataBytes, align,
-			staging, stagingBaseOffset, stagingMapped );
-	if ( !usedRing ) {
-		VkBufferCreateInfo bci;
-		memset( &bci, 0, sizeof( bci ) );
-		bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-		bci.size = dataBytes;
-		bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-		VmaAllocationCreateInfo vaci;
-		memset( &vaci, 0, sizeof( vaci ) );
-		vaci.usage = VMA_MEMORY_USAGE_AUTO;
-		vaci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-		VmaAllocationInfo stagingInfo;
-		const VkResult stagingResult = vmaCreateBuffer( vkCtx.allocator, &bci, &vaci, &staging, &stagingAlloc, &stagingInfo );
-		if ( stagingResult != VK_SUCCESS ) {
-			R_ImagePolicyObserveError( "Vulkan image resource creation failed", stagingResult );
-			common->Warning( "Vulkan: staging buffer creation failed (%d bytes)", (int)dataBytes );
-			return;
-		}
-		stagingMapped = stagingInfo.pMappedData;
-		stagingBaseOffset = 0;
+	VkResult stagingResult;
+	if ( !VK_Image_AllocStaging( (VkDeviceSize)dataBytes, align, staging, stagingAlloc, stagingBaseOffset,
+			stagingMapped, stagingResult ) ) {
+		R_ImagePolicyObserveError( "Vulkan image resource creation failed", stagingResult );
+		common->Warning( "Vulkan: staging buffer creation failed (%d bytes)", (int)dataBytes );
+		VK_Image_NoteFailedUpload( entry );
+		return;
 	}
+	const bool usedRing = stagingAlloc == NULL;
 	// Uncompressed sources are read row by row at their pitch; compressed ones
 	// (never pitched) are one run of whole blocks.
 	const size_t sourceTexelBytes = opts.format == FMT_RGB565 ? 2 : (size_t)info.bytesPerBlock;
@@ -1966,6 +2142,7 @@ void idImage::SubImageUpload( int mipLevel, int x, int y, int z, int width, int 
 					(int)flushResult );
 			VK_Device_DeferDestroy(
 					VK_NULL_HANDLE, VK_NULL_HANDLE, staging, stagingAlloc );
+			VK_Image_NoteFailedUpload( entry );
 			return;
 		}
 	}
@@ -2008,6 +2185,7 @@ void idImage::SubImageUpload( int mipLevel, int x, int y, int z, int width, int 
 		if ( !usedRing ) {
 			vmaDestroyBuffer( vkCtx.allocator, staging, stagingAlloc );
 		}
+		VK_Image_NoteFailedUpload( entry );
 		return;
 	}
 
@@ -2296,38 +2474,28 @@ void idImage::UploadWholeImage( const idBinaryImage &im ) const {
 		}
 	}
 
-	const bimageImage_t &firstImg = im.GetImageHeader( 0 );
-	renderImageOperation_t firstOp( this, true, firstImg.level, firstImg.destZ, firstImg.width, firstImg.height );
-	if ( !firstOp.Allowed() ) {
-		return;
-	}
 	entry->lastUploadSucceeded = false;
 
 	VkBuffer staging = VK_NULL_HANDLE;
 	VmaAllocation transientAlloc = NULL;
 	VkDeviceSize stagingBaseOffset = 0;
 	void *stagingMapped = NULL;
-	const bool usedRing = VK_Device_AllocUploadStaging( totalBytes, align, staging, stagingBaseOffset, stagingMapped );
+	VkResult stagingResult;
+	if ( !VK_Image_AllocStaging( totalBytes, align, staging, transientAlloc, stagingBaseOffset, stagingMapped, stagingResult ) ) {
+		// One level at a time needs far less: all but the largest fit in the
+		// ring, which exists already.
+		fallbackPerMip();
+		return;
+	}
+	const bool usedRing = transientAlloc == NULL;
 
-	if ( !usedRing ) {
-		VkBufferCreateInfo bci;
-		memset( &bci, 0, sizeof( bci ) );
-		bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-		bci.size = totalBytes;
-		bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-		VmaAllocationCreateInfo vaci;
-		memset( &vaci, 0, sizeof( vaci ) );
-		vaci.usage = VMA_MEMORY_USAGE_AUTO;
-		vaci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-		VmaAllocationInfo stagingInfo;
-		const VkResult stagingResult = vmaCreateBuffer( vkCtx.allocator, &bci, &vaci, &staging, &transientAlloc, &stagingInfo );
-		if ( stagingResult != VK_SUCCESS ) {
-			R_ImagePolicyObserveError( "Vulkan image resource creation failed", stagingResult );
-			common->Warning( "Vulkan: whole-image staging buffer creation failed (%llu bytes)", (unsigned long long)totalBytes );
-			return;
+	const bimageImage_t &firstImg = im.GetImageHeader( 0 );
+	renderImageOperation_t firstOp( this, true, firstImg.level, firstImg.destZ, firstImg.width, firstImg.height );
+	if ( !firstOp.Allowed() ) {
+		if ( !usedRing ) {
+			vmaDestroyBuffer( vkCtx.allocator, staging, transientAlloc );
 		}
-		stagingMapped = stagingInfo.pMappedData;
-		stagingBaseOffset = 0;
+		return;
 	}
 
 	byte *dstBase = static_cast<byte *>( stagingMapped );
@@ -2342,6 +2510,7 @@ void idImage::UploadWholeImage( const idBinaryImage &im ) const {
 			R_ImagePolicyObserveError( "Vulkan image staging flush failed", flushResult );
 			common->Warning( "Vulkan: whole-image staging flush failed (%d)", (int)flushResult );
 			VK_Device_DeferDestroy( VK_NULL_HANDLE, VK_NULL_HANDLE, staging, transientAlloc );
+			VK_Image_NoteFailedUpload( entry );
 			return;
 		}
 	}
@@ -2371,6 +2540,7 @@ void idImage::UploadWholeImage( const idBinaryImage &im ) const {
 		if ( !usedRing ) {
 			vmaDestroyBuffer( vkCtx.allocator, staging, transientAlloc );
 		}
+		VK_Image_NoteFailedUpload( entry );
 		return;
 	}
 
@@ -2414,6 +2584,34 @@ void idImage::SetTexParameters( void ) {
 		entry->sampler = sampler;
 		entry->generation = vkImageGenerationCounter.fetch_add( 1, std::memory_order_relaxed );
 	}
+}
+
+/*
+====================
+idImage::SwapStorage
+
+Descriptors, layouts and row order belong to the storage and follow it, so
+only the images' handles change hands. Render targets read the attachment
+views again at every bind.
+====================
+*/
+bool idImage::SwapStorage( idImage &other ) {
+	const vkImageEntry_t *a = VK_Image_GetEntry( texnum );
+	const vkImageEntry_t *b = VK_Image_GetEntry( other.texnum );
+	if ( a == NULL || b == NULL || a == b || opts.textureType != other.opts.textureType
+			|| opts.format != other.opts.format || opts.numLevels != other.opts.numLevels
+			|| a->format != b->format || a->usage != b->usage || a->samples != b->samples
+			|| a->width != b->width || a->height != b->height || a->depth != b->depth
+			|| a->numMips != b->numMips || a->numLayers != b->numLayers || a->viewType != b->viewType
+			|| a->droppedLevels != b->droppedLevels || a->sampler != b->sampler ) {
+		return false;
+	}
+	const unsigned int handle = texnum;
+	texnum = other.texnum;
+	other.texnum = handle;
+	storageGeneration++;
+	other.storageGeneration++;
+	return true;
 }
 
 /*

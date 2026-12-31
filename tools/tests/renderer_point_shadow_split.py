@@ -286,7 +286,7 @@ def split_script(vulkan: bool, modern: bool = False) -> Script:
         script.capture(f"{name}_volumetric_unshadowed", f"{TIER} 0", "r_volumetricDebug 2")
         script.add("r_volumetricDebug 0", "r_rendererFroxelVolumetrics 0", "wait 5")
         if vulkan:
-            script.capture(f"{name}_clustered_compose", "r_vkClusteredForwardPlus 1", f"{SPLIT} 0", settle=20)
+            script.capture(f"{name}_clustered_compose", "r_vkClusteredForwardPlus 2", f"{SPLIT} 0", settle=20)
             script.capture(f"{name}_clustered_split", f"{SPLIT} 1")
             script.add("r_vkClusteredForwardPlus 0", "wait 5")
         script.add(f"{SPLIT} 0")

@@ -8,7 +8,7 @@ This does not create a real window, drive input, qualify a compositor/monitor
 or prove renderer resource/present success. Legacy windowing source guards run
 separately.
 Video pin tests verify counted references, not SDL's real display-ID lifetime.
-Native Wayland's per-window mode emulation is modelled from SDL 3.4.18; no
+Native Wayland's per-window mode emulation is modelled from SDL-SZ; no
 compositor is qualified.
 The POD observes maximized geometry; it does not expose the compositor's hidden
 normal restore rectangle, so complete restore-rectangle fidelity is unqualified.
@@ -169,13 +169,13 @@ static bool SDL_MaximizeWindow(SDL_Window* value) {
     if(!Mutate("maximize"))return false;value->flags|=SDL_WINDOW_MAXIMIZED;return true;
 }
 static bool SDL_SetWindowBordered(SDL_Window* value,bool enabled) {
-    if(noBorders)return SDL_SetError("That operation is not supported"); // SDL 3.4.18 drivers without border control
+    if(noBorders)return SDL_SetError("That operation is not supported"); // SDL drivers without border control
     if(!Mutate("border"))return false;
     if(!silentBorder) { if(enabled)value->flags&=~SDL_WINDOW_BORDERLESS;else value->flags|=SDL_WINDOW_BORDERLESS; }return true;
 }
 static bool SDL_SetWindowPosition(SDL_Window* value,int x,int y) {
     if(!Mutate("position"))return false;if(silentMove)return true;
-    // SDL 3.4.18 native Wayland records the display, then refuses to move a
+    // SDL native Wayland records the display, then refuses to move a
     // toplevel that is not fullscreen (Wayland_SetWindowPosition).
     if(wayland && !(value->flags&SDL_WINDOW_FULLSCREEN)) {
         if(x>=1000000)pendingDisplay=x-1000000;

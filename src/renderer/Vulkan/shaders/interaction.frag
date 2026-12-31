@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#define VK_INTERACTION_VARIANTS 1
 #include "../../PBRMath.h"
 
 // openQ4 Vulkan interaction pipeline â€” fragment stage (Phase F1).
@@ -79,7 +80,7 @@ vec3 SafeNormalize(vec3 value) {
 #include "enhanced_material.glsl"
 
 vec3 ApplyFlatDiffuseSweep(vec3 diffuse, float localZ) {
-    if (inter.flatDiffuseParams.x <= 0.0) {
+    if (!INTER_HAS(INTER_FLAT_DIFFUSE, inter.flatDiffuseParams.x > 0.0)) {
         return diffuse;
     }
     float height = clamp((localZ - inter.flatDiffuseParams.y)
@@ -127,7 +128,7 @@ float CelLadder(float value) {
 // Quantizes a light contribution without shifting its hue: the brightest
 // channel picks the band. Black and overbright pass through untouched.
 vec3 CelQuantizeLight(vec3 light) {
-    if (inter.celParams.x <= 0.5) {
+    if (!INTER_HAS(INTER_CEL, inter.celParams.x > 0.5)) {
         return light;
     }
 
@@ -141,7 +142,7 @@ vec3 CelQuantizeLight(vec3 light) {
 
 // Collapses the specular falloff into flat plateaus on the same ladder.
 float CelSpecularTerm(float term) {
-    if (inter.celParams.x <= 0.5 || inter.celParams.z <= 0.5) {
+    if (!INTER_HAS(INTER_CEL, inter.celParams.x > 0.5 && inter.celParams.z > 0.5)) {
         return term;
     }
 
@@ -154,32 +155,32 @@ layout(location = 1) out vec4 outPBRColor;
 #endif
 
 void main() {
-    PBRParallaxBegin(pc.d.x > 0.5);
-    float contactShadow = (ContactShadowsActive() && pc.a.z <= 0.5 && pc.d.x <= 1.5)
+    PBRParallaxBegin(INTER_NATIVE_PBR);
+    float contactShadow = (ContactShadowsActive() && pc.a.z <= 0.5 && !INTER_MODE_ABOVE(1.5))
         ? EvaluateContactShadow() : 1.0;
-    if (pc.d.x > 4.5) {
+    if (INTER_MODE_ABOVE(4.5)) {
         outColor = vec4(EvaluatePBRDebug(), PBRTransparentAlpha(vDiffuseTexCoord));
         return;
     }
-    if (pc.d.x > 3.5) {
+    if (INTER_MODE_ABOVE(3.5)) {
         outColor = vec4(EvaluatePBREnvironment(), PBRTransparentAlpha(vDiffuseTexCoord));
         return;
     }
     vec2 bumpTexCoord = vBumpTexCoord;
     vec2 diffuseTexCoord = vDiffuseTexCoord;
     vec2 specularTexCoord = vSpecularTexCoord;
-    if (pc.d.x > 2.5) {
+    if (INTER_MODE_ABOVE(2.5)) {
         // Emission is drawn once per surface in the ambient walk. An ordered
         // transparent draw still owes the frame its coverage, so it composites
         // black through the authored alpha instead of contributing nothing.
         outColor = vec4(0.0, 0.0, 0.0, PBRTransparentAlpha(diffuseTexCoord));
         return;
     }
-    if (pc.d.x > 1.5) {
+    if (INTER_MODE_ABOVE(1.5)) {
         outColor = vec4(0.0, 1.0, 0.0, PBRTransparentAlpha(diffuseTexCoord));
         return;
     }
-    if (pc.d.x > 0.5) {
+    if (INTER_NATIVE_PBR) {
         vec3 localNormal = PBRDirectNormal(bumpTexCoord);
         outColor = vec4(EvaluatePBRDirect(localNormal,
             diffuseTexCoord, specularTexCoord, contactShadow),
@@ -190,7 +191,7 @@ void main() {
     // Classic additive interaction (ONE + ONE, zero alpha): keep implicit-LOD
     // RetailTexture calls in uniform control flow for maximum TMU throughput,
     // then discard unlit fragments before specular ALU and HDR framebuffer blends.
-    if (pc.c.z > 0.5) {
+    if (INTER_HAS(INTER_PARALLAX, pc.c.z > 0.5)) {
         vec2 offset = RetailParallaxOffset();
         bumpTexCoord += offset;
         diffuseTexCoord += offset;
@@ -201,9 +202,9 @@ void main() {
     vec3 localNormal = EnhancedMaterialActive() ? EnhancedLocalNormal(bumpSample)
         : vec3(bumpSample.a, bumpSample.g, bumpSample.b) * 2.0 - 1.0;
 
-    vec3 lightDir = (pc.a.z > 0.5) ? pc.b.xyz : SafeNormalize(vLightVector);
+    vec3 lightDir = INTER_HAS(INTER_AMBIENT, pc.a.z > 0.5) ? pc.b.xyz : SafeNormalize(vLightVector);
     float ndotl = max(dot(lightDir, localNormal), 0.0);
-    bool sssOn = (pc.a.z <= 0.5) && SkinSubsurfaceActive();
+    bool sssOn = SkinSubsurfaceActive() && pc.a.z <= 0.5;
     vec3 diffuseNdotL = sssOn ? EvaluateSkinSubsurfaceDiffuse(dot(lightDir, localNormal)) : vec3(ndotl);
 
     vec3 falloffProj = InteractionLightAttenuation();
@@ -248,7 +249,7 @@ void main() {
     HDRMaterialMain();
     // Both attachments use the same blend state. Preserve source alpha in
     // both outputs for coverage/blending; the primary stores scene alpha.
-    bool nativePBR = pc.d.x > 0.5;
+    bool nativePBR = INTER_NATIVE_PBR;
     outPBRColor = vec4(nativePBR ? outColor.rgb : vec3(0.0), outColor.a);
     if (nativePBR) outColor.rgb = vec3(0.0);
 }

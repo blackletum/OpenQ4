@@ -139,7 +139,8 @@ Read on 29 November 2026 at port release **1.2.0** (`7f9dffa`, 27 November 2026)
 
 ## SDL patches
 
-All four still apply to SDL 3.4.18 (`subprojects/SDL3-3.4.18`). None of them
+All four apply to the pinned SDL-SZ (`subprojects/sdl3.wrap`); 0001 and 0003 were
+rebased for it on 31 December 2026. None of them
 compiles on Windows, Linux or Android, so they can go into the SDL wrap's
 `diff_files` with the Apple build.
 

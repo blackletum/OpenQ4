@@ -946,14 +946,15 @@ WARNING_PATTERNS = {
         r"[^\r\n]*$",
         re.IGNORECASE | re.MULTILINE,
     ),
-    "vulkanValidation": re.compile(r"\bVulkan validation:", re.IGNORECASE),
+    # No word boundary in front: a warning's colour code ends in a digit right before the text.
+    "vulkanValidation": re.compile(r"Vulkan validation:", re.IGNORECASE),
     "vulkanVuid": re.compile(r"\bVUID-[A-Za-z0-9][A-Za-z0-9_.-]*\b"),
     "vulkanDrawFailure": re.compile(
         r"WARNING:(?:\^[0-9]|[ \t])*Vulkan\b[^\r\n]{0,192}\b(?:draw skipped|draw refused)\b",
         re.IGNORECASE,
     ),
     "vulkanCallFailed": re.compile(
-        r"\bVulkan\b[^\r\n]{0,160}\bvk[A-Z][A-Za-z0-9_]*\b[^\r\n]{0,96}\bfailed\b",
+        r"Vulkan\b[^\r\n]{0,160}\bvk[A-Z][A-Za-z0-9_]*\b[^\r\n]{0,96}\bfailed\b",
         re.IGNORECASE,
     ),
     "fatal": re.compile(

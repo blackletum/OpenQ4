@@ -5,5 +5,6 @@ sources += files(
   'SDL_windows.c',
   'SDL_xinput.c',
   'pch.c',
+  'gameinput/gameinput.cpp',
   'pch_cpp.cpp',
 )

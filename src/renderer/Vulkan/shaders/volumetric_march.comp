@@ -1,0 +1,102 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+// Volumetric lighting (REN-09): every march of a view in one dispatch, for the
+// graphics queue or an async compute queue (vk_VolumetricCompute.cpp). It adds
+// up what volumetric_inject*.frag blend: the haze in one target, the light in
+// the fog volumes in the other, each with the view depth in its alpha.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+// vk_VolumetricCompute.h: VK_VOLUMETRIC_MAX_MARCHES, _MAPS and _CUBES
+const uint VOL_MAX_MARCHES = 128u;
+const uint VOL_MAX_SHADOWS = 64u;
+const uint VOL_MAX_MAPS = 160u;
+const uint VOL_MAX_CUBES = 96u;
+
+layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uHaze;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uFog;
+
+layout(push_constant) uniform VolumetricViewConstants {
+    vec4 depthRow;      // see VolumetricViewZ
+    ivec2 targetSize;
+    uint marchCount;
+    uint targets;       // 1: haze, 2: fog
+} view;
+
+#define VOL_COMPUTE 1
+#include "volumetric_depth.glsl"
+#include "volumetric_inject.glsl"
+
+const uint MASK_WORDS = VOL_MAX_MARCHES / 32u;
+const uint GROUP_SIZE = 64u;
+shared uint groupMarches[MASK_WORDS];
+
+void main() {
+    // The marches whose rectangle reaches this group of texels
+    uint index = gl_LocalInvocationIndex;
+    if (index < MASK_WORDS) {
+        groupMarches[index] = 0u;
+    }
+    barrier();
+    ivec2 groupFirst = ivec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy);
+    ivec2 groupLast = groupFirst + ivec2(gl_WorkGroupSize.xy) - 1;
+    for (uint i = index; i < view.marchCount; i += GROUP_SIZE) {
+        ivec4 rect = marches[i].rect;
+        if (all(lessThanEqual(rect.xy, groupLast)) && all(greaterThanEqual(rect.zw, groupFirst))) {
+            atomicOr(groupMarches[i >> 5u], 1u << (i & 31u));
+        }
+    }
+    barrier();
+
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(texel, view.targetSize)) || view.marchCount == 0u) {
+        return;
+    }
+
+    // The ray is the same for all of them, so the first one's block serves
+    volRecord = 0u;
+    vec2 sceneUV = clamp((vec2(texel) * vol.targetInfo.z + 0.5) * vol.targetInfo.xy,
+        vec2(0.0), vec2(1.0));
+    float sceneDepth = textureLod(uDepth, sceneUV, 0.0).r;
+    float clampedDepth = min(sceneDepth, 0.99999);
+    vec4 world = vol.clipToWorld * vec4(sceneUV * 2.0 - 1.0, clampedDepth * 2.0 - 1.0, 1.0);
+    float invW = abs(world.w) > 1.0e-6 ? (1.0 / world.w) : 1.0e6;
+    vec3 ray = world.xyz * invW - vol.eye.xyz;
+    float sceneDistance = length(ray);
+    vec3 dir = ray / max(sceneDistance, 1.0e-4);
+    float maxDistance = vol.params0.w;
+    if (sceneDepth >= 0.99999) {
+        sceneDistance = maxDistance;
+    }
+
+    vec3 haze = vec3(0.0);
+    vec3 fog = vec3(0.0);
+    for (uint word = 0u; word * 32u < view.marchCount; word++) {
+        uint bits = groupMarches[word];
+        while (bits != 0u) {
+            uint bit = uint(findLSB(bits));
+            bits &= bits - 1u;
+            volRecord = word * 32u + bit;
+            ivec4 rect = marches[volRecord].rect;
+            if (any(lessThan(texel, rect.xy)) || any(greaterThan(texel, rect.zw))) {
+                continue;
+            }
+            vec3 light = VolumetricMarch(vec2(texel) + 0.5, dir, sceneDistance);
+            if (pc.flags.x > 0.0) {
+                fog += light;
+            } else {
+                haze += light;
+            }
+        }
+    }
+    float viewZ = VolumetricViewZ(view.depthRow, maxDistance, sceneUV, sceneDepth);
+    if ((view.targets & 1u) != 0u) {
+        imageStore(uHaze, texel, vec4(haze, viewZ));
+    }
+    if ((view.targets & 2u) != 0u) {
+        imageStore(uFog, texel, vec4(fog, viewZ));
+    }
+}

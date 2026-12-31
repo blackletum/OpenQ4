@@ -61,6 +61,9 @@ struct FileSystem{void RecordLevelLoadResource(int,const char*,const char*,int,i
 static FileSystem* fileSystem=&files;
 const char* va(const char*,...){return "observed declaration";}
 static void R_RenderThread_Sync(const char*){} // no render thread in this harness
+// An image declared again after an unloaded level loads through the shared
+// loader; outside an overlapped frame that is this call.
+static void R_ImageDemand_FrontEndLoad(idImage* image){image->ActuallyLoadImage(true);}
 static std::mutex imageRegistryMutex;
 struct EarlyLevelImagePrefetch {bool IsActive()const{return false;}void EnqueueImage(idImage*){}} earlyLevelImagePrefetch;
 void R_NormalizeInternalImageName(idStr&){}

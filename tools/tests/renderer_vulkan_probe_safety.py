@@ -155,8 +155,7 @@ def validate_runtime_gate() -> None:
             raise AssertionError("incomplete probe source lifecycle evidence accepted")
     if "vid_restart partial failed" not in source_case["absent"]:
         raise AssertionError("partial restart falling back to full could masquerade as partial coverage")
-    for workflow in ("push-verification.yml", "commit-validation.yml"):
-        require(read(f".github/workflows/{workflow}"), source_case["id"], f"{workflow} required probe source coverage")
+    require_ci_case(source_case["id"])
 
     hdr = next(case for case in cases if case["id"] == "renderer-vk-hdr-selftest")
     hdr_log = "\n".join(alternatives[0] for alternatives in hdr["checks"])
@@ -165,8 +164,7 @@ def validate_runtime_gate() -> None:
     for marker in (validated, hdr["checks"][-1][0]):
         if matrix.evaluate_checks(hdr_log.replace(marker, ""), hdr["checks"], {})[0]:
             raise AssertionError("HDR without real GPU fixture/validation evidence passed")
-    for workflow in ("push-verification.yml", "commit-validation.yml"):
-        require(read(f".github/workflows/{workflow}"), hdr["id"], f"{workflow} required HDR coverage")
+    require_ci_case(hdr["id"])
     restarted = "\n".join(hdr["orderedLogChecks"])
     if matrix.evaluate_ordered_log_checks(restarted, hdr["orderedLogChecks"]):
         raise AssertionError("complete HDR device-restart sequence rejected")
@@ -184,8 +182,40 @@ def validate_runtime_gate() -> None:
         raise AssertionError("complete rigid motion restart sequence rejected")
     if not matrix.evaluate_ordered_log_checks(motion["orderedLogChecks"][0], motion["orderedLogChecks"]):
         raise AssertionError("rigid motion without a post-restart exercise passed")
+    require_ci_case(motion["id"])
+
+
+def require_ci_case(case_id: str) -> None:
+    """Linux CI names the Vulkan cases as one group, which the matrix derives from its case table."""
+    group = matrix.expand_case_groups((matrix.VULKAN_CASE_GROUP,), matrix.build_safe_cases(("auto",)))
+    if case_id not in group:
+        raise AssertionError(f"{case_id} left the Vulkan case group that CI runs")
     for workflow in ("push-verification.yml", "commit-validation.yml"):
-        require(read(f".github/workflows/{workflow}"), motion["id"], f"{workflow} required rigid motion coverage")
+        require(read(f".github/workflows/{workflow}"), matrix.VULKAN_CASE_GROUP, f"{workflow} Vulkan runtime cases")
+
+
+def validate_presentation_gate() -> None:
+    """A run that never reached its swapchain cannot pass as presentation coverage."""
+    cases = {case["id"]: case for case in matrix.build_safe_cases(("auto",))}
+    for case_id in ("renderer-vk-present-resize", "renderer-vk-present-recovery", "renderer-vk-wayland-present"):
+        case = cases[case_id]
+        args = case["args"]
+        if args[args.index("r_vkHiddenWindowPresent") + 1] != "1":
+            raise AssertionError(f"{case_id} may render offscreen")
+        markers = case["orderedLogChecks"]
+        complete = "\n".join(markers + [alternatives[0] for alternatives in case["checks"]])
+        if matrix.evaluate_ordered_log_checks(complete, markers) or not matrix.evaluate_checks(
+                complete, case["checks"], {}, case["absent"])[0]:
+            raise AssertionError(f"complete presentation evidence rejected: {case_id}")
+        if matrix.evaluate_checks(complete + " presented=0", case["checks"], {}, case["absent"])[0]:
+            raise AssertionError(f"a device that presented nothing passed: {case_id}")
+        if not matrix.evaluate_checks(complete + " presented=30", case["checks"], {}, case["absent"])[0]:
+            raise AssertionError(f"presented frames rejected: {case_id}")
+    if "renderer-vk-wayland-present" in matrix.expand_case_groups((matrix.VULKAN_CASE_GROUP,), list(cases.values())):
+        raise AssertionError("the Wayland case is part of the group the X11 runners use")
+    require(read(".github/workflows/commit-validation.yml"), "--cases renderer-vk-wayland-present", "Wayland presentation in CI")
+    for case_id in ("renderer-vk-present-resize", "renderer-vk-present-recovery"):
+        require_ci_case(case_id)
 
 
 def validate_recovery_gate() -> None:
@@ -206,9 +236,7 @@ def validate_recovery_gate() -> None:
             raise AssertionError(f"OpenGL before teardown accepted: {case_id}")
         if not case["requiresVulkanModule"] or not case["preservesConfig"]:
             raise AssertionError(f"recovery drill lost isolation/prerequisites: {case_id}")
-        for workflow in ("push-verification.yml", "commit-validation.yml"):
-            source = read(f".github/workflows/{workflow}")
-            require(source, case_id, f"{workflow} required recovery coverage")
+        require_ci_case(case_id)
 
 
 def validate_hdr_gameplay_gate() -> None:
@@ -327,6 +355,7 @@ def main() -> None:
     validate_probe_admission_wiring()
     validate_probe_refuses_active_vulkan()
     validate_runtime_gate()
+    validate_presentation_gate()
     validate_recovery_gate()
     validate_hdr_gameplay_gate()
     validate_highlight_capture_gate()

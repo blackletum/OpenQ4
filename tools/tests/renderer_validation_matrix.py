@@ -34,6 +34,13 @@ PER_MAP_BUDGET_CONTRACT, PER_MAP_BUDGET_BINDING = load_contract(DEFAULT_CONTRACT
 # silently ignores any "+command" beyond this limit, which would drop "+quit"
 # and leave the case running until the timeout.
 ENGINE_MAX_STARTUP_COMMANDS = 64
+# r_vkValidation in every Vulkan case: 3 also checks synchronization and threads.
+# macOS stays at the layer's standard checks; nobody has run the others on MoltenVK.
+VK_VALIDATION_LEVEL = "1" if sys.platform == "darwin" else "3"
+VK_VALIDATION_ENABLED = "Vulkan: validation enabled (VK_LAYER_KHRONOS_validation, debug messenger active)"
+# "--cases vulkan-software" stands for every Vulkan case that no window system is
+# named for. CI uses the name, so a new case runs there without another list.
+VULKAN_CASE_GROUP = "vulkan-software"
 PBR_UNAVAILABLE_MARKER = "RendererPBRVisible self-test skipped: modern shader library unavailable"
 CLUSTER_UNAVAILABLE_MARKER = "RendererClusterGrid self-test skipped: modern clustered lighting unavailable"
 
@@ -465,14 +472,15 @@ WARNING_PATTERNS = {
         r"[^\r\n]*$",
         re.IGNORECASE | re.MULTILINE,
     ),
-    "vulkanValidation": re.compile(r"\bVulkan validation:", re.IGNORECASE),
+    # No word boundary in front: a warning's colour code ends in a digit right before the text.
+    "vulkanValidation": re.compile(r"Vulkan validation:", re.IGNORECASE),
     "vulkanVuid": re.compile(r"\bVUID-[A-Za-z0-9][A-Za-z0-9_.-]*\b"),
     "vulkanDrawFailure": re.compile(
         r"WARNING:(?:\^[0-9]|[ \t])*Vulkan\b[^\r\n]{0,192}\b(?:draw skipped|draw refused)\b",
         re.IGNORECASE,
     ),
     "vulkanCallFailed": re.compile(
-        r"\bVulkan\b[^\r\n]{0,160}\bvk[A-Z][A-Za-z0-9_]*\b[^\r\n]{0,96}\bfailed\b",
+        r"Vulkan\b[^\r\n]{0,160}\bvk[A-Z][A-Za-z0-9_]*\b[^\r\n]{0,96}\bfailed\b",
         re.IGNORECASE,
     ),
     "fatal": re.compile(
@@ -626,6 +634,27 @@ def common_args(
         ):
             args += ["+set", name, value]
     return args
+
+
+def vk_present_args(steps: tuple[tuple[dict[str, int], str], ...]) -> list[str]:
+    """Sets cvars, restarts, presents some frames and prints the counters, once for each step.
+
+    A hidden window renders offscreen unless r_vkHiddenWindowPresent is 1, so these cases set it."""
+    args = ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", VK_VALIDATION_LEVEL, "+set", "r_vkHiddenWindowPresent", "1"]
+    for cvars, command in steps:
+        for name, value in cvars.items():
+            args += ["+set", name, str(value)]
+        args += ["+" + command.split()[0], *command.split()[1:], "+wait", "30", "+rendererVulkanMemoryInfo"]
+    return args + ["+gfxInfo"]
+
+
+VK_PRESENT_CHECKS = [["Renderer API: requested=vulkan active=vulkan disposition=module"], [VK_VALIDATION_ENABLED]]
+VK_PRESENT_ABSENT = ["presented=0", "vid_restart partial failed", "swapchain recreation requires a submitted frame",
+                     "hidden window renders offscreen"]
+
+
+def vk_present_log(interval: int, size: str = "") -> list[str]:
+    return [f"Vulkan: created swapchain {size}", f"Vulkan presentation: r_swapInterval={interval} presentMode="]
 
 
 def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -1534,7 +1563,7 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
                 "vulkan",
                 "+set",
                 "r_vkValidation",
-                "1",
+                VK_VALIDATION_LEVEL,
                 "+rendererContractsSelfTest",
                 "+rendererGpuSkinningSelfTest",
                 "+rendererClassicCinematicPostDomainSelfTest",
@@ -1582,7 +1611,7 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
             "assetless": True,
             "requiresVulkanModule": True,
             "preservesConfig": True,
-            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", "1",
+            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", VK_VALIDATION_LEVEL,
                      "+set", "r_multiSamples", "0", "+rendererVulkanRenderTargetsSelfTest",
                      "+set", "r_multiSamples", "4", "+vid_restart", "partial", "windowed",
                      "+rendererVulkanRenderTargetsSelfTest", "+vid_restart", "windowed",
@@ -1610,7 +1639,7 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
             "assetless": True,
             "requiresVulkanModule": True,
             "preservesConfig": True,
-            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", "1",
+            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", VK_VALIDATION_LEVEL,
                      "+set", "r_fullscreen", "0", "+set", "r_hiddenWindow", "1",
                      "+set", "in_mouse", "0", "+set", "in_joystick", "0",
                      "+set", "r_rendererModernQuality", "1", "+set", "r_pbrMaterials", "1",
@@ -1630,7 +1659,7 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
             "assetless": True,
             "requiresVulkanModule": True,
             "preservesConfig": True,
-            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", "1",
+            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", VK_VALIDATION_LEVEL,
                      "+rendererVulkanHDRSelfTest", "+vid_restart", "+rendererVulkanHDRSelfTest", "+gfxInfo"],
             "checks": [
                 ["Renderer API: requested=vulkan active=vulkan disposition=module"],
@@ -1666,7 +1695,7 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
             "assetless": True,
             "requiresVulkanModule": True,
             "preservesConfig": True,
-            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", "1",
+            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", VK_VALIDATION_LEVEL,
                      "+rendererVulkanTemporalMotionSelfTest", "+vid_restart", "+rendererVulkanTemporalMotionSelfTest", "+gfxInfo"],
             "checks": [
                 ["Renderer API: requested=vulkan active=vulkan disposition=module"],
@@ -1679,6 +1708,69 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
                 "Vulkan temporal motion self-test passed (36 rigid GPU fixtures, both image origins, resolve scaling, depth rejection and history invalidation)",
                 "----- VK_InitRenderDevice -----",
                 "Vulkan temporal motion self-test passed (36 rigid GPU fixtures, both image origins, resolve scaling, depth rejection and history invalidation)",
+            ],
+        },
+        {
+            "id": "renderer-vk-present-resize",
+            "category": "vulkan",
+            "description": "Frames acquired from and presented to a real swapchain across window resizes, both swap intervals and a full Vulkan restart.",
+            "assetless": True,
+            "requiresVulkanModule": True,
+            "preservesConfig": True,
+            "args": vk_present_args((
+                ({"r_fullscreen": 0, "r_windowWidth": 800, "r_windowHeight": 600, "r_swapInterval": 1}, "vid_restart partial"),
+                ({"r_windowWidth": 1100, "r_windowHeight": 700, "r_swapInterval": 0}, "vid_restart partial"),
+                ({"r_windowWidth": 960, "r_windowHeight": 540, "r_swapInterval": 1}, "vid_restart"))),
+            "checks": VK_PRESENT_CHECKS,
+            "absent": VK_PRESENT_ABSENT,
+            "orderedLogChecks": vk_present_log(1, "800x600") + vk_present_log(0, "1100x700")
+                                + ["----- VK_InitRenderDevice -----"] + vk_present_log(1, "960x540"),
+        },
+        {
+            "id": "renderer-vk-wayland-present",
+            "category": "vulkan",
+            "description": "The present case on a native Wayland surface, whose size and frame pacing the compositor decides: windowed, fullscreen, windowed and a full restart.",
+            "videoDriver": "wayland",
+            "assetless": True,
+            "requiresVulkanModule": True,
+            "preservesConfig": True,
+            # A Wayland compositor asks for no frames from a hidden window, so this one is shown.
+            "args": vk_present_args((
+                ({"r_hiddenWindow": 0, "r_fullscreenDesktop": 1, "r_windowWidth": 800, "r_windowHeight": 600,
+                  "r_fullscreen": 1, "r_swapInterval": 1}, "vid_restart partial"),
+                ({"r_fullscreen": 0, "r_swapInterval": 0}, "vid_restart partial"),
+                ({"r_swapInterval": 1}, "vid_restart"))),
+            "checks": VK_PRESENT_CHECKS + [["SDL3: current video driver: wayland"], ["SDL3: native Wayland active"]],
+            "absent": VK_PRESENT_ABSENT,
+            "orderedLogChecks": vk_present_log(1) + vk_present_log(0, "800x600")
+                                + ["----- VK_InitRenderDevice -----"] + vk_present_log(1, "800x600"),
+        },
+        {
+            "id": "renderer-vk-present-recovery",
+            "category": "vulkan",
+            "description": "A simulated device loss and a simulated surface loss between presented frames: the renderer restarts, rebuilds the surface and presents again.",
+            "assetless": True,
+            "requiresVulkanModule": True,
+            "preservesConfig": True,
+            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", VK_VALIDATION_LEVEL,
+                     "+set", "r_vkHiddenWindowPresent", "1", "+wait", "30", "+rendererVulkanMemoryInfo",
+                     # the restart waits for the command that is running, so it follows the short wait
+                     "+set", "r_vkPresentationFailureTest", "1", "+wait", "5", "+wait", "30", "+rendererVulkanMemoryInfo",
+                     "+set", "r_vkPresentationFailureTest", "2", "+wait", "30", "+rendererVulkanMemoryInfo",
+                     # startup applies the last value of a cvar first, so the drills must end at 0
+                     "+set", "r_vkPresentationFailureTest", "0", "+gfxInfo"],
+            "checks": [["Renderer API: requested=vulkan active=vulkan disposition=module"], [VK_VALIDATION_ENABLED]],
+            "absent": VK_PRESENT_ABSENT,
+            "orderedLogChecks": [
+                "Vulkan presentation: ",
+                "simulated device loss",
+                "Vulkan: restarting the renderer to recover presentation (1 of 3 this session)",
+                "----- VK_InitRenderDevice -----",
+                "Vulkan presentation: ",
+                "Vulkan: simulated surface loss",
+                "Vulkan: surface recreated after surface loss",
+                "surfaceRecoveries=1",
+                "Vulkan presentation: ",
             ],
         },
         {
@@ -1750,7 +1842,7 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
             "assetless": True,
             "requiresVulkanModule": True,
             "preservesConfig": True,
-            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", "1",
+            "args": ["+set", "r_renderApi", "vulkan", "+set", "r_vkValidation", VK_VALIDATION_LEVEL,
                      "+set", "r_vkStartupFailure", str(stage), "+rendererModuleSelfTest", "+gfxInfo"],
             "checks": [
                 [f"Vulkan startup failure injected: {injected_name}"],
@@ -1905,6 +1997,11 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
     if "gl33" not in tiers:
         cases = [case for case in cases if case["id"] != "tier-gl33-debug-context"]
 
+    for case in cases:
+        if [VK_VALIDATION_ENABLED] in case["checks"] and VK_VALIDATION_LEVEL != "1":
+            # A layer that cannot take the request would otherwise pass quietly.
+            case["checks"] = case["checks"] + [[f"Vulkan: validation checks level={VK_VALIDATION_LEVEL} sync=on"]]
+
     # These legacy/modern-GL probes must not follow the player's automatic
     # backend choice or an archived selection left by a previous case.
     # Vulkan and fallback drills already select their backend explicitly.
@@ -1913,6 +2010,11 @@ def build_safe_cases(tiers: tuple[str, ...]) -> list[dict[str, Any]]:
             case["args"] = ["+set", "r_renderApi", "gl"] + case["args"]
 
     return cases
+
+
+def expand_case_groups(requested: tuple[str, ...], cases: list[dict[str, Any]]) -> tuple[str, ...]:
+    group = [case["id"] for case in cases if case["category"] == "vulkan" and not case.get("videoDriver")]
+    return tuple(case_id for name in requested for case_id in (group if name == VULKAN_CASE_GROUP else [name]))
 
 
 def requested_sdl_video_driver() -> str:
@@ -2497,7 +2599,7 @@ def write_reports(output_dir: Path, results: list[dict[str, Any]], metadata: dic
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tiers", default=",".join(SAFE_TIERS), help="Comma-separated r_glTier startup probes.")
-    parser.add_argument("--cases", default="", help="Comma-separated automated safe case ids to run. Defaults to all cases.")
+    parser.add_argument("--cases", default="", help=f"Comma-separated automated safe case ids to run; {VULKAN_CASE_GROUP!r} names all Vulkan cases without a fixed window system. Defaults to all cases.")
     parser.add_argument("--timeout", type=int, default=60, help="Per-case timeout in seconds.")
     parser.add_argument("--basepath", default=default_basepath(), help="Quake 4 install/base path. Omit or set empty to skip fs_basepath.")
     parser.add_argument(
@@ -2531,6 +2633,7 @@ def main(argv: list[str]) -> int:
     tiers = tuple(tier.strip() for tier in args.tiers.split(",") if tier.strip())
     safe_cases = build_safe_cases(tiers)
     requested_cases = tuple(case_id.strip() for case_id in args.cases.split(",") if case_id.strip())
+    requested_cases = expand_case_groups(requested_cases, safe_cases)
     if requested_cases:
         available = {case["id"] for case in safe_cases}
         missing_cases = sorted(case_id for case_id in requested_cases if case_id not in available)

@@ -14,6 +14,19 @@ void VK_GpuFrameTiming_SubmitFailed( int frameSlot );
 void VK_GpuFrameTiming_Shutdown( void );
 bool VK_GpuFrameTiming_RunSelfTest( void );
 
+// The batches of the compute queue (VulkanAsyncCompute.h), stamped on that
+// queue while r_rendererGpuTimers or r_vkGpuPhaseProfile is on. Begin and End
+// frame a batch's own work; Join stamps the graphics queue where the segment
+// before the one that waits for the batch ends. A batch's duration comes from
+// one queue and is exact. Vulkan does not promise that two queues count from
+// the same moment, so where a batch lies in the frame, and how long the
+// graphics queue waited for it, is an estimate.
+void VK_AsyncComputeTiming_Begin( VkCommandBuffer computeCmd, int frameSlot, uint32_t batch );
+void VK_AsyncComputeTiming_End( VkCommandBuffer computeCmd, int frameSlot, uint32_t batch,
+	const char *workloadTag, VkSemaphore timeline, uint64_t signalValue );
+void VK_AsyncComputeTiming_Join( VkCommandBuffer graphicsCmd, int frameSlot, VkSemaphore timeline, uint64_t waitValue );
+void VK_AsyncComputeTiming_PrintInfo( bool reset );
+
 // Optional bounded diagnostic. Query ranges are reset outside rendering at the
 // normal frame boundary and read only after its existing retirement fence.
 enum vkGpuPhase_t {
@@ -59,6 +72,13 @@ enum vkGpuPhase_t {
 	VK_GPU_PHASE_SURFACE_DEPTH,			// linear depth and its levels
 	VK_GPU_PHASE_SURFACE_OCCLUSION,		// occlusion, history, filter and field
 	VK_GPU_PHASE_SURFACE_REFLECTION,	// scene copy, rays, history, filter and composite
+	// What worldLights and worldComposition hold besides (VK-09)
+	VK_GPU_PHASE_CLUSTERED_BIN,			// light binning on the graphics queue
+	VK_GPU_PHASE_CLUSTERED_DRAW,		// the clustered single pass
+	VK_GPU_PHASE_CLASSIC_INTERACTIONS,	// the per-light loop after the shadow maps
+	VK_GPU_PHASE_VOLUMETRIC_MARCH,		// light shafts and fog volumes into their half-size targets
+	VK_GPU_PHASE_VOLUMETRIC_COMPOSITE,	// the haze over the opaque scene (in worldComposition)
+	VK_GPU_PHASE_VOLUMETRIC_FOG_COMPOSITE,	// the light in the fog volumes, over the fog (in worldFog)
 	VK_GPU_PHASE_COUNT
 };
 bool VK_GpuPhaseTiming_Begin( VkCommandBuffer commandBuffer, vkGpuPhase_t phase );

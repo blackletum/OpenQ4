@@ -1,20 +1,21 @@
+diff --git a/src/events/SDL_events.c b/src/events/SDL_events.c
+index 35c305d..ed66860 100644
 --- a/src/events/SDL_events.c
 +++ b/src/events/SDL_events.c
-@@ -148,6 +148,9 @@
- typedef struct SDL_EventEntry
+@@ -154,6 +154,9 @@ typedef struct SDL_EventEntry
  {
      SDL_Event event;
+     Uint64 serial; // The order in which the entries were added to the queue, 0 if this isn't in the queue
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +    OQ4_NativeQueueRecord oq4_record;
 +#endif
      SDL_TemporaryMemory *memory;
      struct SDL_EventEntry *prev;
      struct SDL_EventEntry *next;
-@@ -163,6 +166,198 @@
-     SDL_EventEntry *tail;
-     SDL_EventEntry *free;
- } SDL_EventQ = { NULL, false, { 0 }, 0, NULL, NULL, NULL };
-+
+@@ -173,6 +176,197 @@ static struct
+     Uint64 last_freed_serial; // Entries up to this one were freed in SDL_StopEventLoop()
+ } SDL_EventQ = { NULL, false, 0, 0, NULL, NULL, NULL, { 0 }, 0, 0 };
+ 
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +/* openQ4 private queue guard. All mutable fields below are protected by the
 + * event queue lock. Only the atomic health summary is read without that lock. */
@@ -52,8 +53,8 @@
 +    if (!SDL_IsMainThread()) return false;
 +    SDL_LockMutex(SDL_EventQ.lock);
 +    if (SDL_EventQ.active && !oq4_queue_active && !oq4_queue_polling && oq4_queue_generation < SDL_MAX_UINT64 && oq4_queue_sequence < SDL_MAX_UINT64 &&
-+        SDL_GetAtomicInt(&SDL_EventQ.count) >= 0 &&
-+        (Uint64)SDL_GetAtomicInt(&SDL_EventQ.count) <= SDL_MAX_UINT64 - oq4_queue_sequence) {
++        SDL_EventQ.count >= 0 &&
++        (Uint64)SDL_EventQ.count <= SDL_MAX_UINT64 - oq4_queue_sequence) {
 +        ++oq4_queue_generation;
 +        for (entry = SDL_EventQ.head; entry; entry = entry->next) {
 +            SDL_zero(entry->oq4_record);
@@ -207,11 +208,11 @@
 +#endif
 +
  
- 
- static void SDL_CleanupTemporaryMemory(void *data)
-@@ -959,6 +1154,9 @@
- 
-     SDL_LockMutex(SDL_EventQ.lock);
+ SDL_Mutex *SDL_event_lock = NULL; // This needs to support recursive locks
+ SDL_Mutex *SDL_joystick_lock = NULL; // This needs to support recursive locks
+@@ -1200,6 +1394,9 @@ void SDL_StopEventLoop(void)
+         SDL_LockMutex(SDL_EventQ.lock);
+     }
  
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +    OQ4_QueueRetireLocked();
@@ -219,9 +220,9 @@
      SDL_EventQ.active = false;
  
      if (report && SDL_atoi(report)) {
-@@ -1049,15 +1247,25 @@
+@@ -1303,15 +1500,25 @@ static int SDL_AddEvent(SDL_Event *event)
      SDL_EventEntry *entry;
-     const int initial_count = SDL_GetAtomicInt(&SDL_EventQ.count);
+     const int initial_count = SDL_EventQ.count;
      int final_count;
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +    OQ4_QueueAdmission oq4_origin;
@@ -245,35 +246,41 @@
              return 0;
          }
      } else {
-@@ -1069,6 +1277,13 @@
-         SDL_LogEvent(event);
+@@ -1333,6 +1540,20 @@ static int SDL_AddEvent(SDL_Event *event)
+         SDL_AddAtomicInt(&SDL_EventQ.app_calls, -1);
      }
  
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +    if (!OQ4_QueueAdmissionCommit(entry, event, &oq4_origin)) {
++        // Undo the steps above, the entry was never linked
++        if (entry->memory) {
++            SDL_TransferTemporaryMemoryFromEvent(entry);
++        }
++        if (entry->event.type == SDL_EVENT_POLL_SENTINEL) {
++            SDL_AddAtomicInt(&SDL_sentinel_pending, -1);
++        }
 +        entry->next = SDL_EventQ.free;
 +        SDL_EventQ.free = entry;
 +        return 0;
 +    }
 +#endif
-     SDL_copyp(&entry->event, event);
-     if (event->type == SDL_EVENT_POLL_SENTINEL) {
-         SDL_AddAtomicInt(&SDL_sentinel_pending, 1);
-@@ -1102,6 +1317,9 @@
+     if (SDL_EventQ.tail) {
+         SDL_EventQ.tail->next = entry;
+         entry->prev = SDL_EventQ.tail;
+@@ -1362,6 +1583,9 @@ static int SDL_AddEvent(SDL_Event *event)
  // Remove an event from the queue -- called with the queue locked
  static void SDL_CutEvent(SDL_EventEntry *entry)
  {
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +    OQ4_QueueRemoved(entry);
 +#endif
-     SDL_TransferTemporaryMemoryFromEvent(entry);
- 
-     if (entry->prev) {
-@@ -1129,6 +1347,48 @@
-     SDL_assert(SDL_GetAtomicInt(&SDL_EventQ.count) > 0);
-     SDL_AddAtomicInt(&SDL_EventQ.count, -1);
+     if (entry->memory) {
+         SDL_TransferTemporaryMemoryFromEvent(entry);
+     }
+@@ -1393,6 +1617,48 @@ static void SDL_CutEvent(SDL_EventEntry *entry)
+     SDL_EventQ.count--;
  }
-+
+ 
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +int OQ4_WindowsNativeFencePoll(SDL_Event *event, OQ4_NativeQueueRecord *record)
 +{
@@ -315,34 +322,19 @@
 +    return result;
 +}
 +#endif
- 
- static void SDL_SendWakeupEvent(void)
++
+ // Cut all events not accepted by the filter -- called with the queue locked
+ static void SDL_FilterQueuedEvents(SDL_EventFilter filter, void *userdata)
  {
-@@ -1864,7 +2124,12 @@
-             {
-                 for (event = SDL_EventQ.head; event; event = next) {
-                     next = event->next;
--                    if (!filter(userdata, &event->event)) {
+@@ -1408,7 +1674,11 @@ static void SDL_FilterQueuedEvents(SDL_EventFilter filter, void *userdata)
+         next = entry->next;
+         next_serial = next ? next->serial : 0;
+ 
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
-+                    if (!OQ4_QueueFilter(filter, userdata, event))
++        accepted = OQ4_QueueFilter(filter, userdata, entry);
 +#else
-+                    if (!filter(userdata, &event->event))
+         accepted = filter(userdata, &entry->event);
 +#endif
-+                    {
-                         SDL_CutEvent(event);
-                     }
-                 }
-@@ -1911,7 +2176,12 @@
-         SDL_EventEntry *entry, *next;
-         for (entry = SDL_EventQ.head; entry; entry = next) {
-             next = entry->next;
--            if (!filter(userdata, &entry->event)) {
-+#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
-+            if (!OQ4_QueueFilter(filter, userdata, entry))
-+#else
-+            if (!filter(userdata, &entry->event))
-+#endif
-+            {
-                 SDL_CutEvent(entry);
-             }
-         }
+ 
+         // The filter may have used the queue, so these entries may have been cut, added again or freed
+         if (serial <= SDL_EventQ.last_freed_serial) {

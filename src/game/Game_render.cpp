@@ -9,6 +9,7 @@
 idCVar g_renderCasUpscale("g_renderCasUpscale", "0", CVAR_GAME | CVAR_BOOL, "toggles the optional CAS post-process pass when a CAS material is available");
 idCVar g_renderFastNoPost("g_renderFastNoPost", "1", CVAR_GAME | CVAR_BOOL, "render through the direct no-post path when AA, blur, and CAS are disabled");
 idCVar g_renderFastNoPostDirect("g_renderFastNoPostDirect", "1", CVAR_GAME | CVAR_BOOL, "render directly to the backbuffer when the no-post path has no active post-processing work");
+idCVar g_renderDirectPostAA("g_renderDirectPostAA", "1", CVAR_GAME | CVAR_BOOL, "let the last SMAA pass draw straight to the backbuffer when no other full-screen work follows it; 0 = draw it offscreen and copy it");
 idCVar g_renderCaptureCurrentRender("g_renderCaptureCurrentRender", "0", CVAR_GAME | CVAR_BOOL, "force an end-of-view _currentRender copy instead of relying on on-demand post-process capture");
 
 enum openq4PostAAMode_t {
@@ -84,6 +85,7 @@ struct openq4SMAAPass_t {
 	const char* secondarySourceName;
 	idRenderTexture* output;
 	const char* outputName;
+	bool present;	// draw to the backbuffer, which has the output's size, in its place
 	bool clearBeforeDraw;
 	bool clearColorBeforeDraw;
 	bool bindPostProcessSourceSize;
@@ -809,13 +811,15 @@ static bool openQ4_ExecuteSMAAPass( const openq4SMAAPass_t& pass ) {
 		return false;
 	}
 
-	renderSystem->BindRenderTexture( pass.output, NULL );
-	renderSystem->ClearRenderTarget( pass.clearColorBeforeDraw, true, 1.0f, 0.0f, 0.0f, 0.0f );
+	renderSystem->BindRenderTexture( pass.present ? NULL : pass.output, NULL );
+	// The backbuffer keeps its colour and gets the depth clear that the final
+	// full-screen composition gives it.
+	renderSystem->ClearRenderTarget( pass.clearColorBeforeDraw && !pass.present, pass.present, 1.0f, 0.0f, 0.0f, 0.0f );
 	openQ4_DrawFullScreenMaterial( pass.material );
 	return true;
 }
 
-static bool openQ4_ApplySMAA( rvmGameRender_t& gameRender, const openq4PostAASourceColorSpace_t sourceColorSpace, const openq4PostAAMode_t mode ) {
+static bool openQ4_ApplySMAA( rvmGameRender_t& gameRender, const openq4PostAASourceColorSpace_t sourceColorSpace, const openq4PostAAMode_t mode, bool present = false ) {
 	if ( !ValidateSMAARenderTargetSizes( gameRender ) ) {
 		common->Warning( "PostAA SMAA render target sizes changed unexpectedly; falling back to no post AA." );
 		return false;
@@ -860,6 +864,7 @@ static bool openQ4_ApplySMAA( rvmGameRender_t& gameRender, const openq4PostAASou
 	passes[2].secondarySourceName = resources.weightsName;
 	passes[2].output = resources.edgeFinal;
 	passes[2].outputName = resources.edgeFinalName;
+	passes[2].present = present;
 	passes[2].clearBeforeDraw = true;
 	passes[2].clearColorBeforeDraw = true;
 	passes[2].bindPostProcessSourceSize = true;
@@ -1006,11 +1011,12 @@ static renderPresentationState_t openQ4_GetPresentationState( void ) {
 
 // A setting the renderer cannot draw must not cost the direct route: OpenGL ES
 // and OpenGL 2.1 would show the same scene through the offscreen chain.
+// Volumetric lighting is not one of these: it draws in the scene, and the
+// renderer refuses a temporal resolve for it alone.
 static bool openQ4_AdvancedScreenSpaceRequested( const renderPresentationState_t &presentation ) {
 	return presentation.advancedScreenSpaceSupported
 		&& cvarSystem->GetCVarBool( "r_rendererModernQuality" )
-		&& ( cvarSystem->GetCVarBool( "r_rendererFroxelVolumetrics" )
-			|| cvarSystem->GetCVarBool( "r_rendererSSR" )
+		&& ( cvarSystem->GetCVarBool( "r_rendererSSR" )
 			|| cvarSystem->GetCVarBool( "r_rendererSSGI" ) );
 }
 
@@ -1289,11 +1295,11 @@ void idGameLocal::InitGameRenderSystem(void) {
 		opts.height = targetHeight;
 		opts.numMSAASamples = 0;
 
+		// Every pass into these covers them with one full-screen draw, and depth
+		// tests pass without a depth attachment, so they carry none.
 		idImage* albedoImage = renderSystem->CreateImage(va("_postProcessAlbedo%d", i), &opts, TF_LINEAR);
-		opts.format = FMT_DEPTH_STENCIL;
-		idImage* depthImage = renderSystem->CreateImage(va("_postProcessDepth%d", i), &opts, TF_LINEAR);
 
-		gameRender.postProcessRT[i] = renderSystem->CreateRenderTexture(albedoImage, depthImage, NULL);
+		gameRender.postProcessRT[i] = renderSystem->CreateRenderTexture(albedoImage, NULL, NULL);
 	}
 
 	{
@@ -1674,15 +1680,27 @@ void idGameLocal::RenderScene(const renderView_t *view, idRenderWorld *renderWor
 		? gameRender.postProcessRT[0]
 		: postAASchedule.resolveTarget;
 	renderSystem->BindRenderTexture(initialResolveTarget, nullptr);
-		renderSystem->ClearRenderTarget( true, true, 1.0f, 0.0f, 0.0f, 0.0f );
+		renderSystem->ClearRenderTarget( true, false, 1.0f, 0.0f, 0.0f, 0.0f );
 		openQ4_DrawFullScreenMaterial( gameRender.resolvePostProcessMaterial );
 	renderSystem->BindRenderTexture( nullptr, nullptr );
 	if ( useSMAA && ( !temporalResolveCandidate || !temporalHistoryReady ) ) {
-		if ( !openQ4_ApplySMAA( gameRender, postAASchedule.sourceColorSpace, postAASchedule.effectiveMode ) ) {
+		// The last SMAA pass is the whole picture when nothing scales, splits,
+		// filters or resolves it afterwards. The final draw would only copy it.
+		const bool present = g_renderDirectPostAA.GetBool()
+			&& !temporalResolveCandidate && !activeSplitViewValid
+			&& gameRender.renderTargetWidth == screenWidth && gameRender.renderTargetHeight == screenHeight
+			&& openQ4_SelectFinalPostProcessMaterial( gameRender, blurEnabled ) == gameRender.noPostProcessMaterial;
+		if ( !openQ4_ApplySMAA( gameRender, postAASchedule.sourceColorSpace, postAASchedule.effectiveMode, present ) ) {
 			renderSystem->BindRenderTexture( gameRender.postProcessRT[0], nullptr );
-			renderSystem->ClearRenderTarget( true, true, 1.0f, 0.0f, 0.0f, 0.0f );
+			renderSystem->ClearRenderTarget( true, false, 1.0f, 0.0f, 0.0f, 0.0f );
 			openQ4_DrawFullScreenMaterial( gameRender.resolvePostProcessMaterial );
 			renderSystem->BindRenderTexture( nullptr, nullptr );
+		} else if ( present ) {
+			if ( g_renderCaptureCurrentRender.GetBool() ) {
+				renderSystem->CaptureRenderToImage( "_currentRender" );
+			}
+			renderSystem->SetUseUIViewportFor2D( previousUIViewportMode );
+			return;
 		}
 	}
 
@@ -1698,7 +1716,7 @@ void idGameLocal::RenderScene(const renderView_t *view, idRenderWorld *renderWor
 		// resolve is then the sole native-output scene operation before UI.
 		renderSystem->BindRenderTexture( gameRender.postProcessRT[1], NULL );
 		renderSystem->ClearRenderTarget(
-			true, true, 1.0f, 0.0f, 0.0f, 0.0f );
+			true, false, 1.0f, 0.0f, 0.0f, 0.0f );
 		openQ4_DrawFullScreenMaterial( finalMaterial );
 		renderSystem->BindRenderTexture( NULL, NULL );
 
@@ -1720,7 +1738,7 @@ void idGameLocal::RenderScene(const renderView_t *view, idRenderWorld *renderWor
 		if ( useSMAA && temporalHistoryReady ) {
 			renderSystem->BindRenderTexture( postAASchedule.resolveTarget, NULL );
 			renderSystem->ClearRenderTarget(
-				true, true, 1.0f, 0.0f, 0.0f, 0.0f );
+				true, false, 1.0f, 0.0f, 0.0f, 0.0f );
 			openQ4_DrawFullScreenMaterial( gameRender.resolvePostProcessMaterial );
 			renderSystem->BindRenderTexture( NULL, NULL );
 			if ( !openQ4_ApplySMAA( gameRender,
@@ -1728,7 +1746,7 @@ void idGameLocal::RenderScene(const renderView_t *view, idRenderWorld *renderWor
 					postAASchedule.effectiveMode ) ) {
 				renderSystem->BindRenderTexture( gameRender.postProcessRT[0], NULL );
 				renderSystem->ClearRenderTarget(
-					true, true, 1.0f, 0.0f, 0.0f, 0.0f );
+					true, false, 1.0f, 0.0f, 0.0f, 0.0f );
 				openQ4_DrawFullScreenMaterial(
 					gameRender.resolvePostProcessMaterial );
 				renderSystem->BindRenderTexture( NULL, NULL );
@@ -1745,7 +1763,7 @@ void idGameLocal::RenderScene(const renderView_t *view, idRenderWorld *renderWor
 	if ( scaledSceneSource != gameRender.postProcessRT[0] && scaledSceneSource != NULL
 			&& openQ4_ScaledScenePresentationRequested( presentation ) ) {
 		renderSystem->BindRenderTexture( scaledSceneSource, NULL );
-		renderSystem->ClearRenderTarget( true, true, 1.0f, 0.0f, 0.0f, 0.0f );
+		renderSystem->ClearRenderTarget( true, false, 1.0f, 0.0f, 0.0f, 0.0f );
 		openQ4_DrawFullScreenMaterial( finalMaterial );
 		renderSystem->BindRenderTexture( NULL, NULL );
 	}

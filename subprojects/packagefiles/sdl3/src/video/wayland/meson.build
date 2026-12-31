@@ -4,6 +4,8 @@ sources += files(
   'SDL_waylanddatamanager.c',
   'SDL_waylanddyn.c',
   'SDL_waylandevents.c',
+  'SDL_waylandeventthread.c',
+  'SDL_waylandframebuffer.c',
   'SDL_waylandkeyboard.c',
   'SDL_waylandmessagebox.c',
   'SDL_waylandmouse.c',

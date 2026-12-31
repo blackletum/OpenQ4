@@ -1,12 +1,31 @@
 diff --git a/src/video/uikit/SDL_uikitviewcontroller.m b/src/video/uikit/SDL_uikitviewcontroller.m
+index 390ffc4..bb0d55f 100644
 --- a/src/video/uikit/SDL_uikitviewcontroller.m
 +++ b/src/video/uikit/SDL_uikitviewcontroller.m
-@@ -581,7 +581,7 @@ - (void)textFieldTextDidChange:(NSNotification *)notification
+@@ -744,7 +744,7 @@ static void SDLCALL SDL_OrientationsHintChanged(void *userdata, const char *name
+                                          (editRange.length <= preLength - editRange.location) &&
+                                          ((editRange.location + editRange.length) < preLength);
+             if (isHardwareEdit || isMidStringEdit) {
+-                if (editRange.length > 0 && !isHardwareEdit && !SDL_HasKeyboard() && !SDL_HardwareKeyboardKeyPressed()) {
++                if (editRange.length > 0 && !isHardwareEdit && !SDL_HardwareKeyboardKeyPressed()) {
+                     NSUInteger clampedLoc = SDL_min(editRange.location, committedText.length);
+                     NSUInteger clampedLen = SDL_min(editRange.length, committedText.length - clampedLoc);
+                     NSString *deletedSlice = [committedText substringWithRange:NSMakeRange(clampedLoc, clampedLen)];
+@@ -777,7 +777,7 @@ static void SDLCALL SDL_OrientationsHintChanged(void *userdata, const char *name
                  break;
              }
          }
--        if (matchLength < committedText.length && !SDL_HasKeyboard()) {
-+        if (matchLength < committedText.length) {
+-        if (matchLength < committedText.length && !SDL_HasKeyboard() && !SDL_HardwareKeyboardKeyPressed()) {
++        if (matchLength < committedText.length && !SDL_HardwareKeyboardKeyPressed()) {
              size_t deleteLength = SDL_utf8strlen([[committedText substringFromIndex:matchLength] UTF8String]);
              while (deleteLength > 0) {
                  // Send distinct down and up events for each backspace action
+@@ -856,7 +856,7 @@ static void SDLCALL SDL_OrientationsHintChanged(void *userdata, const char *name
+             pendingEditRange = range;
+             pendingEditString = string ? [string copy] : @"";
+             pendingEditPreLength = textField.text.length;
+-            pendingEditHardware = (SDL_HasKeyboard() || SDL_HardwareKeyboardKeyPressed()) ? YES : NO;
++            pendingEditHardware = SDL_HardwareKeyboardKeyPressed() ? YES : NO;
+         } else {
+             hasPendingEdit = NO;
+             pendingEditString = nil;

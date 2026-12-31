@@ -58,7 +58,7 @@ enum textureRepeat_t {TR_REPEAT,TR_CLAMP,TR_CLAMP_TO_BORDER,TR_CLAMP_TO_ZERO,TR_
 enum {TT_2D,TT_CUBIC,FMT_DEPTH,FMT_DEPTH_STENCIL,FMT_RGB565};
 enum {TT_3D=8,TT_2D_ARRAY=9};
 using textureUsage_t=int;
-enum {TD_SPECULAR,TD_DIFFUSE,TD_DEFAULT,TD_BUMP,TD_FONT,TD_HIGH_QUALITY=15,TD_PBR_COLOR,TD_MATERIAL_DATA};
+enum {TD_SPECULAR,TD_DIFFUSE,TD_DEFAULT,TD_BUMP,TD_FONT,TD_HIGH_QUALITY=15,TD_PBR_COLOR,TD_MATERIAL_DATA,TD_LIGHT,TD_LOOKUP_TABLE_MONO,TD_LOOKUP_TABLE_ALPHA,TD_LOOKUP_TABLE_RGB1,TD_LOOKUP_TABLE_RGBA};
 struct idImageOpts {int width=8,height=8,depth=1,textureType=TT_2D,format=100,numLevels=4,numMSAASamples=0;};
 struct idImage;
 struct renderImageOperation_t {
@@ -76,7 +76,7 @@ static const char* va(const char* fmt,...){return fmt;}
 struct VmaAllocation_T{};using VmaAllocation=VmaAllocation_T*;
 struct VmaAllocationCreateInfo{int usage=0,flags=0;};
 struct VmaAllocationInfo{void* pMappedData=nullptr;};
-enum{VMA_MEMORY_USAGE_AUTO=1,VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT=1,VMA_ALLOCATION_CREATE_MAPPED_BIT=2};
+enum{VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT=8,VMA_MEMORY_USAGE_AUTO=1,VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT=1,VMA_ALLOCATION_CREATE_MAPPED_BIT=2};
 struct {bool initialized=true,presentationBlocked=false,debugUtilsEnabled=false;VkPhysicalDevice physicalDevice{};VkDevice device{};int allocator=0;VkSampleCountFlags sampleLocationCounts=0;struct{struct{float maxSamplerAnisotropy=16,maxSamplerLodBias=15;VkDeviceSize optimalBufferCopyOffsetAlignment=4;}limits;}deviceProperties;int driverID=0;
  // a native driver: anisotropy supported, not a portability (MoltenVK) device
  bool samplerAnisotropySupported=true,portabilitySubset=false,portabilitySamplerMipLodBias=true;}vkCtx;
@@ -91,8 +91,13 @@ static vkSamplerKey_t vkSamplerKeys[VK_MAX_SAMPLERS]{};
 static VkSampler vkSamplers[VK_MAX_SAMPLERS]{};static int vkNumSamplers=0;
 static std::mutex vkSamplerMutex;
 static void VK_Device_ApplyAsyncComputeImageSharing(VkImageCreateInfo&,uint32_t[2]){}
+static void VK_Device_ApplyVolumetricImageSharing(VkImageCreateInfo&,uint32_t[2]){}
+static bool VK_Device_ShadowMapsSharedWithCompute(){return false;}
+static bool VK_Image_InLightNamespace(const char*){return false;}
 VkResult vkCreateSampler(VkDevice,const VkSamplerCreateInfo*,const VkAllocationCallbacks*,VkSampler* out){++native;*out=(VkSampler)(uintptr_t)1;return fail==1?VK_ERROR_OUT_OF_DEVICE_MEMORY:VK_SUCCESS;}
-VkResult vmaCreateImage(int,const VkImageCreateInfo* ici,const VmaAllocationCreateInfo*,VkImage* out,VmaAllocation* a,void*){++native;lastImage=*ici;if(oomAbove&&ici->extent.width>oomAbove){*out=VK_NULL_HANDLE;return VK_ERROR_OUT_OF_DEVICE_MEMORY;}*out=(VkImage)(uintptr_t)1;*a=(VmaAllocation)(uintptr_t)1;return fail==2?VK_ERROR_OUT_OF_DEVICE_MEMORY:VK_SUCCESS;}
+// Memory blocks already held take images up to heldRoom wide, new ones any.
+static unsigned heldRoom=0;static int lastFlags=0,heldError=VK_ERROR_OUT_OF_DEVICE_MEMORY;
+VkResult vmaCreateImage(int,const VkImageCreateInfo* ici,const VmaAllocationCreateInfo* how,VkImage* out,VmaAllocation* a,void*){++native;lastImage=*ici;lastFlags=how->flags;if(how->flags&&ici->extent.width>heldRoom){*out=VK_NULL_HANDLE;return (VkResult)heldError;}if(oomAbove&&ici->extent.width>oomAbove){*out=VK_NULL_HANDLE;return VK_ERROR_OUT_OF_DEVICE_MEMORY;}*out=(VkImage)(uintptr_t)1;*a=(VmaAllocation)(uintptr_t)1;return fail==2?VK_ERROR_OUT_OF_DEVICE_MEMORY:VK_SUCCESS;}
 static int views=0;
 VkResult vkCreateImageView(VkDevice,const VkImageViewCreateInfo*,const VkAllocationCallbacks*,VkImageView* out){++native;++views;*out=(VkImageView)(uintptr_t)1;return fail==(views==1?3:4)?VK_ERROR_OUT_OF_DEVICE_MEMORY:VK_SUCCESS;}
 void vmaDestroyImage(int,VkImage,VmaAllocation){++destroyed;}
@@ -108,11 +113,20 @@ void vmaDestroyBuffer(int,VkBuffer,VmaAllocation){++destroyed;}
 struct vkFormatInfo_t{VkFormat format=VK_FORMAT_R8G8B8A8_UNORM;int bytesPerBlock=4,blockDim=1;VkComponentMapping swizzle{};bool expandRgb565=false;};
 bool VK_Image_GetFormatInfo(const idImageOpts&,textureUsage_t,vkFormatInfo_t&){++native;return formatOK;}
 // The heap query is counted out; VK_Image_ChooseDroppedLevels itself is compiled below.
-int VK_Image_BudgetDroppedLevels(const vkFormatInfo_t&,int,int,int,int){return budgetDrop;}
+static int newBlockDrop=0;
+int VK_Image_BudgetDroppedLevels(const vkFormatInfo_t&,int,int,int,int,int& inNewBlock){inNewBlock=std::max(newBlockDrop,budgetDrop);return budgetDrop;}
 void VK_Image_NoteBudgetReduction(const vkFormatInfo_t&,int,int,int,int,int){++reductions;}
 VkSampleCountFlagBits VK_Image_SelectSampleCount(const idImageOpts&,VkFormat,VkImageAspectFlags,VkImageUsageFlags,VkImageCreateFlags,bool){return VK_SAMPLE_COUNT_1_BIT;}
 int VK_Image_SampleCountInteger(VkSampleCountFlagBits){return 0;}
-static int slot=0;int VK_Image_AllocSlot(){return slot;}
+static int slot=0;static bool tableFull=false;int VK_Image_AllocSlot(){return tableFull?-1:slot;}
+// Textures kept from earlier levels: what each eviction frees, and its reason.
+static int retained=0,evictions=0,reclaims=0,batchWaits=0;static const char* evictedFor="";
+struct ImageManager{int EvictRetainedLruImages(const char* reason){if(!retained)return 0;evictedFor=reason;++evictions;retained=0;tableFull=false;return 1;}}managerObject;
+static ImageManager* globalImages=&managerObject;
+bool R_ImageReclaimVideoMemory(){++reclaims;oomAbove=0;budgetDrop=0;return true;}
+void VK_Device_FlushUploadBatch(){}
+static bool waitFreesHost=false;void VK_Device_WaitUploadBatch(){++batchWaits;if(waitFreesHost)fail=0;}
+struct{int value=0;int GetInteger()const{return value;}void SetInteger(int v){value=v;}}r_vkStagingFailureTest;
 '''
 
 VK_AFTER_ENTRY = r'''
@@ -129,7 +143,7 @@ bool VK_Device_BatchedUpload(void(*)(VkCommandBuffer,void*),void*,VkBuffer,VmaAl
 '''
 
 VK_MAIN = r'''
-static void Reset(){errors=started=succeeded=refused=native=destroyed=deferred=views=reductions=budgetDrop=0;oomAbove=0;allowed=formatOK=batchOK=layeredOK=true;lastImage={};fail=0;slot=0;vkCtx.initialized=true;vkCtx.presentationBlocked=false;vkNumSamplers=0;std::memset(vkImages,0,sizeof(vkImages));}
+static void Reset(){errors=started=succeeded=refused=native=destroyed=deferred=views=reductions=budgetDrop=retained=evictions=reclaims=batchWaits=0;oomAbove=0;tableFull=waitFreesHost=false;evictedFor="";r_vkStagingFailureTest.value=0;allowed=formatOK=batchOK=layeredOK=true;lastImage={};fail=0;slot=0;heldRoom=0;lastFlags=newBlockDrop=0;heldError=VK_ERROR_OUT_OF_DEVICE_MEMORY;vkCtx.initialized=true;vkCtx.presentationBlocked=false;vkNumSamplers=0;std::memset(vkImages,0,sizeof(vkImages));}
 int main(){try{
  Reset();{idImage i;i.AllocImage();TEST(succeeded==1&&refused==0&&errors==0);TEST(i.texnum==0);}
  for(int refusal=0;refusal<7;++refusal){Reset();idImage i;
@@ -151,6 +165,8 @@ int main(){try{
   if(refusal==3)vkImages[0].samples=VK_SAMPLE_COUNT_4_BIT;if(refusal==4)vkImages[0].aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;
   if(refusal==5)formatOK=false;if(refusal==6)fail=5;if(refusal==7)fail=6;if(refusal==8)batchOK=false;
   i.SubImageUpload(0,0,0,0,width,8,data,0);TEST(refused==1&&succeeded==0);TEST(!vkImages[0].everUploaded);
+  // Pixels that never arrived are remembered, so the image does not count as loaded.
+  TEST(vkImages[0].uploadFailed==(refusal>=6));
   if(refusal==7)TEST(deferred==1&&destroyed==0);
   // never recorded, so released at once: the deferred queue waits for a frame
   if(refusal==8)TEST(deferred==0&&destroyed==1);
@@ -162,9 +178,14 @@ int main(){try{
   TEST(destroyed==0&&deferred==0); // the upload ring owns the buffer
  }
  Reset();allowed=false;{idImage i;i.SubImageUpload(0,0,0,0,8,8,mapped,0);TEST(native==0);}
+ // No staging memory: the uploads in flight are waited for once, then it works.
+ Reset();{idImage i;i.AllocImage();started=succeeded=refused=0;fail=5;waitFreesHost=true;i.SubImageUpload(0,0,0,0,8,8,mapped,0);
+  TEST(succeeded==1&&refused==0&&batchWaits==1&&vkImages[0].everUploaded&&!vkImages[0].uploadFailed);}
+ Reset();{idImage i;i.AllocImage();started=succeeded=refused=0;r_vkStagingFailureTest.value=2;i.SubImageUpload(0,0,0,0,8,8,mapped,0);
+  TEST(refused==1&&batchWaits==1&&vkImages[0].uploadFailed&&r_vkStagingFailureTest.value==0);i.SubImageUpload(0,0,0,0,8,8,mapped,0);TEST(succeeded==1);}
  // A device awaiting its restart takes no new images or staging buffers.
  Reset();{idImage i;i.AllocImage();vkCtx.presentationBlocked=true;started=succeeded=refused=native=0;
-  i.SubImageUpload(0,0,0,0,8,8,mapped,0);TEST(refused==1&&!vkImages[0].everUploaded);
+  i.SubImageUpload(0,0,0,0,8,8,mapped,0);TEST(refused==1&&!vkImages[0].everUploaded&&!vkImages[0].uploadFailed);
   vkImages[0]={};i.AllocImage();TEST(refused==2&&i.texnum==99&&!vkImages[0].inUse&&vkImages[0].image==VK_NULL_HANDLE);}
  // Over budget: the top levels are left out and their uploads dropped; the
  // kept levels land that many levels higher in the smaller image.
@@ -175,6 +196,19 @@ int main(){try{
   TEST(refused==2&&!e.everUploaded);i.SubImageUpload(2,0,0,0,2,2,mapped,0);i.SubImageUpload(3,0,0,0,1,1,mapped,0);
   TEST(succeeded==2&&e.everUploaded);i.SubImageUpload(4,0,0,0,1,1,mapped,0);TEST(refused==3);}
  Reset();{idImage i;i.AllocImage();TEST(vkImages[0].droppedLevels==0&&(vkImages[0].usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)!=0&&reductions==0);}
+ // Textures kept from an earlier level give way before a level is dropped, before
+ // an allocation fails, and before the image table refuses.
+ Reset();budgetDrop=2;retained=1;{idImage i;i.AllocImage();TEST(succeeded==1&&reductions==0&&vkImages[0].droppedLevels==0&&evictions==1&&reclaims==1);TEST(!std::strcmp(evictedFor,"texture memory limit"));}
+ Reset();oomAbove=4;retained=1;{idImage i;i.AllocImage();TEST(succeeded==1&&errors==0&&reductions==0&&vkImages[0].width==8);TEST(!std::strcmp(evictedFor,"out of video memory"));}
+ Reset();oomAbove=4;retained=1;{idImage i;i.usage=TD_FONT;i.AllocImage();TEST(succeeded==1&&refused==0&&reductions==0);}
+ Reset();tableFull=true;retained=1;{idImage i;i.AllocImage();TEST(succeeded==1&&evictions==1&&i.texnum==0);TEST(!std::strcmp(evictedFor,"image table full"));}
+ // Blocks an earlier level left partly empty: a texture keeps the detail it has room
+ // for there, and only one that needs a new block is held to the limit.
+ Reset();newBlockDrop=3;heldRoom=8;{idImage i;i.AllocImage();TEST(succeeded==1&&reductions==0&&vkImages[0].droppedLevels==0&&lastFlags==VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT);}
+ Reset();newBlockDrop=3;heldRoom=4;{idImage i;i.AllocImage();TEST(succeeded==1&&reductions==1&&vkImages[0].droppedLevels==1&&lastFlags!=0);}
+ for(int error:{(int)VK_ERROR_OUT_OF_DEVICE_MEMORY,(int)VK_ERROR_FEATURE_NOT_PRESENT}){Reset();newBlockDrop=2;heldError=error;{idImage i;i.AllocImage();TEST(succeeded==1&&errors==0&&vkImages[0].droppedLevels==2&&lastFlags==0);}}
+ Reset();newBlockDrop=2;retained=1;{idImage i;i.AllocImage();TEST(evictions==1&&succeeded==1);}
+ Reset();{idImage i;i.AllocImage();TEST(lastFlags==0);}
  // Out of memory: a reducible texture retries a level smaller; others fail as before.
  Reset();oomAbove=4;{idImage i;i.AllocImage();TEST(succeeded==1&&errors==0&&vkImages[0].droppedLevels==1&&vkImages[0].width==4&&reductions==1);}
  Reset();oomAbove=4;{idImage i;i.allowDownSize=false;i.AllocImage();TEST(refused==1&&errors==1&&reductions==0);}
@@ -325,7 +359,8 @@ def build_units(repository, headers):
     context = vk[vk.index('typedef struct vkUploadContext_s'):vk.index('} vkUploadContext_t;') + len('} vkUploadContext_t;')]
     vulkan = VK_SUPPORT + entry + VK_AFTER_ENTRY + context + '\n'.join(method(vk, name) for name in (
         'static VkSampler VK_Image_GetSampler(', 'static VkDeviceSize VK_Image_EstimateBytes(',
-        'static int VK_Image_ChooseDroppedLevels(', 'void idImage::AllocImage(', 'void idImage::SubImageUpload(')) + VK_MAIN
+        'static int VK_Image_ChooseDroppedLevels(', 'static bool VK_Image_ReleaseRetained(', 'static bool VK_Image_AllocStaging(',
+        'static void VK_Image_NoteFailedUpload(', 'void idImage::AllocImage(', 'void idImage::SubImageUpload(')) + VK_MAIN
     entries = []
     for file, signature in [('Image_load.cpp', 'void idImage::ActuallyLoadImage('), ('Image_load.cpp', 'void idImage::Reload('), ('ImageManager.cpp', 'void idImageManager::ReloadImages(')]:
         body = method((renderer / file).read_text(encoding='utf-8'), signature)
@@ -415,7 +450,14 @@ def main():
         changes = [
             ('sampler-refusal', 'R_ImagePolicyObserveError( "Vulkan sampler creation failed", samplerResult );', '(void)samplerResult;'),
             ('sampler-capacity', 'R_ImagePolicyObserveError( "Vulkan sampler cache exhausted" );', '(void)0;'),
-            ('batch-refusal', 'vmaDestroyBuffer( vkCtx.allocator, staging, stagingAlloc );\n\t\t}\n\t\treturn;\n\t}\n\n\timageOperation.Succeeded(consumedBatch);', 'vmaDestroyBuffer( vkCtx.allocator, staging, stagingAlloc );\n\t\t}\n\t}\n\n\timageOperation.Succeeded(consumedBatch);'),
+            ('batch-refusal', 'VK_Image_NoteFailedUpload( entry );\n\t\treturn;\n\t}\n\n\timageOperation.Succeeded(consumedBatch);', 'VK_Image_NoteFailedUpload( entry );\n\t}\n\n\timageOperation.Succeeded(consumedBatch);'),
+            ('failed-upload-note', 'entry->uploadFailed = true;', '(void)0;'),
+            ('staging-retry', 'VK_Device_WaitUploadBatch();\n', '\n'),
+            ('retained-before-reduction', 'droppedLevels > 0 && VK_Image_ReleaseRetained( "texture memory limit" )', 'false'),
+            ('retained-before-refusal', 'if ( VK_Image_ReleaseRetained( "out of video memory" ) ) {', 'if ( false ) {'),
+            ('held-blocks-only', 'withinHeldBlocks ? VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT : 0', '0'),
+            ('held-blocks-refusal', '!withinHeldBlocks && imageResult', 'imageResult'),
+            ('retained-table-slots', 'slot < 0 && globalImages->EvictRetainedLruImages( "image table full" ) > 0', 'false'),
             ('blocked-upload', '\tif ( vkCtx.presentationBlocked ) return;\n\t// Levels', '\t// Levels'),
             ('blocked-alloc', 'if ( vkCtx.presentationBlocked && IsFileBacked() ) {\n\t\treturn;', 'if ( false ) {\n\t\treturn;'),
             ('dropped-level-shift', 'mipLevel -= entry->droppedLevels;', '(void)0;'),

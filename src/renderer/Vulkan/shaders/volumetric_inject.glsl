@@ -7,17 +7,32 @@
 // VK_Exec_CopyRender depth capture stores them: bottom-up, like OpenGL.
 // Variants define VOL_SHADOW_PROJECTED or VOL_SHADOW_POINT, the latter with
 // VOL_SHADOW_POINT_SPLIT for a light whose movers are in a cube of their own.
+//
+// volumetric_march.comp defines VOL_COMPUTE and marches every light of a view
+// in one dispatch. The blocks below are then records of storage buffers and
+// the maps elements of descriptor arrays, chosen by volRecord, and the shadow
+// kind is the record's instead of the variant's.
 
 #include "light_profile.glsl"
 
+#if defined(VOL_COMPUTE)
+#define VOL_SHADOW_PROJECTED 1
+#define VOL_SHADOW_POINT 1
+#define VOL_SHADOW_POINT_SPLIT 1
+#else
 layout(set = 0, binding = 0) uniform sampler2D uDepth;
 layout(set = 1, binding = 0) uniform sampler2D uProjection;
 layout(set = 2, binding = 0) uniform sampler2D uFalloff;
+#endif
 
 // Shared 128-byte push constant block of the interaction/shadow layouts:
 // carries the true oriented/projected fog volume frustum planes and pass flags
 // without crowding the 256-byte set-6 slice.
+#if defined(VOL_COMPUTE)
+struct VolumetricPushConstants {
+#else
 layout(push_constant) uniform VolumetricPushConstants {
+#endif
     vec4 fogProjS;      // fog volume lightProject[0]
     vec4 fogProjT;      // fog volume lightProject[1]
     vec4 fogProjQ;      // fog volume lightProject[2]
@@ -26,9 +41,14 @@ layout(push_constant) uniform VolumetricPushConstants {
     vec4 fogEdgeFade;   // xyz inverse UV edge fade per axis, w inverse top-plane fade distance
     vec4 flags;         // x: fogExtinction (>0 = fog pass), y: stageHasMatrix (>0.5)
     vec4 pad0;
+#if defined(VOL_COMPUTE)
+};
+struct VolumetricBlock {
+#else
 } pc;
 
 layout(std140, set = 6, binding = 0) uniform VolumetricBlock {
+#endif
     mat4 clipToWorld;
     vec4 eye;           // xyz eye, w light limit
     vec4 forward;       // xyz view forward, w steps + march offset
@@ -43,10 +63,18 @@ layout(std140, set = 6, binding = 0) uniform VolumetricBlock {
                         // w 1 when uProjection is a point light's profile, looked up by direction
     vec4 boundsMin;     // xyz overlap AABB min
     vec4 boundsMax;     // xyz overlap AABB max
+#if defined(VOL_COMPUTE)
+};
+#else
 } vol;
+#endif
 
 #if defined(VOL_SHADOW_PROJECTED) || defined(VOL_SHADOW_POINT)
+#if defined(VOL_COMPUTE)
+struct VolumetricShadowBlock {
+#else
 layout(std140, set = 7, binding = 1) uniform VolumetricShadowBlock {
+#endif
     vec4 row0[4];
     vec4 row1[4];
     vec4 row2[4];
@@ -58,18 +86,58 @@ layout(std140, set = 7, binding = 1) uniform VolumetricShadowBlock {
                         // global casters (PCSS GLOBAL pass), zw its uv offset
     vec4 point;         // x far, y bias, z bias against the movers cube
     vec4 pointOrigin;   // the origin the cube was rendered from
+#if defined(VOL_COMPUTE)
+};
+#else
 } vshadow;
 #endif
+#endif
+#if defined(VOL_COMPUTE)
+// vk_VolumetricCompute.h vkVolumetricMarchGpu_t and vkVolumetricShadowGpu_t
+struct VolumetricMarchRecord {
+    VolumetricBlock block;
+    VolumetricPushConstants fog;
+    ivec4 rect;         // first and last target texel, the raster path's scissor
+    uvec4 refs;         // light image, falloff image, shadow record, shadow kind
+};
+struct VolumetricShadowRecord {
+    VolumetricShadowBlock block;
+    uvec4 maps;         // projected map or static cube, movers cube
+};
+layout(std430, set = 0, binding = 3) readonly buffer VolumetricMarches {
+    VolumetricMarchRecord marches[];
+};
+layout(std430, set = 0, binding = 4) readonly buffer VolumetricShadows {
+    VolumetricShadowRecord shadows[];
+};
+layout(set = 0, binding = 5) uniform sampler2D uMaps[VOL_MAX_MAPS];
+layout(set = 0, binding = 6) uniform samplerCube uCubes[VOL_MAX_CUBES];
+
+const uint VOL_KIND_PROJECTED = 1u;
+const uint VOL_KIND_POINT = 2u;
+const uint VOL_KIND_POINT_SPLIT = 3u;
+
+uint volRecord;
+#define vol marches[volRecord].block
+#define pc marches[volRecord].fog
+#define vshadow shadows[marches[volRecord].refs.z].block
+#define uProjection uMaps[nonuniformEXT(marches[volRecord].refs.x)]
+#define uFalloff uMaps[nonuniformEXT(marches[volRecord].refs.y)]
+#define shadowRawMap uMaps[nonuniformEXT(shadows[marches[volRecord].refs.z].maps.x)]
+#define shadowRawCube uCubes[nonuniformEXT(shadows[marches[volRecord].refs.z].maps.x)]
+#define shadowMoversRawCube uCubes[nonuniformEXT(shadows[marches[volRecord].refs.z].maps.y)]
+#else
 #if defined(VOL_SHADOW_PROJECTED)
 layout(set = 7, binding = 2) uniform sampler2D shadowRawMap;
 #elif defined(VOL_SHADOW_POINT)
-layout(set = 7, binding = 2) uniform samplerCube shadowRawMap;
+layout(set = 7, binding = 2) uniform samplerCube shadowRawCube;
 #if defined(VOL_SHADOW_POINT_SPLIT)
-layout(set = 7, binding = 4) uniform samplerCube shadowMoversRawMap;
+layout(set = 7, binding = 4) uniform samplerCube shadowMoversRawCube;
 #endif
 #endif
 
 layout(location = 0) out vec4 outColor;
+#endif
 
 float VolumeNoise(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -117,8 +185,8 @@ float FogExitDistance(float fq, float fs, float ft, float ff, vec3 toLight, floa
     return max(d, 0.0);
 }
 
-float ShadowVisibility(vec3 p, float viewDepth) {
 #if defined(VOL_SHADOW_PROJECTED)
+float ProjectedVisibility(vec3 p, float viewDepth) {
     int count = int(vshadow.info.x + 0.5);
     int first = 0;
     if (count > 1) {
@@ -159,18 +227,39 @@ float ShadowVisibility(vec3 p, float viewDepth) {
         return visible;
     }
     return 1.0;
-#elif defined(VOL_SHADOW_POINT)
+}
+#endif
+
+#if defined(VOL_SHADOW_POINT)
+float PointVisibility(vec3 p, bool split) {
     vec3 v = p - vshadow.pointOrigin.xyz;
     float depth = length(v) / vshadow.point.x;
     if (depth <= 0.0 || depth >= 1.0) {
         return 1.0;
     }
 #if defined(VOL_SHADOW_POINT_SPLIT)
-    if (depth - vshadow.point.z > textureLod(shadowMoversRawMap, v, 0.0).r) {
+    if (split && depth - vshadow.point.z > textureLod(shadowMoversRawCube, v, 0.0).r) {
         return 0.0;
     }
 #endif
-    return depth - vshadow.point.y <= textureLod(shadowRawMap, v, 0.0).r ? 1.0 : 0.0;
+    return depth - vshadow.point.y <= textureLod(shadowRawCube, v, 0.0).r ? 1.0 : 0.0;
+}
+#endif
+
+float ShadowVisibility(vec3 p, float viewDepth) {
+#if defined(VOL_COMPUTE)
+    uint kind = marches[volRecord].refs.w;
+    if (kind == VOL_KIND_PROJECTED) {
+        return ProjectedVisibility(p, viewDepth);
+    }
+    if (kind == VOL_KIND_POINT || kind == VOL_KIND_POINT_SPLIT) {
+        return PointVisibility(p, kind == VOL_KIND_POINT_SPLIT);
+    }
+    return 1.0;
+#elif defined(VOL_SHADOW_PROJECTED)
+    return ProjectedVisibility(p, viewDepth);
+#elif defined(VOL_SHADOW_POINT)
+    return PointVisibility(p, true);
 #elif defined(VOL_SHADOW_RT)
     bool isLocal = vol.lightOrigin.w > 0.5;
     vec3 shadowDir;
@@ -218,10 +307,17 @@ float ShadowVisibility(vec3 p, float viewDepth) {
 #endif
 }
 
+#if defined(VOL_COMPUTE)
+// No light in place of a discard, and the caller stores the sum
+#define VOL_NOTHING return vec3(0.0)
+vec3 VolumetricMarch(vec2 fragCoord, vec3 dir, float sceneDistance) {
+#else
+#define VOL_NOTHING discard
+#define fragCoord gl_FragCoord.xy
 void main() {
     // Sample the exact scene texel center so half-res nearest depth never
     // sits on a pixel boundary between neighboring texels.
-    vec2 sceneUV = clamp((floor(gl_FragCoord.xy) * vol.targetInfo.z + 0.5) * vol.targetInfo.xy,
+    vec2 sceneUV = clamp((floor(fragCoord) * vol.targetInfo.z + 0.5) * vol.targetInfo.xy,
         vec2(0.0), vec2(1.0));
     float sceneDepth = textureLod(uDepth, sceneUV, 0.0).r;
     float clampedDepth = min(sceneDepth, 0.99999);
@@ -233,6 +329,7 @@ void main() {
     if (sceneDepth >= 0.99999) {
         sceneDistance = vol.params0.w;
     }
+#endif
     float tEnd = min(sceneDistance, vol.params0.w);
     vec3 signD = mix(vec3(1.0), vec3(-1.0), lessThan(dir, vec3(0.0)));
     vec3 safeDir = mix(dir, signD * 1.0e-6, lessThan(abs(dir), vec3(1.0e-6)));
@@ -244,7 +341,7 @@ void main() {
     float tNear = max(max(tn.x, tn.y), max(tn.z, 0.0));
     float tFar = min(min(tf.x, tf.y), min(tf.z, tEnd));
     if (tFar <= tNear) {
-        discard;
+        VOL_NOTHING;
     }
 
     // Analytically clip the march interval to the light's true frustum planes
@@ -271,7 +368,7 @@ void main() {
         ClipHalfSpace(lq0 - lt0, ldq - ldt, tNear, tFar);
     }
     if (tFar <= tNear) {
-        discard;
+        VOL_NOTHING;
     }
 
     // A fog pass clips to the fog volume's exact oriented/projected frustum
@@ -311,7 +408,7 @@ void main() {
         tNear = max(tNear, fNear);
         tFar = min(tFar, fFar);
         if (tFar <= tNear) {
-            discard;
+            VOL_NOTHING;
         }
     }
 
@@ -321,9 +418,9 @@ void main() {
     // volumetric ray queries 2-4x on tight lights/corridors while staying smooth under bilateral blur.
     float rtSteps = clamp(ceil((tFar - tNear) / 28.0), 2.0, min(steps, 8.0));
     steps = min(steps, rtSteps);
-    float jitter = fract(RT_FetchBlueNoise(uvec2(gl_FragCoord.xy)).x + fract(vol.forward.w));
+    float jitter = fract(RT_FetchBlueNoise(uvec2(fragCoord)).x + fract(vol.forward.w));
 #else
-    float jitter = fract(VolumeNoise(gl_FragCoord.xy) + fract(vol.forward.w));
+    float jitter = fract(VolumeNoise(fragCoord) + fract(vol.forward.w));
 #endif
     float dt = (tFar - tNear) / max(steps, 1.0);
     float stepScale = dt * vol.params0.y;
@@ -422,5 +519,9 @@ void main() {
     if (limit > 0.0) {
         amount = limit * (vec3(1.0) - exp(-amount / limit));
     }
+#if defined(VOL_COMPUTE)
+    return amount * vol.lightColor.rgb;
+#else
     outColor = vec4(amount * vol.lightColor.rgb, 0.0);
+#endif
 }

@@ -4,9 +4,10 @@
 // pc.c.w = 1 to enable it, with pc.d.y specular boost, pc.d.z Fresnel and
 // pc.d.w normal scale (those components belong to native PBR draws otherwise).
 // Include after SafeNormalize.
+#include "interaction_variant.glsl"
 
 bool EnhancedMaterialActive() {
-    return pc.d.x < 0.5 && pc.c.w > 0.5;
+    return INTER_HAS(INTER_ENHANCED, !INTER_NATIVE_PBR && pc.c.w > 0.5);
 }
 
 vec3 EnhancedLocalNormal(vec4 bumpSample) {

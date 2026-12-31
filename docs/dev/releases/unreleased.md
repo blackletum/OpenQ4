@@ -43,6 +43,18 @@ the [development roadmap](../roadmap.md) for current scope.
   Horde. Everyone in a match needs this version (#315).
 - **Your match recordings play at the speed they were played.** Whole-match
   recordings from older versions used to run about 4% fast (#315).
+- **Faster lighting on Vulkan.** Lights are drawn with shaders fitted to each
+  surface, and several full-screen steps are gone. The gain depends on the scene
+  and graphics card.
+- **Fewer stutters on Vulkan.** The game no longer pauses to save its shader
+  cache while you play, and mouse and keyboard input is read later, so it is
+  fresher when the graphics card is the limit (#258).
+- **Your log explains stutters.** When a frame takes much longer than usual, the
+  log says what it waited for. Type `listHitches` in the console for the latest
+  ones, and include the log when you report a performance problem (#258).
+- **Sharper textures after a level change on Vulkan.** Textures no longer lose
+  detail while there is still room in video memory, and one that failed to load
+  is tried again.
 - **Levels load completely on Vulkan when you switch away.** Minimizing the
   game during a level change no longer leaves walls, models and weapons black
   (#259).
@@ -767,9 +779,16 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Upgrade Notes
 
+- **Xbox-type controllers on Windows may use a newer driver.** openQ4 now reads
+  them through Microsoft's GameInput when your PC has it. If yours stops
+  working or behaves oddly, set the Windows environment variable
+  `SDL_JOYSTICK_GAMEINPUT` to `0` to go back, and please report the model.
 - **Update your server and your players together.** Network games now use
   protocol 2.45, and 0.16.0 can't join them or host for this version. Older
   recordings still play (#315).
+- **Clustered lighting on Vulkan has a new setting value.** If you had turned on
+  `r_vkClusteredForwardPlus`, your saved `1` now means automatic, which usually
+  keeps standard lighting. Set it to `2` to keep clustered lighting always on.
 
 - **Campaign videos can look slightly slow.** The default frame-exact recording
   plays about 4% slower than the game now runs. Set **Video Timing** to **Real
@@ -1362,7 +1381,11 @@ the [development roadmap](../roadmap.md) for current scope.
 - Demos recorded on servers without cheats can be paused, slowed and sped up
   again, and the playback timeline follows the position. Playback took over
   the server's cheat setting, which locked those controls.
-- The bundled libraries are updated to their latest releases. SDL 3.4.18
+- openQ4 now builds on SDL-SZ and RmlUi-SZ, speed-focused versions of the
+  libraries behind its window, input and menus. Expect the same frame rate:
+  the gain shows in small tests of the library, not in the game. Replace the
+  whole package as usual.
+- The bundled libraries are updated. SDL
   adds support for the Flydigi Apex 6 controller, stops the Keychron Q6
   System Control from appearing as a gamepad, and fixes a startup crash on
   PCs with a broken EZFRD64.DLL installed. The OpenXR loader 1.1.65 copes

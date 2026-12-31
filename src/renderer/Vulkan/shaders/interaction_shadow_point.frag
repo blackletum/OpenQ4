@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#define VK_INTERACTION_VARIANTS 1
 #include "../../PBRMath.h"
 #include "point_shadow_math.glsl"
 
@@ -135,6 +136,13 @@ layout(location = 15) in vec3 vPBRNormal;
 
 layout(location = 0) out vec4 outColor;
 
+#include "interaction_variant.glsl"
+// A variant's kShadowFilter is the kernel PointShadowSplit_FilterKernel names,
+// always over the comparison cube: 1 one lookup, 2 the grid, 5, 9 or 13 disc
+// taps, 100 the Vogel disc. The uniforms choose when it is 0.
+#define POINT_KERNEL(kernel, uniforms) (kShadowFilter == 0 ? (uniforms) : kShadowFilter == (kernel))
+#define POINT_HARDWARE_COMPARE (kShadowFilter != 0 || shadow.samplingParams.x > 0.5)
+
 // The point-cube subset of shadowMapDebugMode_t (tr_local.h), matching
 // glprogs/shadow_point_interaction.fs: a cube has no atlas rect, cascade
 // ladder, or projected w to visualize.
@@ -147,7 +155,7 @@ const float kShadowDebugReceiverEligibility = 13.0;
 const float kShadowDebugReceiverFallbackReason = 14.0;
 
 bool ShadowDebugModeIs(float mode) {
-    return abs(shadow.debugParams.x - mode) < 0.5;
+    return INTER_HAS(INTER_SHADOW_DEBUG, abs(shadow.debugParams.x - mode) < 0.5);
 }
 
 bool ShadowReceiverDebugMode() {
@@ -169,7 +177,7 @@ vec3 SafeNormalize(vec3 value) {
 #include "enhanced_material.glsl"
 
 vec3 ApplyFlatDiffuseSweep(vec3 diffuse, float localZ) {
-    if (inter.flatDiffuseParams.x <= 0.0) {
+    if (!INTER_HAS(INTER_FLAT_DIFFUSE, inter.flatDiffuseParams.x > 0.0)) {
         return diffuse;
     }
     float height = clamp((localZ - inter.flatDiffuseParams.y)
@@ -230,7 +238,7 @@ float ApplyPointShadowFade(float shadowFactor) {
 
 float PointShadowCompareDepth(vec3 direction, float compareDepth) {
     float lit;
-    if (shadow.samplingParams.x > 0.5) {
+    if (POINT_HARDWARE_COMPARE) {
         lit = POINT_SHADOW_COMPARE(direction, compareDepth);
     } else {
         float storedDepth = texture(shadowRawMap, direction).r;
@@ -389,7 +397,7 @@ float PointShadowFilteredCompare(vec3 direction, float depth, float bias, float 
 }
 
 float SamplePointShadowCompare(vec3 direction, float depth) {
-    return PointShadowFilteredCompare(direction, depth, ShadowReceiverBias(), POINT_SHADOW_TEXEL_SCALE, shadow.samplingParams.x > 0.5);
+    return PointShadowFilteredCompare(direction, depth, ShadowReceiverBias(), POINT_SHADOW_TEXEL_SCALE, POINT_HARDWARE_COMPARE);
 }
 
 float RawPointShadowDepth(vec3 direction) {
@@ -581,7 +589,7 @@ vec3 ApplyPointTranslucentShadowFade(vec3 transmittance) {
 
 vec3 SamplePointTranslucentShadow() {
     float far = shadow.lightOriginFar.w;
-    if (shadow.momentRect.z <= 0.0 || !(far > 0.0)) {
+    if (!INTER_HAS(INTER_MOMENTS, shadow.momentRect.z > 0.0) || !(far > 0.0)) {
         return vec3(1.0);
     }
     float depth = PointShadowRadialDepth(vPointShadowVector, far);
@@ -639,13 +647,13 @@ float SampleShadowFactor() {
 
     float filterRadius = ShadowDebugModeIs(kShadowDebugPCFOff)
         ? 0.0 : shadow.filterParams.x;
-    if (filterRadius <= 0.0 || POINT_SHADOW_TEXEL_SCALE <= 0.0) {
+    if (POINT_KERNEL(1, filterRadius <= 0.0 || POINT_SHADOW_TEXEL_SCALE <= 0.0)) {
         return SamplePointShadowCompare(direction, depth);
     }
     // nine fixed taps at a one-texel radius, hardware comparison: the shipped default
-    if (shadow.samplingParams.x > 0.5 && shadow.filterParams.z < 0.5
+    if (POINT_KERNEL(2, shadow.samplingParams.x > 0.5 && shadow.filterParams.z < 0.5
             && shadow.filterParams.y > 5.0 && shadow.filterParams.y <= 9.0
-            && abs(filterRadius - 1.0) < 0.01) {
+            && abs(filterRadius - 1.0) < 0.01)) {
         return SamplePointShadowGrid(direction, depth);
     }
 
@@ -658,10 +666,10 @@ float SampleShadowFactor() {
     vec3 tapBitangent = bitangent * tap;
     float bias = ShadowReceiverBias();
     float texelScale = POINT_SHADOW_TEXEL_SCALE;
-    bool hardwareCompare = shadow.samplingParams.x > 0.5;
+    bool hardwareCompare = POINT_HARDWARE_COMPARE;
 
-    if (shadow.filterParams.z > 1.5) {
-        if (shadow.filterParams.y <= 1.0) {
+    if (POINT_KERNEL(100, shadow.filterParams.z > 1.5)) {
+        if (POINT_KERNEL(1, shadow.filterParams.y <= 1.0)) {
             return PointShadowFilteredCompare(direction, depth, bias, texelScale, hardwareCompare);
         }
         const float kGoldenCos = -0.73736888;
@@ -688,14 +696,14 @@ float SampleShadowFactor() {
     }
 
     float result = PointShadowFilteredCompare(direction, depth, bias, texelScale, hardwareCompare);
-    if (shadow.filterParams.y <= 1.0) {
+    if (POINT_KERNEL(1, shadow.filterParams.y <= 1.0)) {
         return result;
     }
     mat2 rotation = ShadowOffsetRotation(direction);
     // The first four taps of the nine- and thirteen-tap sets all lie to one
     // side of the centre. Alone they pull the shadow 0.4 radius sideways and
     // soften one side of its edge only, so the five-tap kernel uses a ring.
-    if (shadow.filterParams.y <= 5.0) {
+    if (POINT_KERNEL(5, shadow.filterParams.y <= 5.0)) {
         vec2 o1 = rotation * kShadowFiveTapRingA;
         vec2 o2 = rotation * kShadowFiveTapRingB;
         result += PointShadowFilteredCompare(SafeNormalize(direction + tapTangent * o1.x + tapBitangent * o1.y), depth, bias, texelScale, hardwareCompare);
@@ -720,7 +728,7 @@ float SampleShadowFactor() {
     result += PointShadowFilteredCompare(SafeNormalize(direction + tapTangent * o6.x + tapBitangent * o6.y), depth, bias, texelScale, hardwareCompare);
     result += PointShadowFilteredCompare(SafeNormalize(direction + tapTangent * o7.x + tapBitangent * o7.y), depth, bias, texelScale, hardwareCompare);
     result += PointShadowFilteredCompare(SafeNormalize(direction + tapTangent * o8.x + tapBitangent * o8.y), depth, bias, texelScale, hardwareCompare);
-    if (shadow.filterParams.y <= 9.0) {
+    if (POINT_KERNEL(9, shadow.filterParams.y <= 9.0)) {
         return result * (1.0 / 9.0);
     }
     vec2 o9 = rotation * vec2(0.507431, 0.064425);
@@ -868,7 +876,7 @@ float CelLadder(float value) {
 // Quantizes a light contribution without shifting its hue: the brightest
 // channel picks the band. Black and overbright pass through untouched.
 vec3 CelQuantizeLight(vec3 light) {
-    if (inter.celParams.x <= 0.5) {
+    if (!INTER_HAS(INTER_CEL, inter.celParams.x > 0.5)) {
         return light;
     }
 
@@ -882,7 +890,7 @@ vec3 CelQuantizeLight(vec3 light) {
 
 // Collapses the specular falloff into flat plateaus on the same ladder.
 float CelSpecularTerm(float term) {
-    if (inter.celParams.x <= 0.5 || inter.celParams.z <= 0.5) {
+    if (!INTER_HAS(INTER_CEL, inter.celParams.x > 0.5 && inter.celParams.z > 0.5)) {
         return term;
     }
 
@@ -898,17 +906,17 @@ void main() {
     vec3 receiverNormal = cross(dFdx(vPointShadowVector), dFdy(vPointShadowVector));
     receiverNormal *= inversesqrt(max(dot(receiverNormal, receiverNormal), 1.0e-20));
     gPointReceiverPlane = vec4(receiverNormal, dot(receiverNormal, vPointShadowVector) / max(shadow.lightOriginFar.w, 1.0));
-    PBRParallaxBegin(pc.d.x > 0.5);
-    float contactShadow = (ContactShadowsActive() && pc.a.z <= 0.5 && pc.d.x <= 1.5 && !ShadowVisualDebugMode())
+    PBRParallaxBegin(INTER_NATIVE_PBR);
+    float contactShadow = (ContactShadowsActive() && pc.a.z <= 0.5 && !INTER_MODE_ABOVE(1.5) && !ShadowVisualDebugMode())
         ? EvaluateContactShadow() : 1.0;
-    if (pc.d.x > 2.5) {
+    if (INTER_MODE_ABOVE(2.5)) {
         // Emission is drawn once per surface in the ambient walk. An ordered
         // transparent draw still owes the frame its coverage, so it composites
         // black through the authored alpha instead of contributing nothing.
         outColor = vec4(0.0, 0.0, 0.0, PBRTransparentAlpha(vDiffuseTexCoord));
         return;
     }
-    if (pc.d.x > 1.5) {
+    if (INTER_MODE_ABOVE(1.5)) {
         outColor = vec4(0.0, 1.0, 0.0, PBRTransparentAlpha(vDiffuseTexCoord));
         return;
     }
@@ -916,7 +924,7 @@ void main() {
     vec2 bumpTexCoord = vBumpTexCoord;
     vec2 diffuseTexCoord = vDiffuseTexCoord;
     vec2 specularTexCoord = vSpecularTexCoord;
-    if (pc.d.x > 0.5) {
+    if (INTER_NATIVE_PBR) {
         vec3 localNormal = PBRDirectNormal(bumpTexCoord);
         // EvaluatePBRDirect builds its radiance from these two samples, so
         // where they are black the result is black whatever the shadow says:
@@ -949,7 +957,7 @@ void main() {
     // translucent shadow lookups, specular ALU, and HDR framebuffer blends
     // whenever the fragment receives zero light.
     bool debugView = ShadowVisualDebugMode();
-    if (pc.c.z > 0.5) {
+    if (INTER_HAS(INTER_PARALLAX, pc.c.z > 0.5)) {
         vec2 offset = RetailParallaxOffset();
         bumpTexCoord += offset;
         diffuseTexCoord += offset;
@@ -960,10 +968,10 @@ void main() {
     vec3 localNormal = EnhancedMaterialActive() ? EnhancedLocalNormal(bumpSample)
         : vec3(bumpSample.a, bumpSample.g, bumpSample.b) * 2.0 - 1.0;
 
-    vec3 lightDir = (pc.a.z > 0.5) ? pc.b.xyz : SafeNormalize(vLightVector);
+    vec3 lightDir = INTER_HAS(INTER_AMBIENT, pc.a.z > 0.5) ? pc.b.xyz : SafeNormalize(vLightVector);
     float rawNdotL = dot(lightDir, localNormal);
     float ndotl = max(rawNdotL, 0.0);
-    bool sssOn = (pc.a.z <= 0.5) && SkinSubsurfaceActive();
+    bool sssOn = SkinSubsurfaceActive() && pc.a.z <= 0.5;
     vec3 diffuseNdotL = sssOn ? EvaluateSkinSubsurfaceDiffuse(rawNdotL) : vec3(ndotl);
 
     vec3 falloffProj = InteractionLightAttenuation();
@@ -1031,7 +1039,7 @@ void main() {
     HDRMaterialMain();
     // Both attachments use the same blend state. Preserve source alpha in
     // both outputs for coverage/blending; the primary stores scene alpha.
-    bool nativePBR = pc.d.x > 0.5;
+    bool nativePBR = INTER_NATIVE_PBR;
     outPBRColor = vec4(nativePBR ? outColor.rgb : vec3(0.0), outColor.a);
     if (nativePBR) outColor.rgb = vec3(0.0);
 }

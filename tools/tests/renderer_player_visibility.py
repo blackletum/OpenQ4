@@ -741,6 +741,24 @@ def test_frame_order_places_the_overlays_where_they_survive():
     )
 
 
+def test_vulkan_draws_the_overlays_over_every_light():
+    """OpenGL's order: light grid, wet-blood clearcoat, player overlays, cel ink."""
+    executor = read(RENDERER / "Vulkan" / "vk_GuiExecutor.cpp")
+    body = cxx_function_body(executor, "void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef )")
+    overlays = cxx_function_body(
+        read(RENDERER / "Vulkan" / "vk_SceneEffects.cpp"),
+        "bool VK_SceneEffects_DrawReadabilityOverlays( const viewDef_t *viewDef, int processed )",
+    )
+    for source, order in (
+        (body, ("VK_SceneEffects_DrawBakedLight( viewDef )", "VK_DecalSurface_DrawWetClearcoat( viewDef,",
+                "VK_SceneEffects_DrawReadabilityOverlays( viewDef, processed )", "VK_SurfaceBuffer_DrawReflections( viewDef,")),
+        (overlays, ("VK_SceneEffects_DrawPlayerVisibility(", "VK_SceneEffects_DrawCelOutlines(")),
+    ):
+        positions = [source.find(token) for token in order]
+        assert_true(min(positions) >= 0, f"Vulkan should call each of {order}")
+        assert_true(positions == sorted(positions), f"Vulkan must keep OpenGL's order: {order}")
+
+
 def test_the_unavailable_rimlight_says_so_once():
     """The outline and the brightskin still draw, so the symptom is a rimlight
     strength that appears to do nothing whatsoever."""
@@ -1200,6 +1218,7 @@ def main():
         test_the_pass_costs_nothing_when_there_is_nothing_to_draw,
         test_the_pass_hands_the_stencil_back,
         test_frame_order_places_the_overlays_where_they_survive,
+        test_vulkan_draws_the_overlays_over_every_light,
         test_the_unavailable_rimlight_says_so_once,
         test_the_game_applies_the_overlays_to_every_player_including_bots,
         test_the_visibility_diagnostic_does_not_repeat_itself,

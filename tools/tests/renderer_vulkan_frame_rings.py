@@ -49,6 +49,7 @@ struct Console {
     void DPrintf(const char *, ...) {}
     void Printf(const char *, ...) {}
 } output, *common = &output;
+unsigned long long R_RendererMetrics_CpuClock() { return 0; }
 struct {
     int allocator;
     bool debugUtilsEnabled;

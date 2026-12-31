@@ -1,3 +1,5 @@
+diff --git a/src/events/SDL_events.c b/src/events/SDL_events.c
+index bb51ee5..35c305d 100644
 --- a/src/events/SDL_events.c
 +++ b/src/events/SDL_events.c
 @@ -21,6 +21,7 @@
@@ -8,7 +10,7 @@
  #endif
  
  // General event handling code for SDL
-@@ -1618,6 +1619,9 @@
+@@ -2105,6 +2106,9 @@ static int SDL_WaitEventTimeout_Device(SDL_Event *event, Uint64 start, Sint64 ti
              // There is an event, we can return.
              return 1;
          }
@@ -17,8 +19,8 @@
 +#endif
          // No events found in the queue, call WaitEventTimeout to wait for an event.
          if (timeoutNS > 0) {
-             Sint64 elapsed = SDL_GetTicksNS() - start;
-@@ -1723,6 +1727,9 @@
+             Sint64 elapsed = SDL_GetTicksNS_Raw() - start;
+@@ -2220,6 +2224,9 @@ bool SDL_WaitEventTimeoutNS(SDL_Event *event, Sint64 timeoutNS)
          }
      }
      if (result == 0) {
@@ -28,7 +30,7 @@
          if (timeoutNS == 0) {
              // No events available, and not willing to wait
              return false;
-@@ -1778,6 +1785,9 @@
+@@ -2276,6 +2283,9 @@ bool SDL_WaitEventTimeoutNS(SDL_Event *event, Sint64 timeoutNS)
          if (SDL_PeepEvents(event, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) {
              return true;
          }
@@ -38,15 +40,15 @@
  
          Uint64 delay = EVENT_POLL_INTERVAL_NS;
          if (timeoutNS > 0) {
-@@ -1806,6 +1816,7 @@
+@@ -2327,6 +2337,7 @@ bool SDL_PushEvent(SDL_Event *event)
  {
  #if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
      const OQ4_TextScope oq4_admission = OQ4_WIN_BeginTextAdmission(event);
 +    const bool oq4_fence = OQ4_WIN_BeginFenceAdmission(event);
  #endif
      if (!event->common.timestamp) {
-         event->common.timestamp = SDL_GetTicksNS();
-@@ -1813,20 +1824,29 @@
+         event->common.timestamp = SDL_GetTicksNS_Raw();
+@@ -2338,11 +2349,17 @@ bool SDL_PushEvent(SDL_Event *event)
  
      if (!SDL_CallEventWatchers(event)) {
          SDL_ClearError();
@@ -64,20 +66,23 @@
 +    }
      if (event->type == SDL_EVENT_TEXT_INPUT) OQ4_WIN_AssociateText(event, oq4_admission);
  #endif
-     if (SDL_PeepEvents(event, 1, SDL_ADDEVENT, 0, 0) <= 0) {
+     bool added = false;
+@@ -2355,9 +2372,13 @@ bool SDL_PushEvent(SDL_Event *event)
+     if (!added) {
  #if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
          if (event->type == SDL_EVENT_TEXT_INPUT) OQ4_WIN_DropTextAssociation(event);
 +        OQ4_WIN_CompleteFenceEvent(event, false);
  #endif
          return false;
      }
--
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +    OQ4_WIN_CompleteFenceEvent(event, true);
 +#endif
-     return true;
- }
- 
+     if (event->type != SDL_EVENT_POLL_SENTINEL && SDL_AtomicLoadPtrRelaxed(&SDL_wakeup_device)) {
+         SDL_SendWakeupEvent();
+     }
+diff --git a/src/video/windows/SDL_windowsevents.c b/src/video/windows/SDL_windowsevents.c
+index 81423ef..e5320e4 100644
 --- a/src/video/windows/SDL_windowsevents.c
 +++ b/src/video/windows/SDL_windowsevents.c
 @@ -24,6 +24,7 @@
@@ -86,9 +91,9 @@
  #include "SDL_openq4_text_provenance.h"
 +#include "SDL_openq4_native_fence.h"
  #include "../../events/SDL_events_c.h"
+ #include "../../events/SDL_latency_c.h"
  #include "../../events/SDL_touch_c.h"
- #include "../../events/scancodes_windows.h"
-@@ -1126,6 +1127,7 @@
+@@ -1525,6 +1526,7 @@ static bool SkipAltGrLeftControl(WPARAM wParam, LPARAM lParam)
      // is a RALT message. In that case, this is a false LCTRL!
      MSG next_msg;
      DWORD msg_time = GetMessageTime();
@@ -96,11 +101,10 @@
      if (PeekMessage(&next_msg, NULL, 0, 0, PM_NOREMOVE)) {
          if (next_msg.message == WM_KEYDOWN ||
              next_msg.message == WM_SYSKEYDOWN) {
-@@ -2519,16 +2521,31 @@
+@@ -3348,16 +3350,31 @@ LRESULT CALLBACK WIN_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
  {
  #if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
      OQ4_TextScope previous = OQ4_WIN_SaveTextScope();
--#endif
 +    OQ4_WIN_NativeFenceMessage(msg);
 +#ifdef _MSC_VER
 +    LRESULT result;
@@ -111,7 +115,7 @@
 +    }
 +    return result;
 +#endif
-+#endif
+ #endif
 +#if !defined(_MSC_VER) || defined(SDL_PLATFORM_XBOXONE) || defined(SDL_PLATFORM_XBOXSERIES)
      const LRESULT result = WIN_WindowProcObserved(hwnd, msg, wParam, lParam);
  #if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
@@ -129,7 +133,7 @@
      if (g_WindowsEnableMessageLoop) {
  #if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
          DWORD timeout, ret;
-@@ -2586,6 +2603,10 @@
+@@ -3416,6 +3433,10 @@ void WIN_SendWakeupEvent(SDL_VideoDevice *_this, SDL_Window *window)
  void WIN_PumpEventsForHWND(SDL_VideoDevice *_this, HWND hwnd)
  {
      MSG msg;
@@ -140,7 +144,7 @@
  
      if (g_WindowsEnableMessageLoop) {
          SDL_processing_messages = true;
-@@ -2602,9 +2623,10 @@
+@@ -3432,9 +3453,10 @@ void WIN_PumpEventsForHWND(SDL_VideoDevice *_this, HWND hwnd)
      }
  }
  
@@ -152,7 +156,7 @@
  #ifdef _MSC_VER // We explicitly want to use GetTickCount(), not GetTickCount64()
  #pragma warning(push)
  #pragma warning(disable : 28159)
-@@ -2622,7 +2644,8 @@
+@@ -3452,7 +3474,8 @@ void WIN_PumpEvents(SDL_VideoDevice *_this)
      if (g_WindowsEnableMessageLoop) {
          SDL_processing_messages = true;
  
@@ -162,7 +166,7 @@
              if (g_WindowsMessageHook) {
                  if (!g_WindowsMessageHook(g_WindowsMessageHookData, &msg)) {
                      continue;
-@@ -2762,6 +2785,36 @@
+@@ -3593,6 +3616,36 @@ void WIN_PumpEvents(SDL_VideoDevice *_this)
  #endif
  }
  
@@ -199,38 +203,8 @@
  static int app_registered = 0;
  LPTSTR SDL_Appname = NULL;
  Uint32 SDL_Appstyle = 0;
---- a/src/video/windows/SDL_windowswindow.c
-+++ b/src/video/windows/SDL_windowswindow.c
-@@ -33,6 +33,9 @@
- #include "../SDL_sysvideo.h"
- 
- #include "SDL_windowsvideo.h"
-+#if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
-+#include "SDL_openq4_native_fence.h"
-+#endif
- #include "SDL_windowskeyboard.h"
- #include "SDL_windowswindow.h"
- 
-@@ -691,6 +694,9 @@
- 
- bool WIN_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
- {
-+#if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
-+    OQ4_WIN_NativeFenceLifecycle();
-+#endif
-     SDL_VideoData *videodata = _this->internal;
-     HWND hwnd = (HWND)SDL_GetPointerProperty(create_props, SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER, SDL_GetPointerProperty(create_props, "sdl2-compat.external_window", NULL));
-     HWND parent = NULL;
-@@ -1503,6 +1509,9 @@
- 
- void WIN_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
- {
-+#if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
-+    OQ4_WIN_NativeFenceLifecycle();
-+#endif
-     CleanupWindowData(_this, window);
- }
- 
+diff --git a/src/video/windows/SDL_windowsvideo.c b/src/video/windows/SDL_windowsvideo.c
+index 91acba7..6d8d000 100644
 --- a/src/video/windows/SDL_windowsvideo.c
 +++ b/src/video/windows/SDL_windowsvideo.c
 @@ -31,6 +31,9 @@
@@ -243,7 +217,7 @@
  #include "SDL_windowsframebuffer.h"
  #include "SDL_windowsmessagebox.h"
  #include "SDL_windowsrawinput.h"
-@@ -662,6 +665,9 @@
+@@ -725,6 +728,9 @@ void WIN_VideoPreQuit(SDL_VideoDevice *_this)
  
  void WIN_VideoQuit(SDL_VideoDevice *_this)
  {
@@ -253,3 +227,37 @@
      SDL_VideoData *data = _this->internal;
  
      SDL_RemoveHintCallback(SDL_HINT_WINDOWS_RAW_KEYBOARD, UpdateWindowsRawKeyboard, _this);
+diff --git a/src/video/windows/SDL_windowswindow.c b/src/video/windows/SDL_windowswindow.c
+index c8e9008..3f84244 100644
+--- a/src/video/windows/SDL_windowswindow.c
++++ b/src/video/windows/SDL_windowswindow.c
+@@ -33,6 +33,9 @@
+ #include "../SDL_sysvideo.h"
+ 
+ #include "SDL_windowsvideo.h"
++#if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
++#include "SDL_openq4_native_fence.h"
++#endif
+ #include "SDL_windowskeyboard.h"
+ #include "SDL_windowsrawinput.h"
+ #include "SDL_windowswindow.h"
+@@ -820,6 +823,9 @@ static void WIN_SetKeyboardFocus(SDL_Window *window, bool set_active_focus)
+ 
+ bool WIN_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
+ {
++#if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
++    OQ4_WIN_NativeFenceLifecycle();
++#endif
+     SDL_VideoData *videodata = _this->internal;
+     HWND hwnd = (HWND)SDL_GetPointerProperty(create_props, SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER, SDL_GetPointerProperty(create_props, "sdl2-compat.external_window", NULL));
+     HWND parent = NULL;
+@@ -1850,6 +1856,9 @@ bool WIN_SetWindowKeyboardGrab(SDL_VideoDevice *_this, SDL_Window *window, bool
+ 
+ void WIN_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
+ {
++#if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
++    OQ4_WIN_NativeFenceLifecycle();
++#endif
+     CleanupWindowData(_this, window);
+ }
+ 

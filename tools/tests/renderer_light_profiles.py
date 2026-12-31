@@ -219,7 +219,7 @@ MODES = {
     "gl-off": Mode({**GL, **STENCIL, "r_lightProfiles": "0"}, limits=None),
     "vk-stencil": Mode({**VK, **STENCIL}),
     "vk-mapped": Mode({**VK, **MAPPED}),
-    "vk-clustered": Mode({**VK, **MAPPED, "r_vkClusteredForwardPlus": "1"}, tokens=(r"Clustered Forward\+ active",)),
+    "vk-clustered": Mode({**VK, **MAPPED, "r_vkClusteredForwardPlus": "2"}, tokens=(r"Clustered Forward\+ active",)),
     "vk-shared": Mode({**VK, **STENCIL, "r_rendererSharedWorldInteraction": "1"}, rooms=CLASSIC_ROOMS, room_tokens=shared("VK")),
     "vk-haze": Mode({**VK, **MAPPED, **HAZE}, limits=None),
     "vk-off": Mode({**VK, **STENCIL, "r_lightProfiles": "0"}, limits=None),
@@ -970,7 +970,7 @@ STOCK_OFF = {**MAPPED, "r_lightProfiles": "0"}
 STOCK_SETS = {
     "gl": {"stencil": STENCIL, "mapped": MAPPED, "haze": {**MAPPED, **HAZE}, "modern": {**MODERN, **STENCIL}, "off": STOCK_OFF},
     "vk": {"stencil": STENCIL, "mapped": MAPPED, "haze": {**MAPPED, **HAZE},
-           "clustered": {**MAPPED, "r_vkClusteredForwardPlus": "1"}, "hybrid": {**MAPPED, **TRACED, "r_rayTracing": "1"}, "off": STOCK_OFF},
+           "clustered": {**MAPPED, "r_vkClusteredForwardPlus": "2"}, "hybrid": {**MAPPED, **TRACED, "r_rayTracing": "1"}, "off": STOCK_OFF},
 }
 
 

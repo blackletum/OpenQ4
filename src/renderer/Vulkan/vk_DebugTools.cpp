@@ -500,10 +500,17 @@ static int VK_Debug_Assemble( GLenum primitive, const idList<vkDebugVert_t> &in,
 	}
 }
 
+// A tone map that waits for its resolve leaves the view's target closed; the
+// first tool that draws opens it.
+static bool VK_Debug_OpenScope( void ) {
+	return VK_Exec_MainRenderingScopeOpen()
+		|| ( VK_PostProcess_ToneMapWaits( VK_Exec_ActiveRenderTexture() ) && VK_Exec_BeginMainRendering( false ) );
+}
+
 // Draws vertices (already a point, line or triangle list) with the current
 // state and matrices.
 static void VK_Debug_Draw( const idList<vkDebugVert_t> &verts, int topologyFlags, const float mvp[ 16 ] ) {
-	if ( verts.Num() <= 0 || !VK_Debug_EnsureModules() || !VK_Exec_MainRenderingScopeOpen() ) {
+	if ( verts.Num() <= 0 || !VK_Debug_EnsureModules() || !VK_Debug_OpenScope() ) {
 		return;
 	}
 	VkCommandBuffer cmd = vkDbg.cmd;
@@ -513,13 +520,7 @@ static void VK_Debug_Draw( const idList<vkDebugVert_t> &verts, int topologyFlags
 	idImage *image = s.texture2D ? vkDbg.boundImage : NULL;
 	VkDescriptorSet imageSet = VK_NULL_HANDLE;
 	if ( image != NULL ) {
-		if ( !image->IsLoaded() ) {
-			if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-				image = NULL;
-			} else {
-				image->ActuallyLoadImage( true );
-			}
-		}
+		image = VK_Exec_ResidentImage( image, NULL );
 		imageSet = ( image != NULL ) ? VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true ) : VK_NULL_HANDLE;
 		if ( imageSet == VK_NULL_HANDLE ) {
 			image = NULL;
@@ -979,7 +980,7 @@ void VK_DebugGL_ClearStencil( int s ) {
 
 // glClear honours the scissor test; without it the whole target is cleared
 void VK_DebugGL_Clear( GLbitfield mask ) {
-	if ( !vkDbg.active || !VK_Exec_MainRenderingScopeOpen() ) {
+	if ( !vkDbg.active || !VK_Debug_OpenScope() ) {
 		return;
 	}
 	VkClearAttachment attachments[ 2 ];
@@ -1600,7 +1601,7 @@ target the view is drawing into, depth attachment still intact.
 */
 void VK_DebugTools_DrawView( const viewDef_t *viewDef ) {
 	if ( viewDef == NULL || viewDef->viewEntitys == NULL || !VK_GuiExecutor_FrameIsOpen()
-			|| !VK_Exec_MainRenderingScopeOpen() ) {
+			|| ( !VK_Exec_MainRenderingScopeOpen() && !VK_PostProcess_ToneMapWaits( VK_Exec_ActiveRenderTexture() ) ) ) {
 		return;
 	}
 	vkDbg.active = true;

@@ -5,6 +5,7 @@
 
 #include <vulkan/vulkan.h>
 #include "../../../src/renderer/Vulkan/VulkanParallelRecord.h"
+#include "../../../src/renderer/Vulkan/VulkanParallelRecordMath.h"
 #include "../../../src/renderer/Vulkan/VulkanAsyncCompute.h"
 
 #include <atomic>
@@ -145,6 +146,31 @@ void TestAsyncComputeTimelineAndQueueSelection( void ) {
 	Require( waitVal == 1 && waitStage == VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
 			"SSAO wait value or stage mask incorrect" );
 	Require( !VK_AsyncCompute_ConsumePendingGfxSSAOWait( slot, waitVal, waitStage ), "second SSAO consume should be empty" );
+
+	// 4. The volumetric march follows SSAO on ssaoTimeline and its composite
+	//    comes first: one wait for the later value, at every stage, covers both.
+	const uint64_t nextSSAO = VK_AsyncCompute_AdvanceTimeline( ssaoCounter );
+	VK_AsyncCompute_NoteSSAOSubmit( slot, nextSSAO, 0 );
+	const uint64_t march = VK_AsyncCompute_AdvanceTimeline( ssaoCounter );
+	VK_AsyncCompute_NoteSSAOSubmit( slot, march, 0 );
+	Require( march > nextSSAO && slot.submittedSSAOValue == march, "the slot must retire behind the later march" );
+	Require( !VK_AsyncCompute_ConsumePendingGfxSSAOWait( slot, waitVal, waitStage ), "a deferred march must not stall the shading" );
+	VK_AsyncCompute_NoteSSAOSubmit( slot, march, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT );
+	VK_AsyncCompute_NoteSSAOSubmit( slot, nextSSAO, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT );
+	Require( VK_AsyncCompute_ConsumePendingGfxSSAOWait( slot, waitVal, waitStage ), "march wait missing" );
+	Require( waitVal == march && ( waitStage & VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT ) != 0,
+			"an earlier value must not lower the wait for the march" );
+	++g_passed;
+
+	g_case = "graphics_split_budget";
+	vkAsyncComputeSlotState_t splits;
+	splits.Reset();
+	Require( VK_AsyncCompute_SplitsLeft( splits, VK_MAX_GFX_SPLIT_SEGMENTS ), "a new frame has every split" );
+	Require( !VK_AsyncCompute_SplitsLeft( splits, VK_MAX_GFX_SPLIT_SEGMENTS + 1u ), "more splits than command buffers" );
+	// two seats, each with SSAO and a march that start and are waited for
+	Require( VK_MAX_GFX_SPLIT_SEGMENTS >= 2u * 2u * 2u, "two splitscreen seats must fit" );
+	splits.gfxSplitUsed = VK_MAX_GFX_SPLIT_SEGMENTS - 1u;
+	Require( !VK_AsyncCompute_SplitsLeft( splits, 2u ), "a march without a split left for its wait must not start" );
 	++g_passed;
 
 	g_case = "queue_family_selection";
@@ -213,9 +239,54 @@ void TestConcurrentWorkerBucketIsolation( void ) {
 	++g_passed;
 }
 
+bool Near( double value, double expected, double tolerance ) {
+	return value >= expected - tolerance && value <= expected + tolerance;
+}
+
+void TestRecordBenchMaths( void ) {
+	g_case = "record_bench_maths";
+	std::vector<double> samples = { 5.0, 1.0, 4.0, 2.0, 3.0 };
+	Require( VK_RecordBench_Percentile( samples, 0.5 ) == 3.0, "median of 1..5" );
+	Require( VK_RecordBench_Percentile( samples, 0.0 ) == 1.0, "minimum of 1..5" );
+	Require( VK_RecordBench_Percentile( samples, 0.95 ) == 5.0, "p95 of 1..5" );
+	Require( VK_RecordBench_Percentile( samples, 7.0 ) == 5.0, "a fraction past 1 is the maximum" );
+	std::vector<double> none;
+	Require( VK_RecordBench_Percentile( none, 0.5 ) == 0.0, "no samples give 0" );
+
+	// One worker: 1 us + 0.1 us a draw. Four: a 12 us fork and join and a
+	// quarter of the recording. They meet at 11 / 0.075 = 146.7 draws.
+	std::vector<vkRecordBenchPoint_t> points;
+	for ( int items = 256; items <= 8192; items *= 2 ) {
+		points.push_back( { items, 1, 1.0 + 0.1 * items } );
+		points.push_back( { items, 4, 12.0 + 0.025 * items } );
+		points.push_back( { items, 8, 40.0 + 0.2 * items } );
+	}
+	double fixed = 0.0, perItem = 0.0;
+	Require( VK_RecordBench_FitLine( points, 4, fixed, perItem ), "a line through six points" );
+	Require( Near( fixed, 12.0, 1.0e-6 ) && Near( perItem, 0.025, 1.0e-9 ), "the fitted line" );
+	Require( !VK_RecordBench_FitLine( points, 3, fixed, perItem ), "no line for a worker count that was not measured" );
+	Require( VK_RecordBench_BreakEven( points, 4, 0.0 ) == 147, "break-even without the scope change" );
+	Require( VK_RecordBench_BreakEven( points, 4, 15.0 ) == 347, "break-even with a 15 us scope change" );
+	Require( VK_RecordBench_BreakEven( points, 8, 0.0 ) == -1, "workers that are slower per draw never break even" );
+	Require( VK_RecordBench_BreakEven( points, 1, 0.0 ) == -1, "one worker has nothing to break even with" );
+	std::vector<vkRecordBenchPoint_t> one( points.begin(), points.begin() + 2 );
+	Require( VK_RecordBench_BreakEven( one, 4, 0.0 ) == -1, "one draw count has no break-even" );
+
+	// Amdahl with a tenth serial: us = 100 * ( 0.1 + 0.9 / workers ).
+	std::vector<vkRecordBenchPoint_t> amdahl;
+	for ( int workers : { 1, 2, 4, 8 } ) {
+		amdahl.push_back( { 1024, workers, 100.0 * ( 0.1 + 0.9 / workers ) } );
+	}
+	Require( Near( VK_RecordBench_SerialFraction( amdahl, 1024 ), 0.1, 1.0e-9 ), "the serial fraction of Amdahl's law" );
+	Require( VK_RecordBench_SerialFraction( amdahl, 512 ) == -1.0, "no serial fraction for a draw count that was not measured" );
+	Require( VK_RecordBench_SerialFraction( points, 8192 ) >= 0.0, "a serial fraction is never below 0" );
+	++g_passed;
+}
+
 } // namespace
 
 int main( void ) {
+	TestRecordBenchMaths();
 	TestBucketingEdgeCases();
 	TestSecondaryInheritanceBuilder();
 	TestAsyncComputeTimelineAndQueueSelection();

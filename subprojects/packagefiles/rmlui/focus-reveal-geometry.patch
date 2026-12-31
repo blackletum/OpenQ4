@@ -1,6 +1,8 @@
+diff --git a/Include/RmlUi/Core/ElementUtilities.h b/Include/RmlUi/Core/ElementUtilities.h
+index 29eb922..1eae9db 100644
 --- a/Include/RmlUi/Core/ElementUtilities.h
 +++ b/Include/RmlUi/Core/ElementUtilities.h
-@@ -78,6 +78,11 @@
+@@ -78,6 +78,11 @@ public:
  	/// @return True on success, otherwise false.
  	static bool GetBoundingBox(Rectanglef& out_rectangle, Element* element, BoxArea area);
  
@@ -12,9 +14,11 @@
  	/// Formats the contents of an element. This does not need to be called for ordinary elements, but can be useful
  	/// for non-DOM elements of custom elements.
  	/// @param[in] element The element to lay out.
+diff --git a/Source/Core/ElementUtilities.cpp b/Source/Core/ElementUtilities.cpp
+index 3dd3ed7..adfc544 100644
 --- a/Source/Core/ElementUtilities.cpp
 +++ b/Source/Core/ElementUtilities.cpp
-@@ -19,6 +19,7 @@
+@@ -20,6 +20,7 @@
  #include "Layout/LayoutEngine.h"
  #include "TransformState.h"
  #include <limits>
@@ -22,13 +26,10 @@
  
  namespace Rml {
  
-@@ -229,6 +230,36 @@
+@@ -384,6 +385,36 @@ bool ElementUtilities::GetBoundingBox(Rectanglef& out_rectangle, Element* elemen
+ 	return true;
+ }
  
- 	render_manager.SetClipMask(std::move(clip_mask_list));
- 
-+	return true;
-+}
-+
 +// openQ4 addition, distributed under RmlUi's MIT license. Uses the same
 +// accumulated transform/depth contract as GetBoundingBox without losing corners
 +// to a window-axis bounding rectangle before ancestor-local projection.
@@ -56,6 +57,9 @@
 +			return false;
 +	}
 +	out_quad = candidate;
- 	return true;
- }
- 
++	return true;
++}
++
+ void ElementUtilities::FormatElement(Element* element, Vector2f containing_block)
+ {
+ 	LayoutEngine::FormatElement(element, containing_block);
