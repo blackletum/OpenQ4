@@ -51,6 +51,17 @@ together.
   still take priority, and French, Italian and Spanish dialogue keeps its
   translations.
 
+## Unreleased — Multiplayer at its original speed (#315)
+
+Network games run at Quake 4's own speed again, about 4% faster than in 0.16.0:
+movement, weapons, powerups, respawns and the match clock, on listen and dedicated
+servers, with bots, in splitscreen and in Horde. A minute on the match clock is now a
+minute. What happens in a game tick has not changed. Every player and the server need
+the same version (network protocol 2.45); an older one is refused with the protocol
+the server uses. Recordings from older versions still play, and whole-match
+recordings now play at the speed the match had instead of 4% faster. The engine and
+game modules must come from the same build (`GAME_API_VERSION` 74).
+
 ## Unreleased — The campaign at its original speed (#315)
 
 The campaign runs at Quake 4's own speed again, about 4% faster than in 0.16.0.

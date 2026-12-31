@@ -41,10 +41,6 @@ If you have questions concerning this license or the applicable additional terms
 
 #include <cstdint>
 
-static ID_INLINE int AsyncServer_NextGameFrameMsec( int gameFrame ) {
-	return common->GetUserCmdDeltaMsec( gameFrame + 1 );
-}
-
 const int MIN_RECONNECT_TIME			= 2000;
 const int EMPTY_RESEND_TIME				= 500;
 const int PING_RESEND_TIME				= 500;
@@ -225,19 +221,18 @@ static void AsyncServer_SendFragmentBurst( idMsgChannel &channel, idPort &port, 
 AsyncServer_SnapshotFrameInterval
 
 openQ4: net_serverSnapshotDelay in game frames. The delay used to be compared with
-elapsed milliseconds, and its default of 33 sits exactly on two 60 Hz frames (33 or
-34 ms by the frame ladder). A pass that came a millisecond early read 32 and put the
-snapshot off a frame, so clients got a mix of 33 and 50 ms intervals; on a listen
-server, which tests on every rendered frame, a snapshot could also leave up to a
-frame after the game frame it reports.
+elapsed milliseconds, and its default of 33 sat exactly on two frames. A pass that
+came a millisecond early put the snapshot off a frame, so clients got a mix of two and
+three frame intervals; on a listen server, which tests on every rendered frame, a
+snapshot could also leave up to a frame after the game frame it reports.
 ==================
 */
 static int AsyncServer_SnapshotFrameInterval() {
-	const float frameMsec = common->GetUserCmdMsecFloat();
-	if ( frameMsec <= 0.0f ) {
+	const int frameMsec = common->GetUserCmdMSec();
+	if ( frameMsec <= 0 ) {
 		return 1;
 	}
-	const int frames = static_cast<int>( idAsyncNetwork::serverSnapshotDelay.GetInteger() / frameMsec + 0.5f );
+	const int frames = static_cast<int>( idAsyncNetwork::serverSnapshotDelay.GetInteger() / static_cast<float>( frameMsec ) + 0.5f );
 	return idMath::ClampInt( 1, 1000, frames );
 }
 
@@ -1012,6 +1007,15 @@ int idAsyncServer::GetClientPing( int clientNum ) const {
 	} else {
 		return client.clientPing;
 	}
+}
+
+/*
+==================
+idAsyncServer::PresentationGameTime
+==================
+*/
+double idAsyncServer::PresentationGameTime( double realMsec ) const {
+	return static_cast<double>( gameFrame ) * common->GetUserCmdMSec() + gameTimeResidual + ( realMsec - realTime );
 }
 
 /*
@@ -2676,9 +2680,8 @@ void idAsyncServer::ProcessUnreliableClientMessage( int clientNum, const idBitMs
 				// in milliseconds, at the moment it arrived; the least since the last
 				// snapshot goes out with the next one. clientAheadTime above is taken when
 				// a snapshot is built, right after a game frame on a dedicated server, so
-				// it only ever reads whole frames, and the client holds two frames of cover
-				// against that (PredictionMargin.h). This is the figure a client needs to
-				// hold less; nothing steers by it yet.
+				// it only ever reads whole frames. This is the exact figure, and the one a
+				// client steers by.
 				const std::int64_t slack = static_cast<std::int64_t>( client.gameTime ) -
 					static_cast<std::int64_t>( gameTime ) - static_cast<std::int64_t>( gameTimeResidual );
 				const int clamped = slack < -COMMAND_SLACK_LIMIT ? -COMMAND_SLACK_LIMIT :
@@ -5041,6 +5044,10 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 	int			outgoingRate, incomingRate;
 	float		outgoingCompression, incomingCompression;
 
+	// Real time a game frame takes: the game time it advances. Quake 4 paced its network
+	// games this way, and 1000/Hz frames of the same 16 ms ran them 4% slow (#315).
+	const int gameFrameMsec = common->GetUserCmdMSec();
+
 	msec = UpdateTime( 100 );
 
 	if ( !serverPort.GetPort() ) {
@@ -5069,7 +5076,6 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 
 		do {
 			const bool pauseEmpty = ShouldPauseEmptyDedicated();
-			const int nextGameFrameMsec = AsyncServer_NextGameFrameMsec( gameFrame );
 			int packetTimeout = -1;
 			if ( allowBlocking ) {
 				if ( pauseEmpty ) {
@@ -5081,7 +5087,7 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 						packetTimeout = DEDICATED_IDLE_PACKET_MSEC - static_cast<int>( idleElapsed );
 					}
 				} else {
-					packetTimeout = nextGameFrameMsec - gameTimeResidual - 1;
+					packetTimeout = gameFrameMsec - gameTimeResidual - 1;
 				}
 			}
 
@@ -5140,7 +5146,7 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 		}
 
 	} while( !ShouldPauseEmptyDedicated()
-		&& gameTimeResidual < AsyncServer_NextGameFrameMsec( gameFrame ) );
+		&& gameTimeResidual < gameFrameMsec );
 
 	// send heart beat to master servers
 	MasterHeartbeat();
@@ -5200,9 +5206,7 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 	}
 
 	// advance the server game
-	while( gameTimeResidual >= AsyncServer_NextGameFrameMsec( gameFrame ) ) {
-		const int nextGameFrameMsec = AsyncServer_NextGameFrameMsec( gameFrame );
-
+	while( gameTimeResidual >= gameFrameMsec ) {
 		// sample input for the local client
 		LocalClientInput();
 
@@ -5221,12 +5225,10 @@ void idAsyncServer::RunFrame( bool allowBlocking ) {
 		// then compared against timestamps the game produced itself - projectile
 		// launch times, entity event times - so it has to advance exactly the way
 		// idGameLocal advances gameLocal.time, which is one GetUserCmdMSec() per
-		// frame.  GetUserCmdTime()'s exact 1000/Hz ladder is 16.667ms at 60Hz
-		// against the game's 16, and that 0.667ms a frame compounds into 40ms for
-		// every second of map time.  Frame pacing still uses the exact ladder
-		// (nextGameFrameMsec below); only the label the game sees changes.
+		// frame.  A 1000/Hz ladder is 16.667ms at 60Hz against the game's 16, and
+		// that 0.667ms a frame compounds into 40ms for every second of map time.
 		gameTime = gameFrame * common->GetUserCmdMSec();
-		gameTimeResidual -= nextGameFrameMsec;
+		gameTimeResidual -= gameFrameMsec;
 	}
 
 	// duplicate usercmds so there is always at least one available to send with snapshots

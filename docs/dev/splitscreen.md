@@ -12,7 +12,7 @@ and `idSplitscreenSystem` gate splitscreen exclusively to multiplayer sessions).
 
 | Decision | Choice | Summary |
 | --- | --- | --- |
-| **D1 — Remote transport** | Multiplexed single connection (`ASYNC_PROTOCOL_MINOR = 44`, `GAME_SNAPSHOT_PROTOCOL = 44`) | One client UDP channel carries all seats: union-PVS snapshot with per-seat private player state + `CLIENT_UNRELIABLE_MESSAGE_MULTISEAT_USERCMD` + `SERVER/CLIENT_RELIABLE_MESSAGE_SEAT_GAME` + `CLIENT_RELIABLE_MESSAGE_SEAT_CLIENTINFO`. Legacy/retail demos (`43`, `42`, `41`, `85`) remain playable. |
+| **D1 — Remote transport** | Multiplexed single connection (since protocol 2.44; `ASYNC_PROTOCOL_MINOR` and `GAME_SNAPSHOT_PROTOCOL` are 45 now) | One client UDP channel carries all seats: union-PVS snapshot with per-seat private player state + `CLIENT_UNRELIABLE_MESSAGE_MULTISEAT_USERCMD` + `SERVER/CLIENT_RELIABLE_MESSAGE_SEAT_GAME` + `CLIENT_RELIABLE_MESSAGE_SEAT_CLIENTINFO`. Older and retail demos (`44`, `43`, `42`, `41`, `85`) remain playable. |
 | **D2 — Seat identity & server policy** | Full client slots + atomic admission | Every local guest occupies a real server client slot (`isSplitGuest`, `splitOwnerClientNum`, `splitSeatIndex`) with its own userinfo, name, model, team, score, and MP-17 identity. Admission atomically enforces `si_allowSplitscreen`, `si_splitscreenMaxGuests`, `si_maxPlayers`, and `net_serverMaxClientsPerAddress` before reserving slots; dropping the primary cascades cleanly to all owned guests, and map changes preserve guest bindings. |
 | **D3 — Interface policy** | Retained UI only (`ui_retained 1`) | Splitscreen renders per-seat Retained HUDs and per-seat pause/settings overlays. Launching splitscreen under the legacy Stock UI (`ui_retained 0`) refuses activation with localized notice `#str_234420` and falls back to 1-player mode. |
 | **D4 — Audio listener model** | Nearest-seat listener (`listeners[4]`) + per-seat private channels | `idSoundWorld::PlaceListeners()` installs up to four active listeners (`MultiListener.h`). World emitters resolve distance, attenuation, and spatialization against the nearest listener so shared world audio never doubles; `SCHANNEL_PRIVATE` / `listenerId` channels (announcer, hit tones, pickups) route cleanly to each local seat. |
@@ -75,7 +75,8 @@ on both graphics backends.
 
 ### Dedicated-Server Network Bandwidth (Stage 6 & MP-08)
 
-Measured with `com_showAsyncStats 1`, `net_serverSnapshotDelay 33` (30 snapshots/s),
+Measured with `com_showAsyncStats 1`, `net_serverSnapshotDelay 33` (30 snapshots/s
+then; at the original game speed since protocol 2.45 it is 31),
 `128,000 B/s` rate cap (`mp/q4dm1`):
 
 | Scenario | Players (Seats + Bots) | Link Profile | Snapshots/s (avg bytes) | Server Out / In Rate | Overflows / Late Cmds |

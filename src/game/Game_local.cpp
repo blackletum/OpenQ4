@@ -11024,13 +11024,12 @@ void idGameLocal::RecordPresentationClockSample( void ) {
 ================
 idGameLocal::GetTicRate
 
-How often a new tic arrives in real time. The campaign runs on the scheduler,
-one tic per GetUserCmdMSec(); a network game still paces its own frames at
-GetUserCmdHz(), which is 4% slow.
+How often a new tic arrives in real time: one per GetUserCmdMSec(), the game time it
+advances, whether the scheduler or the network code runs it.
 ================
 */
 double idGameLocal::GetTicRate( void ) const {
-	return isMultiplayer ? common->GetUserCmdHz() : 1000.0 / common->GetUserCmdMSec();
+	return 1000.0 / common->GetUserCmdMSec();
 }
 
 /*
@@ -11058,10 +11057,15 @@ boundary is real information about a faster clock and is followed at once, while
 lateness is corrected at a strict crawl.  The anchor settles on the minimum
 observed lag, which is the boundary itself.
 
-Only the drawing may teach the clock that. In the campaign the player's think asks
-for the time inside a tic, long before the drawing where a driver waits for V-Sync
-before the scene is sampled, and would make every tic seem that much too early. So
-every request but the one that prepares the scene only reads.
+Only the drawing may teach the clock that. The player's think asks for the time
+inside a tic, long before the drawing where a driver waits for V-Sync before the
+scene is sampled, and would make every tic seem that much too early. So every
+request but the one that prepares the scene only reads.
+
+A network game's tics keep no such beat: the server steers a client's by a
+millisecond or so with every snapshot, and by more around a long frame. The network
+code knows when each falls due, so there the clock reads that schedule instead of
+predicting it (PresentationClock::NetworkPhase).
 ================
 */
 float idGameLocal::GetPresentationTicFraction( bool drawing ) const {
@@ -11074,17 +11078,20 @@ float idGameLocal::GetPresentationTicFraction( bool drawing ) const {
 	if ( !isMultiplayer && cvarSystem->GetCVarBool( "com_videoFixedStep" ) ) {
 		return 1.0f;
 	}
-	// A network game still reads the clock here and follows any lag of a tic, until
-	// it gets the campaign's pace as well.
-	const double realTime = isMultiplayer
-		? idLib::sys->GetClockTicks() * 1000.0 / idLib::sys->ClockTicksPerSecond()
-		: common->GetPresentationSampleTime();
-	const bool frozen = !isMultiplayer && ( g_stopTime.GetBool() || presentationMenuPaused );
-	if ( !isMultiplayer && !drawing ) {
+	const double realTime = common->GetPresentationSampleTime();
+	if ( isMultiplayer ) {
+		double networkTime;
+		if ( !networkSystem->PresentationGameTime( realTime, networkTime ) ) {
+			return 1.0f;
+		}
+		return drawing ? presentationClock.NetworkPhase( time, Max( 1, GetMSec() ), networkTime ) :
+			presentationClock.ReadNetwork( time, Max( 1, GetMSec() ), networkTime );
+	}
+	const bool frozen = g_stopTime.GetBool() || presentationMenuPaused;
+	if ( !drawing ) {
 		return presentationClock.Read( time, Max( 1, GetMSec() ), GetTicRate(), realTime, frozen );
 	}
-	return presentationClock.Phase( time, Max( 1, GetMSec() ), GetTicRate(), realTime, frozen,
-		isMultiplayer ? 0.0 : openq4::PresentationClock::LAG_WINDOW_TICKS );
+	return presentationClock.Phase( time, Max( 1, GetMSec() ), GetTicRate(), realTime, frozen );
 }
 
 /*
@@ -11100,7 +11107,7 @@ int idGameLocal::GetPresentationTimeMsec( void ) const {
 	}
 
 	const float fraction = GetPresentationTicFraction();
-	if ( !isMultiplayer && presentationClockSample < 0.0f ) {
+	if ( presentationClockSample < 0.0f ) {
 		return presentationClock.ReadMaterialTime( time, Max( 0, GetMSec() ), fraction );
 	}
 	return presentationClock.MaterialTime( time, Max( 0, GetMSec() ), fraction );

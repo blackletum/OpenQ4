@@ -124,7 +124,6 @@ static int Sys_Milliseconds() { return simClockMs; }
 
 struct TestCommon {
     int GetUserCmdMSec() const { return 16; }
-    int GetUserCmdDeltaMsec( int frame ) const { return ( frame % 3 == 0 ) ? 16 : 17; }
     void Printf( const char *, ... ) {}
 };
 static TestCommon commonStore, *common = &commonStore;
@@ -248,10 +247,6 @@ struct TestGame {
 };
 static TestGame gameStore, *game = &gameStore;
 
-static inline int AsyncServer_NextGameFrameMsec( int gameFrame ) {
-    return common->GetUserCmdDeltaMsec( gameFrame + 1 );
-}
-static inline int AsyncServer_SnapshotFrameInterval() { return 3; }
 static inline void AsyncServer_SendFragmentBurst( TestChannel &, TestPort &, int ) {}
 
 /* @SERVER_CONST_AND_HELPERS@ */
@@ -391,6 +386,31 @@ int main() {
             check( t == DEDICATED_IDLE_PACKET_MSEC, "empty dedicated server did not wait for DEDICATED_IDLE_PACKET_MSEC" );
         }
 
+        // 1b. With a player, a minute is a minute: a frame counts 16 ms of game time and
+        // runs every 16 ms (#315). 1000/60 ms apart ran every match 4% slow.
+        resetEnv( srv, true );
+        srv.clients[ 0 ].clientState = SCS_INGAME;
+        srv.clients[ 0 ].channel.remote.type = NA_IP;
+        while ( simClockMs < 60000 ) {
+            srv.RunFrame( true );
+            if ( srv.gameTimeResidual < common->GetUserCmdMSec() ) {
+                ++simClockMs;
+            }
+        }
+        srv.RunFrame( false );
+        check( simClockMs < 60016 && gameStore.runFrameCalls == simClockMs / 16 && srv.gameFrame == simClockMs / 16 &&
+               srv.gameTime + srv.gameTimeResidual == simClockMs,
+               "a minute of a network game does not last a minute" );
+
+        // 1c. net_serverSnapshotDelay is met by the nearest whole number of 16 ms frames: the
+        // default of 33 by two, 50 by three.
+        const int intervals[][2] = { { 0, 1 }, { 16, 1 }, { 20, 1 }, { 33, 2 }, { 50, 3 }, { 66, 4 }, { 80, 5 }, { 100, 6 } };
+        for ( const auto &interval : intervals ) {
+            idAsyncNetwork::serverSnapshotDelay.intVal = interval[ 0 ];
+            check( AsyncServer_SnapshotFrameInterval() == interval[ 1 ], "net_serverSnapshotDelay gives another interval" );
+        }
+        idAsyncNetwork::serverSnapshotDelay.intVal = 50;
+
         // 2. Fresh dedicated map with bot_enable 1 and bot_minPlayers 2:
         // must keep ticking so rvBotManager::CheckMinPlayers() runs and adds bots.
         resetEnv( srv, true );
@@ -406,7 +426,7 @@ int main() {
         };
         while ( simClockMs < 100 && addBotAtMs < 0 ) {
             srv.RunFrame( true );
-            if ( srv.gameTimeResidual < AsyncServer_NextGameFrameMsec( srv.gameFrame ) ) {
+            if ( srv.gameTimeResidual < common->GetUserCmdMSec() ) {
                 ++simClockMs;
             }
         }
@@ -433,7 +453,7 @@ int main() {
         };
         while ( simClockMs < 1100 && addBotAtMs < 0 ) {
             srv.RunFrame( true );
-            if ( srv.gameTimeResidual < AsyncServer_NextGameFrameMsec( srv.gameFrame ) ) {
+            if ( srv.gameTimeResidual < common->GetUserCmdMSec() ) {
                 ++simClockMs;
             }
         }
@@ -468,7 +488,7 @@ int main() {
         };
         while ( simClockMs < 650 && addBotAtMs < 0 ) {
             srv.RunFrame( true );
-            if ( srv.gameTimeResidual < AsyncServer_NextGameFrameMsec( srv.gameFrame ) ) {
+            if ( srv.gameTimeResidual < common->GetUserCmdMSec() ) {
                 ++simClockMs;
             }
         }
@@ -553,7 +573,7 @@ int main() {
             if ( botsRemoved == 1 ) {
                 check( !srv.ShouldPauseEmptyDedicated(), "server paused while a manual bot still held a slot" );
             }
-            if ( srv.gameTimeResidual < AsyncServer_NextGameFrameMsec( srv.gameFrame ) ) {
+            if ( srv.gameTimeResidual < common->GetUserCmdMSec() ) {
                 ++simClockMs;
             }
         }
@@ -607,7 +627,7 @@ int main() {
         }
         while ( simClockMs < 80 && !manualBotRemoved ) {
             srv.RunFrame( true );
-            if ( srv.gameTimeResidual < AsyncServer_NextGameFrameMsec( srv.gameFrame ) ) {
+            if ( srv.gameTimeResidual < common->GetUserCmdMSec() ) {
                 ++simClockMs;
             }
         }
@@ -660,7 +680,7 @@ int main() {
         srv.RunFrame( true );
         while ( simClockMs < 80 && !normalBotRemoved ) {
             srv.RunFrame( true );
-            if ( srv.gameTimeResidual < AsyncServer_NextGameFrameMsec( srv.gameFrame ) ) {
+            if ( srv.gameTimeResidual < common->GetUserCmdMSec() ) {
                 ++simClockMs;
             }
         }
@@ -1717,11 +1737,12 @@ def build_server_source() -> str:
     idle_const = re.search(r"^const int DEDICATED_IDLE_PACKET_MSEC\s*=\s*\d+;", server, re.M)
     require(idle_const is not None, "Missing DEDICATED_IDLE_PACKET_MSEC in AsyncServer.cpp")
     elapsed_fn = function_body(server, "static ID_INLINE std::uint32_t AsyncServer_Elapsed(")
+    snapshot_interval = function_body(server, "static int AsyncServer_SnapshotFrameInterval(")
     should_pause = function_body(server, "bool idAsyncServer::ShouldPauseEmptyDedicated(")
     run_frame = function_body(server, "void idAsyncServer::RunFrame(")
     return (
         SERVER_SUPPORT
-        .replace("/* @SERVER_CONST_AND_HELPERS@ */", idle_const.group(0) + "\n\n" + elapsed_fn)
+        .replace("/* @SERVER_CONST_AND_HELPERS@ */", idle_const.group(0) + "\n\n" + elapsed_fn + "\n\n" + snapshot_interval)
         .replace("/* @SERVER_METHODS@ */", should_pause + "\n\n" + run_frame)
         + SERVER_MAIN
     )

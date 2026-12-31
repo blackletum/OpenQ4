@@ -43,7 +43,7 @@ If you have questions concerning this license or the applicable additional terms
 static	int		frameNum;
 
 int Sys_Milliseconds( void ) {
-	return common->GetUserCmdTime( frameNum );
+	return common->GetTicTime( frameNum );
 }
 
 bool Sys_GetSecureRandomBytes( void *buffer, int bytes ) {
@@ -53,7 +53,7 @@ bool Sys_GetSecureRandomBytes( void *buffer, int bytes ) {
 }
 
 double Sys_GetClockTicks( void ) {
-	return static_cast<double>( common->GetUserCmdTime( frameNum ) );
+	return static_cast<double>( common->GetTicTime( frameNum ) );
 }
 
 double Sys_ClockTicksPerSecond( void ) {

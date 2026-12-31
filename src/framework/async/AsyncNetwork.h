@@ -50,7 +50,10 @@ DOOM III gold:	33
 // UDP channel, union-PVS multi-seat snapshots, seat-routed reliable/unreliable messages and
 // multi-seat usercmd packets) while keeping single-seat wire compatibility and demo playback
 // of 43, 42, 41 and retail 85 (idGameLocal::IsDemoProtocolCompatible).
-const int ASYNC_PROTOCOL_MINOR		= 44;
+// openQ4: 45 (#315) changes no packet. Network games run 62.5 frames a second instead of
+// 60, as Quake 4 did, and a server and its clients have to agree on that. Demos of 44, 43,
+// 42, 41 and retail 85 play.
+const int ASYNC_PROTOCOL_MINOR		= 45;
 const int ASYNC_PROTOCOL_VERSION	= ( ASYNC_PROTOCOL_MAJOR << 16 ) + ASYNC_PROTOCOL_MINOR;
 #define MAJOR_VERSION(v) ( v >> 16 )
 

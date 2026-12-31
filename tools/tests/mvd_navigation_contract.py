@@ -25,6 +25,13 @@ MARKERS = "src/game/mp/MvdMarkers.h"
 AUTOTRACK = "src/game/mp/DemoAutoTrack.h"
 
 MUTATIONS = (
+    ("a 60 Hz recording of a match plays 4% fast", NAVIGATION, "&& !clientView ? 0.96 : 1.0;", "&& !clientView ? 1.0 : 1.0;"),
+    ("a 60 Hz recording of one view plays 4% slow", NAVIGATION, "hz == FRAME_RATE_UP_TO_244 && !clientView ?", "hz == FRAME_RATE_UP_TO_244 ?"),
+    ("a new recording plays 4% slow", NAVIGATION, "return hz == FRAME_RATE_UP_TO_244 && !clientView ?", "return !clientView ?"),
+    ("a timeline starts right on a frame", NAVIGATION, "/ frameMsec * frameMsec + 3.0;", "/ frameMsec * frameMsec;"),
+    ("a timeline starts in another frame", NAVIGATION, "/ frameMsec * frameMsec + 3.0;", "/ frameMsec * frameMsec - 3.0;"),
+    ("50 ms between snapshots take four frames", NAVIGATION, "( delayMsec + frameMsec / 2 ) / frameMsec;",
+     "( delayMsec + frameMsec - 1 ) / frameMsec;"),
     ("marker text keeps control bytes", NAVIGATION,
      "if ( text[i] < 0x20 || text[i] == 0x7f ) { return false; }", "( void )text;"),
     ("a marker directory accepts trailing bytes", NAVIGATION,
@@ -65,6 +72,12 @@ SOURCE_CONTRACTS = (
         "clean = WriteIndexRecord() && WriteNavigationRecords();",
         "game->ServerWriteServerDemoBaseline( snapshotSequence, &baseline )",
         "!game->ClientReadServerDemoBaseline( keyframeHeader.sequence, &baseline ) ||",
+        "header.usercmdHz = openq4_mvd::FRAME_RATE;",
+        "if ( !openq4_mvd::PlaysFrameRate( header.usercmdHz ) ) {",
+        "openq4_mvd::PlaysFrameRate( inspectedHeader.usercmdHz );",
+        # However playback measures time, a match runs at the speed it was recorded at.
+        "openq4_mvd::RecordedPace( header.usercmdHz, clientView );",
+        "if ( speed != playbackSpeed && !clientView ) {\n\t\t\tplaybackGameTime = openq4_mvd::SteadyStart(",
         "positioned = JumpToKeyframe( keyframeIndex, worldReset );",
         "ok = WriteIndexRecord() && WriteNavigationRecords();",
         "NoteNavigationRecord( record, outputOffset );",

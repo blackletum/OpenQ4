@@ -34,7 +34,6 @@ def main():
     constants = '\n'.join(re.findall(r'const int USERCMD_(?:HZ|MSEC)\s*=.*?;', usercmd))
     assert len(constants.splitlines()) == 2
     methods = '\n'.join(definition(header, name) for name in (
-        'GetUserCmdTime', 'GetUserCmdDeltaMsec', 'GetUserCmdMsecNumerator', 'GetUserCmdMsecDenominator',
         'GetTicTime', 'GetTicsForMsecFloor', 'GetTicsForMsecCeil'))
     methods += '\n' + '\n'.join(definition(common, 'idCommonLocal::' + name).replace('idCommonLocal::', '')
                                  for name in ('GetUserCmdHz', 'GetUserCmdMSec'))
@@ -57,6 +56,13 @@ def main():
     asynchronous = function_body(common, 'void idCommonLocal::Async(')
     campaign_rate = function_body(game, 'double idGameLocal::GetTicRate(')
     network_step = re.search(r'gameTime = gameFrame \* common->GetUserCmdMSec\(\);', server).group()
+    # A network game is drawn on the time its own frames are due at. Execute what a
+    # listen host and a client report of it, and which of the two is asked.
+    read = lambda path: (ROOT / path).read_text(encoding='utf-8')
+    network_time = '\n'.join((
+        function_body(server, 'double idAsyncServer::PresentationGameTime('),
+        function_body(read('src/framework/async/AsyncClient.cpp'), 'double idAsyncClient::PresentationGameTime('),
+        function_body(read('src/framework/async/NetworkSystem.cpp'), 'bool idNetworkSystem::PresentationGameTime(')))
     source = r'''
 #include <atomic>
 #include <cstdio>
@@ -98,18 +104,26 @@ static double ShotInterval(int delay, int intervals) {
   }
   return double(last-first)/intervals;
 }
+struct NetworkGame { int gameFrame=0, gameTimeResidual=0, clientPredictTime=0, realTime=0; bool active=false;
+  bool IsActive() const { return active; } bool IsPlaying() const { return active; }
+  // UpdateTime and the frame loop of either RunFrame, on whole milliseconds.
+  void Pass(int now) { gameTimeResidual+=now-realTime; realTime=now;
+    while(gameTimeResidual+clientPredictTime>=16) { ++gameFrame; gameTimeResidual-=16; } } };
+struct idAsyncServer : NetworkGame { double PresentationGameTime(double) const; };
+struct idAsyncClient : NetworkGame { double PresentationGameTime(double) const; };
+struct idAsyncNetwork { static NetworkGame multiViewDemo; static idAsyncServer server; static idAsyncClient client; };
+NetworkGame idAsyncNetwork::multiViewDemo; idAsyncServer idAsyncNetwork::server; idAsyncClient idAsyncNetwork::client;
+struct idNetworkSystem { bool PresentationGameTime(double, double&) const; };
+NETWORK_TIME
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #x); std::exit(1); } } while(0)
 int main() {
   Game sp,mp; mp.isMultiplayer=true;
-  CHECK(owner.GetUserCmdTime(-1)==0 && owner.GetUserCmdTime(0)==0);
   CHECK(owner.GetUserCmdMSec()==16 && owner.GetUserCmdHz()==60);
   for(int gameFrame=1;gameFrame<=1000000;++gameFrame) {
     CHECK(sp.Frame(0).sessionCommand==1 && mp.Frame(gameFrame-1).sessionCommand==1);
     int gameTime; NETWORK_STEP
     CHECK(gameTime==sp.time && gameTime==mp.time && gameTime==gameFrame*16);
     CHECK(sp.msec==16 && mp.msec==16 && sp.framenum==gameFrame && mp.framenum==gameFrame);
-    CHECK(owner.GetUserCmdTime(gameFrame)==static_cast<long long>(gameFrame)*1000/60);
-    const int delta=owner.GetUserCmdDeltaMsec(gameFrame); CHECK(delta==16 || delta==17);
   }
   CHECK(owner.warnings==0);
   // The scheduler keeps the campaign on real time: a minute of either is a
@@ -128,7 +142,7 @@ int main() {
     CHECK(floor*16<=msec && (floor+1)*16>msec && ceil*16>=msec && (ceil-1)*16<msec);
   }
   CHECK(owner.GetTicsForMsecCeil(2147483647)==134217728);
-  CHECK(sp.GetTicRate()==62.5 && mp.GetTicRate()==60.0);
+  CHECK(sp.GetTicRate()==62.5 && mp.GetTicRate()==62.5);
   // Retail Quake 4: 20 machinegun intervals (fireRate .1) in 2.24 s, 39 rounds
   // in 4.37 s, a nail (.16) every 160 ms, the hover tank's machinegun as the
   // hand-held one.
@@ -142,12 +156,31 @@ int main() {
   CHECK(behind.Frame(3).sessionCommand==1 && behind.framenum==4 && behind.time==64 && behind.msec==64 && owner.warnings==1);
   Game ahead; ahead.isMultiplayer=true; ahead.framenum=5; ahead.time=80;
   CHECK(ahead.Frame(2).sessionCommand==0 && ahead.framenum==5 && ahead.time==80 && owner.warnings==2);
+  // The time a network game is drawn at runs with real time to the fraction of a
+  // millisecond, whatever the passes of its millisecond clock do, and a client's moves
+  // by what the server steers it.
+  { idAsyncServer &host=idAsyncNetwork::server; idAsyncClient &client=idAsyncNetwork::client; idNetworkSystem system;
+    double drawn=-1; CHECK(!system.PresentationGameTime(0,drawn) && drawn==-1);
+    host.realTime=client.realTime=5000; client.gameFrame=100; client.clientPredictTime=7;
+    int now=5000; double previous=-1;
+    for(int pass=0;pass<200000;++pass) {
+      now+=1+(pass*7919)%23; host.Pass(now); client.Pass(now);
+      const double at=now+(pass%64)/64.0, own=host.PresentationGameTime(at);
+      CHECK(own==at-5000 && client.PresentationGameTime(at)==at-5000+1607 && own>=previous); previous=own;
+      CHECK(own>=host.gameFrame*16 && own<(host.gameFrame+1)*16+1);
+    }
+    client.clientPredictTime-=2; CHECK(client.PresentationGameTime(now)==now-5000+1605);
+    client.active=true; CHECK(system.PresentationGameTime(now,drawn) && drawn==client.PresentationGameTime(now));
+    host.active=true; CHECK(system.PresentationGameTime(now,drawn) && drawn==host.PresentationGameTime(now));
+    // A recording has no server and no schedule: its pictures show whole tics.
+    idAsyncNetwork::multiViewDemo.active=true; CHECK(!system.PresentationGameTime(now,drawn)); }
   std::puts("production scheduler/SP/MP/network clocks: one million ticks agree; campaign tics keep real time");
 }
 '''
     for marker, value in [('CHECK_CONSTANTS', constants), ('CHECK_METHODS', methods),
                           ('FRAME_STEP', frame_step), ('NETWORK_STEP', network_step),
-                          ('ASYNC_BODY', asynchronous), ('TIC_RATE', campaign_rate)]:
+                          ('ASYNC_BODY', asynchronous), ('TIC_RATE', campaign_rate),
+                          ('NETWORK_TIME', network_time)]:
         source = source.replace(marker, value)
     temporary = ROOT / '.tmp/clock-ownership'
     temporary.mkdir(parents=True, exist_ok=True)

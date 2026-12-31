@@ -140,6 +140,30 @@ presentation-interface revisions did not change the version-1 snapshot or
 reliable-record grammar. Future legacy API exceptions must be reviewed and
 added individually.
 
+**The simulation rate (#315).** Up to protocol 2.44 a network game ran 60 frames a
+second and the header says 60. Since 2.45 a frame takes the 16 ms of game time it
+counts, 62.5 a second as in Quake 4, and the header says 62, the whole number.
+`openq4_mvd::PlaysFrameRate` accepts those two and nothing else. Both play at the
+speed they were recorded at (`RecordedPace`):
+
+- A whole-match recording is stamped with game time. At 60 frames a second that
+  counted 960 ms for each second played, so its timeline runs at 0.96 of the wall
+  clock. Before, playback ran it at 1.0, 4% faster than the match had been.
+- A client-view recording is stamped with real time and needs no factor. Retail's
+  `.ndmo85` recordings ran at 62.5 to begin with.
+
+The timeline itself has not changed. Positions, markers, keyframes, seeks and the
+time shown count the recording's own milliseconds, so each still names the same
+moment, and `mvd_scale` multiplies the recorded speed. Exports, fixed-step video
+captures and the wall clock use the same factor. `timeDemo` plays a tick a picture
+and needs none. The free camera moves with the timeline.
+
+Playback shows whole ticks. A 60 Hz recording has exactly one for each picture of a
+60 Hz display, where the least rounding decides whether a picture shows none, one or
+two. So a timeline that starts to run, after the start, a pause, a seek or a new
+speed, does so 3 ms inside its tick (`SteadyStart`). `mvd_navigation_contract.py`
+plays both kinds at six display rates and two speeds against the former playback.
+
 ### Records
 
 Every record has its own:
@@ -501,7 +525,8 @@ Relevant MVD cvars are:
   and `demo_recordMaxSizeMB` (0, none) end a recording cleanly before the disk
   fills or at a size; `demo_recordThread` packs its blocks on a worker thread
   and `com_compressDemos 0` stores them unpacked;
-- `mvd_snapshotDelay` defaults to 50 ms;
+- `mvd_snapshotDelay` defaults to 50 ms and is met by the nearest number of 16 ms
+  game frames, three (`openq4_mvd::SnapshotFrames`), just over 20 snapshots a second;
 - `mvd_maxSnapshotMB`, `mvd_maxSizeMB`, and
   `mvd_maxDurationMinutes` bound recording resources;
 - `mvd_libraryQuotaMB` optionally bounds new recordings against existing writable

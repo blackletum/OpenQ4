@@ -8,6 +8,9 @@ in q4base, so the canonical entry must never be freed in favour of a copy. The
 pure list then names such a checksum once. A pak with the same name in the same
 game folder but different contents must warn and stay mounted. Directory entries
 and unrelated paks are left alone.
+
+--sanitize on Windows needs clang's own sanitizer runtime on PATH, the folder
+lib/clang/<version>/lib/windows of LLVM; Visual Studio's DLL of that name does not fit.
 """
 from __future__ import annotations
 

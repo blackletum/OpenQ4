@@ -41,8 +41,7 @@ struct idAsyncNetwork { static void ExecuteSessionCommand(const char*){} static 
 BoolCvar idAsyncNetwork::clientPredictionMargin;
 ClientDemo idAsyncNetwork::multiViewDemo;
 struct PredictionMargin { void Clear(){} void Frame(int,int,int,int){} };
-int AsyncClient_NextGameFrameMsec(int) {return 16;}
-int AsyncClient_PredictionCoverMsec(int) {return 32;}
+int AsyncClient_PredictionCoverMsec() {return 32;}
 struct idAsyncClient {
     struct Port {
         bool opened=true;
@@ -55,7 +54,7 @@ struct idAsyncClient {
     int gameTimeResidual=0, clientPredictTime=0, clientState=CS_INGAME;
     int gameFrame=0, gameTime=0, snapshotGameFrame=0, snapshotGameTime=0;
     int lastFrameDelta=0, clientNum=0, elapsed=0, userCmds[MAX_USERCMD_BACKUP]{};
-    int clientTime=0, usercmdsSentThisFrame=0;
+    int clientTime=0, usercmdsSentThisFrame=0, lastFrameMsec=0;
     PredictionMargin predictionMargin;
     bool timeout=false;
     int UpdateTime(int){int value=elapsed; elapsed=0; return value;}
@@ -100,6 +99,15 @@ int main() {
             }
         }
     }
+    // A minute of play is 3750 frames of 16 ms, at any frame rate (#315).
+    for(int step : {4, 7, 8, 16, 17, 33}) {
+        idAsyncClient client;
+        for(int now=0; now<60000; now+=step) {
+            client.elapsed=now+step<60000 ? step : 60000-now;
+            client.RunFrame(false);
+        }
+        assert(client.gameFrame==3750 && client.gameTime==60000 && client.gameTimeResidual==0);
+    }
 }
 '''
 
@@ -117,7 +125,7 @@ def main():
         source.write_text(SUPPORT + body + MAIN, encoding="utf-8")
         subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True)
-    print("async client frame callbacks: PASS (200 state/timing cases)")
+    print("async client frame callbacks: PASS (200 state/timing cases, a minute of play at six frame rates)")
 
 
 if __name__ == "__main__":

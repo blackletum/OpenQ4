@@ -29,6 +29,11 @@ the [development roadmap](../roadmap.md) for current scope.
   rate. Your saves keep working (#315).
 - **Campaign motion at 120 FPS is more even** with V-Sync on OpenGL. The other
   modes we measured are at least as smooth as before (#315).
+- **Multiplayer runs at Quake 4's own speed too.** Movement, weapons and the
+  match clock are about 4% faster than in 0.16.0, on every kind of server and in
+  Horde. Everyone in a match needs this version (#315).
+- **Your match recordings play at the speed they were played.** Whole-match
+  recordings from older versions used to run about 4% fast (#315).
 - **Faster lighting on Vulkan.** Lights are drawn with shaders fitted to each
   surface, and several full-screen steps are gone. The gain depends on the scene
   and graphics card.
@@ -765,6 +770,9 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Upgrade Notes
 
+- **Update your server and your players together.** Network games now use
+  protocol 2.45, and 0.16.0 can't join them or host for this version. Older
+  recordings still play (#315).
 - **Clustered lighting on Vulkan has a new setting value.** If you had turned on
   `r_vkClusteredForwardPlus`, your saved `1` now means automatic, which usually
   keeps standard lighting. Set it to `2` to keep clustered lighting always on.

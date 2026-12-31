@@ -583,3 +583,23 @@ int idNetworkSystem::ServerGetClientTransportOwner( int clientNum ) const {
 	}
 	return clientNum;
 }
+
+/*
+==================
+idNetworkSystem::PresentationGameTime
+==================
+*/
+bool idNetworkSystem::PresentationGameTime( double realMsec, double &gameTime ) const {
+	if ( idAsyncNetwork::multiViewDemo.IsPlaying() ) {
+		return false;
+	}
+	if ( idAsyncNetwork::server.IsActive() ) {
+		gameTime = idAsyncNetwork::server.PresentationGameTime( realMsec );
+		return true;
+	}
+	if ( idAsyncNetwork::client.IsActive() ) {
+		gameTime = idAsyncNetwork::client.PresentationGameTime( realMsec );
+		return true;
+	}
+	return false;
+}

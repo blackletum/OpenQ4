@@ -47,21 +47,9 @@ static const int ASYNC_CLIENT_MAX_NETWORK_TIME = idMath::INT_MAX - 65536;
 static const int ASYNC_CLIENT_MAX_PREDICTION_MSEC = 60000;
 
 static ID_INLINE int AsyncClient_MaxNetworkGameFrame() {
-	const std::int64_t msecNumerator = common->GetUserCmdMsecNumerator();
-	const std::int64_t msecDenominator = common->GetUserCmdMsecDenominator();
-	const std::int64_t legacyTickMsec = common->GetUserCmdMSec();
-	if ( msecNumerator <= 0 || msecDenominator <= 0 || legacyTickMsec <= 0 ) {
-		return 0;
-	}
-
-	// Both exact-tic and legacy integer-tic conversions are used below. Leave
-	// one frame of headroom for GetUserCmdTime( frame + 1 ) as well.
-	const std::int64_t exactLimit =
-		( static_cast<std::int64_t>( ASYNC_CLIENT_MAX_NETWORK_TIME ) * msecDenominator ) / msecNumerator;
-	const std::int64_t legacyLimit =
-		static_cast<std::int64_t>( ASYNC_CLIENT_MAX_NETWORK_TIME ) / legacyTickMsec;
-	const std::int64_t maximumFrame = ( exactLimit < legacyLimit ? exactLimit : legacyLimit ) - 1;
-	return maximumFrame > 0 ? static_cast<int>( maximumFrame ) : 0;
+	const int frameMsec = common->GetUserCmdMSec();
+	// leaves one frame of headroom for the time of frame + 1
+	return frameMsec > 0 ? ASYNC_CLIENT_MAX_NETWORK_TIME / frameMsec - 1 : 0;
 }
 
 static ID_INLINE bool AsyncClient_ValidNetworkTiming( int gameFrame, int gameTime ) {
@@ -69,9 +57,8 @@ static ID_INLINE bool AsyncClient_ValidNetworkTiming( int gameFrame, int gameTim
 		 gameTime < 0 || gameTime > ASYNC_CLIENT_MAX_NETWORK_TIME ) {
 		return false;
 	}
-	// openQ4: a server's game time is its game frame on the tick ladder: one
-	// GetUserCmdMSec() a frame as openQ4 labels it, or the exact ladder, which gains
-	// under a millisecond a frame on that. The two were only bounded separately, and
+	// openQ4: a server's game time is one GetUserCmdMSec() a game frame, checked with
+	// a millisecond a frame of room. The two were only bounded separately, and
 	// the client replays every frame from the snapshot's to its own, so a snapshot
 	// naming frame 0 beside a current game time made it replay the whole match's
 	// frames, each time one came.
@@ -149,23 +136,35 @@ static ID_INLINE int AsyncClient_MaxPredictionMsec() {
 		idAsyncNetwork::clientMaxPrediction.GetInteger() );
 }
 
-static ID_INLINE int AsyncClient_NextGameFrameMsec( int gameFrame ) {
-	return common->GetUserCmdDeltaMsec( gameFrame + 1 );
-}
-
-static ID_INLINE int AsyncClient_ConfiguredPredictionMsec( int gameFrame ) {
-	// Preserve the legacy default as "one exact tic" instead of a literal 16 ms.
-	if ( idAsyncNetwork::clientPrediction.GetInteger() == 16 ) {
-		return Min( AsyncClient_NextGameFrameMsec( gameFrame ), AsyncClient_MaxPredictionMsec() );
-	}
+static ID_INLINE int AsyncClient_ConfiguredPredictionMsec() {
 	return idMath::ClampInt( 0, AsyncClient_MaxPredictionMsec(),
 		idAsyncNetwork::clientPrediction.GetInteger() );
 }
 
-// The longest frame the configured target covers without a margin: the target itself,
-// plus the tic its median already spans (PredictionMargin.h).
-static ID_INLINE int AsyncClient_PredictionCoverMsec( int gameFrame ) {
-	return AsyncClient_ConfiguredPredictionMsec( gameFrame ) + AsyncClient_NextGameFrameMsec( gameFrame );
+// openQ4 (#315): how much earlier than net_clientPrediction asks this client's commands
+// are kept, in milliseconds. The server used to be asked in whole tics, which hid up to a
+// tic of lead behind the target, another amount on every connection; steering by the exact
+// report without any sent four times as many commands late. With 7 a command waits a few
+// milliseconds less at the server than it did on average, and slightly more of them come
+// late after a long frame nobody saw coming. Each millisecond more makes them wait one
+// more, and leaves one more for such a frame.
+const int PREDICTION_REPORT_COVER_MSEC	= 7;
+
+// The longest frame the configured target covers without a margin (PredictionMargin.h): the
+// target itself, a tic, and the report's cover less half a tic.
+static ID_INLINE int AsyncClient_PredictionCoverMsec() {
+	const int ticMsec = common->GetUserCmdMSec();
+	return AsyncClient_ConfiguredPredictionMsec() + ticMsec + PREDICTION_REPORT_COVER_MSEC - ticMsec / 2;
+}
+
+// openQ4 (#315): the lead a client starts with once the server has answered its connect
+// request: the round trip, which is a snapshot's way here and a command's way back, and on
+// top of it how early a command should come. The target moves by a millisecond a snapshot,
+// so with the round trip alone the commands of the first second came late. Comparing whole
+// tics had hidden most of that.
+static ID_INLINE int AsyncClient_StartPredictionMsec( int roundTripMsec ) {
+	return idMath::ClampInt( 0, AsyncClient_MaxPredictionMsec(),
+		roundTripMsec + AsyncClient_ConfiguredPredictionMsec() + PREDICTION_REPORT_COVER_MSEC );
 }
 
 // openQ4: commands a user command packet carries. A frame longer than a tic makes
@@ -301,6 +300,8 @@ const int SETUP_CONNECTION_RESEND_TIME	= 1000;
 const int CONNECT_PROTOCOL_INFO_REQUESTS	= 3;
 const int EMPTY_RESEND_TIME				= 500;
 const int PREDICTION_FAST_ADJUST		= 4;
+// the snapshots predictionExcess is averaged over
+const int PREDICTION_EXCESS_SNAPSHOTS	= 16;
 // the most UpdateTime gives one frame: a longer stall loses the rest
 const int CLIENT_FRAME_CLAMP_MSEC		= 100;
 // how long the server must have been silent before a disconnect without the
@@ -394,6 +395,10 @@ bool idAsyncClient::CheckResume( void ) {
 	return true;
 }
 
+double idAsyncClient::PresentationGameTime( double realMsec ) const {
+	return static_cast<double>( gameFrame ) * common->GetUserCmdMSec() + gameTimeResidual + clientPredictTime + ( realMsec - realTime );
+}
+
 int idAsyncClient::GetLocalClientNum( void ) const {
 	// openQ4 MP-22: a recording of a player's own view plays as that player's slot
 	return idAsyncNetwork::multiViewDemo.IsPlaying() ? idAsyncNetwork::multiViewDemo.GetPlaybackLocalClient() : clientNum;
@@ -463,6 +468,8 @@ void idAsyncClient::Clear( void ) {
 	requestedConnectSeats = 1;
 	clientState = CS_DISCONNECTED;
 	clientPrediction = 0;
+	reportedPrediction = 0;
+	predictionExcess = 0;
 	clientPredictTime = 0;
 	memset( connectCandidates, 0, sizeof( connectCandidates ) );
 	connectCandidateCount = 0;
@@ -487,6 +494,7 @@ void idAsyncClient::Clear( void ) {
 	gameFrame = 0;
 	gameTimeResidual = 0;
 	gameTime = 0;
+	lastFrameMsec = 0;
 	predictionMargin.Clear();
 	usercmdsSentThisFrame = 0;
 	memset( userCmds, 0, sizeof( userCmds ) );
@@ -797,6 +805,8 @@ void idAsyncClient::DisconnectFromServer( void ) {
 
 	// Reset transient per-connection state while preserving serverAddress for reconnect.
 	clientPrediction = 0;
+	reportedPrediction = 0;
+	predictionExcess = 0;
 	clientPredictTime = 0;
 	memset( connectCandidates, 0, sizeof( connectCandidates ) );
 	connectCandidateCount = 0;
@@ -817,6 +827,7 @@ void idAsyncClient::DisconnectFromServer( void ) {
 	gameFrame = 0;
 	gameTimeResidual = 0;
 	gameTime = 0;
+	lastFrameMsec = 0;
 	predictionMargin.Clear();
 	usercmdsSentThisFrame = 0;
 	memset( userCmds, 0, sizeof( userCmds ) );
@@ -1309,7 +1320,7 @@ int idAsyncClient::GetPrediction( void ) const {
 	if ( clientState < CS_CONNECTED ) {
 		return -1;
 	} else {
-		return clientPrediction;
+		return reportedPrediction;
 	}
 }
 
@@ -1606,7 +1617,7 @@ void idAsyncClient::SendUsercmdsToServer( void ) {
 		msg.WriteLong( gameInitId );
 		msg.WriteLong( snapshotSequence );
 		msg.WriteByte( CLIENT_UNRELIABLE_MESSAGE_USERCMD );
-		msg.WriteShort( clientPrediction );
+		msg.WriteShort( reportedPrediction );
 
 		const int requestedUsercmds = AsyncClient_UsercmdsPerPacket( idAsyncNetwork::clientUsercmdBackup.GetInteger(),
 			usercmdsSentThisFrame );
@@ -1647,7 +1658,7 @@ void idAsyncClient::SendUsercmdsToServer( void ) {
 		msg.WriteLong( gameInitId );
 		msg.WriteLong( snapshotSequence );
 		msg.WriteByte( CLIENT_UNRELIABLE_MESSAGE_MULTISEAT_USERCMD );
-		msg.WriteShort( clientPrediction );
+		msg.WriteShort( reportedPrediction );
 		msg.WriteLong( gameFrame );
 		msg.WriteByte( seatCount );
 		for ( int s = 0; s < seatCount; ++s ) {
@@ -1856,8 +1867,7 @@ void idAsyncClient::ProcessUnreliableServerMessage( const idBitMsg &msg ) {
 			numDuplicatedUsercmds = msg.ReadByte();
 			aheadOfServer = msg.ReadShort();
 			// openQ4: the least time by which a command arrived before the server needed
-			// it since the last snapshot, 32767 for none (idAsyncServer, commandSlack);
-			// logged below, not steered by yet
+			// it since the last snapshot, 32767 for none (idAsyncServer, commandSlack)
 			const int commandSlack = msg.ReadShort();
 			if ( msg.IsReadOverflowed() ||
 				 !AsyncClient_ValidNetworkTiming( receivedSnapshotGameFrame, receivedSnapshotGameTime ) ) {
@@ -1959,17 +1969,39 @@ void idAsyncClient::ProcessUnreliableServerMessage( const idBitMsg &msg ) {
 			// for, and a client below 30 fps did that on every frame. When the margin grows the
 			// target takes the growth at once, so the next long frame finds it in place; a
 			// shrinking margin is followed by the one-unit steps.
-			const int configuredPredictionMsec = AsyncClient_ConfiguredPredictionMsec( gameFrame );
-			const int predictionCoverMsec = AsyncClient_PredictionCoverMsec( gameFrame );
+			//
+			// openQ4 (#315): the target follows the exact report, commandSlack. aheadOfServer
+			// counts whole tics, so it jumped between one and two of them while the client's
+			// lead stood still, and the client followed. It still bounds the report: with no
+			// command since the last snapshot, the next one is at most a tic behind it.
+			const int configuredPredictionMsec = AsyncClient_ConfiguredPredictionMsec();
+			const int predictionCoverMsec = AsyncClient_PredictionCoverMsec();
 			const int predictionMarginMsec = predictionMargin.Margin( predictionCoverMsec );
 			const int predictionMarginRise = predictionMargin.Rise( predictionCoverMsec );
 			clientPrediction += predictionMarginRise;
 			const int targetPredictionMsec = idMath::ClampInt( configuredPredictionMsec, maximumPredictionMsec,
 				configuredPredictionMsec + predictionMarginMsec );
-			clientPrediction += ( aheadOfServer < targetPredictionMsec ) ? 1 : -1;
+			const int commandsEarlyMsec = Min( commandSlack, aheadOfServer + common->GetUserCmdMSec() ) - PREDICTION_REPORT_COVER_MSEC;
+			clientPrediction += ( commandsEarlyMsec < targetPredictionMsec ) ? 1 : -1;
 			clientPrediction = idMath::ClampInt( configuredPredictionMsec, maximumPredictionMsec, clientPrediction );
-			delta = gameTime - ( snapshotGameTime + clientPrediction );
-			const int deltaStep = ( delta < 0 ) ? -1 : 1;
+			// openQ4 (#315): how far off its target this client runs, in exact time: gameTime
+			// counts whole tics, and gameTimeResidual + clientPredictTime is how much of the next
+			// one has passed. The snapshot came at an unknown moment of the frame just ended and
+			// waited to be read, which makes the client look ahead by up to that frame, so only
+			// what lies outside that range is an error. Both used to be steered away, and every
+			// such step moved the client's tics against the display.
+			delta = gameTime + gameTimeResidual + clientPredictTime - ( snapshotGameTime + clientPrediction );
+			delta = delta > lastFrameMsec ? delta - lastFrameMsec : Min( delta, 0 );
+			const int deltaStep = ( delta > 0 ) - ( delta < 0 );
+			// openQ4 (#315): what the server is told this client predicts, which sizes a shot's
+			// rewind (idGameLocal::EstimateMPLagCompensation), stays what it always was: the lead
+			// in whole tics at the moment a snapshot is read. The target above is exact time and
+			// includes the part of a tic not yet run and the snapshot's wait, which only the
+			// frame rate decides, so that much is averaged over about half a second and taken off.
+			if ( !predictionResynced && abs( delta ) < PREDICTION_FAST_ADJUST ) {
+				predictionExcess += clientPrediction - ( gameTime - snapshotGameTime ) - predictionExcess / PREDICTION_EXCESS_SNAPSHOTS;
+			}
+			reportedPrediction = idMath::ClampInt( 0, maximumPredictionMsec, clientPrediction - predictionExcess / PREDICTION_EXCESS_SNAPSHOTS );
 			// openQ4: the client predicts frames while gameTimeResidual + clientPredictTime covers the
 			// next one, so only their sum matters, and predicting leaves the residual at about
 			// -clientPredictTime. A resync, or a hitch UpdateTime clamps to 100 ms, moves gameTime
@@ -2004,9 +2036,9 @@ void idAsyncClient::ProcessUnreliableServerMessage( const idBitMsg &msg ) {
 				// client's commands arrive, and the target and catch-up the controller now holds.
 				common->Printf( "received snapshot, gameInitId = %d, gameFrame = %d, gameTime = %d, snapshotGameTime = %d, "
 					"predictedGameTime = %d%s, aheadOfServer = %d, clientPrediction = %d, clientPredictTime = %d, gameTimeResidual = %d, "
-					"predictionMargin = %d, commandSlack = %d\n",
+					"predictionMargin = %d, commandSlack = %d, reportedPrediction = %d\n",
 					gameInitId, gameFrame, gameTime, snapshotGameTime, predictedGameTime, predictionResynced ? " (resync)" : "",
-					aheadOfServer, clientPrediction, clientPredictTime, gameTimeResidual, predictionMarginMsec, commandSlack );
+					aheadOfServer, clientPrediction, clientPredictTime, gameTimeResidual, predictionMarginMsec, commandSlack, reportedPrediction );
 			}
 			if ( predictionMarginRise > 0 && idAsyncNetwork::verbose.GetInteger() ) {
 				common->Printf( "client prediction margin %d ms after a %d ms frame (game time %d)\n", predictionMarginMsec,
@@ -2662,8 +2694,12 @@ void idAsyncClient::ProcessConnectResponseMessage( const netadr_t from, const id
 
 	const std::uint32_t connectElapsed = AsyncClient_Elapsed( clientTime, lastConnectTime );
 	const std::uint32_t maximumPrediction = static_cast<std::uint32_t>( AsyncClient_MaxPredictionMsec() );
-	clientPredictTime = clientPrediction = static_cast<int>(
-		connectElapsed < maximumPrediction ? connectElapsed : maximumPrediction );
+	const int roundTripMsec = static_cast<int>( connectElapsed < maximumPrediction ? connectElapsed : maximumPrediction );
+	clientPredictTime = clientPrediction = AsyncClient_StartPredictionMsec( roundTripMsec );
+	// The server is told the round trip at first, as before: what was added to it counts as
+	// excess from the start, or the first shots would be rewound too far.
+	reportedPrediction = roundTripMsec;
+	predictionExcess = ( clientPrediction - roundTripMsec ) * PREDICTION_EXCESS_SNAPSHOTS;
 	predictionMargin.Clear();
 }
 
@@ -3626,7 +3662,11 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 	byte		msgBuf[MAX_MESSAGE_SIZE];
 	netadr_t	from;
 
+	// Real time a game frame takes: the game time it advances, on the server and here.
+	const int gameFrameMsec = common->GetUserCmdMSec();
+
 	msec = UpdateTime( CLIENT_FRAME_CLAMP_MSEC );
+	lastFrameMsec = msec;
 
 	// openQ4: the commands that fell due during the frame just ended are made only now, so a
 	// frame longer than the target covers sends them late; PredictionMargin.h turns such
@@ -3634,7 +3674,7 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 	if ( !idAsyncNetwork::clientPredictionMargin.GetBool() ) {
 		predictionMargin.Clear();
 	} else if ( clientState == CS_INGAME ) {
-		predictionMargin.Frame( clientTime, msec, CLIENT_FRAME_CLAMP_MSEC, AsyncClient_PredictionCoverMsec( gameFrame ) );
+		predictionMargin.Frame( clientTime, msec, CLIENT_FRAME_CLAMP_MSEC, AsyncClient_PredictionCoverMsec() );
 	}
 
 	if ( !clientPort.GetPort() ) {
@@ -3655,11 +3695,10 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 	do {
 
 		do {
-			const int nextGameFrameMsec = AsyncClient_NextGameFrameMsec( gameFrame );
-			const int packetTimeout = allowBlocking ? ( nextGameFrameMsec - ( gameTimeResidual + clientPredictTime ) - 1 ) : -1;
+			const int packetTimeout = allowBlocking ? ( gameFrameMsec - ( gameTimeResidual + clientPredictTime ) - 1 ) : -1;
 
 			// Foreground high-refresh netplay polls instead of blocking so presentation can
-			// continue between the authoritative 60 Hz client/server game frames.
+			// continue between the authoritative client/server game frames.
 			newPacket = clientPort.GetPacketBlocking( from, msgBuf, size, sizeof( msgBuf ), packetTimeout );
 			if ( newPacket ) {
 				if ( packetsProcessedThisFrame == 0 ) {
@@ -3686,7 +3725,7 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 			break;
 		}
 
-	} while( gameTimeResidual + clientPredictTime < AsyncClient_NextGameFrameMsec( gameFrame ) );
+	} while( gameTimeResidual + clientPredictTime < gameFrameMsec );
 
 	// update server list
 	serverList.RunFrame();
@@ -3722,7 +3761,7 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 
 	if ( clientState == CS_DISCONNECTED ) {
 		usercmdGen->GetDirectUsercmd();
-		gameTimeResidual = AsyncClient_NextGameFrameMsec( gameFrame ) - 1;
+		gameTimeResidual = gameFrameMsec - 1;
 		clientPredictTime = 0;
 		return;
 	}
@@ -3730,7 +3769,7 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 	if ( clientState == CS_PURERESTART ) {
 		clientState = CS_DISCONNECTED;
 		Reconnect();
-		gameTimeResidual = AsyncClient_NextGameFrameMsec( gameFrame ) - 1;
+		gameTimeResidual = gameFrameMsec - 1;
 		clientPredictTime = 0;
 		return;
 	}
@@ -3740,7 +3779,7 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 		// also need to read mouse for the connecting guis
 		usercmdGen->GetDirectUsercmd();
 		SetupConnection();
-		gameTimeResidual = AsyncClient_NextGameFrameMsec( gameFrame ) - 1;
+		gameTimeResidual = gameFrameMsec - 1;
 		clientPredictTime = 0;
 		return;
 	}
@@ -3769,15 +3808,13 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 	// reliable referee challenges and UI updates, even without a prediction tic.
 	game->ClientRun();
 
-	if ( gameTimeResidual + clientPredictTime >= AsyncClient_NextGameFrameMsec( gameFrame ) ) {
+	if ( gameTimeResidual + clientPredictTime >= gameFrameMsec ) {
 		lastFrameDelta = 0;
 	}
 
 	// generate user commands for the predicted time
 	usercmdsSentThisFrame = 0;
-	while ( gameTimeResidual + clientPredictTime >= AsyncClient_NextGameFrameMsec( gameFrame ) ) {
-		const int nextGameFrameMsec = AsyncClient_NextGameFrameMsec( gameFrame );
-
+	while ( gameTimeResidual + clientPredictTime >= gameFrameMsec ) {
 		// send the user commands of this client to the server
 		SendUsercmdsToServer();
 
@@ -3787,7 +3824,7 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 		// uses (see idAsyncServer::RunFrame) so replicated timestamps compare
 		// against a clock that means the same thing on both ends.
 		gameTime = gameFrame * common->GetUserCmdMSec();
-		gameTimeResidual -= nextGameFrameMsec;
+		gameTimeResidual -= gameFrameMsec;
 
 		// run from the snapshot up to the local game frame
 		while ( snapshotGameFrame < gameFrame ) {
@@ -3798,7 +3835,7 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 			DuplicateUsercmds( snapshotGameFrame, snapshotGameTime );
 
 			// indicate the last prediction frame before a render
-			bool lastPredictFrame = ( snapshotGameFrame + 1 >= gameFrame && gameTimeResidual + clientPredictTime < AsyncClient_NextGameFrameMsec( gameFrame ) );
+			bool lastPredictFrame = ( snapshotGameFrame + 1 >= gameFrame && gameTimeResidual + clientPredictTime < gameFrameMsec );
 
 			// run client prediction
 			gameReturn_t ret = game->ClientPrediction( clientNum, userCmds[ snapshotGameFrame & ( MAX_USERCMD_BACKUP - 1 ) ], lastPredictFrame );

@@ -253,6 +253,12 @@ public:
 	virtual void			ClientSendReliableMessageForClient( int clientNum, const idBitMsg &msg );
 	virtual bool			ClientSendVoiceForClient( int clientNum, const idBitMsg &msg );
 	virtual int				ServerGetClientTransportOwner( int clientNum ) const;
+	// openQ4 (#315, GAME_API_VERSION 74): the game time this network game has reached at
+	// realMsec, exact between its tics too but for a constant offset. A tic runs when it
+	// passes a multiple of GetUserCmdMSec(); on a client the server steers it a little, and
+	// a long stall cuts it. False where no schedule runs the tics, as while a recording
+	// plays.
+	virtual bool			PresentationGameTime( double realMsec, double &gameTime ) const;
 };
 
 extern idNetworkSystem *	networkSystem;

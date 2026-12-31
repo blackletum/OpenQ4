@@ -220,6 +220,7 @@ private:
 
 	int						playbackLastRealTime;
 	double					playbackGameTime;
+	double					playbackSpeed;				// timeline milliseconds in a real one, 0 while it stands
 	int						latestSnapshotGameFrame;
 	int						latestSnapshotGameTime;
 	int						predictionGameFrame;

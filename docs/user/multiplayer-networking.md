@@ -94,12 +94,15 @@ for more.
 ### Older openQ4 versions
 
 openQ4 0.16.0 speaks network protocol 2.43, 0.15.0 speaks 2.42, and 0.14.1 and
-earlier speak 2.41. Development builds after 0.16.0 use 2.44. Different
+earlier speak 2.41. Development builds after 0.16.0 use 2.45. Different
 protocols refuse each other the same way: a newer server tells an older
 client which protocol it uses (`server uses protocol 2.43`), an older server shows a newer client
 **Network protocol mismatch**, and the server list leaves the other version
 out. Everyone in a match needs the same version. Recordings you made with an
 older version still play.
+
+Matches now run at Quake 4's original speed, about 4% faster than in 0.16.0.
+An older version would fall behind in such a match, so it can't join one.
 
 ## Connect by address
 
@@ -211,9 +214,9 @@ in a few ways:
   arrives after the server has run that frame, the server reuses your previous
   command, so a shot fired then goes where you were aiming a moment before.
   When a frame of your game takes much longer than usual, your game predicts
-  further ahead for about ten seconds, by the frame's length less about 33 ms,
+  further ahead for about ten seconds, by the frame's length less about 31 ms,
   then eases back, so the next slow frame still arrives in time. A game that
-  stays above 30 fps pays nothing. Set `net_clientPredictionMargin 0` to keep
+  stays above 32 fps pays nothing. Set `net_clientPredictionMargin 0` to keep
   the shortest lead instead.
 - **Other players** are drawn from the server's last update, which is slightly
   old by the time it arrives:
@@ -291,7 +294,7 @@ Type these into the console, or put them in your configuration file.
 | `net_mpPredictMaxFrames` | `16` | Client | With enhanced prediction, the most game frames (16 ms each) another player is drawn ahead, from `1` to `64`. |
 | `net_mpRemoteExtrapolation` | automatic | Client (read-only) | How far ahead this client tells servers it draws other players, in frames: `0` in legacy mode, otherwise `net_mpPredictMaxFrames`. |
 | `net_mpPredictHitscan` | `1` | Client | **New in 0.15.0:** draws your own machinegun, shotgun and railgun tracers and wall marks the moment you fire. `0` waits for the server's copy of each shot. |
-| `net_clientPredictionMargin` | `1` | Client | **New in 0.15.0:** after a frame of your game takes longer than usual, or while it runs below 30 fps, your game predicts a little further ahead for a while so your aim and fire still reach the server in time. `0` keeps the shortest lead and lets such frames send late commands, which the server replaces with your previous one. |
+| `net_clientPredictionMargin` | `1` | Client | **New in 0.15.0:** after a frame of your game takes longer than usual, or while it runs below 32 fps, your game predicts a little further ahead for a while so your aim and fire still reach the server in time. `0` keeps the shortest lead and lets such frames send late commands, which the server replaces with your previous one. |
 | `net_mpLagCompensation` | `0` | Server | Turns on lag compensation for instant-hit weapons, the lightning gun and the gauntlet. |
 | `net_mpLagCompMaxMS` | `200` | Server | The longest rewind, in milliseconds (`0` to `1000`). |
 | `net_mpLagCompBiasMS` | `0` | Server | Adds to or takes from every rewind, in milliseconds (`-200` to `200`). |
