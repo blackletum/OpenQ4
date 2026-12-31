@@ -73,7 +73,12 @@ its hash, and both libraries keep their original licences.
   environment restores the old choice. The fork also drops the
   Windows.Gaming.Input and raw input drivers, which openQ4 never turned on.
 - **Linux.** Building with IBus or Fcitx input methods no longer needs the IBus
-  development package.
+  development package. On Wayland the first ported build hung on every quit:
+  openQ4's build file never turned on native recursive mutexes for Linux, and
+  SDL's emulation of them deadlocks after a condition wait, which the fork's new
+  Wayland job thread does. They are on now, and the Wayland renderer cases pass
+  with libdecor, without it, with synchronous window operations and on Vulkan
+  (x64, GCC, headless Weston). No release had the hang.
 - **Speed.** Against SDL 3.4.18 on one Windows PC, SDL-SZ took 10 to 37% less
   time in small tests of single SDL calls and used about 0.9 MB more memory.
   Frame rates in the game were the same. RmlUi-SZ was not compared.
