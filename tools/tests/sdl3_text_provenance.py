@@ -101,7 +101,7 @@ def main() -> int:
     write('session.inc','\n'.join(helper.body(decoded[FILES[2]],signature) for signature in ['bool WIN_StartTextInput(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID props)','bool WIN_StopTextInput(SDL_VideoDevice *_this, SDL_Window *window)','bool WIN_ClearComposition(SDL_VideoDevice *_this, SDL_Window *window)']))
     # Guard the unchanged full legacy IME body, not a reconstructed expectation.
     original=(source/FILES[2]).read_bytes().decode('utf-8').replace('\r\n','\n')
-    ime_signature='bool WIN_HandleIMEMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM *lParam, SDL_VideoData *videodata)'
+    ime_signature='bool WIN_HandleIMEMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM *lParam, SDL_WindowData *data)'
     # The source has disabled and enabled implementations; compare both regions.
     assert original.count(ime_signature)==decoded[FILES[2]].count(ime_signature)==2
     assert original[original.rindex(ime_signature):]==decoded[FILES[2]][decoded[FILES[2]].rindex(ime_signature):]

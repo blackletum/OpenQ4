@@ -107,7 +107,7 @@ bash tools/build/prepare_macos_openal_soft.sh --verify-only --architecture arm64
   --output-root "$prepared_root" --stage-install-dir .install
 ```
 
-Meson copies a wrap's `patch_directory` only when it first extracts that subproject. After pulling changes under `subprojects/packagefiles/sdl3/`, an existing ignored `subprojects/SDL3-*` tree can therefore retain stale build definitions even after `setup --wipe`. Refresh that generated extraction before rebuilding; this is especially important when validating `-Dlinux_x11=disabled`, because stale SDL definitions can silently retain X11 libraries:
+Meson copies a wrap's `patch_directory` only when it first extracts that subproject. After pulling changes under `subprojects/packagefiles/sdl3/`, an existing ignored `subprojects/SDL-SZ-*` tree can therefore retain stale build definitions even after `setup --wipe`. Refresh that generated extraction before rebuilding; this is especially important when validating `-Dlinux_x11=disabled`, because stale SDL definitions can silently retain X11 libraries:
 
 ```bash
 bash tools/build/meson_setup.sh subprojects purge --confirm sdl3
@@ -121,7 +121,7 @@ Then rerun the normal `setup --wipe`, compile, and install steps. The purge remo
 
 The same holds for the `diff_files` patches Meson applies at extraction, such as `subprojects/packagefiles/jsoncpp/subnormal-numbers.patch`. When a wrap file changes, Meson only warns that the subproject "may be out of date", and the existing `subprojects/jsoncpp-1.9.8` tree keeps its old sources. Re-extract it in place through the same wrapper with `subprojects update --reset jsoncpp` before rebuilding. The native UI checks do that themselves when they find such a tree.
 
-On current Debian/Ubuntu systems, install the SDL3/Linux package set (`binutils`, `libasound2-dev`, `libdbus-1-dev`, `libdecor-0-dev`, `libdrm-dev`, `libegl1-mesa-dev`, `libfribidi-dev`, `libgbm-dev`, `libgl1-mesa-dev`, `libopengl-dev`, `libibus-1.0-dev`, `libjack-dev`, `libopenal-dev`, `libpipewire-0.3-dev`, `libpulse-dev`, `libsndio-dev`, `libthai-dev`, `libudev-dev`, `libwayland-dev`, and `libxkbcommon-dev`). Add `libx11-dev`, `libxext-dev`, `libxcursor-dev`, `libxfixes-dev`, `libxi-dev`, `libxrandr-dev`, `libxss-dev`, `libxtst-dev`, `libxxf86dga-dev`, and `libxxf86vm-dev` when validating the optional SDL3 X11 helper path or the native Linux backend.
+On current Debian/Ubuntu systems, install the SDL3/Linux package set (`binutils`, `libasound2-dev`, `libdbus-1-dev`, `libdecor-0-dev`, `libdrm-dev`, `libegl1-mesa-dev`, `libfribidi-dev`, `libgbm-dev`, `libgl1-mesa-dev`, `libopengl-dev`, `libjack-dev`, `libopenal-dev`, `libpipewire-0.3-dev`, `libpulse-dev`, `libsndio-dev`, `libthai-dev`, `libudev-dev`, `libwayland-dev`, and `libxkbcommon-dev`). Add `libx11-dev`, `libxext-dev`, `libxcursor-dev`, `libxfixes-dev`, `libxi-dev`, `libxrandr-dev`, `libxss-dev`, `libxtst-dev`, `libxxf86dga-dev`, and `libxxf86vm-dev` when validating the optional SDL3 X11 helper path or the native Linux backend.
 
 ---
 
@@ -607,7 +607,7 @@ macOS Vulkan is experimental on a preview platform and has no accepted real-Appl
 
 ### Linux Packager Notes
 
-For downstream Linux packages, treat official openQ4 Linux archives as targeting an Ubuntu 24.04-class userspace unless broader distro coverage has been validated for the release. Meson 1.6.0 or newer is required. The SDL3 dependency floor is SDL3 `>=3.4.4`; the bundled fallback wrap currently tracks SDL3 3.4.18.
+For downstream Linux packages, treat official openQ4 Linux archives as targeting an Ubuntu 24.04-class userspace unless broader distro coverage has been validated for the release. Meson 1.6.0 or newer is required. The SDL3 dependency floor is SDL3 `>=3.4.4`; the bundled fallback wrap pins a commit of [SDL-SZ](https://github.com/Zerg-Institute-for-Superior-Software/SDL-SZ), which reports itself as 3.7.0.
 
 Package the default SDL3 backend with OpenGL plus Wayland/EGL support, and keep X11/GLX available where practical for fallback and diagnostics. The launcher or package notes should document both SDL spellings for explicit driver selection because users and SDL documentation may use either form:
 

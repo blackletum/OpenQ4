@@ -16,8 +16,9 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # ---------------------------------------------------------------------------
 # PINNED DEPENDENCY CONSTANTS
 # ---------------------------------------------------------------------------
-SDL3_VERSION="3.4.18"
-SDL3_SOURCE_DIR="${PROJECT_ROOT}/subprojects/SDL3-${SDL3_VERSION}"
+# SDL-SZ, an SDL 3.7.0 development fork; the same commit as subprojects/sdl3.wrap.
+SDL3_REVISION="7cf6060f87b60a0ed46a5962a2d8011e051eb083"
+SDL3_SOURCE_DIR="${PROJECT_ROOT}/subprojects/SDL-SZ-${SDL3_REVISION}"
 SDL3_PATCH_DIR="${PROJECT_ROOT}/subprojects/packagefiles/sdl3/apple"
 
 # Pinned OpenAL Soft 1.25.2 (same pin as tools/build/prepare_macos_openal_soft.sh).
@@ -59,7 +60,7 @@ usage() {
 Usage: tools/build/prepare_apple_mobile_deps.sh --lane <lane> [options]
 
 Builds and stages pinned static libraries for Apple mobile openQ4 builds:
-  - SDL 3.4.18 (with subprojects/packagefiles/sdl3/apple/*.patch applied at --fuzz=0)
+  - SDL-SZ 3.7.0 (with subprojects/packagefiles/sdl3/apple/*.patch applied at --fuzz=0)
   - OpenAL Soft 1.25.2 (static CoreAudio backend with embedded HRTF data)
   - MoltenVK v1.4.1 static slice (official Khronos non-private-API release)
 
@@ -214,7 +215,7 @@ cleanup() {
 trap cleanup EXIT
 
 # ---------------------------------------------------------------------------
-# 1. SDL 3.4.18 (static archive with Apple patches applied at --fuzz=0)
+# 1. SDL-SZ 3.7.0 (static archive with Apple patches applied at --fuzz=0)
 # ---------------------------------------------------------------------------
 sdl_src_copy="${work_root}/sdl3-src"
 cp -R "${SDL3_SOURCE_DIR}" "${sdl_src_copy}"

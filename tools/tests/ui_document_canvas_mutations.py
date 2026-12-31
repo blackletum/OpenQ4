@@ -31,15 +31,15 @@ def main():
   if sha(Path(name))!=expected:raise RuntimeError('Changed baseline dependency: '+name)
  out=Path(tempfile.mkdtemp(prefix='document-canvas-mutations-',dir=ROOT/'.tmp'));env={**os.environ,'TEMP':str(out),'TMP':str(out)}
  runtime=ROOT/'src/ui/retained/Runtime.cpp';interaction=ROOT/'src/ui/retained/Interaction.cpp';view=ROOT/'src/ui/RetainedUI.cpp';test=ROOT/'tools/tests/native/UiDocumentViewTest.cpp'
- units=[Path(v) for v in record['sources'] if Path(v).suffix=='.cpp' and Path(v).parent in [ROOT/'src/ui/retained',repo/'subprojects/RmlUi-6.3/Source/Core',ROOT/'tools/tests/native'] and Path(v).name!='UiDocumentCanvasTest.cpp']
+ units=[Path(v) for v in record['sources'] if Path(v).suffix=='.cpp' and Path(v).parent in [ROOT/'src/ui/retained',repo/'subprojects/RmlUi-SZ-e876aad4f83c2a244ac8ddfe37125e63e1fea3c5/Source/Core',ROOT/'tools/tests/native'] and Path(v).name!='UiDocumentCanvasTest.cpp']
  objects={}
  for unit in units:
   obj=Path(record.get('reused_objects',{}).get(str(unit),str(base/(unit.stem+'.obj'))))
   expected=record['artifacts'].get(str(obj.relative_to(base))) if obj.is_relative_to(base) else record['sources'].get(str(obj))
   if not expected or sha(obj)!=expected:raise RuntimeError('Unbound object: '+str(obj))
   objects[unit]=obj
- rml=repo/'subprojects/RmlUi-6.3';jsonroot=repo/'subprojects/jsoncpp-1.9.8';tess=repo/'subprojects/libtess2-8dbd6483e920311a58c9af10a10beb278efebc36'
- libs=[repo/'builddir/subprojects/RmlUi-6.3/librmlui-core.a',repo/'builddir/subprojects/jsoncpp-1.9.8/libjsoncpp.a',repo/'builddir/subprojects'/tess.name/'libtess2.a']
+ rml=repo/'subprojects/RmlUi-SZ-e876aad4f83c2a244ac8ddfe37125e63e1fea3c5';jsonroot=repo/'subprojects/jsoncpp-1.9.8';tess=repo/'subprojects/libtess2-8dbd6483e920311a58c9af10a10beb278efebc36'
+ libs=[repo/'builddir/subprojects/RmlUi-SZ-e876aad4f83c2a244ac8ddfe37125e63e1fea3c5/librmlui-core.a',repo/'builddir/subprojects/jsoncpp-1.9.8/libjsoncpp.a',repo/'builddir/subprojects'/tess.name/'libtess2.a']
  cases=[]
  for method in ['FocusControl','CancelInput','SetState','TakeActions','SetPresentationAlias','PointerWheel','BeginNumberNativeCollection','RestoreSnapshot','Frame']:
   body=method_body(runtime.read_text(),'Runtime::'+method+'(')

@@ -18,12 +18,14 @@ using LPWSTR = WCHAR*;
 using LPTSTR = WCHAR*;
 using LPCSTR = const char*;
 constexpr int TRUE = 1, FALSE = 0, ERROR_SUCCESS = 0, GMEM_MOVEABLE = 2;
-constexpr unsigned CF_UNICODETEXT = 13, CF_TEXT = 1, CF_OEMTEXT = 7, CF_DIBV5 = 17, CF_DIB = 8;
+constexpr unsigned CF_UNICODETEXT = 13, CF_TEXT = 1, CF_OEMTEXT = 7, CF_DIBV5 = 17, CF_DIB = 8, CF_HDROP = 15;
 #define SDLCALL
 using SDL_ClipboardDataCallback = const void* (*)(void*, const char*, std::size_t*);
 using SDL_ClipboardCleanupCallback = void (*)(void*);
 struct WindowData { HWND hwnd{}; };
-struct Window { WindowData* internal{}; };
+struct Window { WindowData* internal{}; Window* next{}; };
+using SDL_Window = Window;
+struct DROPFILES {};
 struct SDL_VideoData { unsigned clipboard_count{}; };
 struct SDL_VideoDevice {
 	Window* windows{};
@@ -116,7 +118,7 @@ static void SDL_free(void* data) {
 	std::free(data); ++sdlFrees;
 }
 static char* SDL_strdup(const char* text) {
-	if (duplicateFails) return nullptr;
+	if (duplicateFails) { SDL_OutOfMemory(); return nullptr; } // SDL_malloc records the failure.
 	const auto size = std::strlen(text)+1;
 	auto* result = static_cast<char*>(SDL_malloc(size)); std::memcpy(result, text, size); return result;
 }
@@ -150,6 +152,11 @@ static char* WIN_StringToUTF8W(const WCHAR* text) {
 }
 static void* WIN_ConvertDIBtoBMP(HANDLE, std::size_t*) { Check(false, "no image conversion in text fixtures"); return nullptr; }
 static unsigned GetClipboardFormatPNG() { return 77; }
+static unsigned GetClipboardFormatHTML() { return 78; }
+static bool WIN_SetClipboardHDrop(SDL_VideoDevice*) { Check(false, "text fixture does not execute file-list path"); return false; }
+static bool WIN_SetClipboardHTML(SDL_VideoDevice*) { Check(false, "text fixture does not execute HTML path"); return false; }
+static void* WIN_ConvertHDropToURI(const DROPFILES*, std::size_t, std::size_t*) { Check(false, "no file-list conversion in text fixtures"); return nullptr; }
+static void* WIN_ConvertCFHTMLToHTML(HANDLE, std::size_t*) { Check(false, "no HTML conversion in text fixtures"); return nullptr; }
 static std::size_t GlobalSize(HANDLE) { return 0; }
 static void* SDL_GetInternalClipboardData(SDL_VideoDevice*, const char*, std::size_t*) { return nullptr; }
 static bool SDL_HasInternalClipboardData(SDL_VideoDevice*, const char*) { return false; }

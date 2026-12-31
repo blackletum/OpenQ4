@@ -150,9 +150,9 @@ int main() {
     paths += [core/n for n in ['Runtime.h','Runtime.cpp','Interaction.h','Interaction.cpp','ScrollGeometry.h','ScrollGeometry.cpp','Document.h','Document.cpp','Vector.h','TextInput.h','TextInput.cpp','TextEdit.h','TextEdit.cpp','TextEditCommand.h','NativeTextDocument.h','NativeTextDocument.cpp','NativeTextEditor.h','NativeTextEditor.cpp','TextInputBroker.h','Input.h','Input.cpp','ColorText.h','ColorText.cpp']]
     import sdl3_clipboard_status as helper
     helper.ROOT=ROOT
-    helper.FILES=['include/SDL3/SDL_'+n+'.h' for n in ['atomic','audio','begin_code','blendmode','camera','close_code','endian','error','events','gamepad','guid','init','iostream','joystick','keyboard','keycode','mouse','mutex','pen','pixels','platform_defines','power','properties','rect','scancode','sensor','stdinc','surface','thread','touch','video']]
+    helper.FILES=['include/SDL3/SDL_'+n+'.h' for n in ['atomic','audio','begin_code','blendmode','camera','close_code','endian','error','events','gamepad','guid','init','iostream','joystick','keyboard','keycode','mouse','mutex','notification','pen','pixels','platform_defines','power','properties','rect','scancode','sensor','stdinc','surface','thread','touch','video']]
     wrap=configparser.ConfigParser();wrap.read(ROOT/'subprojects/sdl3.wrap',encoding='utf-8')
-    assert wrap['wrap-file']['directory']=='SDL3-3.4.18','Review SDL include closure for a new version'
+    assert wrap['wrap-file']['directory']=='SDL-SZ-7cf6060f87b60a0ed46a5962a2d8011e051eb083','Review SDL include closure for a new version'
     sdl,provision,_=helper.provision_source(args.sdl_source,dict(wrap['wrap-file']),out)
     sdl_paths=[sdl/n for n in helper.FILES]+[sdl/'LICENSE.txt']
     sdl_before={str(p.relative_to(sdl)):sha(p) for p in sdl_paths}

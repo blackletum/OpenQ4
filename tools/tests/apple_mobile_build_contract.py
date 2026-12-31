@@ -221,7 +221,7 @@ def check_cross_file_generator() -> None:
 def check_deps_script_and_meson() -> None:
     deps_script = read("tools/build/prepare_apple_mobile_deps.sh")
     for token in (
-        'SDL3_VERSION="3.4.18"',
+        'SDL3_REVISION="7cf6060f87b60a0ed46a5962a2d8011e051eb083"',
         'OPENAL_SOFT_VERSION="1.25.2"',
         'MOLTENVK_VERSION="v1.4.1"',
         'MOLTENVK_TAR_NAME="MoltenVK-all.tar"',
@@ -238,9 +238,9 @@ def check_deps_script_and_meson() -> None:
     # The SDL3 tree is the wrap source, provisioned before the copy so a fresh
     # checkout (every CI runner) builds the tree Meson would, diff_files included.
     sdl3_directory = wrap_directory("sdl3")
-    sdl3_version = re.search(r'^SDL3_VERSION="([^"]+)"$', deps_script, re.MULTILINE)
-    assert sdl3_version and f"SDL3-{sdl3_version.group(1)}" == sdl3_directory, (
-        f"prepare_apple_mobile_deps.sh SDL3_VERSION must match subprojects/sdl3.wrap directory {sdl3_directory}"
+    sdl3_revision = re.search(r'^SDL3_REVISION="([^"]+)"$', deps_script, re.MULTILINE)
+    assert sdl3_revision and f"SDL-SZ-{sdl3_revision.group(1)}" == sdl3_directory, (
+        f"prepare_apple_mobile_deps.sh SDL3_REVISION must match subprojects/sdl3.wrap directory {sdl3_directory}"
     )
     provision = deps_script.find('from wrap_sources import wrap_source; wrap_source("sdl3")')
     assert 0 <= provision < deps_script.index('cp -R "${SDL3_SOURCE_DIR}"'), (

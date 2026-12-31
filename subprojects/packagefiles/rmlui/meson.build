@@ -1,6 +1,7 @@
-# openQ4 integration for the pinned RmlUi 6.3 core. No backend, font engine,
+# openQ4 integration for the pinned RmlUi-SZ core, a RmlUi 6.4
+# development fork. No backend, font engine,
 # plugins or third-party containers; the engine supplies its own services.
-project('rmlui', 'cpp', version: '6.3', license: 'MIT',
+project('rmlui', 'cpp', version: '6.4', license: 'MIT',
   meson_version: '>=1.6', default_options: ['cpp_std=c++20', 'warning_level=1'])
 rmlui_includes = include_directories('Include')
 rmlui_args = ['-DRMLUI_STATIC_LIB', '-DRMLUI_NO_THIRDPARTY_CONTAINERS']
@@ -114,6 +115,7 @@ rmlui_sources = files(
   'Source/Core/Layout/LayoutBox.cpp',
   'Source/Core/Layout/LayoutDetails.cpp',
   'Source/Core/Layout/LayoutEngine.cpp',
+  'Source/Core/Layout/LayoutMeasureCache.cpp',
   'Source/Core/Layout/LayoutPools.cpp',
   'Source/Core/Layout/LineBox.cpp',
   'Source/Core/Layout/ReplacedFormattingContext.cpp',
@@ -192,7 +194,7 @@ rmlui_sources = files(
  )
 rmlui_library = static_library('rmlui-core', rmlui_sources,
   include_directories: rmlui_includes,
-  cpp_args: rmlui_args + ['-DRMLUI_VERSION="6.3"'],
+  cpp_args: rmlui_args + ['-DRMLUI_VERSION="6.4-dev"'],
   pic: true, install: false)
 rmlui_dep = declare_dependency(link_with: rmlui_library,
   include_directories: rmlui_includes, compile_args: rmlui_args)

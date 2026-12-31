@@ -24,7 +24,8 @@ using SDL_PropertiesID=uint32_t;
 #define SDL_zero(v) std::memset(&(v),0,sizeof(v))
 #define SDL_zeroa(v) std::memset((v),0,sizeof(v))
 #define SDL_memcpy std::memcpy
-constexpr Uint32 SDL_EVENT_TEXT_INPUT=0x303, SDL_ADDEVENT=0;
+constexpr Uint32 SDL_EVENT_KEY_DOWN=0x300,SDL_EVENT_TEXT_INPUT=0x303,SDL_EVENT_POLL_SENTINEL=0x7f00;
+#define SDL_XRAY_ON_KEY_EVENT(scancode,mod,down) ((void)(scancode),(void)(mod))
 constexpr unsigned WM_IME_STARTCOMPOSITION=0x10d,WM_IME_ENDCOMPOSITION=0x10e,WM_IME_COMPOSITION=0x10f;
 constexpr unsigned WM_IME_CHAR=0x286,WM_CHAR=0x102,WM_UNICHAR=0x109,WM_KILLFOCUS=8,WM_SHOWWINDOW=0x18,WM_NCDESTROY=0x82,WM_INPUTLANGCHANGE=0x51;
 constexpr DWORD GCS_COMPSTR=8,GCS_COMPATTR=0x10,GCS_CURSORPOS=0x80,GCS_RESULTSTR=0x800;
@@ -35,7 +36,8 @@ struct SDL_VideoDevice {};
 struct SDL_CommonEvent { Uint32 type,reserved;Uint64 timestamp; };
 struct SDL_TextInputEvent { Uint32 type,reserved;Uint64 timestamp;Uint32 windowID;const char* text; };
 struct SDL_UserEvent { Uint32 type,reserved;Uint64 timestamp;Uint32 windowID;Sint32 code;void* data1;void* data2; };
-union SDL_Event { Uint32 type; SDL_CommonEvent common;SDL_TextInputEvent text;SDL_UserEvent user; };
+struct SDL_KeyboardEvent { Uint32 type,reserved;Uint64 timestamp;int scancode;Uint32 mod; };
+union SDL_Event { Uint32 type; SDL_CommonEvent common;SDL_KeyboardEvent key;SDL_TextInputEvent text;SDL_UserEvent user; };
 struct SDL_Keyboard { SDL_Window* focus=nullptr; } SDL_keyboard;
 static std::vector<SDL_Event> queued;
 static std::deque<std::string> temporaries;
@@ -67,6 +69,7 @@ static bool SDL_EventEnabled(Uint32){return true;}
 static int SDL_iscntrl(unsigned char c){return std::iscntrl(c);}
 static const char* SDL_CreateTemporaryString(const char*s){temporaries.emplace_back(s);return temporaries.back().c_str();}
 static Uint64 SDL_GetTicksNS(){static Uint64 ticks=0;return ++ticks;}
+static Uint64 SDL_GetTicksNS_Raw(){return SDL_GetTicksNS();}
 static HIMC ImmGetContext(HWND){++contexts;return context;}
 static bool ImmReleaseContext(HWND,HIMC){++releases;return true;}
 static LONG ImmGetCompositionStringW(HIMC,DWORD query,void*out,DWORD bytes){
@@ -87,7 +90,14 @@ static int WIN_WideCharToMultiByte(unsigned,unsigned,const WCHAR*in,int length,c
 bool SDL_PushEvent(SDL_Event*);
 void SDL_SendKeyboardText(const char*);
 static bool SDL_CallEventWatchers(SDL_Event*);
-static int SDL_PeepEvents(SDL_Event*,int,int,int,int);
+static int SDL_AddEvent(SDL_Event*);
+// The queue itself is a counted double: only whether it accepts the event matters here.
+struct { void* lock=nullptr; bool active=true; } SDL_EventQ;
+static void* SDL_wakeup_device=nullptr;
+static void SDL_LockMutex(void*){}
+static void SDL_UnlockMutex(void*){}
+static void* SDL_AtomicLoadPtrRelaxed(void**p){return *p;}
+static void SDL_SendWakeupEvent(){}
 // This suite isolates the observer with the adjacent fence disabled. Enabled
 // collection/queue-consumer behavior belongs to SdlNativeFenceTest.
 static bool OQ4_WIN_BeginFenceAdmission(const SDL_Event*) { return false; }
@@ -118,7 +128,7 @@ static bool SDL_CallEventWatchers(SDL_Event*e){
     if(mutateMarker==7)++e->common.timestamp;
     return !rejectMarker;
 }
-static int SDL_PeepEvents(SDL_Event*e,int,int,int,int){if(failAdmission&&e->type==SDL_EVENT_TEXT_INPUT)return 0;queued.push_back(*e);return 1;}
+static int SDL_AddEvent(SDL_Event*e){if(failAdmission&&e->type==SDL_EVENT_TEXT_INPUT)return 0;queued.push_back(*e);return 1;}
 #include "admission.inc"
 static SDL_Window* currentWindow=nullptr;
 static bool nestedResult=false;

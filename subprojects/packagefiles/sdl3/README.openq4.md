@@ -1,15 +1,29 @@
 # openQ4 SDL3 package adjustments
 
-The Meson package builds [SDL 3.4.18](https://github.com/libsdl-org/SDL/tree/release-3.4.18),
+The Meson package builds [SDL-SZ](https://github.com/Zerg-Institute-for-Superior-Software/SDL-SZ/tree/7cf6060f87b60a0ed46a5962a2d8011e051eb083),
+an optimized fork of [SDL](https://github.com/libsdl-org/SDL) 3.7.0 development sources,
 copyright Sam Lantinga and the SDL contributors, under its zlib license. That
 license permits the modifications below and is compatible with openQ4's GPLv3
 distribution. SDL's original license notice remains in the source distribution.
 
+The wrap pins one commit. To move to another, change the commit and hash in
+`subprojects/sdl3.wrap`, `SDL3_REVISION` in
+`tools/build/prepare_apple_mobile_deps.sh` and the pinned directory in the
+workflows and `tools/tests/`, then compare the source lists under `src/` with
+the new tree: Meson does not glob them, and a new upstream file is only
+noticed when something fails to link.
+
+On Windows the fork turns its GameInput controller driver on by default, where
+SDL 3.4.18 left it off. It reads Xbox-type controllers when the GameInput runtime
+is installed; otherwise XInput does, and DirectInput handles the rest. Setting
+`SDL_JOYSTICK_GAMEINPUT=0` in the environment turns it off. The fork has no
+Windows.Gaming.Input or raw input controller driver; both were off by default.
+
 `clipboard-status.patch` is an openQ4-authored modification, not an upstream SDL
 release change. It makes Windows clipboard retry, clear, allocation, lock and
 ownership-transfer failures observable to the caller, preserving the primary
-error and freeing storage whose ownership did not transfer. The shared text
-setter also checks its copy allocation before publishing callback data. The
+error and freeing storage whose ownership did not transfer. SDL-SZ itself checks
+the shared text setter's copy allocation before publishing callback data. The
 Windows read fallback tolerates failure to allocate its empty result.
 
 Text reads always request Unicode, including when only ANSI or OEM text was
@@ -64,7 +78,7 @@ in existing native windows; callers must reconcile their own queues. Arbitrary
 filters that remove or mutate already queued markers/public events cannot be
 assumed lossless. Token exhaustion fails closed without pointer truncation.
 
-This is deliberately a partial IMM observation contract. SDL 3.4.18 has no active
+This is deliberately a partial IMM observation contract. SDL has no active
 TSF text store or composition sink. A native Begin establishes an observed
 interval; preedit clearing and synchronous default-result character generation
 retain that interval. Unmarked `WM_CHAR` is identified as a native character
@@ -173,11 +187,8 @@ another ingress object. The owned batch preserves ordering only; neither a queue
 collection nor a verified fence proves physical-key or text-composition origin.
 
 `wgl-pixel-format-context.patch` is an openQ4-authored zlib-licensed fix for
-three Windows WGL bugs in `src/video/windows/SDL_windowsopengl.c`:
-1. `WIN_GL_ChoosePixelFormat` had a `bool` return type, truncating any matched
-   1-based pixel format index to `1` (which on Intel Iris Xe is single-buffered
-   with 0 depth/stencil bits). It now returns `int` and honors
-   `SDL_GL_ACCELERATED_VISUAL`, preferring hardware ICD formats over software
+Windows WGL bugs in `src/video/windows/SDL_windowsopengl.c`:
+1. `WIN_GL_ChoosePixelFormat` now honors `SDL_GL_ACCELERATED_VISUAL`, preferring hardware ICD formats over software
    `PFD_GENERIC_FORMAT` formats when acceleration is unspecified.
 2. `WIN_GL_ChoosePixelFormatARB` now initializes `matching`, resets
    `pixel_format` to `0` when no format matches, and only queries
@@ -189,18 +200,15 @@ three Windows WGL bugs in `src/video/windows/SDL_windowsopengl.c`:
    unversioned compatibility request instead of misreporting a GDI Generic 1.1
    context as OpenGL 4.6.
 
-`x11-core-keymap-count.patch` is an openQ4-authored zlib-licensed fix for SDL's
-X11 keyboard path without XKB, in `src/video/x11/SDL_x11keyboard.c`.
-`XGetKeyboardMapping` takes a number of keycodes, but SDL passed
-`max_keycode - min_keycode`, one too few, at startup and after a keymap change.
-Reading the last keycode then ran past the end of the returned map. This package
-builds that path, and AddressSanitizer caught the read.
+`android-sdk35.patch` is an openQ4-authored zlib-licensed change to
+`SDLSurface.java`. It looks up Android 16's `Display.getHighestHdrSdrRatio()` at
+run time, because openQ4 compiles its Android package against SDK 35.
 
 ## Apple mobile patches (`apple/`)
 
 Apple mobile dependency builds (`tools/build/prepare_apple_mobile_deps.sh`) apply
 four targeted, zlib-licensed patches from `subprojects/packagefiles/sdl3/apple/`
-to the pinned SDL 3.4.18 source tree with `--fuzz=0`:
+to the pinned SDL-SZ source tree with `--fuzz=0`:
 
 - `0001-ios-softkeyboard-backspace.patch`: delivers on-screen keyboard backspace
   deletions even when iOS/iPadOS also reports an attached hardware keyboard.

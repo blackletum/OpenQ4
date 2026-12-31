@@ -11,6 +11,7 @@ sources += files(
   'SDL_murmur3.c',
   'SDL_qsort.c',
   'SDL_random.c',
+  'SDL_simd_dispatch.c',
   'SDL_stdlib.c',
   'SDL_string.c',
   'SDL_strtokr.c',
