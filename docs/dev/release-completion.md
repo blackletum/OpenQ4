@@ -230,6 +230,17 @@ between a quarter longer and a little over twice as long. See
 
 On Vulkan, PBR materials near doorways no longer lose their baked light.
 
+## Unreleased — The room in its windows
+
+`r_glassRoomCubes 2` makes glass show the room you are standing in, lined up
+with its walls, once `bakeRoomCubes` has captured the map. It works without
+screen-space reflections, on OpenGL and Vulkan, and is off by default. `1` leaves
+out the lining up. See
+[advanced screen-space lighting](../user/advanced-screen-space-lighting.md).
+
+`bakeRoomCubes` and `bakeReflectionProbes` no longer write some pictures under a
+wrong name on maps with many rooms. Bake such a map again.
+
 ## Unreleased — Finer corner shading and reflections
 
 `r_surfaceBuffer 1` lets ambient occlusion and screen-space reflections see each

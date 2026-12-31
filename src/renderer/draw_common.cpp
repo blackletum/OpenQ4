@@ -9707,8 +9707,10 @@ static bool RB_PrepareStageTexturing( const shaderStage_t *pStage, const drawSur
 		if ( tr.backEndRenderer == BE_ARB2 ) {
 			// see if there is also a bump map specified
 			const shaderStage_t *bumpStage = surf->material->GetBumpStage();
+			const bool room = R_SurfaceBuffer_StageParallax( backEnd.viewDef, &pStage->texture )
+				&& RB_ARB2_BindRoomEnvironmentProgram( surf, bumpStage != NULL );
 			if ( bumpStage ) {
-				if ( !R_BindARBProgram( GL_FRAGMENT_PROGRAM_ARB, FPROG_BUMPY_ENVIRONMENT, "bumpy environment fragment program", false ) ||
+				if ( ( !room && !R_BindARBProgram( GL_FRAGMENT_PROGRAM_ARB, FPROG_BUMPY_ENVIRONMENT, "bumpy environment fragment program", false ) ) ||
 					!R_BindARBProgram( GL_VERTEX_PROGRAM_ARB, VPROG_BUMPY_ENVIRONMENT, "bumpy environment vertex program", false ) ) {
 					return false;
 				}
@@ -9731,7 +9733,7 @@ static bool RB_PrepareStageTexturing( const shaderStage_t *pStage, const drawSur
 				glEnable( GL_FRAGMENT_PROGRAM_ARB );
 				glEnable( GL_VERTEX_PROGRAM_ARB );
 			} else {
-				if ( !R_BindARBProgram( GL_FRAGMENT_PROGRAM_ARB, FPROG_ENVIRONMENT, "environment fragment program", false ) ||
+				if ( ( !room && !R_BindARBProgram( GL_FRAGMENT_PROGRAM_ARB, FPROG_ENVIRONMENT, "environment fragment program", false ) ) ||
 					!R_BindARBProgram( GL_VERTEX_PROGRAM_ARB, VPROG_ENVIRONMENT, "environment vertex program", false ) ) {
 					return false;
 				}

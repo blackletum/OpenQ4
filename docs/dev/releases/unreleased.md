@@ -10,6 +10,13 @@ the [development roadmap](../roadmap.md) for current scope.
 
 ## Highlights
 
+- **See the room in its windows.** Bake a map's rooms once with `bakeRoomCubes`,
+  then set `r_glassRoomCubes 2`: glass shows the room you are standing in, lined
+  up with its walls, without turning on screen-space reflections. It is off by
+  default (#351).
+- **`bakeRoomCubes` and `bakeReflectionProbes` write every picture under its own
+  name.** On maps with many rooms a few used to end up under a wrong one. If you
+  baked a map before, bake it again (#351).
 - **The Lightning Gun asks less of your graphics card.** Its beam now lights the
   room with one steady light, about as bright as before, instead of six or seven
   on the same spot. That matters most with weapon light shadows on, as on

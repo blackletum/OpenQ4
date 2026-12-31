@@ -205,6 +205,12 @@ EXTRA_HEADERS = [
         "__VK_DECAL_SURFACE_SPV_H__",
     ),
     (
+        REPO_ROOT / "src/renderer/Vulkan/shaders/room_environment_spv.h",
+        [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
+         ("room_environment.vert", "room_environment.frag")],
+        "__VK_ROOM_ENVIRONMENT_SPV_H__",
+    ),
+    (
         REPO_ROOT / "src/renderer/Vulkan/shaders/surface_buffer_spv.h",
         [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
          ("surface_buffer.vert", "surface_buffer.frag", "surface_buffer_merged.frag",

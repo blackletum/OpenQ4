@@ -565,6 +565,10 @@ typedef struct viewDef_s {
 
 	int					areaNum;				// -1 = not in a valid area
 	idImage *			roomCube;				// what the area looks like from its middle, NULL without a bake (SurfaceBuffer.h)
+	idImage *			glassCube;				// the same for reflecting stages with r_glassRoomCubes, NULL otherwise
+	bool				glassCubeParallax;		// glassCubeBounds and glassCubeOrigin are set: look the cube up by its room
+	idBounds			glassCubeBounds;		// of the room, in world space
+	idVec3				glassCubeOrigin;		// where the cube was captured
 
 	bool *				connectedAreas;
 	// An array in frame temporary memory that lists if an area can be reached without
@@ -2853,6 +2857,7 @@ void	RB_ReportAppleGL21RouteCounters( void );
 void	RB_ARB2_MD5R_DrawDepthElements( const drawSurf_t *surf );
 void	RB_ARB2_MD5R_DrawShadowElements( const drawSurf_t *surf, int numIndexes );
 bool	RB_ARB2_BindStencilShadowDebugProgram( void );
+bool	RB_ARB2_BindRoomEnvironmentProgram( const drawSurf_t *surf, bool bumpy );
 void	RB_ARB2_MD5R_DrawBasicFog( const drawSurf_t *surf );
 void	RB_ARB2_LoadMD5RLocalViewOrigin( const drawSurf_t *surf );
 void	RB_ARB2_LoadMD5RMVPMatrix( const drawSurf_t *surf );

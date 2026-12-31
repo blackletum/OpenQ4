@@ -43,6 +43,10 @@ idCVar r_screenReflectionTemporal( "r_screenReflectionTemporal", "1", CVAR_RENDE
 idCVar r_screenReflectionRoomCubes( "r_screenReflectionRoomCubes", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL,
 	"with r_surfaceBuffer and r_rendererSSR: where a map has cube maps from bakeRoomCubes, reflections show the room's cube wherever the screen does not hold what they need, and so does glass; authored reflection probes come first" );
 
+idCVar r_glassRoomCubes( "r_glassRoomCubes", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER,
+	"where a map has cube maps from bakeRoomCubes, glass and other surfaces with a reflection map show the room the view is in, with or without r_rendererSSR: 0 = off, 1 = on, 2 = also line the reflection up with the room's walls; authored reflection probes come first",
+	0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+
 static const float SURFACE_HISTORY_FRAMES = 8.0f;
 // A sample reads level floor( log2( its distance in pixels ) - this ): texels a
 // sixth to an eleventh of the distance wide. Twice as wide darkens silhouettes
@@ -75,13 +79,12 @@ int R_SurfaceBuffer_Consumers( const viewDef_t *viewDef ) {
 
 /*
 ====================
-R_SurfaceBuffer_Decline
+R_SurfaceBuffer_DeclineView
+
+Why a view is not the main view of a map, whatever the settings are.
 ====================
 */
-int R_SurfaceBuffer_Decline( const viewDef_t *viewDef ) {
-	if ( !r_surfaceBuffer.GetBool() ) {
-		return SURFACE_DECLINE_OFF;
-	}
+static int R_SurfaceBuffer_DeclineView( const viewDef_t *viewDef ) {
 	if ( viewDef == NULL || viewDef->viewEntitys == NULL
 			|| ( viewDef->renderWorld != NULL && viewDef->renderWorld->mapName.Length() == 0 ) ) {
 		return SURFACE_DECLINE_NO_VIEW;
@@ -103,6 +106,22 @@ int R_SurfaceBuffer_Decline( const viewDef_t *viewDef ) {
 			|| idMath::Fabs( viewDef->projectionMatrix[14] ) <= 0.00001f || viewDef->projectionMatrix[11] == 0.0f
 			|| viewDef->viewport.x2 < viewDef->viewport.x1 || viewDef->viewport.y2 < viewDef->viewport.y1 ) {
 		return SURFACE_DECLINE_PROJECTION;
+	}
+	return SURFACE_DECLINE_NONE;
+}
+
+/*
+====================
+R_SurfaceBuffer_Decline
+====================
+*/
+int R_SurfaceBuffer_Decline( const viewDef_t *viewDef ) {
+	if ( !r_surfaceBuffer.GetBool() ) {
+		return SURFACE_DECLINE_OFF;
+	}
+	const int view = R_SurfaceBuffer_DeclineView( viewDef );
+	if ( view != SURFACE_DECLINE_NONE ) {
+		return view;
 	}
 	if ( R_SurfaceBuffer_Consumers( viewDef ) == 0 ) {
 		return r_ssao.GetBool() ? SURFACE_DECLINE_METHOD : SURFACE_DECLINE_NO_CONSUMER;
@@ -701,6 +720,8 @@ typedef struct surfaceRooms_s {
 	idList<byte>				states;		// surfaceRoomState_t per portal area
 	int							area;		// of the image
 	idImage *					image;
+	idList<idVec3>				points;		// where each cube was captured, once pointKnown
+	idList<byte>				pointKnown;
 } surfaceRooms_t;
 
 static surfaceRooms_t surfaceRooms;
@@ -711,6 +732,65 @@ void R_SurfaceBuffer_ForgetRoomCubes( void ) {
 	surfaceRooms.states.Clear();
 	surfaceRooms.area = -1;
 	surfaceRooms.image = NULL;
+	surfaceRooms.points.Clear();
+	surfaceRooms.pointKnown.Clear();
+}
+
+/*
+==================
+R_SurfaceBuffer_RoomCubePoint
+
+Where an area's cube is captured from: the point of a grid over its bounds that
+stands farthest from everything outside the area, solid included. False when no
+point of the grid lies in the area.
+==================
+*/
+bool R_SurfaceBuffer_RoomCubePoint( const idRenderWorldLocal *world, int area, idVec3 &point ) {
+	const int width = 12;
+	const int height = 6;
+	const idBounds &bounds = world->portalAreas[area].globalBounds;
+	if ( bounds.IsCleared() ) {
+		return false;
+	}
+	const idVec3 size = bounds[1] - bounds[0];
+	idVec3 inside[width * width * height];
+	idVec3 outside[width * width * height];
+	int numInside = 0;
+	int numOutside = 0;
+	for ( int z = 0; z < height; ++z ) {
+		for ( int y = 0; y < width; ++y ) {
+			for ( int x = 0; x < width; ++x ) {
+				const idVec3 at( bounds[0].x + size.x * ( x + 0.5f ) / width, bounds[0].y + size.y * ( y + 0.5f ) / width,
+					bounds[0].z + size.z * ( z + 0.5f ) / height );
+				if ( world->PointInArea( at ) == area ) {
+					inside[numInside++] = at;
+				} else {
+					outside[numOutside++] = at;
+				}
+			}
+		}
+	}
+	const idVec3 middle = bounds.GetCenter();
+	float bestRoom = -1.0f;
+	float bestOffset = 0.0f;
+	for ( int i = 0; i < numInside; ++i ) {
+		// Nothing outside the bounds belongs to the area either.
+		float room = idMath::INFINITY;
+		for ( int axis = 0; axis < 3; ++axis ) {
+			room = Min( room, Min( inside[i][axis] - bounds[0][axis], bounds[1][axis] - inside[i][axis] ) );
+		}
+		room *= room;
+		for ( int j = 0; j < numOutside && room > bestRoom; ++j ) {
+			room = Min( room, ( inside[i] - outside[j] ).LengthSqr() );
+		}
+		const float offset = ( inside[i] - middle ).LengthSqr();
+		if ( room > bestRoom || ( room == bestRoom && offset < bestOffset ) ) {
+			bestRoom = room;
+			bestOffset = offset;
+			point = inside[i];
+		}
+	}
+	return numInside > 0;
 }
 
 void R_SurfaceBuffer_RoomCubeName( const idRenderWorldLocal *world, int area, idStr &name ) {
@@ -735,9 +815,15 @@ static bool R_SurfaceBuffer_ViewHasProbe( const viewDef_t *viewDef ) {
 
 void R_SurfaceBuffer_SelectRoomCube( viewDef_t *viewDef ) {
 	viewDef->roomCube = NULL;
+	viewDef->glassCube = NULL;
+	viewDef->glassCubeParallax = false;
 #if !defined( OPENQ4_RENDERER_GLES_MODULE )	// no pass there draws the buffer
-	if ( !r_screenReflectionRoomCubes.GetBool() || ( R_SurfaceBuffer_Consumers( viewDef ) & SURFACE_CONSUMER_REFLECTION ) == 0
-			|| R_SurfaceBuffer_Decline( viewDef ) != SURFACE_DECLINE_NONE ) {
+	const bool reflections = r_screenReflectionRoomCubes.GetBool()
+		&& ( R_SurfaceBuffer_Consumers( viewDef ) & SURFACE_CONSUMER_REFLECTION ) != 0
+		&& R_SurfaceBuffer_Decline( viewDef ) == SURFACE_DECLINE_NONE;
+	const bool glass = r_glassRoomCubes.GetInteger() > 0 && r_rendererModernQuality.GetBool()
+		&& R_SurfaceBuffer_DeclineView( viewDef ) == SURFACE_DECLINE_NONE;
+	if ( !reflections && !glass ) {
 		return;
 	}
 	const idRenderWorldLocal *world = viewDef->renderWorld;
@@ -751,6 +837,9 @@ void R_SurfaceBuffer_SelectRoomCube( viewDef_t *viewDef ) {
 		surfaceRooms.map = world->mapName;
 		surfaceRooms.states.SetNum( world->numPortalAreas );
 		memset( surfaceRooms.states.Ptr(), SURFACE_ROOM_UNKNOWN, surfaceRooms.states.Num() );
+		surfaceRooms.points.SetNum( world->numPortalAreas );
+		surfaceRooms.pointKnown.SetNum( world->numPortalAreas );
+		memset( surfaceRooms.pointKnown.Ptr(), 0, surfaceRooms.pointKnown.Num() );
 	}
 	byte &state = surfaceRooms.states[area];
 	if ( state == SURFACE_ROOM_BARE ) {
@@ -775,14 +864,43 @@ void R_SurfaceBuffer_SelectRoomCube( viewDef_t *viewDef ) {
 		surfaceRooms.image = NULL;
 		return;
 	}
-	viewDef->roomCube = surfaceRooms.image;
+	if ( reflections ) {
+		viewDef->roomCube = surfaceRooms.image;
+	}
+	if ( !glass ) {
+		return;
+	}
+	viewDef->glassCube = surfaceRooms.image;
+	if ( r_glassRoomCubes.GetInteger() < 2 ) {
+		return;
+	}
+	// The bake captured the cube from this same point.
+	if ( !surfaceRooms.pointKnown[area] ) {
+		if ( !R_SurfaceBuffer_RoomCubePoint( world, area, surfaceRooms.points[area] ) ) {
+			return;
+		}
+		surfaceRooms.pointKnown[area] = 1;
+	}
+	viewDef->glassCubeParallax = true;
+	viewDef->glassCubeBounds = world->portalAreas[area].globalBounds;
+	viewDef->glassCubeOrigin = surfaceRooms.points[area];
 #endif
 }
 
+static bool R_SurfaceBuffer_StageReflects( const textureStage_t *texture ) {
+	return texture->texgen == TG_REFLECT_CUBE && texture->cinematic == NULL && texture->dynamic == DI_STATIC;
+}
+
+bool R_SurfaceBuffer_StageParallax( const viewDef_t *viewDef, const textureStage_t *texture ) {
+	return viewDef != NULL && viewDef->glassCube != NULL && viewDef->glassCubeParallax && R_SurfaceBuffer_StageReflects( texture );
+}
+
 idImage *R_SurfaceBuffer_StageCube( const viewDef_t *viewDef, const textureStage_t *texture, idImage *image ) {
+	if ( viewDef != NULL && viewDef->glassCube != NULL && R_SurfaceBuffer_StageReflects( texture ) ) {
+		return viewDef->glassCube;
+	}
 	return viewDef != NULL && viewDef->roomCube != NULL && viewDef == surfaceRoomView && surfaceRoomFrame == backEnd.frameCount
-		&& texture->texgen == TG_REFLECT_CUBE
-		&& texture->cinematic == NULL && texture->dynamic == DI_STATIC ? viewDef->roomCube : image;
+		&& R_SurfaceBuffer_StageReflects( texture ) ? viewDef->roomCube : image;
 }
 
 /*

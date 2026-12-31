@@ -20489,6 +20489,88 @@ static const char arb2StencilShadowDebugProgram[] =
 	"MOV result.color, program.local[0];\n"
 	"END\n";
 
+// The stock environment programs with the room's cube map (r_glassRoomCubes 2):
+// the cube is looked up where the reflection leaves the room, seen from where
+// the cube was captured. room_environment.frag does the same on Vulkan. They run
+// behind the stock vertex programs, which hand over the vector to the eye.
+static const GLuint	FPROG_ROOM_ENVIRONMENT = PROG_USER + MAX_GLPROGS + 1;
+static const GLuint	FPROG_ROOM_BUMPY_ENVIRONMENT = PROG_USER + MAX_GLPROGS + 2;
+
+// local[0], [1]: the room's bounds, local[2]: the capture point, all minus the
+// view origin. eye: the vector to the eye in global space, R0: the reflection.
+#define ARB2_ROOM_CUBE_LOOKUP \
+	"MAX	at, -eye, program.local[0];\n" \
+	"MIN	at, at, program.local[1];\n" \
+	"ABS	R1, R0;\n" \
+	"SUB	R1, R1, small;\n" \
+	"CMP	R0, R1, small, R0;\n" \
+	"RCP	R1.x, R0.x;\n" \
+	"RCP	R1.y, R0.y;\n" \
+	"RCP	R1.z, R0.z;\n" \
+	"SUB	low, program.local[0], at;\n" \
+	"MUL	low, low, R1;\n" \
+	"SUB	high, program.local[1], at;\n" \
+	"MUL	high, high, R1;\n" \
+	"MAX	high, high, low;\n" \
+	"MIN	R1.x, high.x, high.y;\n" \
+	"MIN	R1.x, R1.x, high.z;\n" \
+	"MAD	R0, R0, R1.x, at;\n" \
+	"SUB	R0, R0, program.local[2];\n" \
+	"TEX	R0, R0, texture[0], CUBE;\n"
+
+// local[3] to [5]: rows of the model matrix.
+static const char arb2RoomEnvironmentProgram[] =
+	"!!ARBfp1.0\n"
+	"TEMP	R0, R1, eye, normal, at, low, high;\n"
+	"PARAM	two = { 2, 2, 2, 2 };\n"
+	"PARAM	small = { 0.00001, 0.00001, 0.00001, 0.00001 };\n"
+	"DP3	normal.x, fragment.texcoord[0], program.local[3];\n"
+	"DP3	normal.y, fragment.texcoord[0], program.local[4];\n"
+	"DP3	normal.z, fragment.texcoord[0], program.local[5];\n"
+	"DP3	R0, normal, normal;\n"
+	"RSQ	R0, R0.x;\n"
+	"MUL	normal, normal, R0;\n"
+	"DP3	eye.x, fragment.texcoord[1], program.local[3];\n"
+	"DP3	eye.y, fragment.texcoord[1], program.local[4];\n"
+	"DP3	eye.z, fragment.texcoord[1], program.local[5];\n"
+	"DP3	R0, eye, eye;\n"
+	"RSQ	R0, R0.x;\n"
+	"MUL	R1, eye, R0;\n"
+	"DP3	R0, R1, normal;\n"
+	"MUL	R0, R0, normal;\n"
+	"MAD	R0, R0, two, -R1;\n"
+	ARB2_ROOM_CUBE_LOOKUP
+	"MUL	result.color, R0, fragment.color;\n"
+	"END\n";
+
+static const char arb2RoomBumpyEnvironmentProgram[] =
+	"!!ARBfp1.0\n"
+	"TEMP	R0, R1, eye, bump, normal, at, low, high;\n"
+	"PARAM	two = { 2, 2, 2, 2 };\n"
+	"PARAM	minusOne = { -1, -1, -1, -1 };\n"
+	"PARAM	one = { 1, 1, 1, 1 };\n"
+	"PARAM	small = { 0.00001, 0.00001, 0.00001, 0.00001 };\n"
+	"TEX	bump, fragment.texcoord[0], texture[1], 2D;\n"
+	"MOV	bump.x, bump.a;\n"
+	"MAD	bump, bump, two, minusOne;\n"
+	"DP3	R1, bump, bump;\n"
+	"RSQ	R1, R1.x;\n"
+	"MUL	bump.xyz, bump, R1;\n"
+	"DP3	normal.x, bump, fragment.texcoord[2];\n"
+	"DP3	normal.y, bump, fragment.texcoord[3];\n"
+	"DP3	normal.z, bump, fragment.texcoord[4];\n"
+	"MOV	eye, fragment.texcoord[1];\n"
+	"DP3	R0, eye, eye;\n"
+	"RSQ	R0, R0.x;\n"
+	"MUL	R1, eye, R0;\n"
+	"DP3	R0, R1, normal;\n"
+	"MUL	R0, R0, normal;\n"
+	"MAD	R0, R0, two, -R1;\n"
+	ARB2_ROOM_CUBE_LOOKUP
+	"MOV	result.color.xyz, R0;\n"
+	"MOV	result.color.w, one.x;\n"
+	"END\n";
+
 // a single file can have both a vertex program and a fragment program
 static progDef_t	progs[MAX_GLPROGS] = {
 	{ GL_VERTEX_PROGRAM_ARB, VPROG_TEST, "test.vfp" },
@@ -20543,6 +20625,8 @@ static progDef_t	progs[MAX_GLPROGS] = {
 	{ GL_VERTEX_PROGRAM_ARB, ARB2_MD5R_BASIC_FOG_VPROG_BASE + 2, "md5rbasicfog4.vp" },
 
 	{ GL_FRAGMENT_PROGRAM_ARB, FPROG_STENCIL_SHADOW_DEBUG, "stencilShadowDebug.fp", arb2StencilShadowDebugProgram },
+	{ GL_FRAGMENT_PROGRAM_ARB, FPROG_ROOM_ENVIRONMENT, "roomEnvironment.fp", arb2RoomEnvironmentProgram },
+	{ GL_FRAGMENT_PROGRAM_ARB, FPROG_ROOM_BUMPY_ENVIRONMENT, "roomBumpyEnvironment.fp", arb2RoomBumpyEnvironmentProgram },
 
 	// additional programs can be dynamically specified in materials
 };
@@ -20926,6 +21010,38 @@ bool RB_ARB2_BindStencilShadowDebugProgram( void ) {
 		return false;
 	}
 	glEnable( GL_FRAGMENT_PROGRAM_ARB );
+	return true;
+}
+
+/*
+==================
+RB_ARB2_BindRoomEnvironmentProgram
+
+Binds the fragment program of a reflecting stage that shows the room's cube map
+lined up with the room. False, with nothing changed, when it cannot be used: the
+stock program then looks the cube up by direction alone.
+==================
+*/
+bool RB_ARB2_BindRoomEnvironmentProgram( const drawSurf_t *surf, bool bumpy ) {
+	if ( glProgramLocalParameter4fvARB == NULL
+			|| !R_BindARBProgram( GL_FRAGMENT_PROGRAM_ARB, bumpy ? FPROG_ROOM_BUMPY_ENVIRONMENT : FPROG_ROOM_ENVIRONMENT,
+				"room reflection fragment program", false ) ) {
+		return false;
+	}
+	const viewDef_t *viewDef = backEnd.viewDef;
+	const idVec3 points[3] = { viewDef->glassCubeBounds[0], viewDef->glassCubeBounds[1], viewDef->glassCubeOrigin };
+	for ( int i = 0; i < 3; i++ ) {
+		const idVec4 point( points[i].x - viewDef->renderView.vieworg.x, points[i].y - viewDef->renderView.vieworg.y,
+			points[i].z - viewDef->renderView.vieworg.z, 0.0f );
+		glProgramLocalParameter4fvARB( GL_FRAGMENT_PROGRAM_ARB, i, point.ToFloatPtr() );
+	}
+	if ( !bumpy ) {
+		const float *model = surf->space->modelMatrix;
+		for ( int i = 0; i < 3; i++ ) {
+			const idVec4 row( model[i], model[4 + i], model[8 + i], 0.0f );
+			glProgramLocalParameter4fvARB( GL_FRAGMENT_PROGRAM_ARB, 3 + i, row.ToFloatPtr() );
+		}
+	}
 	return true;
 }
 

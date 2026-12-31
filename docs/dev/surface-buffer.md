@@ -32,6 +32,7 @@ it returns false.
 | `r_screenReflectionMaxRoughness` | `0.6` | surfaces this rough or rougher reflect nothing; reflections fade out from three fifths of it; archived |
 | `r_screenReflectionTemporal` | `1` | accumulate reflections over up to eight frames; archived |
 | `r_screenReflectionRoomCubes` | `1` | fall back on the room's baked cube map where a map has one; archived |
+| `r_glassRoomCubes` | `0` | show the room's baked cube map on glass, also without the buffer or reflections: `1` by direction, `2` lined up with the room; archived ([Glass on its own](#glass-on-its-own)) |
 | `r_surfaceBufferDebug` | `0` | 1 normals, 2 roughness, 3 metalness, 4 kind, 5 bent normals, 6 occlusion, 7-11 depth levels, 12 reflections alone |
 
 `surfaceBufferInfo` prints whether the last main view had the buffer, or the
@@ -216,9 +217,37 @@ room cube. In a view with the buffer and a cube, material stages with a cube map
 and `texgen reflect` draw the room's cube instead of their own: windows, and the
 few items and characters that have such a stage.
 
-A cube has one viewpoint and no parallax correction: it gives a room its
-colors, not the exact place of its lamps. A room's cube loads when a view first
+A cube has one viewpoint, and reflections look it up by direction alone: it
+gives a room its colors, not the exact place of its lamps. A room's cube loads when a view first
 stands in it and stays loaded until the map changes.
+
+#### Glass on its own
+
+`r_glassRoomCubes` puts the room's cube on the same `texgen reflect` stages
+without `r_surfaceBuffer` or `r_rendererSSR`. It follows the main view rules of
+the table below and leaves views with an authored specular probe alone. It
+needs `r_rendererModernQuality 1` (the default) and a bake.
+
+- `1` looks the cube up by the reflection's direction, as the reflections do.
+- `2` follows the reflection to the wall of the area's bounds and looks at that
+  point from where the cube was captured, so what a pane shows stays in place as
+  the player walks past. A room that is not a plain box is still treated as one.
+  OpenGL uses two built-in fragment programs behind the stock vertex programs
+  (`ARB2_ROOM_CUBE_LOOKUP`) and falls back on the stock lookup if a driver
+  refuses them; Vulkan uses `room_environment.vert` and `.frag`.
+
+The capture point is chosen from the area's shape alone. In `core1` area 18 it lies
+against a wall, which covers much of a pane, and in `process2` area 49 beside a
+blue beam that glares.
+
+Only glass is corrected. Reflections that fall back on the cube still look it up
+by direction. A view has one cube, the one of the room it stands in, so a pane
+seen through a doorway shows the player's room and not its own. Materials that
+bring their own reflection program (`bumpyEnvironment.vfp` as a stage) take the
+cube but not the correction, and so do packed MD5R models on OpenGL. The OpenGL ES renderer has no room cubes.
+
+`tools/tests/room_cubemap_contract.py` runs both OpenGL programs and the Vulkan
+lookup on the same rays and compares them with the geometry.
 
 ## Where it does not apply
 

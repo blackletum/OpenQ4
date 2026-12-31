@@ -345,6 +345,7 @@ jobs:
             tools/tests/awakening_gameplay_contract.py \
             tools/tests/companion_protection_contract.py \
             tools/tests/classic_flash_hold_contract.py \
+            tools/tests/room_cubemap_contract.py \
             tools/tests/awakening_content_repairs.py \
             tools/tests/voice_generation_lines.py \
             tools/tests/mp_buying_rules_contract.py \
@@ -1070,6 +1071,7 @@ jobs:
           python tools/tests/awakening_gameplay_contract.py
           python tools/tests/companion_protection_contract.py
           python tools/tests/classic_flash_hold_contract.py
+          python tools/tests/room_cubemap_contract.py
           python tools/tests/awakening_content_repairs.py
           python tools/tests/voice_generation_lines.py
           python tools/tests/mp_buying_rules_contract.py

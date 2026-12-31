@@ -3777,6 +3777,9 @@ void idRenderSystemLocal::TakeScreenshot( int width, int height, const char *fil
 	if ( fileName == NULL || fileName[0] == '\0' ) {
 		return;
 	}
+	// The name may come from va(), whose few buffers the frames drawn below use up.
+	const idStr ownName( fileName );
+	fileName = ownName.c_str();
 	// cap each axis so the worst-case pix*2*3 blend accumulation buffer can't overflow int
 	if ( width < 1 || height < 1 || width > 16384 || height > 16384 ) {
 		common->Printf( "TakeScreenshot: bad dimensions %i x %i\n", width, height );
@@ -5220,7 +5223,7 @@ public:
 					cubeCaptureScope_t( void );
 					~cubeCaptureScope_t( void );
 private:
-	static const int NUM_SETTINGS = 12;
+	static const int NUM_SETTINGS = 13;
 	idCVar *		cvars[NUM_SETTINGS];
 	idStr			saved[NUM_SETTINGS];
 	bool			oldSuppressViewModels;
@@ -5234,7 +5237,7 @@ cubeCaptureScope_t::cubeCaptureScope_t( void ) {
 		{ &r_skipPostProcess, "1" }, { &r_skipGlowOverlay, "1" }, { &r_skipSubviews, "1" },
 		{ &r_rendererReflectionProbes, "0" }, { &r_hdrToneMap, "0" }, { &r_hdrAutoExposure, "0" },
 		{ &r_hdrExposure, "1" }, { &r_bloom, "0" }, { &r_motionBlur, "0" }, { &r_crt, "0" },
-		{ &r_gamma, "1" }, { &r_brightness, "1" },
+		{ &r_gamma, "1" }, { &r_brightness, "1" }, { &r_glassRoomCubes, "0" },
 	};
 	for ( int i = 0; i < NUM_SETTINGS; ++i ) {
 		cvars[i] = settings[i].cvar;
@@ -5371,71 +5374,14 @@ static void R_BakeReflectionProbes_f( const idCmdArgs &args ) {
 
 /*
 ==================
-R_RoomCubePoint
-
-Where an area's cube is captured from: the point of a grid over its bounds that
-stands farthest from everything outside the area, solid included. False when no
-point of the grid lies in the area.
-==================
-*/
-static bool R_RoomCubePoint( const idRenderWorldLocal *world, int area, idVec3 &point ) {
-	const int width = 12;
-	const int height = 6;
-	const idBounds &bounds = world->portalAreas[area].globalBounds;
-	if ( bounds.IsCleared() ) {
-		return false;
-	}
-	const idVec3 size = bounds[1] - bounds[0];
-	idVec3 inside[width * width * height];
-	idVec3 outside[width * width * height];
-	int numInside = 0;
-	int numOutside = 0;
-	for ( int z = 0; z < height; ++z ) {
-		for ( int y = 0; y < width; ++y ) {
-			for ( int x = 0; x < width; ++x ) {
-				const idVec3 at( bounds[0].x + size.x * ( x + 0.5f ) / width, bounds[0].y + size.y * ( y + 0.5f ) / width,
-					bounds[0].z + size.z * ( z + 0.5f ) / height );
-				if ( world->PointInArea( at ) == area ) {
-					inside[numInside++] = at;
-				} else {
-					outside[numOutside++] = at;
-				}
-			}
-		}
-	}
-	const idVec3 middle = bounds.GetCenter();
-	float bestRoom = -1.0f;
-	float bestOffset = 0.0f;
-	for ( int i = 0; i < numInside; ++i ) {
-		// Nothing outside the bounds belongs to the area either.
-		float room = idMath::INFINITY;
-		for ( int axis = 0; axis < 3; ++axis ) {
-			room = Min( room, Min( inside[i][axis] - bounds[0][axis], bounds[1][axis] - inside[i][axis] ) );
-		}
-		room *= room;
-		for ( int j = 0; j < numOutside && room > bestRoom; ++j ) {
-			room = Min( room, ( inside[i] - outside[j] ).LengthSqr() );
-		}
-		const float offset = ( inside[i] - middle ).LengthSqr();
-		if ( room > bestRoom || ( room == bestRoom && offset < bestOffset ) ) {
-			bestRoom = room;
-			bestOffset = offset;
-			point = inside[i];
-		}
-	}
-	return numInside > 0;
-}
-
-/*
-==================
 R_BakeRoomCubes_f
 
 bakeRoomCubes [size] [here]
 
 Captures a cube map from the middle of each portal area of the current map and
 writes its faces (env/rooms/<map>/area<N>_px.tga .. _nz.tga) under the save path:
-what reflections show where the screen does not hold it, on maps without
-authored reflection probes. "here" bakes only the area the view is in.
+what reflections show where the screen does not hold it, and glass with
+r_glassRoomCubes, on maps without authored reflection probes. "here" bakes only the area the view is in.
 ==================
 */
 static void R_BakeRoomCubes_f( const idCmdArgs &args ) {
@@ -5473,7 +5419,7 @@ static void R_BakeRoomCubes_f( const idCmdArgs &args ) {
 				break;
 			}
 			renderView_t ref = primary;
-			if ( !R_RoomCubePoint( world, area, ref.vieworg ) ) {
+			if ( !R_SurfaceBuffer_RoomCubePoint( world, area, ref.vieworg ) ) {
 				continue;
 			}
 			++asked;

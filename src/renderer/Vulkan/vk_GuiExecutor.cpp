@@ -111,6 +111,7 @@
 #include "shaders/display_color_mapping_spv.h"
 #include "shaders/hdr_output_spv.h"
 #include "shaders/decal_surface_spv.h"
+#include "shaders/room_environment_spv.h"
 
 extern idCVar r_skipDynamicTextures;
 static idCVar r_vkCopyResolveScratchReference( "r_vkCopyResolveScratchReference", "0", CVAR_RENDERER | CVAR_BOOL,
@@ -414,6 +415,7 @@ typedef struct vkPipelineTarget_s {
 typedef struct vkGuiPipeline_s {
 	int				stateBits;		// GLS blend + per-channel write masks
 	bool			separateColor;	// tightly-packed RGBA8 stream on binding 1
+	bool			roomCube;		// environment pipelines: the room's cube, lined up with the room
 	bool			alphaToCoverage;	// multisampled targets only
 	vkPipelineTarget_t target;
 	VkPipeline		pipeline;
@@ -539,6 +541,14 @@ typedef struct vkBumpyEnvironmentBlock_s {
 	float			modelRow1[ 4 ];
 	float			modelRow2[ 4 ];
 } vkBumpyEnvironmentBlock_t;
+
+// std140 layout of RoomEnvironmentBlock in room_environment.vert and .frag
+typedef struct vkRoomEnvironmentBlock_s {
+	vkBumpyEnvironmentBlock_t	model;
+	float			roomLow[ 4 ];		// the room's bounds minus the view origin, w: with a normal map
+	float			roomHigh[ 4 ];
+	float			roomCapture[ 4 ];
+} vkRoomEnvironmentBlock_t;
 
 // std140 layout of SoftParticleBlock in soft_particle.frag (208 bytes <= 256-byte set-6 slice)
 typedef struct vkSoftParticleBlock_s {
@@ -685,6 +695,8 @@ typedef struct vkGuiExecutor_s {
 	VkShaderModule		envFragModule;
 	VkShaderModule		bumpyEnvVertModule;
 	VkShaderModule		bumpyEnvFragModule;
+	VkShaderModule		roomEnvVertModule;
+	VkShaderModule		roomEnvFragModule;
 	VkShaderModule		heatHazeVertModule;
 	VkShaderModule		heatHazeFragModule;
 	VkShaderModule		heatHazeMaskFragModule;
@@ -2523,6 +2535,7 @@ static void VK_Exec_DescribePipeline( VkShaderModule vertModule, VkShaderModule 
 	else if ( fragModule == vkExec.skyFragModule ) base = "sky";
 	else if ( fragModule == vkExec.envFragModule ) base = "environment";
 	else if ( fragModule == vkExec.bumpyEnvFragModule ) base = "bumpy_env";
+	else if ( fragModule == vkExec.roomEnvFragModule ) base = "room_env";
 	else if ( fragModule == vkExec.heatHazeFragModule ) base = "heathaze";
 	else if ( fragModule == vkExec.heatHazeMaskFragModule ) base = "heathaze_mask";
 	else if ( fragModule == vkExec.heatHazeMaskVertexFragModule ) base = "heathaze_vtx";
@@ -3281,8 +3294,10 @@ static void VK_Exec_InteractionVertexInput( VkVertexInputBindingDescription &bin
 
 // TG_REFLECT_CUBE follows Quake 4's environment.vfp or, when the material
 // owns a bump stage, bumpyEnvironment.vfp with a second sampler and the
-// model-space transform block.
-static VkPipeline VK_GuiExecutor_GetEnvironmentPipeline( int stateBits, bool bumpy ) {
+// model-space transform block.  room draws either with the room's cube map
+// (R_SurfaceBuffer_StageParallax) and takes its inputs as bumpy does.
+static VkPipeline VK_GuiExecutor_GetEnvironmentPipeline( int stateBits, bool bumpy, bool room ) {
+	bumpy |= room;
 	const int pipelineBits = stateBits & ( GLS_ALPHA_COVERAGE | GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS
 			| GLS_COLORMASK | GLS_ALPHAMASK );
 	const vkPipelineTarget_t target = VK_Exec_CurrentPipelineTarget();
@@ -3290,12 +3305,13 @@ static VkPipeline VK_GuiExecutor_GetEnvironmentPipeline( int stateBits, bool bum
 	for ( int i = 0; i < vkExec.numEnvPipelines; i++ ) {
 		if ( vkExec.envPipelines[ i ].stateBits == pipelineBits
 				&& vkExec.envPipelines[ i ].separateColor == bumpy
+				&& vkExec.envPipelines[ i ].roomCube == room
 				&& VK_Exec_PipelineTargetsMatch( vkExec.envPipelines[ i ].target, target ) ) {
 			return vkExec.envPipelines[ i ].pipeline;
 		}
 	}
-	const VkShaderModule vertModule = bumpy ? vkExec.bumpyEnvVertModule : vkExec.envVertModule;
-	const VkShaderModule fragModule = bumpy ? vkExec.bumpyEnvFragModule : vkExec.envFragModule;
+	const VkShaderModule vertModule = room ? vkExec.roomEnvVertModule : bumpy ? vkExec.bumpyEnvVertModule : vkExec.envVertModule;
+	const VkShaderModule fragModule = room ? vkExec.roomEnvFragModule : bumpy ? vkExec.bumpyEnvFragModule : vkExec.envFragModule;
 	if ( vertModule == VK_NULL_HANDLE || fragModule == VK_NULL_HANDLE ) {
 		return VK_NULL_HANDLE;
 	}
@@ -3341,6 +3357,7 @@ static VkPipeline VK_GuiExecutor_GetEnvironmentPipeline( int stateBits, bool bum
 	}
 	vkExec.envPipelines[ vkExec.numEnvPipelines ].stateBits = pipelineBits;
 	vkExec.envPipelines[ vkExec.numEnvPipelines ].separateColor = bumpy;
+	vkExec.envPipelines[ vkExec.numEnvPipelines ].roomCube = room;
 	vkExec.envPipelines[ vkExec.numEnvPipelines ].target = target;
 	vkExec.envPipelines[ vkExec.numEnvPipelines ].pipeline = pipeline;
 	vkExec.numEnvPipelines++;
@@ -6696,6 +6713,18 @@ static bool VK_GuiExecutor_Init( void ) {
 		common->Warning( "Vulkan: bumpy-environment fragment shader module creation failed" );
 		return false;
 	}
+	smci.codeSize = vk_room_environment_vert_spv_size;
+	smci.pCode = (const uint32_t *)vk_room_environment_vert_spv;
+	if ( vkCreateShaderModule( vkCtx.device, &smci, NULL, &vkExec.roomEnvVertModule ) != VK_SUCCESS ) {
+		common->Warning( "Vulkan: room-environment vertex shader module creation failed" );
+		return false;
+	}
+	smci.codeSize = vk_room_environment_frag_spv_size;
+	smci.pCode = (const uint32_t *)vk_room_environment_frag_spv;
+	if ( vkCreateShaderModule( vkCtx.device, &smci, NULL, &vkExec.roomEnvFragModule ) != VK_SUCCESS ) {
+		common->Warning( "Vulkan: room-environment fragment shader module creation failed" );
+		return false;
+	}
 	smci.codeSize = vk_heathaze_vert_spv_size;
 	smci.pCode = (const uint32_t *)vk_heathaze_vert_spv;
 	if ( vkCreateShaderModule( vkCtx.device, &smci, NULL, &vkExec.heatHazeVertModule ) != VK_SUCCESS ) {
@@ -8268,6 +8297,12 @@ void VK_GuiExecutor_Shutdown( void ) {
 	}
 	if ( vkExec.bumpyEnvFragModule != VK_NULL_HANDLE ) {
 		vkDestroyShaderModule( vkCtx.device, vkExec.bumpyEnvFragModule, NULL );
+	}
+	if ( vkExec.roomEnvVertModule != VK_NULL_HANDLE ) {
+		vkDestroyShaderModule( vkCtx.device, vkExec.roomEnvVertModule, NULL );
+	}
+	if ( vkExec.roomEnvFragModule != VK_NULL_HANDLE ) {
+		vkDestroyShaderModule( vkCtx.device, vkExec.roomEnvFragModule, NULL );
 	}
 	if ( vkExec.heatHazeVertModule != VK_NULL_HANDLE ) {
 		vkDestroyShaderModule( vkCtx.device, vkExec.heatHazeVertModule, NULL );
@@ -18623,7 +18658,7 @@ static bool VK_Exec_DrawBumpyProgramStage( const viewDef_t *viewDef,
 	}
 
 	VkPipeline pipeline =
-			VK_GuiExecutor_GetEnvironmentPipeline( stage->drawStateBits, true );
+			VK_GuiExecutor_GetEnvironmentPipeline( stage->drawStateBits, true, false );
 	if ( pipeline == VK_NULL_HANDLE ) {
 		return false;
 	}
@@ -21150,9 +21185,12 @@ static void VK_Exec_DrawAmbientStages( const viewDef_t *viewDef, const drawSurf_
 				continue;
 			}
 		}
+		const bool roomReflectStage = reflectStage && nativePBREmission == NULL
+				&& R_SurfaceBuffer_StageParallax( viewDef, &pStage->texture );
 		VkDescriptorSet bumpDescriptor = VK_NULL_HANDLE;
-		if ( bumpyReflectStage ) {
-			idImage *const bumpImage = VK_Exec_ResidentImage( bumpStage->texture.image, globalImages->flatNormalMap );
+		if ( bumpyReflectStage || roomReflectStage ) {
+			idImage *const bumpImage = VK_Exec_ResidentImage(
+					bumpyReflectStage ? bumpStage->texture.image : globalImages->flatNormalMap, globalImages->flatNormalMap );
 			const vkImageEntry_t *bumpEntry =
 					bumpImage != NULL ? VK_Image_GetEntry( bumpImage->GetDeviceHandle() ) : NULL;
 			if ( bumpEntry == NULL || bumpEntry->isCube ) {
@@ -21243,10 +21281,11 @@ static void VK_Exec_DrawAmbientStages( const viewDef_t *viewDef, const drawSurf_
 			push.texMatrixS[ 2 ] = localViewOrigin[ 2 ];
 			push.texMatrixS[ 3 ] = 0.0f;
 			push.params[ 3 ] = 0.0f;
-			if ( bumpyReflectStage ) {
+			if ( bumpyReflectStage || roomReflectStage ) {
 				const float *modelMatrix = drawSurf->space->modelMatrix;
-				vkBumpyEnvironmentBlock_t block;
-				memset( &block, 0, sizeof( block ) );
+				vkRoomEnvironmentBlock_t roomBlock;
+				memset( &roomBlock, 0, sizeof( roomBlock ) );
+				vkBumpyEnvironmentBlock_t &block = roomBlock.model;
 				block.localViewOrigin[ 0 ] = localViewOrigin[ 0 ];
 				block.localViewOrigin[ 1 ] = localViewOrigin[ 1 ];
 				block.localViewOrigin[ 2 ] = localViewOrigin[ 2 ];
@@ -21263,7 +21302,16 @@ static void VK_Exec_DrawAmbientStages( const viewDef_t *viewDef, const drawSurf_
 				block.modelRow2[ 1 ] = modelMatrix[ 6 ];
 				block.modelRow2[ 2 ] = modelMatrix[ 10 ];
 				block.modelRow2[ 3 ] = modelMatrix[ 14 ];
-				bumpyUniformOffset = VK_Exec_InteractionUniformAlloc( &block, sizeof( block ) );
+				if ( roomReflectStage ) {
+					for ( int i = 0; i < 3; i++ ) {
+						roomBlock.roomLow[ i ] = viewDef->glassCubeBounds[ 0 ][ i ] - viewDef->renderView.vieworg[ i ];
+						roomBlock.roomHigh[ i ] = viewDef->glassCubeBounds[ 1 ][ i ] - viewDef->renderView.vieworg[ i ];
+						roomBlock.roomCapture[ i ] = viewDef->glassCubeOrigin[ i ] - viewDef->renderView.vieworg[ i ];
+					}
+					roomBlock.roomLow[ 3 ] = bumpyReflectStage ? 1.0f : 0.0f;
+				}
+				bumpyUniformOffset = VK_Exec_InteractionUniformAlloc( &roomBlock,
+						roomReflectStage ? sizeof( roomBlock ) : sizeof( block ) );
 				if ( bumpyUniformOffset < 0 ) {
 					continue;
 				}
@@ -21323,7 +21371,7 @@ static void VK_Exec_DrawAmbientStages( const viewDef_t *viewDef, const drawSurf_
 		if ( cubeStage ) {
 			pipeline = VK_GuiExecutor_GetCubePipeline( pStage->drawStateBits, texgen == TG_DIFFUSE_CUBE );
 		} else if ( reflectStage ) {
-			pipeline = VK_GuiExecutor_GetEnvironmentPipeline( pStage->drawStateBits, bumpyReflectStage );
+			pipeline = VK_GuiExecutor_GetEnvironmentPipeline( pStage->drawStateBits, bumpyReflectStage, roomReflectStage );
 		} else if ( glassStage ) {
 			pipeline = VK_Exec_GetGlassWarpPipeline( pStage->drawStateBits );
 		} else if ( screenStage ) {
@@ -21402,7 +21450,7 @@ static void VK_Exec_DrawAmbientStages( const viewDef_t *viewDef, const drawSurf_
 		}
 		const VkPipelineLayout stageLayout = rtLitParticle
 				? VK_RayTracing_AuxPipelineLayout()
-				: ( bumpyReflectStage || glassStage || softParticle
+				: ( bumpyReflectStage || roomReflectStage || glassStage || softParticle
 					? vkExec.interactionPipelineLayout : vkExec.pipelineLayout );
 		const bool stateCacheOn = vkExec.stateCacheOn;
 		if ( stateCacheOn && bindCache != NULL && bindCache->pipeline == pipeline ) {
@@ -21443,7 +21491,7 @@ static void VK_Exec_DrawAmbientStages( const viewDef_t *viewDef, const drawSurf_
 			const uint32_t dynamicOffset = (uint32_t)softUniformOffset;
 			vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 					stageLayout, 6, 1, &uniformSet, 1, &dynamicOffset );
-		} else if ( bumpyReflectStage ) {
+		} else if ( bumpyReflectStage || roomReflectStage ) {
 			vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 					stageLayout, 1, 1, &bumpDescriptor, 0, NULL );
 			const VkDescriptorSet uniformSet = VK_Exec_InteractionUniformSet();
