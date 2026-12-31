@@ -675,7 +675,7 @@ static void NetworkGames() {
 				}
 				case GameFirst: CHECK(clock.NetworkPhase(16, 16, game.Own(now)) >= 0.0f); game.frame = 1; break;
 				case Wrap: {	// the 32-bit millisecond clock runs over
-					const int ahead = game.realTime - (std::numeric_limits<int>::max)();
+					const int ahead = int(unsigned(game.realTime) - unsigned((std::numeric_limits<int>::max)()));	// wraps, too
 					game.epoch += ahead + 40;
 					game.realTime = game.Milliseconds(now);
 					break;
