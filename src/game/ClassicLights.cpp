@@ -447,6 +447,28 @@ int G_NewClassicFlashSource( void ) {
 
 /*
 ================
+G_ClassicFlashCastsFor
+
+True while a flash this weapon raised is alive and casts shadows.  It asks for a
+live flash, not for one raised just now: a multiplayer client predicts a shot
+again without raising its flash again (G_ClassicFlashAllowed).
+================
+*/
+bool G_ClassicFlashCastsFor( int source ) {
+	if ( source == 0 || !classicFlashesInitialized ) {
+		return false;
+	}
+	for ( int i = 0; i < MAX_CLASSIC_FLASHES; i++ ) {
+		const classicFlash_t &flash = classicFlashes[ i ];
+		if ( flash.source == source && flash.endTime > gameLocal.time && !flash.light.noShadows ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+================
 G_HoldClassicFlash
 
 The Lightning Gun flashes on every tic while its beam burns, and a light for each

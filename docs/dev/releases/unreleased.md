@@ -23,6 +23,10 @@ the [development roadmap](../roadmap.md) for current scope.
   room with one steady light, about as bright as before, instead of six or seven
   on the same spot. That matters most with weapon light shadows on, as on
   Quality, Ultra and Maximum (#344).
+- **Every gun draws its muzzle flash shadows once, not twice.** On Quality, Ultra
+  and Maximum, Quake 4's own flash and openQ4's brighter one each cast shadows
+  from almost the same spot. Now only the brighter one does, and Quake 4's flash
+  is shadowless again, as in the original (#344).
 - **Russian subtitles for the campaign.** Set the language to Russian and turn
   on **Dialogue Subtitles** to read the original campaign's dialogue and radio
   chatter in Russian. Voices stay as installed (#307).

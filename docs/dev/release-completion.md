@@ -83,6 +83,25 @@ its hash, and both libraries keep their original licences.
 - **Not checked.** The game was not played on the ported build, no controller
   was tried, and macOS and iOS were not compiled.
 
+## Unreleased — One muzzle flash casts shadows, not two (#344)
+
+Every player weapon with a flash of its own lights the muzzle twice: the authored
+flash and the classic one, which is brighter and half again as wide. Both followed
+`g_dynamicLightShadows`, so on Quality, Ultra and Maximum each shot drew its
+shadows twice from almost the same spot, and a burning Lightning Gun on every
+frame. While a weapon's classic flash is alive and casts shadows, its authored
+flash now casts none, as in retail.
+
+- **What looks different.** The authored flash, the weaker of the two, also reaches
+  places behind an object near the muzzle, so shadows from muzzle flashes are a
+  little less dark.
+- **What stays.** With `g_classicDynamicLights 0` the authored flash casts shadows
+  as before. So do vehicle guns, which have no classic muzzle flash.
+- **Measured.** One spot in Storage 2 on Vulkan, Ultra, 2560x1440, two runs of each
+  build: the Lightning Gun's median GPU frame time fell from 9.86 and 9.90 ms to
+  9.33 and 9.21 ms, with 6.1 to 6.5 ms while not firing. The machinegun showed no
+  clear difference. OpenGL, multiplayer and other weapons were not measured.
+
 ## Unreleased — The Lightning Gun holds one light (#344)
 
 The Lightning Gun flashes on every game tic while its beam burns, and each

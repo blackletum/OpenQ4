@@ -71,6 +71,10 @@ void					G_ClassicFlash				( const idVec3 &origin, const idVec3 &color, float ra
 void					G_ClassicMuzzleFlash		( const idDict &weaponDef, const idVec3 &origin, int shadowLightId = 0, bool castShadows = false, int source = 0 );
 int						G_NewClassicFlashSource		( void );
 
+// True while a flash raised for this source is alive and casts shadows.  The
+// weapon's authored flash sits on the same spot and leaves the shadows to it.
+bool					G_ClassicFlashCastsFor		( int source );
+
 // Explosion flash for an effect nothing else lights: an explosion, detonation
 // or death effect that burns (it draws fire materials) and carries no light
 // segment of its own, such as a dying turret or a scripted level explosion.
