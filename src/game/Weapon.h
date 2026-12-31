@@ -452,6 +452,7 @@ public:
 	idVec3							guiLightOffset;	
 	int								muzzleFlashEnd;
 	int								muzzleFlashTime;
+	int								classicFlashSource;		// openQ4: tells this weapon's classic flashes from others' (not saved)
 	idVec3							muzzleFlashViewOffset;
 	bool							flashlightOn;
 	idVec3							flashlightViewOffset;	

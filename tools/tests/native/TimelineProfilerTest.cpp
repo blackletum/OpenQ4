@@ -13,10 +13,12 @@
 
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -147,19 +149,43 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 		}
 	}
 
-	// Guarantee multiple distinct worker rings receive timeline spans even when
-	// the fast integer waves above complete mostly on the caller thread.
+	// Guarantee that several distinct worker rings hold timeline spans: the fast
+	// integer waves above may complete entirely on the caller thread. Every spread
+	// job holds its thread until all of them have started, so each one must run on
+	// a different worker. The caller waits for that before it touches the counter;
+	// WaitForCounter() would otherwise let it execute spread jobs itself. Waiting
+	// has no deadline, because giving up early lets one thread run several jobs.
+	// It blocks instead of spinning, so this completes on any number of cores.
+	constexpr int SPREAD_WORKERS = 4;
 	{
-		std::atomic<int> activeThreads( 0 );
-		jobs.ParallelForFrame( 4, []( const idFrameJobContext &ctx ) {
-			auto *arrived = static_cast<std::atomic<int> *>( ctx.data );
-			arrived->fetch_add( 1, std::memory_order_acq_rel );
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( 5 );
-			while ( arrived->load( std::memory_order_acquire ) < 3 &&
-				std::chrono::steady_clock::now() < deadline ) {
-				std::this_thread::yield();
+		TEST_REQUIRE( jobs.GetWorkerThreadCount() >= static_cast<unsigned int>( SPREAD_WORKERS ) );
+		struct SpreadBarrier {
+			std::mutex mutex;
+			std::condition_variable allStarted;
+			int started = 0;
+
+			void Wait() {
+				std::unique_lock<std::mutex> lock( mutex );
+				allStarted.wait( lock, [this]() { return started >= SPREAD_WORKERS; } );
 			}
-		}, &activeThreads, 1, idJobLane::FOREGROUND, "FairShareSpread", JOB_TRACE_CAT_SIM );
+			void ArriveAndWait() {
+				{
+					std::lock_guard<std::mutex> lock( mutex );
+					started++;
+				}
+				allStarted.notify_all();
+				Wait();
+			}
+		} barrier;
+		idFrameJobDesc spreadJobs[SPREAD_WORKERS];
+		for ( idFrameJobDesc &spreadJob : spreadJobs ) {
+			spreadJob = idFrameJobDesc( []( const idFrameJobContext &ctx ) {
+				static_cast<SpreadBarrier *>( ctx.data )->ArriveAndWait();
+			}, &barrier, 0, 1, "FairShareSpread", JOB_TRACE_CAT_SIM );
+		}
+		const idJobCounter spreadCounter = jobs.SubmitFrameJobs( spreadJobs, SPREAD_WORKERS, idJobLane::FOREGROUND );
+		barrier.Wait();
+		jobs.WaitForCounter( spreadCounter, true );
 	}
 
 	// Also exercise coarse idJobList span capture and JSON special-character escaping.
@@ -188,7 +214,7 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 	TEST_REQUIRE( maxObservedEvents.load() > 0 );
 
 	// Fair-share bounded snapshot check: even with a tight event buffer (64),
-	// Main and multiple workers must all be represented without starvation.
+	// Main and every spread worker must all be represented without starvation.
 	{
 		jobTimelineEvent_t smallBuf[64];
 		idJobTimelineThreadInfo smallThreads[32];
@@ -220,7 +246,7 @@ static void TestConcurrentTimelineWrapAndSnapshot() {
 			}
 		}
 		TEST_REQUIRE( sawMainEvent );
-		TEST_REQUIRE( distinctSlots >= 3 );
+		TEST_REQUIRE( distinctSlots >= 1 + SPREAD_WORKERS );
 	}
 
 	std::size_t exportedEvents = 0;

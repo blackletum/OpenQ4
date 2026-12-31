@@ -15,7 +15,7 @@ Both are saved, so your choice survives a restart. `g_projectileLights 0` still 
 
 ## What it adds
 
-**Muzzle flashes.** Firing adds a short, wide light at the barrel: about 100 ms long, with half again the reach of the weapon's own flash. It sits on top of the stock flash, so each shot pops harder and briefly lights more of the room. Weapons without a flash light of their own get one.
+**Muzzle flashes.** Firing adds a short, wide light at the barrel: about 100 ms long, with half again the reach of the weapon's own flash. It sits on top of the stock flash, so each shot pops harder and briefly lights more of the room. Weapons without a flash light of their own get one. **After 0.16.0:** the Lightning Gun, which flashes without a break while its beam burns, holds one steady light instead of piling up six or seven. It is about as bright as they were together.
 
 **Bright projectiles.** Rockets, plasma bolts and dark matter spheres carry a light. This only fills gaps: a projectile that already has its own light keeps it, and the single-player rocket and grenade, whose trails already light their surroundings, are left alone so their glow isn't doubled. Their multiplayer trails have no light, so those get the classic one.
 
@@ -64,7 +64,7 @@ An entity definition can override what openQ4 picks for it:
 
 ## Cost
 
-Each classic light is a real light in openQ4's renderer, not the cheap tint it was in Quake II. To keep the cost down, at most 24 flashes are alive at once (the oldest is reused when the pool is full), and flashes more than about 3000 units from you are skipped.
+Each classic light is a real light in openQ4's renderer, not the cheap tint it was in Quake II. To keep the cost down, at most 24 flashes are alive at once (the oldest is reused when the pool is full), and flashes more than about 3000 units from you are skipped. **After 0.16.0:** a firing Lightning Gun uses one of the 24, so its shadows are drawn once instead of six or seven times.
 
 **Shadows (New in 0.15.0).** Classic lights cast shadows on the Quality, Ultra and Maximum presets, together with the game's own muzzle flashes and the lights in weapon and enemy effects. `g_dynamicLightShadows` controls all of them: `-1` follows the preset, `0` turns them off, `1` turns them on with any preset that draws shadows. The gun that fired, a projectile's own model and whatever blew up stay out of their own flash's shadows. See [Shadow mapping](shadow-mapping.md).
 
