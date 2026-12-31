@@ -304,6 +304,9 @@ if host_machine.system() == 'linux'
   # ideally this should have a check for compile like the cmake configuration, see sdlchecks.cmake
   cdata.set('SDL_PLATFORM_LINUX', 1)
   cdata.set('SDL_THREAD_PTHREAD', 1)
+  # Without this SDL emulates recursive mutexes, and the emulation loses track of
+  # the owner in SDL_WaitCondition(): the next lock then deadlocks on itself.
+  cdata.set('SDL_THREAD_PTHREAD_RECURSIVE_MUTEX', 1)
   cdata.set('HAVE_STRLEN', 1)
   cdata.set('SDL_LOADSO_DLOPEN', 1)
   cdata.set('SDL_PROCESS_POSIX', 1)

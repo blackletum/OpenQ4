@@ -247,6 +247,23 @@ def hover_distances(text: str) -> list[float]:
     return [float(v) for v in re.findall(r"VR GUI touch hover (-?\d+\.\d) mm", text)]
 
 
+def link_awakening_content(source: Path, game_dir: Path):
+    """The Awakening's content, hard-linked into a run's own profile so nothing
+    is written to the source (its logs, saves, caches and config stay out)."""
+    for entry in source.iterdir():
+        target = game_dir / entry.name
+        if entry.name in ("logs", "savegames", "generated", "cfg") or entry.suffix == ".cfg" or target.exists():
+            continue
+        if entry.is_dir():
+            for path in entry.rglob("*"):
+                if path.is_file():
+                    link = target / path.relative_to(entry)
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    os.link(path, link)
+        elif entry.is_file():
+            os.link(entry, target)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--basepath", type=Path, required=True, help="installed retail Quake 4 assets")
@@ -284,23 +301,10 @@ def main(argv: list[str] | None = None) -> None:
     game_dir = profile / options.game
     game_dir.mkdir(parents=True, exist_ok=True)
     if options.game == "q4xbase":
-        # The Awakening's content, hard-linked into this run's own profile so
-        # nothing is written to the source (its logs, saves, caches and config stay out)
         source = (options.awakening_content or ROOT / ".home/q4xbase").resolve()
         if not (source / "maps").is_dir():
             parser.error(f"The Awakening's content was not found: {source} (--awakening-content)")
-        for entry in source.iterdir():
-            target = game_dir / entry.name
-            if entry.name in ("logs", "savegames", "generated", "cfg") or entry.suffix == ".cfg" or target.exists():
-                continue
-            if entry.is_dir():
-                for path in entry.rglob("*"):
-                    if path.is_file():
-                        link = target / path.relative_to(entry)
-                        link.parent.mkdir(parents=True, exist_ok=True)
-                        os.link(path, link)
-            elif entry.is_file():
-                os.link(entry, target)
+        link_awakening_content(source, game_dir)
     for stale in list(game_dir.glob("vr_touch_*.txt")) + list(game_dir.glob("vr_touch_*.cfg")) + list(profile.glob("xr_m*.tga")):
         stale.unlink()
     log_path = game_dir / "logs/openq4.log"

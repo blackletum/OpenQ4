@@ -513,6 +513,7 @@ private:
 	struct handInput_t {
 		float				trigger;
 		float				squeeze;
+		bool				squeezeBound;	// the profile has a grip to squeeze
 		float				stickX, stickY;
 		bool				stickClick;
 		bool				primary;
@@ -742,6 +743,7 @@ private:
 	int						heldKeys[VR_MAX_KEY_SLOTS];
 	bool					weaponSqueezeHeld;	// weapon-hand grip hysteresis state
 	bool					offSqueezeHeld;		// off-hand grip hysteresis state
+	bool					offSqueezeTaken;	// this squeeze loads the gun (vr_offHandTask)
 	bool					weaponGripFromPlay;	// the grip was already squeezed as a menu opened
 	bool					offGripFromPlay;
 	bool					twoHanded;		// the off hand steadies the gun (vr_twoHanded)
@@ -967,6 +969,7 @@ idVRSystemOpenXR::idVRSystemOpenXR( void ) {
 	memset( heldKeys, 0, sizeof( heldKeys ) );
 	weaponSqueezeHeld = false;
 	offSqueezeHeld = false;
+	offSqueezeTaken = false;
 	weaponGripFromPlay = false;
 	offGripFromPlay = false;
 	twoHanded = false;
@@ -2181,6 +2184,7 @@ void idVRSystemOpenXR::ReleaseInput( void ) {
 	}
 	weaponSqueezeHeld = false;
 	offSqueezeHeld = false;
+	offSqueezeTaken = false;
 	weaponGripFromPlay = false;
 	offGripFromPlay = false;
 	twoHanded = false;
@@ -3501,6 +3505,7 @@ void idVRSystemOpenXR::SyncInput( float frameSeconds ) {
 			}
 			if ( floatState.isActive ) {
 				nextHands[hand].squeeze = floatState.currentState;
+				nextHands[hand].squeezeBound = true;
 			}
 
 			XrActionStateVector2f vectorState;
@@ -3653,6 +3658,10 @@ void idVRSystemOpenXR::SyncInput( float frameSeconds ) {
 	UpdateKey( VR_SLOT_OFF_TRIGGER, K_JOY16, off.trigger > ( heldKeys[VR_SLOT_OFF_TRIGGER] ? 0.55f : 0.75f ) );
 	weaponSqueezeHeld = weapon.squeeze > ( weaponSqueezeHeld ? 0.55f : 0.75f );
 	offSqueezeHeld = off.squeeze > ( offSqueezeHeld ? 0.55f : 0.75f );
+	// A squeeze that takes a magazine, a shell or the bolt (vr_manualReload) does
+	// that alone. The places overlap the foregrip's, so the game says which.
+	const bool offHandTask = vr_offHandTask.GetBool();
+	offSqueezeTaken = offSqueezeHeld && ( offSqueezeTaken || ( offHandTask && !twoHanded && !menu ) );
 	// In gameplay, weapon-hand grip opens the weapon wheel (tap = last weapon),
 	// keeping off-hand grip dedicated to two-handed weapon stabilization (rifle
 	// foregrip or Blaster pistol grip) whenever vr_twoHanded is on so gripping the
@@ -3677,7 +3686,7 @@ void idVRSystemOpenXR::SyncInput( float frameSeconds ) {
 		twoHandedPistol = false;
 	}
 	bool grabPistol = false;
-	if ( offSqueezeHeld && twoHandAllowed && !twoHanded && !menu && OffHandCanGripGun( weaponHand, grabPistol ) ) {
+	if ( offSqueezeHeld && twoHandAllowed && !twoHanded && !menu && !offHandTask && OffHandCanGripGun( weaponHand, grabPistol ) ) {
 		twoHanded = true;
 		twoHandedPistol = grabPistol;
 		if ( twoHandedPistol ) {
@@ -3697,7 +3706,7 @@ void idVRSystemOpenXR::SyncInput( float frameSeconds ) {
 		}
 	}
 	UpdateKey( VR_SLOT_WHEEL, K_JOY1, menu ? ( ( offSqueezeHeld && !offGripFromPlay ) || off.bumper ) : ( ( weaponSqueezeHeld && weaponGripIsWheel ) || off.bumper ) );
-	UpdateKey( VR_SLOT_LAST_WEAPON, K_JOY2, menu ? ( ( weaponSqueezeHeld && !weaponGripFromPlay ) || weapon.bumper ) : ( weapon.bumper || ( offSqueezeHeld && !twoHandAllowed ) ) );
+	UpdateKey( VR_SLOT_LAST_WEAPON, K_JOY2, menu ? ( ( weaponSqueezeHeld && !weaponGripFromPlay ) || weapon.bumper ) : ( weapon.bumper || ( offSqueezeHeld && !twoHandAllowed && !offSqueezeTaken ) ) );
 	UpdateKey( VR_SLOT_RIGHT_PRIMARY, K_JOY3, hands[VR_HAND_RIGHT].primary );
 	UpdateKey( VR_SLOT_RIGHT_SECONDARY, K_JOY4, hands[VR_HAND_RIGHT].secondary );
 	UpdateKey( VR_SLOT_LEFT_PRIMARY, K_JOY6, hands[VR_HAND_LEFT].primary || hands[VR_HAND_RIGHT].faceX || hands[VR_HAND_LEFT].faceX );
@@ -4613,6 +4622,10 @@ void idVRSystemOpenXR::BeginFrame( void ) {
 	frame.aimLaser = aimLaserVal;
 	frame.roomScale = roomScaleVal;
 	frame.twoHanded = twoHanded;
+	frame.gripHeld[weaponHand] = weaponSqueezeHeld;
+	frame.gripHeld[1 - weaponHand] = offSqueezeHeld;
+	frame.gripBound[VR_HAND_LEFT] = hands[VR_HAND_LEFT].squeezeBound;
+	frame.gripBound[VR_HAND_RIGHT] = hands[VR_HAND_RIGHT].squeezeBound;
 	frame.body = idMath::ClampInt( VR_BODY_OFF, VR_BODY_FULL, vr_body.GetInteger() );
 	Sys_LeaveCriticalSection( VR_INPUT_CRITICAL_SECTION );
 

@@ -240,7 +240,7 @@ you can rebind them in **Settings → Controls** like any gamepad button.
 | Weapon-hand stick up/down | Next / previous weapon | Navigate |
 | A | Jump | Select |
 | B | Crouch | Back |
-| X | Reload | - |
+| X | Reload (with **Manual Reload**, drop the magazine) | - |
 | Y | Flashlight | - |
 | Off-hand grip | Two-handed weapon grip (rifle foregrip or Blaster pistol grip); last weapon when `vr_twoHanded 0` | Previous tab |
 | Weapon-hand grip | Weapon wheel (hold) / last weapon (tap); nothing on Steam Frame, whose bumpers do both | Next tab |
@@ -339,6 +339,54 @@ it never triggers the weapon wheel by mistake):
   hand's grip and squeeze the off-hand grip. Both hands steady the Blaster
   together at your grip angle with no snap when you grab it.
 
+### Loading your guns by hand
+
+> **New after 0.16.0.** No headset has tried it yet; it has only run on
+> openQ4's simulated headset.
+
+Set **Manual Reload** on **Settings → Game Options → Virtual Reality** to
+**With Guide** to work your guns yourself in the campaign. Your off hand does it
+all with its **grip**: squeeze to take hold, let go to release. It is off by
+default, needs controller aiming, and changes nothing in multiplayer, whose guns
+have no magazines.
+
+**The guide** shows you what to do next, right at the gun. Brackets mark where
+your off hand goes, moving chevrons show which way, and a small panel names the
+step and counts how many are left. The brackets turn bright when your hand is in
+the right place. It stays out of your way: it appears only when you hesitate, or
+pull the trigger on a gun that is not ready. Once you know the moves, choose
+**Without Guide**.
+
+1. **Empty the gun.** Press **X** to drop the magazine, or take hold of it,
+   pull it out and let go.
+2. **Reach for a fresh one** at your belt or over your shoulder. Your hand
+   ticks when it gets there. Squeeze the grip.
+3. **Bring it to the gun.** It clicks in when it meets its place.
+4. **Rack it, if you fired the gun dry.** Take hold of the machinegun's bolt or
+   the grenade launcher's slide, pull it back and let go. The other guns are
+   ready as soon as the magazine is in.
+
+**The shotgun** works its own way. After each shot, take hold of the pump, pull
+it back to throw out the empty shell and push it forward again. To load it,
+take shells from your belt, up to four at once, and hold your hand by the
+loading gate under the gun: they go in one after another. Once you find the
+shotgun's magazine upgrade, it takes magazines like the rest, and still needs
+its pump.
+
+Good to know:
+
+- You never lose rounds. What is left in a magazine you drop goes back to your
+  supply.
+- A gun with a round still in it needs no racking.
+- The gun no longer reloads by itself when it runs dry. It clicks, and your
+  wrist shows RELOAD, or RACK when only the bolt or pump is left to work.
+- Guns with nothing to swap, such as the rocket launcher and the lightning gun,
+  work as before.
+- If your off hand's controller is lost from sight for two seconds, the gun
+  reloads itself instead.
+- It works in either hand: with **Weapon Hand** set to Left, your right hand
+  does the loading.
+
 To switch weapons, hold the **weapon-hand grip** (on Steam Frame, the **left
 bumper**) to open the weapon wheel, or tap it quickly to swap to your last
 weapon (carried across level loads). While the wheel is open, turn your weapon
@@ -381,6 +429,7 @@ touch alone. To keep the shots and hits but turn the rest down or off, use
 | `vr_aimMode` | 1 | 1 aim with the controller, 0 aim with your head |
 | `vr_aimLaser` | 1 | 0 no marker, 1 laser dot, 2 laser dot and a beam from the gun |
 | `vr_twoHanded` | 1 | 1 off-hand grip steadies rifles (foregrip) and the Blaster (pistol grip) in both hands; 0 off-hand grip switches to last weapon |
+| `vr_manualReload` | 0 | **New after 0.16.0.** **Manual Reload** on the Virtual Reality tab: 0 the reload button does it; 1 load your guns by hand in the campaign, with a guide at the gun; 2 without the guide |
 | `vr_hapticStrength` | 1 | vibration strength, from 0 (off) to 1 (full) |
 | `vr_hapticEvents` | 1 | **New in 0.16.0.** Vibration for blasts, reload steps, drawing a weapon and landing, from 0 (off) to 1; shots, hits, beams and the foregrip keep `vr_hapticStrength` alone |
 | `vr_leftHanded` | 0 | 1 holds the weapon in your left hand |
@@ -676,8 +725,8 @@ draws both eyes on a phone-class graphics chip.
 
 ## Separate VR settings profile
 
-**New in 0.16.0.** By default (`vr_separateConfig 1`, **Separate VR Profile** on
-**Settings → Game Options → Virtual Reality**), openQ4 keeps your VR graphics,
+**New in 0.16.0.** By default (`vr_separateConfig 1`, **Separate VR Profile** in
+**Settings → Game Options → Virtual Reality → VR Settings Profile**), openQ4 keeps your VR graphics,
 renderer, headset audio device, comfort and controller settings separate from
 your desktop setup so switching between monitor play and a headset does not
 clobber either configuration.
@@ -704,7 +753,7 @@ clobber either configuration.
   **VR Profile Active - changes apply to VR only** banner. Open
   **Settings → Game Options → Virtual Reality → VR Settings Profile** (or use
   the `vr_profile` console command) to **Copy Desktop to VR**, **Reset VR
-  Profile**, or **Open Config Folder**. Turn **Separate VR Profile** off
+  Profile**, or **Open Config Folder**. Turn **Separate VR Profile** off there
   (`vr_separateConfig 0`) to share a single `openQ4Config.cfg` across both
   modes.
 
@@ -814,7 +863,7 @@ General settings (the others are in the sections above):
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `vr_enable` | 0 | **VR Mode** on the Virtual Reality tab: 0 off, 1 on (plays in VR whenever a headset is there), 2 automatic (**new in 0.16.0**: VR when a headset answers at launch, else the desktop, offering one that connects later); takes effect at once |
-| `vr_separateConfig` | 1 | **New in 0.16.0.** **Separate VR Profile** on the Virtual Reality tab: 1 stores VR graphics, renderer, audio device, comfort settings and `JOY1`–`JOY32` binds in `openQ4_vr.cfg` while preserving your flatscreen `openQ4Config.cfg`; 0 shares one config across VR and desktop |
+| `vr_separateConfig` | 1 | **New in 0.16.0.** **Separate VR Profile** in **VR Settings Profile** on the Virtual Reality tab: 1 stores VR graphics, renderer, audio device, comfort settings and `JOY1`–`JOY32` binds in `openQ4_vr.cfg` while preserving your flatscreen `openQ4Config.cfg`; 0 shares one config across VR and desktop |
 | `vr_offerAnswered` | 0 | **New in 0.16.0.** 1 once you answered the title screen's one-time question about playing in VR |
 | `vr_setupDone` | 0 | **New in 0.16.0.** 1 once VR SETUP opened at your first VR entry |
 | `vr_detect` | | **New in 0.16.0.** Command: asks your VR runtime for a headset now and reports it |

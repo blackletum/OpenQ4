@@ -108,6 +108,12 @@ idCVar vr_physicalCrouch( "vr_physicalCrouch", "1", CVAR_SYSTEM | CVAR_ARCHIVE |
 	"1 = crouching in your room (your head 40 cm below where you recentred) crouches your character" );
 idCVar vr_twoHanded( "vr_twoHanded", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL,
 	"1 = squeezing the off-hand grip near a rifle foregrip or pistol handle steadies the gun in both hands" );
+idCVar vr_manualReload( "vr_manualReload", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_INTEGER,
+	"single player, aiming with the controller: you load the gun yourself with the off hand's grip: magazines and shells from your belt "
+	"or over your shoulder, the shotgun's pump, the bolt of an emptied gun; the reload button drops the magazine. "
+	"0 = off, 1 = on, with a guide at the gun that shows the next step when you hesitate, 2 = on without it", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar vr_offHandTask( "vr_offHandTask", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_ROM | CVAR_NOCHEAT,
+	"set by the game each frame: the off hand's grip has work in loading the gun (vr_manualReload), so it does not take the foregrip or swap weapons" );
 idCVar vr_vehicleStereo( "vr_vehicleStereo", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL,
 	"single player vehicles and turrets: 1 = in stereo around your head, the turret following your aim; 0 = flat on the floating screen" );
 idCVar vr_hudOnSight( "vr_hudOnSight", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_ROM,

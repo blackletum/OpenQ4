@@ -17,6 +17,15 @@ the [development roadmap](../roadmap.md) for current scope.
 - **`bakeRoomCubes` and `bakeReflectionProbes` write every picture under its own
   name.** On maps with many rooms a few used to end up under a wrong one. If you
   baked a map before, bake it again (#351).
+- **Load your guns by hand in VR.** Pull out the magazine, grab a fresh one from
+  your belt, push it in and rack the bolt. Pump the shotgun after every shot and
+  feed it shells. If you hesitate, a guide at the gun shows where your hand goes
+  next and which way to move it. Set **Manual Reload** to **With Guide** under
+  **Settings → Game Options → Virtual Reality**, or to **Without Guide** once you
+  know the moves. It is for the campaign, off by default, and no headset has
+  tried it yet, so
+  [tell us how it feels](https://github.com/openQ4/openQ4/issues/new?template=vr-headset-report.yml).
+  **Separate VR Profile** moved into **VR Settings Profile** on the same tab.
 - **The Lightning Gun asks less of your graphics card.** Its beam now lights the
   room with one steady light, about as bright as before, instead of six or seven
   on the same spot. That matters most with weapon light shadows on, as on

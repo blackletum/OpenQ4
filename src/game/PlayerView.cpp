@@ -1198,6 +1198,7 @@ void idPlayerView::VRView( idUserInterface *hud, const renderView_t *view, const
 	// has no vehicle in stereo, and a single player seat must not leave it there
 	cvarSystem->SetCVarBool( "vr_hudOnSight", !gameLocal.isMultiplayer && player->IsInVehicle() );
 	cvarSystem->SetCVarBool( "vr_weaponPistolGrip", player->IsVRPistolGrip() );
+	cvarSystem->SetCVarBool( "vr_offHandTask", player->VROffHandHasTask() );
 
 	idVec3 eyeOrigin;
 	idMat3 eyeAxis;
@@ -1261,6 +1262,14 @@ void idPlayerView::VRView( idUserInterface *hud, const renderView_t *view, const
 		player->GetVRInteractBrackets( interactBrackets );
 	}
 	VRWrist_PrepareBrackets( interactBrackets, zoomScale );
+	// the next step of loading the gun by hand, at the gun (VR-10); a zoom hides
+	// the gun, and the guide with it
+	vrReloadGuide_t reloadGuide;
+	reloadGuide.valid = false;
+	if ( !vrFrame.menuUp && zoomScale >= 1.0f ) {
+		player->GetVRReloadGuide( reloadGuide );
+	}
+	VRWrist_PrepareGuide( reloadGuide, vrFrame );
 	const idMaterial *whiteMaterial = ( drawAimMarker || pointerValid || vignette > 0.01f ) ? declManager->FindMaterial( "_white" ) : NULL;
 	const idMaterial *aimMaterial = ( drawAimMarker || pointerValid ) ? whiteMaterial : NULL;
 	const idMaterial *vignetteMaterial = vignette > 0.01f ? whiteMaterial : NULL;

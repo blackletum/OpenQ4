@@ -10,7 +10,7 @@ Sources: [OpenXR implementation history](../archive/2026-10-18/plans/2026-10-02-
 
 ## VR completion checkpoints
 
-**Estimate: 74%; 4/9 tasks closed.** Credit the OpenGL and Vulkan PC paths,
+**Estimate: 74%; 4/10 tasks closed.** Credit the OpenGL and Vulkan PC paths,
 their fault handling, play spaces and per-eye TAA on the simulated runtime.
 Synthetic stereo results do not qualify a headset, its comfort, its frame
 budget or standalone Quest; those are the [headset checklist](../vr-headset-qualification.md)
@@ -26,6 +26,7 @@ and AND-05.
 | VR-06 — Closed | Active GL teardown/ownership repair passes native failure cases and simulated-runtime SP/MP gameplay. | Carry guarantees into VR-01 backends; physical controller/headset validation remains VR-02. |
 | VR-08 — Partial | 27 November 2026: VR Mode Off/On/Automatic (`vr_enable` 0/1/2; archived 0 and 1 keep their meaning), a side-effect-free stage-one runtime probe (`XR_RUNTIME_JSON`, the Windows registry, the XDG files, the Quest flavor), Automatic's launch-time headset question before the renderer is chosen (OpenGL under `r_renderApi best`), its 20 s settle window, a menu notice for a headset found later (Play in VR, `vr_start`), the title's one-time question when a runtime is installed (`vr_offerAnswered`), `vr_detect` and the `VR_RUNTIME`/`VR_MODE`/`VR_OFFER`/`VR_DETECT` log lines; `openxr_vr_detection_smoke.py` covers no runtime, a runtime without a headset, a headset at launch, one connected later and the once-only question. | Real runtimes (SteamVR, Meta Link, WMR, Monado, Virtual Desktop): their registration read correctly, how each answers `xrGetSystem` with the headset off, asleep or unplugged, and whether Automatic starting SteamVR at launch is acceptable; checklist section 8. |
 | VR-09 — Partial | 27 November 2026: the retained interface in VR (`tools/ui/retained_vr.py`, keyed on the shared interface variant `vr`, AND-04.1): VR SETUP (play space, height, recentre, turning, weapon hand, comfort vignette) opened over the title or pause at the first VR entry and from the pause's VR SETUP link and the Virtual Reality tab's Comfort Setup; Game Options opens on Virtual Reality in VR; the desktop-only rows (the flat gun's place and field of view, stereoscopic 3D) leave the page in VR; the Marine, Strogg and Awakening pauses and the Awakening settings pages carry it; menu text at least 1.25x in VR (`ui_retainedVRTextScale`); the game's on-screen keyboard instead of the desktop's whenever VR has the controllers; the desktop mirror shows the menu screen while a menu is up; all 12 languages; `openxr_vr_menu_smoke.py` sets VR SETUP's Turning by pointer before its Laser Sight round. Second round the same day (user: keep players in the 3D world, a minimal menu from the left hand, a clear pointer and hover; Half-Life: Alyx as inspiration, ideas only): menus during play grow out of the off hand on a panel that follows it past a tremor dead zone (`vr_menuAnchor`, `src/framework/VRPanelCore.h`), the world drawn behind every in-game menu; the pause is a bare column of big buttons, no plate, title or ornament (`retained_vr.hand_menu`), each growing and lighting under the pointer; a light beam from the pointing hand (`vrFrameState_t::menuPointer`, game API 66) and a haptic tick per new control; health, armor and ammunition on the off-hand wrist (`vr_hudMode`). The controllers' out-of-the-box binds were checked and left as they are: they press the gamepad's `JOY` keys, bound in default.cfg. Third round the same day (user: wrist ammunition on the armed hand, health and armor on the other, clear text and icons, no HUD by default, the HUD kept as a choice): two wrist displays drawn in each eye (`src/game/VRWristDisplay.cpp`, decisions in `VRWristCore.h` with native tests), the stock HUD and objective notices standing down, Status Display (On Wrists or HUD, `vr_hudMode`) on the Virtual Reality tab and in VR SETUP in all 12 languages; in front of the eyes only captions, damage-direction arcs, the wheel, vehicle HUDs and the multiplayer overlay (the user's choice); captures from `openxr_vr_wrist_smoke.py` in single player, left-handed, the Strogg HUD state, The Awakening and multiplayer. Fourth round the same day (the Half-Life: Alyx study's touch item): in single player a free fingertip presses world screens (one poke one click, `src/framework/VRTouchCore.h`; the drawn off-hand fingertip with `vr_body 2`), the weapon hand's fingertip presses the hand panel, and world screens tick the pointing or touching hand per control (`idUserInterface::HoverControl`); multiplayer keeps its view-based focus, no wire change; `openxr_vr_touch_smoke.py` covers `vr_body` 0/1/2, left-handed, no weapon, the panel and `q4xbase`. | Readability, laser-pointer hit sizes and the desktop mirror judged in a headset; the on-screen keyboard reached by the pointer on a headset; the wrist displays' legibility, placement and comfort (8.13-8.18); the drawn fingertip against a real hand and the contact feel (checklist 3.26, 6.6 to 6.8, 8.19); checklist section 8. |
+| VR-10 — Partial | 31 December 2026: **Manual Reload** (`vr_manualReload`, off by default, campaign only): the off hand pulls, drops and seats magazines, feeds shells, works the machinegun's bolt, the grenade launcher's slide and the shotgun's pump on the stock models; both hands, both campaigns, `vr_body` 0 and 2; an optional guide at the gun shows each next step; `openxr_vr_manual_reload_smoke.py` and native rules (`VRReloadCoreTest.cpp`). | A headset: whether the reach, the belt and shoulder pouches, the strokes and the haptic strengths suit real hands, and whether the guide reads in one (checklist 3.27 to 3.32), then whether it should become the default. |
 | VR-07 — Partial | 24 November 2026: desktop stereoscopic 3D (`r_stereo3D`) on OpenGL and Vulkan: side by side (half and full width), top and bottom, red/cyan anaglyph (Dubois) and row interlaced, with depth, convergence and eye swap; SP, MP, menus, the paused menu's backdrop and window-sized screenshots captured in every layout; Settings rows on both interfaces in all 12 languages. | Physical stereo displays (a 3D TV or monitor, side-by-side glasses, a passive interlaced panel, anaglyph glasses); the zero-parallax crosshair; Apple GL and GLES, which decline it. |
 
 ## VR task evidence and acceptance
@@ -455,3 +456,38 @@ and AND-05.
   the hand panel's place, the wrist displays' legibility and placement and
   the fingertip's contact feel in a headset (checklist 3.26, 6.6 to 6.8 and
   section 8, 8.13-8.19).
+- [ ] **VR-10 — P3, implementation and qualification: loading guns by hand.** An
+  option to load the campaign's guns with the hands instead of a button,
+  on stock assets alone. Acceptance: every gun with a magazine can be emptied,
+  loaded and readied by the off hand in either handedness with no round lost;
+  off, nothing changes; multiplayer and both save formats are untouched; and
+  the gestures hold up on a real headset. Implemented 31 December 2026 as
+  `vr_manualReload` (**Manual Reload**, off by default, in all 12 languages).
+  The rules are engine-free (`src/game/VRReloadCore.h`): the magazine (seated,
+  held old, out, held fresh), the chamber (loaded, spent, empty) and the
+  action's travel, with what the off hand's grip would close on, nearest first.
+  `src/game/VRReload.cpp` reads the hand against the stock view model and poses
+  the model's own joints: eight guns name their magazine and action joints, the
+  frame of the stock reload where the hand holds each and the stock sounds. The
+  Weapon's states run on; `rvWeapon::Think` takes the reload and attack inputs
+  from them while the gun is open. A dropped magazine's rounds stay in the
+  inventory, as the stock reload counts them. The shotgun keeps its fired case
+  until the pump throws it out, and takes shells at its gate or, with its
+  upgrade, magazines. The pump is the two-handed foregrip, so pumping and
+  steadying are one hold. `vrFrameState_t` ends with the grips' state (game API
+  75) and `vr_offHandTask` keeps the off hand's grip from the foregrip and the
+  last-weapon key while the reload has use for it. An off hand unseen for two
+  seconds returns the gun to its stock reload. The wrist adds RACK. A guide (1, **With
+  Guide**; 2 is without) shows the next step at the gun: brackets on the part the
+  hand goes to, chevrons the way it moves, and a plate with a picture, the step
+  and a bar for each one left, in the HUD's colors and 45-degree cuts. The core
+  names the step and holds the guide back until the player hesitates for 0.7
+  seconds or pulls a dry trigger; the places come from the pose the gun is drawn
+  in; `VRWristDisplay.cpp` draws them, with either status display. Multiplayer
+  guns have no magazines, so nothing of it runs there. The Virtual Reality
+  tab's columns were full; Separate VR Profile moved into the VR PROFILE dialog
+  to make room. `openxr_vr_manual_reload_smoke.py` steers the scripted hands by
+  the places the game reports and checks every gun, ammunition counts, dry fire,
+  the two actions and the pump, the guide's steps in order, left-handed, `vr_body 0`, the option off and
+  The Awakening, whose goob gun is the napalm launcher on the same joints. Open:
+  checklist 3.27 to 3.32 on a headset.

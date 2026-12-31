@@ -78,6 +78,10 @@
 //   focus <0|1>                                     toggle between FOCUSED and VISIBLE
 //   exit                                            ask the application to quit (STOPPING)
 //   thermal <cpu|gpu> <normal|warning|impaired>     a thermal limit report (XR_EXT_performance_settings)
+//   feed <path>                                     from now on also run the commands appended to that
+//                                                   file, one per line without a frame or marker, each
+//                                                   after the next submitted frame: for a check that
+//                                                   steers the hands by what the application reports
 //   lens <degrees>                                  a narrow, symmetric field of view that many degrees
 //                                                   across each eye (the height follows the eye's
 //                                                   aspect), to frame something close; 0 restores the
@@ -551,6 +555,8 @@ struct RuntimeGlobals {
 	FILE *					log = nullptr;
 	std::vector<ScriptEvent> script;
 	size_t					scriptCursor = 0;
+	std::string				feedPath;			// script "feed": commands appended to a file
+	std::streamoff			feedOffset = 0;
 	std::string				pendingCapture;
 	std::string				burstPrefix;
 	int						burstRemaining = 0;
@@ -1575,6 +1581,9 @@ void RunScriptCommand( TRSession *session, const std::vector<std::string> &a ) {
 			HandInput &hand = g.hands[a[1] == "left" ? 0 : 1];
 			hand.padX = f( 2, 0.0f );
 			hand.padY = f( 3, 0.0f );
+		} else if ( command == "feed" && a.size() >= 2 ) {
+			g.feedPath = a[1];
+			g.feedOffset = 0;
 		} else if ( command == "lens" && a.size() >= 2 ) {
 			const float degrees = f( 1, 0.0f );
 			g.lensDegrees = degrees >= 1.0f && degrees <= 170.0f ? degrees : 0.0f;
@@ -1660,6 +1669,25 @@ void AdvanceScript( TRSession *session ) {
 		}
 		event.fired = true;
 		RunScriptCommand( session, event.args );
+	}
+	if ( g.feedPath.empty() ) {
+		return;
+	}
+	std::ifstream feed( g.feedPath, std::ios::binary );
+	feed.seekg( g.feedOffset );
+	std::string line;
+	while ( std::getline( feed, line ) && !feed.eof() ) {
+		// a line still being written has no end yet and waits
+		g.feedOffset += static_cast<std::streamoff>( line.size() ) + 1;
+		std::istringstream stream( line );
+		std::vector<std::string> args;
+		std::string token;
+		while ( stream >> token ) {
+			args.push_back( token );
+		}
+		if ( !args.empty() ) {
+			RunScriptCommand( session, args );
+		}
 	}
 }
 

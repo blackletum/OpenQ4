@@ -1229,7 +1229,7 @@ SCENARIOS = {
     # check box over m_pitch's sign; AUDIO has no subtitle rows left.
     'game-screen-filter-stock': (None, [
         'waitMsec 9000', 'openq4_guiAction main_b_settings', 'waitMsec 1500', 'openq4_guiAction set_b_gameoptions', 'waitMsec 1500',
-        'openq4_guiSet gui::game_section_choice 9', 'openq4_guiSet gui::gui_set_game_scroll 109', 'waitMsec 1000',
+        'openq4_guiSet gui::game_section_choice 9', 'openq4_guiSet gui::gui_set_game_scroll 110', 'waitMsec 1000',
         'openq4_guiGet set_game_content::rect', 'screenshot "screenshots/stock-filter.tga"',
     ]),
     'settings-screen-filter': (None, [
@@ -1345,7 +1345,7 @@ SCENARIOS = {
     # Other ends with Record Video.
     'game-video-stock': (None, [
         'waitMsec 9000', 'openq4_guiAction main_b_settings', 'waitMsec 1500', 'openq4_guiAction set_b_gameoptions', 'waitMsec 1500',
-        'openq4_guiSet gui::game_section_choice 8', 'openq4_guiSet gui::gui_set_game_scroll 97', 'waitMsec 1000',
+        'openq4_guiSet gui::game_section_choice 8', 'openq4_guiSet gui::gui_set_game_scroll 98', 'waitMsec 1000',
         'openq4_guiGet set_game_video::visible', 'openq4_guiGet set_game_videotiming::visible', 'openq4_guiGet set_game_content::rect',
         'screenshot "screenshots/stock-video.tga"',
         'set com_videoFormat webm', 'set com_videoQuality 65', 'set com_videoFPS 30', 'set com_videoHeight 1080',
@@ -1373,6 +1373,23 @@ SCENARIOS = {
         'openq4_retainedGui report', 'screenshot "screenshots/game-cheats-mp.tga"',
     ]),
     'game-cheats-mp-stock': ('mp:mp/q4dm1', [*MP_GAME_OPTIONS, *STOCK_CHEATS, 'screenshot "screenshots/stock-cheats-mp.tga"']),
+    # VIRTUAL REALITY: Manual Reload ends its first column, and VR Settings
+    # Profile opens the dialog that holds Separate VR Profile. Its rows rest
+    # while VR Mode is Off.
+    'game-vr': (None, [
+        'waitMsec 9000', 'set vr_enable 1', 'openq4_guiAction main_b_settings', 'waitMsec 1500', 'openq4_guiAction set_b_gameoptions',
+        'waitMsec 1500', 'openq4_retainedGui event tab_vr', 'waitMsec 500', 'openq4_retainedGui focus game_vrmanualreload',
+        'waitMsec 1500', 'openq4_retainedGui report', 'screenshot "screenshots/game-vr.tga"', *menu_step('right'), 'vr_manualReload',
+        'waitMsec 400', 'screenshot "screenshots/game-vr-set.tga"',
+        'openq4_retainedGui focus game_vrprofile', *menu_step('accept'), 'waitMsec 800', 'openq4_retainedGui report',
+        'screenshot "screenshots/game-vr-profile.tga"', *menu_step('accept'), 'vr_separateConfig',
+    ]),
+    'game-vr-stock': (None, [
+        'waitMsec 9000', 'openq4_guiAction main_b_settings', 'waitMsec 1500', 'openq4_guiAction set_b_gameoptions', 'waitMsec 1500',
+        'openq4_guiSet gui::game_section_choice 7', 'openq4_guiSet gui::gui_set_game_scroll 87', 'waitMsec 1000',
+        'openq4_guiGet set_game_vr_manualreload::visible', 'openq4_guiGet set_game_vr_manualreload_hover::visible',
+        'screenshot "screenshots/stock-vr.tga"', 'set vr_manualReload 1', 'waitMsec 800', 'screenshot "screenshots/stock-vr-set.tga"',
+    ]),
     # Stereoscopic 3D (r_stereo3D): VIRTUAL REALITY's second column ends with
     # its section; its depth rows are dimmed while it is off, and choosing Side
     # by Side lays the menu itself out in both halves of the window.
@@ -1388,7 +1405,7 @@ SCENARIOS = {
     # section, its rows following their CVars.
     'game-stereo-stock': (None, [
         'waitMsec 9000', 'openq4_guiAction main_b_settings', 'waitMsec 1500', 'openq4_guiAction set_b_gameoptions', 'waitMsec 1500',
-        'openq4_guiSet gui::game_section_choice 9', 'openq4_guiSet gui::gui_set_game_scroll 102', 'waitMsec 1000',
+        'openq4_guiSet gui::game_section_choice 9', 'openq4_guiSet gui::gui_set_game_scroll 103', 'waitMsec 1000',
         'openq4_guiGet set_game_stereo::visible', 'openq4_guiGet set_game_stereoswap::visible', 'openq4_guiGet set_game_content::rect',
         'screenshot "screenshots/stock-stereo.tga"',
         'set r_stereo3D 4', 'set r_stereoSeparation 3', 'set r_stereoConvergence 160', 'set r_stereoSwapEyes 1', 'waitMsec 800',
@@ -2016,7 +2033,7 @@ SCENARIO_FILES = {'arenafail': {
         'openq4_retainedGui menu accept 0', 'waitMsec 900', 'ui_arenaProgress', 'openq4_retainedGui report',
         'screenshot "screenshots/arenafail-browser.tga"'],
 }}
-SCENARIO_CVARS = {'game-video-stock': {'ui_retained': '0'}, 'game-cheats-mp-stock': {'ui_retained': '0'},
+SCENARIO_CVARS = {'game-video-stock': {'ui_retained': '0'}, 'game-vr-stock': {'ui_retained': '0'}, 'game-cheats-mp-stock': {'ui_retained': '0'},
                   'mpcard-prompts': {'ui_retainedMultiplayer': '1'}, 'mpcard-triggers': {'ui_retainedMultiplayer': '1'},
                   'settings-controller': {'ui_retained': '0'},
                   'mpadmin': {'bot_minPlayers': '3'}, 'mpadminremote': {'net_ip': '127.0.0.1', 'ui_autoJoin': '1', 'ui_spectate': 'Play'},

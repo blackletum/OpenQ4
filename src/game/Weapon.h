@@ -6,6 +6,8 @@
 #ifndef __GAME_WEAPON_H__
 #define __GAME_WEAPON_H__
 
+#include "VRReload.h"
+
 /*
 ===============================================================================
 
@@ -110,7 +112,10 @@ private:
 
 	// openQ4 VR: the view model's arms drawn mirrored for a left-handed hold
 	int						vrArmsDefHandle;
+	// openQ4 VR: a shell in the off hand, on its way into the gun (VRReload.h)
+	int						vrShellDefHandle;
 	void					FreeVRArmsDef				( void );
+	void					UpdateVRDef					( int &handle, const renderEntity_t *entity );
 };
 
 class rvWeapon : public idClass {
@@ -363,6 +368,13 @@ public:
 	// it (PoseVRArms), in its controller's frame (forward, left, up; units).
 	// False while that hand is on the gun or was not drawn lately.
 	bool				GetVRFingertip				( idVec3 &local ) const;
+	// openQ4 VR: where the support hand's wrist is when its controller, at
+	// palm and aiming along aimAxis, holds nothing: in the space of a view
+	// model drawn at origin and axis.
+	void				GetVRFreeWrist				( const idVec3 &palm, const idMat3 &aimAxis, const idVec3 &origin, const idMat3 &axis,
+														idVec3 &wristOrigin, idMat3 &wristAxis ) const;
+	// openQ4 VR: the gun loaded by hand (vr_manualReload)
+	idVRReload			vrReload;
 
 	// Script state management
 	struct weaponStateFlags_s {
@@ -552,6 +564,8 @@ protected:
 	mutable jointHandle_t			vrFingerJoints[ 2 ];
 	idVec3							vrFingertipLocal;
 	int								vrFingertipTime;	// Sys_Milliseconds of that draw, 0 none
+
+	friend class idVRReload;
 
 	rvStateThread					stateThread;
 	int								animDoneTime[ANIM_NumAnimChannels];

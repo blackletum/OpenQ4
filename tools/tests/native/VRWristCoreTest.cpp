@@ -32,6 +32,11 @@ static void TestAmmo( void ) {
 	ammo = VRWrist_Ammo( false, true, 0, 40, 160, 300 );
 	Check( Near( ammo.fill, 0.0f ) && ammo.tone == VR_WRIST_TONE_LOW && ammo.label == VR_WRIST_LABEL_RELOAD, "an empty magazine asks for a reload" );
 	// nothing at all
+	ammo = VRWrist_Ammo( false, true, 0, 40, 160, 300, true );
+	Check( ammo.label == VR_WRIST_LABEL_RELOAD, "an empty gun asks for ammunition before its bolt" );
+	ammo = VRWrist_Ammo( false, true, 40, 40, 160, 300, true );
+	Check( ammo.tone == VR_WRIST_TONE_NORMAL && ammo.label == VR_WRIST_LABEL_RACK, "loaded from empty it asks for its bolt" );
+
 	ammo = VRWrist_Ammo( false, true, 0, 40, 0, 300 );
 	Check( ammo.tone == VR_WRIST_TONE_LOW && ammo.label == VR_WRIST_LABEL_NO_AMMO, "nothing left reads no ammo" );
 	// without a magazine (or in multiplayer): by the maximum, warning at an eighth

@@ -2,6 +2,7 @@
 """Static regression checks for native Wayland and Linux ELF build contracts."""
 
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -78,6 +79,18 @@ def validate_cross_platform_sdl_config_defaults() -> None:
             f"cdata.set('{variable}', 0)",
             "cross-platform SDL config defaults",
         )
+
+
+def validate_recursive_mutexes() -> None:
+    source = read("subprojects/packagefiles/sdl3/meson.build")
+    branches = re.split(r"^(?:if|elif|else)\b", source, flags=re.MULTILINE)
+    pthread_branches = [branch for branch in branches if "cdata.set('SDL_THREAD_PTHREAD', 1)" in branch]
+    if len(pthread_branches) != 2:
+        raise AssertionError(f"Expected the Linux and macOS pthread branches, found {len(pthread_branches)}")
+    for branch in pthread_branches:
+        # SDL's emulated recursive mutexes deadlock after a condition wait, which
+        # its Wayland job thread does on every quit.
+        require(branch, "cdata.set('SDL_THREAD_PTHREAD_RECURSIVE_MUTEX', 1)", "native recursive mutexes")
 
 
 def validate_wayland_dynamic_loading() -> None:
@@ -290,6 +303,7 @@ def validate_multiple_instance_benchmark() -> None:
 def main() -> None:
     validate_build_machine_tools()
     validate_cross_platform_sdl_config_defaults()
+    validate_recursive_mutexes()
     validate_wayland_dynamic_loading()
     validate_linux_ime_support()
     validate_openal_device_event_threading()

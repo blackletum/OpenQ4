@@ -16763,15 +16763,17 @@ openQ4 VR: a controller placed in the world the way this draw places the view
 weapon (GetVRWeaponTransform), so whatever is drawn in a hand meets the gun.
 ===============
 */
-bool idPlayer::GetVRHandPose( int hand, idVec3 &palm, idMat3 &aimAxis ) const {
+bool idPlayer::GetVRHandPose( int hand, idVec3 &palm, idMat3 &aimAxis, bool presentation ) const {
 	vrFrameState_t frame;
 	float trackingYaw;
 	if ( hand < 0 || hand >= VR_NUM_HANDS || !GetVRView( frame, trackingYaw ) || !frame.aim[ hand ].valid ) {
 		return false;
 	}
-	idVec3 eyeOrigin;
-	idMat3 eyeAxis;
-	GetPresentationViewPos( eyeOrigin, eyeAxis );
+	idVec3 eyeOrigin = firstPersonViewOrigin;
+	if ( presentation ) {
+		idMat3 eyeAxis;
+		GetPresentationViewPos( eyeOrigin, eyeAxis );
+	}
 	eyeOrigin.z += VRCrouchLift( frame );
 	const idVec3 correction = VR_HeadOffsetCorrection( frame );
 	vrPose_t pose = frame.aim[ hand ];
@@ -16811,8 +16813,8 @@ bool idPlayer::GetVRFingertip( int hand, idVec3 &tip, idVec3 &pointing ) const {
 		if ( frame.aimMode == VR_AIM_HAND && !IsBodyUnarmed() ) {
 			return false;
 		}
-	} else if ( frame.twoHanded ) {
-		// the off hand holds the foregrip
+	} else if ( frame.twoHanded || VROffHandHasTask() ) {
+		// the off hand holds the foregrip, or loads the gun
 		return false;
 	}
 	idVec3 eyeOrigin = firstPersonViewOrigin;
@@ -17201,6 +17203,8 @@ void idPlayer::GetVRWristStatus( vrWristStatus_t &status ) {
 	status.weaponName.Clear();
 	status.infinite = false;
 	status.usesClip = false;
+	status.rack = false;
+	status.offHandWorks = VROffHandHasTask();
 	status.clip = status.clipSize = status.reserve = status.total = status.maxAmmo = 0;
 	if ( weapon != NULL ) {
 		const char *icon = weapon->GetIcon();
@@ -17219,6 +17223,7 @@ void idPlayer::GetVRWristStatus( vrWristStatus_t &status ) {
 		status.reserve = weapon->ClipSize() == 1 ? available : available - inClip;
 		status.total = available;
 		status.maxAmmo = weapon->GetMaxAmmo();
+		status.rack = weapon->vrReload.Need( *weapon ) == VR_NEED_ACTION;
 	}
 
 	status.powerups = 0;
@@ -17247,6 +17252,15 @@ void idPlayer::GetVRWristStatus( vrWristStatus_t &status ) {
 
 bool idPlayer::IsVRPistolGrip( void ) const {
 	return weapon != NULL && !IsBodyUnarmed() && weapon->IsVRPistolGrip();
+}
+
+/*
+===============
+idPlayer::VROffHandHasTask
+===============
+*/
+bool idPlayer::VROffHandHasTask( void ) const {
+	return weapon != NULL && weapon->vrReload.HasOffHand();
 }
 
 /*
@@ -17402,6 +17416,23 @@ bool idPlayer::GetVRInteractBrackets( vrInteractBrackets_t &brackets ) const {
 	brackets.strogg = hud != NULL && idStr::FindText( hud->Name(), "strogg", false ) >= 0;
 	brackets.valid = true;
 	return true;
+}
+
+/*
+===============
+idPlayer::GetVRReloadGuide
+
+Hidden where the wrists' displays are, and while the gun is not in the hand.
+===============
+*/
+bool idPlayer::GetVRReloadGuide( vrReloadGuide_t &guide ) const {
+	guide.valid = false;
+	if ( weapon == NULL || health <= 0 || spectating || gameLocal.inCinematic || gameLocal.GetCamera() != NULL || privateCameraView != NULL
+			|| influenceActive != INFLUENCE_NONE || disableHud || !g_showHud.GetBool() || IsInVehicle() || idealWeapon != currentWeapon ) {
+		return false;
+	}
+	guide.strogg = hud != NULL && idStr::FindText( hud->Name(), "strogg", false ) >= 0;
+	return weapon->vrReload.GetGuide( *weapon, guide );
 }
 
 /*
