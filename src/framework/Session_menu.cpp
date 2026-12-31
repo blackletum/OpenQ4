@@ -98,7 +98,7 @@ idCVar gui_set_sys_scroll( "gui_set_sys_scroll", "0", CVAR_GUI | CVAR_INTEGER, "
 // r_ssao and r_ssaoMethod, which the presets and the console also change.
 idCVar gui_set_sys_ao( "gui_set_sys_ao", "0", CVAR_GUI | CVAR_INTEGER, "display menu ambient occlusion choice: 0 off, 1 SSAO, 2 HBAO, 3 GTAO", 0, 3 );
 idCVar gui_set_audio_scroll( "gui_set_audio_scroll", "0", CVAR_GUI | CVAR_INTEGER, "audio menu scroll step", 0, 9 );
-idCVar gui_set_game_scroll( "gui_set_game_scroll", "0", CVAR_GUI | CVAR_INTEGER, "game menu scroll step", 0, 109 );
+idCVar gui_set_game_scroll( "gui_set_game_scroll", "0", CVAR_GUI | CVAR_INTEGER, "game menu scroll step", 0, 110 );
 // The opt-ins are unarchived, so each lasts until the player quits, and
 // CVAR_NOCHEAT, because the engine counts any other unarchived CVar as a
 // cheat: joining or hosting a server without cheats resets it to its default,
@@ -6133,10 +6133,10 @@ static const mainMenuSettingsScrollPage_t MAINMENU_SETTINGS_SCROLL_PAGES[] = {
 		"game_section_choice",
 		21,
 		0,
-		109,
+		110,
 		-24,
 		-41,
-		2930,
+		2954,
 		24.0f
 	}
 };
@@ -6161,7 +6161,7 @@ static bool MainMenuSetWindowVar( idUserInterface *gui, const char *stateName, c
 
 static int MainMenuSettingsSectionChoiceForScroll( const mainMenuSettingsScrollPage_t &page, int scrollValue ) {
 	// Each section starts at its jump in game.gui's section selector (0, 13, 23,
-	// 43, 50, 62, 72, 79, 97, 102); the later sections switch a step or two early.
+	// 43, 50, 62, 72, 79, 98, 103); the later sections switch a step or two early.
 	if ( idStr::Icmp( page.name, "game" ) == 0 ) {
 		if ( scrollValue < 13 ) {
 			return 0;
@@ -6184,10 +6184,10 @@ static int MainMenuSettingsSectionChoiceForScroll( const mainMenuSettingsScrollP
 		if ( scrollValue < 78 ) {
 			return 6;
 		}
-		if ( scrollValue < 95 ) {
+		if ( scrollValue < 96 ) {
 			return 7;
 		}
-		if ( scrollValue < 100 ) {
+		if ( scrollValue < 101 ) {
 			return 8;
 		}
 		return 9;

@@ -20,12 +20,29 @@ ROOT = Path(__file__).resolve().parents[2]
 SDL_HEADERS = ("SDL_atomic.h SDL_audio.h SDL_begin_code.h SDL_blendmode.h SDL_camera.h "
     "SDL_close_code.h SDL_endian.h SDL_error.h SDL_events.h SDL_gamepad.h SDL_guid.h "
     "SDL_init.h SDL_iostream.h SDL_joystick.h SDL_keyboard.h SDL_keycode.h SDL_mouse.h "
-    "SDL_mutex.h SDL_pen.h SDL_pixels.h SDL_platform_defines.h SDL_power.h SDL_properties.h "
+    "SDL_mutex.h SDL_notification.h SDL_pen.h SDL_pixels.h SDL_platform_defines.h SDL_power.h SDL_properties.h "
     "SDL_rect.h SDL_scancode.h SDL_sensor.h SDL_stdinc.h SDL_surface.h SDL_thread.h "
     "SDL_touch.h SDL_video.h").split()
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def check_header_closure(include):
+    """SDL_HEADERS must be what SDL_events.h and SDL_init.h pull in. A machine with
+    the whole SDL source unpacked compiles without a header the list lacks; CI,
+    which unpacks only the list, does not."""
+    needed, pending = set(), ['SDL_events.h', 'SDL_init.h']
+    while pending:
+        name = pending.pop()
+        if name in needed: continue
+        needed.add(name)
+        if not (include/'SDL3'/name).is_file():
+            raise RuntimeError(f'{name} is needed by the SDL headers but is missing from SDL_HEADERS')
+        text = (include/'SDL3'/name).read_text(encoding='utf-8')
+        pending += re.findall(r'^\s*#\s*include\s*<SDL3/(SDL_\w+\.h)>', text, re.M)
+    if needed != set(SDL_HEADERS):
+        raise RuntimeError(f'SDL_HEADERS does not match the SDL headers: {sorted(needed ^ set(SDL_HEADERS))}')
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -49,6 +66,7 @@ def main():
     specification = dict(config['wrap-file'])
     assert specification['directory'] == 'SDL-SZ-7cf6060f87b60a0ed46a5962a2d8011e051eb083', 'Review SDL public header closure on dependency update'
     sdl, provision, _ = helper.provision_source(args.sdl_source, specification, folder)
+    check_header_closure(sdl/'include')
     names = ['src/sys/sdl3/NativeEventDisposition.h', 'src/sys/sdl3/NativeEventDisposition.cpp',
              'src/sys/sdl3/NativeQueueBatch.h', 'src/sys/sdl3/NativeQueueBatch.cpp',
              'src/ui/retained/TextInput.h', 'src/ui/retained/TextInput.cpp',

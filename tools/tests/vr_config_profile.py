@@ -259,11 +259,11 @@ def check_contracts() -> None:
 
     # Retained UI builders
     retained_game = read_text("tools/ui/retained_game.py")
-    for token in ("game_vrseparateconfig", "game_vrprofile", "vr_profile_modal"):
+    for token in ("VR_PROFILE_SEPARATE", "game_vrprofile", "vr_profile_modal"):
         assert token in retained_game, f"retained_game.py missing {token}"
 
     retained_vr = read_text("tools/ui/retained_vr.py")
-    for token in ('VR_PROFILE_MODAL = "vrProfileModal"', "def vr_profile_modal(", "vrprofile_copy", "vrprofile_reset"):
+    for token in ('VR_PROFILE_MODAL = "vrProfileModal"', "def vr_profile_modal(", "vrprofile_separate", "vrprofile_copy", "vrprofile_reset"):
         assert token in retained_vr, f"retained_vr.py missing {token}"
 
     retained_rows = read_text("tools/ui/retained_settings_rows.py")

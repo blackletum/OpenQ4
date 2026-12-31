@@ -11,7 +11,10 @@ The wrap pins one commit. To move to another, change the commit and hash in
 `tools/build/prepare_apple_mobile_deps.sh` and the pinned directory in the
 workflows and `tools/tests/`, then compare the source lists under `src/` with
 the new tree: Meson does not glob them, and a new upstream file is only
-noticed when something fails to link.
+noticed when something fails to link. Compare the settings with SDL's
+`cmake/sdlchecks.cmake` too: a missing one can compile and still misbehave. Linux
+without `SDL_THREAD_PTHREAD_RECURSIVE_MUTEX`, for example, hung on every quit
+under Wayland.
 
 On Windows the fork turns its GameInput controller driver on by default, where
 SDL 3.4.18 left it off. It reads Xbox-type controllers when the GameInput runtime

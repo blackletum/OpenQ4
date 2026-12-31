@@ -23,6 +23,7 @@ enum vrWristTone_t {
 enum vrWristAmmoLabel_t {
 	VR_WRIST_LABEL_NONE,
 	VR_WRIST_LABEL_RELOAD,		// the magazine is empty, more is carried
+	VR_WRIST_LABEL_RACK,		// loaded by hand, its bolt or pump still to be worked
 	VR_WRIST_LABEL_NO_AMMO		// nothing left at all
 };
 
@@ -36,7 +37,7 @@ struct vrWristAmmo_t {
 // and warns at a quarter of it; one without (and every weapon in
 // multiplayer, which shows one count) fills by its maximum and warns at an
 // eighth; one that needs no ammunition is always full.
-inline vrWristAmmo_t VRWrist_Ammo( bool infinite, bool usesClip, int clip, int clipSize, int total, int maxAmmo ) {
+inline vrWristAmmo_t VRWrist_Ammo( bool infinite, bool usesClip, int clip, int clipSize, int total, int maxAmmo, bool rack = false ) {
 	vrWristAmmo_t result = { 1.0f, VR_WRIST_TONE_NORMAL, VR_WRIST_LABEL_NONE };
 	if ( infinite ) {
 		return result;
@@ -52,8 +53,13 @@ inline vrWristAmmo_t VRWrist_Ammo( bool infinite, bool usesClip, int clip, int c
 		if ( clip <= 0 ) {
 			result.tone = VR_WRIST_TONE_LOW;
 			result.label = VR_WRIST_LABEL_RELOAD;
-		} else if ( clip * 4 <= clipSize ) {
-			result.tone = VR_WRIST_TONE_WARN;
+		} else {
+			if ( clip * 4 <= clipSize ) {
+				result.tone = VR_WRIST_TONE_WARN;
+			}
+			if ( rack ) {
+				result.label = VR_WRIST_LABEL_RACK;
+			}
 		}
 	} else {
 		result.fill = maxAmmo > 0 ? static_cast<float>( total ) / static_cast<float>( maxAmmo ) : 1.0f;

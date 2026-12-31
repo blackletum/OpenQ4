@@ -69,9 +69,9 @@
 							} else if ( "gui::game_section_choice" == 7 ) {
 								set "gui::gui_set_game_scroll" "79" ;
 							} else if ( "gui::game_section_choice" == 8 ) {
-								set "gui::gui_set_game_scroll" "97" ;
+								set "gui::gui_set_game_scroll" "98" ;
 							} else {
-								set "gui::gui_set_game_scroll" "102" ;
+								set "gui::gui_set_game_scroll" "103" ;
 							}
 							set "cmd" "applySettingsScroll game" ;
 						}
@@ -84,7 +84,7 @@
 					noclip	0
 					windowDef set_game_content
 					{
-						rect	-24,-41,640,2930
+						rect	-24,-41,640,2954
 						visible	1
 
 	//--------------------------------------------------------------//
@@ -4580,12 +4580,56 @@
 	//==============================================================//
 
 	//==============================================================//
+	// Settings->Game Options->Manual Reload
+	//==============================================================//
+
+				windowDef set_game_vr_manualreload
+				{
+					rect	228,2219,403,25
+					visible	1
+
+					windowDef set_game_vr_manualreload_background
+					{
+						rect	0,0,377,25
+						visible	1
+						background	"gfx/guis/mainmenu/b3_light"
+						matcolor	0.545,0.588,0.294,0.4
+					}
+					windowDef set_game_vr_manualreload_description
+					{
+						rect	31,3,210,18
+						visible	1
+						forecolor	1,1,1,0.8
+						text	"#str_234452"
+						textscale	0.24
+						font	"fonts/lowpixel"
+					}
+					choiceDef set_game_vr_manualreload_value
+					{
+							rect	240,3,162,18
+							visible	1
+							forecolor	1,0.745,0.137,0.8
+							cvar	vr_manualReload
+							textscale	0.24
+							font	"fonts/lowpixel"
+							choices	"#str_234455"
+							values	"0;1;2"
+							choiceType	1
+
+							onAction {
+								set "cmd" "play main_menu_selection" ;
+							}
+					}
+				}
+	//==============================================================//
+
+	//==============================================================//
 	// Settings->Game Options->Comfort Vignette
 	//==============================================================//
 
 				windowDef set_game_vr_vignette
 				{
-					rect	228,2219,403,25
+					rect	228,2243,403,25
 					visible	1
 
 					windowDef set_game_vr_vignette_background
@@ -4629,7 +4673,7 @@
 
 				windowDef set_game_vr_physicalcrouch
 				{
-					rect	228,2243,403,25
+					rect	228,2267,403,25
 					visible	1
 
 					windowDef set_game_vr_physicalcrouch_background
@@ -4671,7 +4715,7 @@
 
 				windowDef set_game_vr_playspace
 				{
-					rect	228,2267,403,25
+					rect	228,2291,403,25
 					visible	1
 
 					windowDef set_game_vr_playspace_background
@@ -4713,7 +4757,7 @@
 
 				windowDef set_game_vr_body
 				{
-					rect	228,2291,403,25
+					rect	228,2315,403,25
 					visible	1
 
 					windowDef set_game_vr_body_background
@@ -4755,7 +4799,7 @@
 
 				windowDef set_game_vr_hud
 				{
-					rect	228,2315,403,25
+					rect	228,2339,403,25
 					visible	1
 
 					windowDef set_game_vr_hud_background
@@ -4797,7 +4841,7 @@
 
 				windowDef set_game_vr_hrtf
 				{
-					rect	228,2339,403,25
+					rect	228,2363,403,25
 					visible	1
 
 					windowDef set_game_vr_hrtf_background
@@ -4839,7 +4883,7 @@
 
 				windowDef set_game_vr_weaponpitch
 				{
-					rect	228,2363,377,25
+					rect	228,2387,377,25
 					visible	1
 
 					windowDef set_game_vr_weaponpitch_background
@@ -4905,7 +4949,7 @@
 
 				windowDef set_game_vr_weaponyaw
 				{
-					rect	228,2387,377,25
+					rect	228,2411,377,25
 					visible	1
 
 					windowDef set_game_vr_weaponyaw_background
@@ -4971,7 +5015,7 @@
 
 				windowDef set_game_vr_hudwidth
 				{
-					rect	228,2411,377,25
+					rect	228,2435,377,25
 					visible	1
 
 					windowDef set_game_vr_hudwidth_background
@@ -5036,7 +5080,7 @@
 
 				windowDef set_game_video
 				{
-					rect	259,2445,327,13
+					rect	259,2469,327,13
 					visible	1
 					forecolor	1,1,1,0.4
 					text	"#str_232900"
@@ -5050,7 +5094,7 @@
 
 				windowDef set_game_videoformat
 				{
-					rect	228,2459,403,25
+					rect	228,2483,403,25
 					visible	1
 
 					windowDef set_game_videoformat_background
@@ -5092,7 +5136,7 @@
 
 				windowDef set_game_videoquality
 				{
-					rect	228,2483,377,25
+					rect	228,2507,377,25
 					visible	1
 
 					windowDef set_game_videoquality_background
@@ -5157,7 +5201,7 @@
 
 				windowDef set_game_videofps
 				{
-					rect	228,2507,403,25
+					rect	228,2531,403,25
 					visible	1
 
 					windowDef set_game_videofps_background
@@ -5199,7 +5243,7 @@
 
 				windowDef set_game_videoheight
 				{
-					rect	228,2531,403,25
+					rect	228,2555,403,25
 					visible	1
 
 					windowDef set_game_videoheight_background
@@ -5241,7 +5285,7 @@
 
 				windowDef set_game_videoaudio
 				{
-					rect	228,2555,403,25
+					rect	228,2579,403,25
 					visible	1
 
 					windowDef set_game_videoaudio_background
@@ -5283,7 +5327,7 @@
 
 				windowDef set_game_videotiming
 				{
-					rect	228,2579,403,25
+					rect	228,2603,403,25
 					visible	1
 
 					windowDef set_game_videotiming_background
@@ -5325,7 +5369,7 @@
 
 				windowDef set_game_stereo
 				{
-					rect	259,2613,327,13
+					rect	259,2637,327,13
 					visible	1
 					forecolor	1,1,1,0.4
 					text	"#str_232920"
@@ -5339,7 +5383,7 @@
 
 				windowDef set_game_stereo3d
 				{
-					rect	228,2627,403,25
+					rect	228,2651,403,25
 					visible	1
 
 					windowDef set_game_stereo3d_background
@@ -5381,7 +5425,7 @@
 
 				windowDef set_game_stereodepth
 				{
-					rect	228,2651,377,25
+					rect	228,2675,377,25
 					visible	1
 
 					windowDef set_game_stereodepth_background
@@ -5446,7 +5490,7 @@
 
 				windowDef set_game_stereoconvergence
 				{
-					rect	228,2675,377,25
+					rect	228,2699,377,25
 					visible	1
 
 					windowDef set_game_stereoconvergence_background
@@ -5511,7 +5555,7 @@
 
 				windowDef set_game_stereoswap
 				{
-					rect	228,2699,403,25
+					rect	228,2723,403,25
 					visible	1
 
 					windowDef set_game_stereoswap_background
@@ -5553,7 +5597,7 @@
 
 				windowDef set_game_screenshotnaming
 				{
-					rect	228,2723,403,25
+					rect	228,2747,403,25
 					visible	1
 
 					windowDef set_game_screenshotnaming_background
@@ -5595,7 +5639,7 @@
 
 				windowDef set_game_screenshotclipboard
 				{
-					rect	228,2747,403,25
+					rect	228,2771,403,25
 					visible	1
 
 					windowDef set_game_screenshotclipboard_background
@@ -5637,7 +5681,7 @@
 
 				windowDef set_game_screenshotnotice
 				{
-					rect	228,2771,403,25
+					rect	228,2795,403,25
 					visible	1
 
 					windowDef set_game_screenshotnotice_background
@@ -5679,7 +5723,7 @@
 
 				windowDef set_game_screenshotsound
 				{
-					rect	228,2795,403,25
+					rect	228,2819,403,25
 					visible	1
 
 					windowDef set_game_screenshotsound_background
@@ -5721,7 +5765,7 @@
 
 				windowDef set_game_vr_separateconfig
 				{
-					rect	228,2819,403,25
+					rect	228,2843,403,25
 					visible	1
 
 					windowDef set_game_vr_separateconfig_background
@@ -5763,7 +5807,7 @@
 
 				windowDef set_game_skiplogos
 				{
-					rect	228,2843,403,25
+					rect	228,2867,403,25
 					visible	1
 
 					windowDef set_game_skiplogos_background
@@ -5803,7 +5847,7 @@
 	// Full-screen color vision filter and its strength
 				windowDef set_game_screenfilter
 				{
-					rect	228,2867,403,25
+					rect	228,2891,403,25
 					visible	1
 
 					windowDef set_game_screenfilter_background
@@ -5842,7 +5886,7 @@
 
 				windowDef set_game_filterstrength
 				{
-					rect	228,2891,377,25
+					rect	228,2915,377,25
 					visible	1
 
 					windowDef set_game_filterstrength_background
@@ -5913,7 +5957,7 @@
 					forecolor	1,1,1,0.8
 					matcolor	1,1,1,0.4
 					low	0
-					high	109
+					high	110
 					step	1
 					vertical	1
 					scrollbar	1

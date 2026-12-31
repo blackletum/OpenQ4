@@ -4584,6 +4584,30 @@
       "accessibility": "Focusable choiceDef row. The off-hand grip on the gun's foregrip holds it in both hands; elsewhere it opens the weapon wheel."
     },
     {
+      "id": "game.vr_manualreload",
+      "pane": "Game Options",
+      "section": "Virtual Reality",
+      "path": "Settings > Game Options > Virtual Reality > Manual Reload",
+      "source": "game",
+      "container": "set_game_vr_manualreload",
+      "widgets": [
+        "set_game_vr_manualreload_value"
+      ],
+      "widget_type": "choice",
+      "label_key": "#str_234452",
+      "choices_key": "#str_234455",
+      "values": [
+        "0",
+        "1",
+        "2"
+      ],
+      "target_type": "cvar",
+      "target": "vr_manualReload",
+      "default": "0",
+      "restart_required": false,
+      "accessibility": "Focusable choiceDef row. Off by default. In the campaign with hand aim, the off hand pulls and seats magazines, loads shells and works the bolt or pump; multiplayer guns have no magazines, so it does nothing there. With Guide (1) shows the next step at the gun when the player hesitates; Without Guide (2) does not."
+    },
+    {
       "id": "game.vr_vignette",
       "pane": "Game Options",
       "section": "Virtual Reality",

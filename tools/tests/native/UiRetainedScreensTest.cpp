@@ -360,7 +360,7 @@ static const std::set<std::string> PlayerSettings = {"ui_handicap","ui_identity"
 	// openQ4: ACCESSIBILITY's SUBTITLES section
 	"ui_subtitles","ui_subtitleScale","ui_subtitleBackground","ui_subtitleSpeakers","ui_subtitleUntranscribed","ui_subtitleClosedCaptions","g_corpseSink","con_allowConsole","r_screenshotFormat","r_screenshotNaming","r_screenshotCopyClipboard","r_screenshotNotice","r_screenshotSound","g_autoSkipCinematics","com_skipLogoVideos","ui_cinematicShake","g_screenShake","g_enhancedPhysics","cl_gunfov","cl_gunfov_adjust","cl_gun_x",
 	"cl_gun_y","cl_gun_z","g_weaponMuzzleKick","g_viewKick","vr_enable","vr_separateConfig","vr_aimMode","vr_leftHanded","vr_turnMode","vr_snapTurnAngle",
-	"vr_moveDirection","vr_roomScale","vr_aimLaser","vr_hapticStrength","vr_twoHanded","vr_comfortVignette","vr_physicalCrouch",
+	"vr_moveDirection","vr_roomScale","vr_aimLaser","vr_hapticStrength","vr_twoHanded","vr_manualReload","vr_comfortVignette","vr_physicalCrouch",
 	"vr_playSpace","vr_body","vr_hudMode","vr_hrtf","vr_weaponPitch","vr_weaponYaw","vr_hudWidth",
 	// openQ4: GENERAL's VIDEO CAPTURE section
 	"com_videoFormat","com_videoQuality","com_videoFPS","com_videoHeight","com_videoAudio","com_videoTiming",
@@ -5656,7 +5656,7 @@ static void CheckGamePage(ScreenHost& host, const char* path) {
 	CheckCvarRows(document,{{"game_autoreload","ui_autoReload"},{"game_gunfov","cl_gunfov"},{"game_weaponkick","g_weaponMuzzleKick"},
 		{"game_screenfilter","r_colorVisionFilter"},{"game_filterstrength","r_colorVisionStrength"},
 		{"game_crosshaircolor","g_crosshairColor"},{"game_hudscale","ui_hudScale"},{"game_console","con_allowConsole"},
-		{"game_vrsnap","vr_snapTurnAngle"},{"game_viewkick","g_viewKick"},{"game_vr","vr_enable"},{"game_vrseparateconfig","vr_separateConfig"},{"game_vrcrouch","vr_physicalCrouch"},
+		{"game_vrsnap","vr_snapTurnAngle"},{"game_viewkick","g_viewKick"},{"game_vr","vr_enable"},{"vrprofile_separate","vr_separateConfig"},{"game_vrmanualreload","vr_manualReload"},{"game_vrcrouch","vr_physicalCrouch"},
 		{"game_videoformat","com_videoFormat"},{"game_videoquality","com_videoQuality"},{"game_videofps","com_videoFPS"},
 		{"game_videoheight","com_videoHeight"},{"game_videoaudio","com_videoAudio"},{"game_videotiming","com_videoTiming"},
 		{"game_protectcompanions","g_protectCompanions"},
@@ -5883,6 +5883,25 @@ static void CheckGamePage(ScreenHost& host, const char* path) {
 	Check(runtime.PresentedValue("game-vr-profile-badge","display")->text == "block","VR profile badge shows when VR profile is active");
 	Check(runtime.RunEvent("tab_vr",2.98,effects,error),"switch to VIRTUAL REALITY tab");
 	runtime.Frame(viewport,3.01); runtime.Frame(viewport,3.26);
+	// Manual Reload: hand aim, and the campaign, whose guns have magazines
+	host.cvars["vr_enable"] = 1.0; host.cvars["vr_aimMode"] = 1.0;
+	runtime.Frame(viewport,3.261);
+	Check(runtime.FocusControl("game_vrmanualreload",3.262),"focus Manual Reload");
+	press(MenuInput::Right,3.263);
+	Check(std::get<double>(taken("set.vr_manualReload").arguments.at("value")) == 1,"Right turns Manual Reload on, with its guide");
+	host.cvars["vr_manualReload"] = 1.0;
+	runtime.Frame(viewport,3.2632);
+	press(MenuInput::Right,3.2634);
+	Check(std::get<double>(taken("set.vr_manualReload").arguments.at("value")) == 2,"then without it");
+	Check(runtime.SetState({{"game.multiplayer",true}},error,3.264),"a multiplayer game runs");
+	runtime.Frame(viewport,3.265);
+	Check(!runtime.FocusControl("game_vrmanualreload",3.266),"Manual Reload rests in multiplayer");
+	Check(runtime.SetState({{"game.multiplayer",false}},error,3.267),"back in the campaign");
+	host.cvars["vr_aimMode"] = 0.0;
+	runtime.Frame(viewport,3.268);
+	Check(!runtime.FocusControl("game_vrmanualreload",3.269),"and with head aim");
+	host.cvars["vr_enable"] = 0.0;
+	runtime.Frame(viewport,3.27);
 	Check(runtime.FocusControl("game_vrprofile",3.28),"focus VR Settings Profile row");
 	press(MenuInput::Accept,3.29);
 	{
@@ -5891,7 +5910,8 @@ static void CheckGamePage(ScreenHost& host, const char* path) {
 		Check(runtime.RunEvent(openActs[0].event,3.30,effects,error) && effects.actions.empty(),"vrProfileModalShow opens VR Profile modal");
 	}
 	runtime.Frame(viewport,3.32); runtime.Frame(viewport,3.62); runtime.Frame(viewport,3.68);
-	Check(runtime.FocusedControl() == "vrprofile_copy","VR Profile modal opens on Copy Desktop to VR");
+	Check(runtime.FocusedControl() == "vrprofile_separate","VR Profile modal opens on Separate VR Profile");
+	Check(runtime.FocusControl("vrprofile_copy",3.69),"focus Copy Desktop to VR");
 	press(MenuInput::Accept,3.70);
 	Check(std::get<std::string>(taken("vrProfileCopyDesktop").arguments.at("command")) == "vrProfileCopyDesktop",
 		"Copy Desktop to VR asks the session");
@@ -6907,7 +6927,7 @@ static void CheckMenusPointerReach(ScreenHost& host, char** argv) {
 		"Game Options' Files & Storage modal controls take the pointer");
 	Check(probed(CheckPointerReach(host,Sibling(argv[1],"settings/game.rui").c_str(),"guis/menu/settings/game.rui",
 		{{"vrProfile.active",true},{"storage.canOpenFolder",true}},"onActivate",1,{"vrProfileModalShow"}),
-		{"vrprofile_copy","vrprofile_reset","vrprofile_openconfig","vrProfileModal_close"}),
+		{"vrprofile_separate","vrprofile_copy","vrprofile_reset","vrprofile_openconfig","vrProfileModal_close"}),
 		"Game Options' VR Profile modal controls take the pointer");
 	for (const auto& [page, back] : std::vector<std::pair<const char*,const char*>>{
 		{"audio","audio_back"},{"controls","controls_back"},{"game","game_back"},{"system","settings_back"},{"mp_preferences","mpprefs_back"}}) {

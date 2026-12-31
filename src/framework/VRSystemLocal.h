@@ -45,6 +45,7 @@ extern idCVar vr_weaponPistolGrip;
 extern idCVar vr_wheelStickX;
 extern idCVar vr_wheelStickY;
 extern idCVar vr_twoHanded;
+extern idCVar vr_offHandTask;
 extern idCVar vr_physicalCrouch;
 extern idCVar vr_roomScale;
 extern idCVar vr_hapticStrength;

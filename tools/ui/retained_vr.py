@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from build_retained_screens import (ST_READ, U, Document, absolute, confirmation, group, keyword, label, length, path, rgb, solid, stroke,
                                     typeface, variant_is, vector)
-from retained_settings_rows import COLUMN_W, ROW_PITCH, button_row, choice, cvar_row, requires, rows_value_column
+from retained_settings_rows import COLUMN_W, ROW_PITCH, button_row, choice, cvar_row, requires, rows_value_column, toggle
 
 MODAL = "vrSetupModal"
 SHOW = f"{MODAL}Show"
@@ -53,6 +53,8 @@ ROWS = (
 TOOLTIPS = {"vrsetup_playspace": "#str_233061", "vrsetup_turn": "#str_233052", "vrsetup_hand": "#str_233051",
             "vrsetup_vignette": "#str_233059", "vrsetup_hud": "#str_233562"}
 VERBS = ("vrCalibrateHeight", "vrRecenter")
+# VR PROFILE's own switch: whether VR keeps its own settings at all.
+VR_PROFILE_SEPARATE = toggle("vrprofile_separate", "#str_234240", "vr_separateConfig")
 
 
 def vr_state(doc: Document) -> dict:
@@ -99,8 +101,8 @@ def setup_modal(doc: Document, *, strogg: bool = False) -> dict:
 
 
 def vr_profile_modal(doc: Document, *, strogg: bool = False) -> dict:
-    """VR PROFILE: section 6 modal summarizing openQ4_vr.cfg status and
-    offering Copy Desktop to VR, Reset VR Profile and Open Config Folder."""
+    """VR PROFILE: section 6 modal summarizing openQ4_vr.cfg status, with
+    Separate VR Profile, and offering Copy Desktop to VR, Reset VR Profile and Open Config Folder."""
     doc.state.update({
         "vrProfile.statusLabel": {"type": "string", "initial": "#str_234249"},
         "vrProfile.summary": {"type": "string", "initial": ""},
@@ -110,12 +112,14 @@ def vr_profile_modal(doc: Document, *, strogg: bool = False) -> dict:
     doc.session("storageOpenConfig", "storageOpenConfig")
 
     full_w = U * COLUMN_W
+    # its box at the row's end leaves every label its one line
+    row_separate = cvar_row(doc, VR_PROFILE_SEPARATE, full_w - 48.0)
     row_copy = button_row(doc, "vrprofile_copy", "#str_234243", full_w, None, {"action": "vrProfileCopyDesktop"})
     row_reset = button_row(doc, "vrprofile_reset", "#str_234244", full_w, None, {"action": "vrProfileReset"})
     row_open = button_row(doc, "vrprofile_openconfig", "#str_234220", full_w, None, {"action": "storageOpenConfig"})
     doc.bind("vrprofile_openconfig.display", "vrprofile_openconfig", "display",
              {"op": "select", "args": [{"state": "storage.canOpenFolder"}, "block", "none"]})
-    built = [row_copy, row_reset, row_open]
+    built = [row_separate, row_copy, row_reset, row_open]
 
     summary_h = 24.0
     rows_top = NOTE_TOP + summary_h + 8.0
@@ -151,7 +155,7 @@ def vr_profile_modal(doc: Document, *, strogg: bool = False) -> dict:
         doc, VR_PROFILE_MODAL, VR_PROFILE_TITLE, "#str_230030", None,
         close_key=DONE, wide_title=True, contents=parts, width_dp=MODAL_W,
         height_u=height_u, top_u=round((480.0 - height_u) / 2.0, 1),
-        actions_u=round(actions_dp / U, 1), initial="vrprofile_copy", strogg=strogg,
+        actions_u=round(actions_dp / U, 1), initial="vrprofile_separate", strogg=strogg,
     )
 
 
