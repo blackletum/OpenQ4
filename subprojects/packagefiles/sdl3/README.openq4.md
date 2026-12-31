@@ -189,6 +189,13 @@ three Windows WGL bugs in `src/video/windows/SDL_windowsopengl.c`:
    unversioned compatibility request instead of misreporting a GDI Generic 1.1
    context as OpenGL 4.6.
 
+`x11-core-keymap-count.patch` is an openQ4-authored zlib-licensed fix for SDL's
+X11 keyboard path without XKB, in `src/video/x11/SDL_x11keyboard.c`.
+`XGetKeyboardMapping` takes a number of keycodes, but SDL passed
+`max_keycode - min_keycode`, one too few, at startup and after a keymap change.
+Reading the last keycode then ran past the end of the returned map. This package
+builds that path, and AddressSanitizer caught the read.
+
 ## Apple mobile patches (`apple/`)
 
 Apple mobile dependency builds (`tools/build/prepare_apple_mobile_deps.sh`) apply

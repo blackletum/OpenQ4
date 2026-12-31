@@ -208,7 +208,7 @@ def check_vulkan() -> None:
     device = read(RENDERER / "Vulkan" / "VulkanDevice.cpp")
     for signature in ("bool VK_Device_RecreateSwapchain(", "bool VK_Device_RecoverSurface("):
         recovery = function_body(device, signature)
-        require_order(recovery, "R_RenderThread_OnRenderThread()", "vkDeviceWaitIdle(",
+        require_order(recovery, "R_RenderThread_OnRenderThread()", "VK_Device_WaitIdle(",
                       "the worker defers recovery without window calls or device teardown")
         require(recovery, "vkThreadedRecreatePending = true;", "deferred recovery receipt")
     for signature in ("void VK_Device_WaitUploadBatch(", "void VK_Device_FlushUploadBatch(",
@@ -291,6 +291,16 @@ def check_backend_image_loads() -> None:
     issue = function_body(read(RENDERER / "RenderSystem.cpp"), "static bool R_IssueRenderCommandsOnRenderThread(")
     require_order(issue, "if ( R_RenderThread_OverlapRequested() ) R_PrepareRenderFrameResources(",
                   "if ( !R_RenderThread_Begin(", "overlapped frames materialise their images before the hand-off")
+    # Missing textures (ImageDemandLoad.h): what the preparation queued is served
+    # before the hand-off too, in every mode, so the frame can already draw it.
+    require_order(issue, "R_PrepareRenderFrameResources(", "R_ImageDemand_Service();", "missing textures load after they are queued")
+    require_order(issue, "R_ImageDemand_Service();", "if ( !R_RenderThread_Begin(", "missing textures load before the hand-off")
+    prepare = function_body(read(RENDERER / "FrameSnapshot.cpp"), "void R_PrepareRenderFrameResources(")
+    # Every area of a baked map used to be loaded each frame: only what a view
+    # can be lit from is, and what no view needed for a while is given back.
+    require(prepare, "VK_LightGrid_PrepareFrame( world, commands )", "overlapped frames manage light-grid residency")
+    if "numPortalAreas" in prepare or "ActuallyLoadImage" in prepare:
+        raise AssertionError("the preparation must not load a whole map's light grids, nor past the queue")
 
 
 def main() -> int:

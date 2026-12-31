@@ -10,6 +10,7 @@ from filesystem_case_segments import function_body
 
 ROOT = Path(__file__).resolve().parents[2]
 SUPPORT = r'''
+#include <cstring>
 #include <cassert>
 #include <cstdio>
 #include <map>
@@ -26,6 +27,8 @@ Attempt *Current(){return attempt;}
 struct vkImageEntry_t { bool inUse=false; };
 constexpr int VK_MAX_IMAGES=4096;
 vkImageEntry_t vkImages[VK_MAX_IMAGES];
+int vkImageFirstFree=0;
+template<class T>T Min(T a,T b){return a<b?a:b;}
 bool vkImageTableWarned=false;
 int warnings=0;
 struct Common { void Warning(const char*,int){++warnings;} } commonObject;
@@ -60,10 +63,17 @@ int main() {
     }
     assert(VK_Image_GetResidentCount()==VK_MAX_IMAGES);
     for(int i=0;i<1000;++i)assert(VK_Image_AllocSlot()==-1);
-    assert(warnings==1);vkImages[123].inUse=false;
+    assert(warnings==1);VK_Image_FreeSlot(vkImages[123]);
     assert(!VK_Image_GetEntry(123) && VK_Image_GetResidentCount()==VK_MAX_IMAGES-1);
     assert(VK_Image_AllocSlot()==123);vkImages[123].inUse=true;
     assert(VK_Image_AllocSlot()==-1 && warnings==2);
+    // Whatever the order of the releases, the lowest free slot is handed out,
+    // and a caller that fails and leaves it free gets the same one again.
+    for(int i:{3000,17,2000,4095,5})VK_Image_FreeSlot(vkImages[i]);
+    for(int i:{5,17,2000,3000,4095}) {
+        assert(VK_Image_AllocSlot()==i && VK_Image_AllocSlot()==i);vkImages[i].inUse=true;
+    }
+    assert(VK_Image_AllocSlot()==-1 && VK_Image_GetResidentCount()==VK_MAX_IMAGES);
     std::puts("Image residency: purged-map laziness, startup references, checked recovery, 4096-slot pressure and warning recovery passed");
 }
 '''
@@ -77,8 +87,15 @@ def main():
         'bool IsReloadReferenced()', 'bool idImage::IsReloadReferenced()', 1)
     source = SUPPORT + predicate + function_body(policy, 'bool R_ImagePolicyShouldReload(')
     source += '\n'.join(function_body(images, signature) for signature in (
+        'static void VK_Image_FreeSlot(',
         'vkImageEntry_t *VK_Image_GetEntry(', 'static int VK_Image_AllocSlot(',
         'int VK_Image_GetResidentCount(')) + MAIN
+    # The search starts at the lowest slot ever freed, so every release has to
+    # go through the function that lowers it.
+    for signature in ('static void VK_Image_EvictSplitResizeSlot(', 'void VK_Image_ShutdownAll(',
+                      'void idImage::PurgeImage('):
+        if 'VK_Image_FreeSlot(' not in function_body(images, signature):
+            raise SystemExit(f'{signature} must release its slot through VK_Image_FreeSlot')
     compiler = next((path for name in ('clang++', 'g++', 'c++') if (path := shutil.which(name))), None)
     if not compiler:
         raise RuntimeError('C++ compiler required')

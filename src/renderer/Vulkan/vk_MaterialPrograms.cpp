@@ -7,6 +7,7 @@
 #include "VulkanDevice.h"
 #include "vk_Image.h"
 #include "vk_ExecutorHooks.h"
+#include "../ImageDemandLoad.h"
 #include "vk_MaterialPrograms.h"
 #include "vk_MaterialSourceSignatures.h"
 #include <atomic>
@@ -684,6 +685,13 @@ bool VK_MaterialPrograms_Validate( const newShaderStage_t *stage ) {
     return program != NULL && program->valid;
 }
 
+vkGLSLProgramFamily_t VK_MaterialPrograms_StageFamily( const newShaderStage_t *stage ) {
+    if ( stage->glslProgramLoaded && stage->glslSourceGeneration == VK_MaterialPrograms_SourceGeneration() ) {
+        return static_cast<vkGLSLProgramFamily_t>( stage->glslNativeFamily );
+    }
+    return VK_MaterialPrograms_NativeFamily( stage->glslProgramName );
+}
+
 bool VK_MaterialPrograms_NeedsStencil( const idMaterial *material, const float *registers ) {
     if ( material == NULL || !material->HasActiveCustomGLSLLighting( registers ) ) { return false; }
     for ( int i = 0; i < material->GetNumStages(); ++i ) {
@@ -691,7 +699,7 @@ bool VK_MaterialPrograms_NeedsStencil( const idMaterial *material, const float *
         const newShaderStage_t *program = stage->newStage;
         if ( program == NULL || !program->glslProgram || !program->customLighting
             || ( registers != NULL && registers[stage->conditionRegister] == 0.0f ) ) { continue; }
-        const vkGLSLProgramFamily_t family = VK_MaterialPrograms_NativeFamily( program->glslProgramName );
+        const vkGLSLProgramFamily_t family = VK_MaterialPrograms_StageFamily( program );
         if ( family != VK_GLSL_PROGRAM_FAMILY_CUSTOM_LIT && family != VK_GLSL_PROGRAM_FAMILY_PARALLAX_BUMP ) { return true; }
     }
     return false;
@@ -849,16 +857,14 @@ bool BindProgram( Program *program, idImage *const images[oq4material::MaxTextur
         }
         idImage *image = used ? images[i] : globalImages->whiteImage;
         if ( image == NULL ) { return Fail( *program, "missing shader texture" ); }
+        if ( VK_Exec_ResidentImage( image, NULL ) == NULL ) {
+            // One that is being loaded is no fault of the program.
+            return R_ImageDemand_IsPending( image ) ? false : Fail( *program, "shader texture is not resident" );
+        }
         // A sampler3D or sampler2DArray slot takes an image
         // of that view type; the shared descriptor cache never holds one.
-        if ( used && ( volume || array ) ) {
-            if ( !image->IsLoaded() ) {
-                if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-                    return Fail( *program, "shader volume/array texture is not resident" );
-                }
-                image->ActuallyLoadImage( true );
-            }
-        } else if ( VK_Exec_ImageDescriptor( image->GetDeviceHandle(), !cube ) == VK_NULL_HANDLE ) {
+        if ( !( used && ( volume || array ) )
+            && VK_Exec_ImageDescriptor( image->GetDeviceHandle(), !cube ) == VK_NULL_HANDLE ) {
             return Fail( *program, "shader texture is not resident" );
         }
         const vkImageEntry_t *entry = VK_Image_GetEntry( image->GetDeviceHandle() );

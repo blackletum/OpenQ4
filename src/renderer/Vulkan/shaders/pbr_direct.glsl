@@ -67,11 +67,11 @@ void PBRParallaxBegin(bool pbrDraw) {
     float effScale = mix(inter.specularColor.z, inter.celParams.x, gPBRBlendWeight);
     float effBias = mix(inter.specularColor.w, inter.celParams.y, gPBRBlendWeight);
     gPBRParallaxParams = vec4(effScale, effBias, inter.celParams.z, inter.celParams.w);
-    gPBRParallax = pbrDraw && effScale > 0.0 && inter.celParams.z > 0.5;
+    gPBRParallax = INTER_HAS(INTER_PARALLAX, pbrDraw && effScale > 0.0 && inter.celParams.z > 0.5);
 #else
     gPBRBlendWeight = 1.0;
     gPBRParallaxParams = inter.celParams;
-    gPBRParallax = pbrDraw && inter.celParams.x > 0.0 && inter.celParams.z > 0.5;
+    gPBRParallax = INTER_HAS(INTER_PARALLAX, pbrDraw && inter.celParams.x > 0.0 && inter.celParams.z > 0.5);
 #endif
     if (!gPBRParallax) {
         return;
@@ -173,7 +173,7 @@ vec4 RetailTexture(sampler2D map, vec2 texCoord, vec2 dx, vec2 dy) {
 }
 
 float RetailParallaxShadow() {
-    if (!gRetailParallaxRay || pc.a.z > 0.5) {
+    if (!gRetailParallaxRay || INTER_HAS(INTER_AMBIENT, pc.a.z > 0.5)) {
         return 1.0;
     }
     return OpenQ4ParallaxShadow(vBumpTexCoord, gPBRParallaxHit, vLightVector,
@@ -185,7 +185,7 @@ float RetailParallaxShadow() {
 // classic stage would have sampled. Every other interaction draw is additive
 // and keeps the zero-alpha contract.
 float PBRTransparentAlpha(vec2 albedoTexCoord) {
-    if (pc.a.w <= 0.0) {
+    if (!INTER_HAS(INTER_COVERAGE, pc.a.w > 0.0)) {
         return 0.0;
     }
     return clamp(PBRAlbedoTexture(diffuseMap, albedoTexCoord).a * pc.a.w, 0.0, 1.0);
@@ -401,7 +401,7 @@ vec3 EvaluatePBRDirect(vec3 localNormal, vec2 albedoTexCoord,
     }
 #endif
     vec3 viewDir = SafeNormalize(vViewVector);
-    if (pc.a.z > 0.5) {
+    if (INTER_HAS(INTER_AMBIENT, pc.a.z > 0.5)) {
         // An authored ambient light is a uniform environment, matching
         // ModernClusterEvaluatePBRLight and the OpenGL owner. pc.b.x is the
         // AO scalar; the texel comes from the ORM red channel or, when

@@ -12,7 +12,9 @@
 	  rimlight and silhouette outline;
 	- RB_STD_DrawCelOutlines: ink shells around cel-shaded models.
 
-	VK_GuiExecutor_Draw3DView calls VK_SceneEffects_DrawPreFog at that point.
+	VK_GuiExecutor_Draw3DView calls them at that point: the light grid through
+	VK_SceneEffects_DrawBakedLight, the other two, once all lighting is in, through
+	VK_SceneEffects_DrawReadabilityOverlays.
 	Each pass draws the surfaces again with the view's negative-height
 	viewport, against the depth and stencil the scene already filled, through
 	the interaction pipeline layout. The shaders are ports of the glprogs
@@ -36,6 +38,7 @@
 
 #include "VulkanDevice.h"
 #include "vk_ExecutorHooks.h"
+#include "../ImageDemandLoad.h"
 #include "vk_HDRScene.h"
 #include "vk_SurfaceBuffer.h"
 #include "shaders/scene_shaders_spv.h"
@@ -144,18 +147,10 @@ static void VK_Scene_PlainMVP( const viewDef_t *viewDef, const drawSurf_t *surf,
 	VK_FixupClipSpaceZ( mvp, mvpGL );
 }
 
-// OpenGL's Bind() loads an image the first time it is drawn; so does this
-static VkDescriptorSet VK_Scene_ImageSet( idImage *image ) {
-	if ( image == NULL ) {
-		return VK_NULL_HANDLE;
-	}
-	if ( !image->IsLoaded() ) {
-		if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-			return VK_NULL_HANDLE;
-		}
-		image->ActuallyLoadImage( true );
-	}
-	return VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true );
+// No descriptor until the image is resident; asking for it has it loaded.
+static VkDescriptorSet VK_Scene_ImageSet( idImage *image, idImage *standIn = NULL ) {
+	image = VK_Exec_ResidentImage( image, standIn );
+	return image != NULL ? VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true ) : VK_NULL_HANDLE;
 }
 
 static void VK_Scene_BindUniform( VkCommandBuffer cmd, int uniformOffset ) {
@@ -435,12 +430,11 @@ static int vkLightGridResidencyFrame = 0;
 static const viewDef_t *vkLightGridPreparedResidencyView;
 static int vkLightGridPreparedResidencyFrame = -1;
 
+// At once rather than queued: the neighbours of every visible area are loaded
+// too, so an atlas is seldom read in the frame that first needs it.
 static void VK_LightGrid_LoadImage( idImage *image ) {
-	if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-		return;
-	}
 	if ( image != NULL && !image->IsLoaded() ) {
-		image->ActuallyLoadImage( true );
+		R_ImageDemand_LoadNow( image );
 	}
 }
 
@@ -491,14 +485,7 @@ static void VK_LightGrid_TouchAreaAndNeighbors( const viewDef_t *viewDef, idRend
 	}
 }
 
-static void VK_LightGrid_UpdateResidency( const viewDef_t *viewDef ) {
-	if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-		return;
-	}
-	idRenderWorldLocal *world = viewDef->renderWorld;
-	if ( world == NULL || world->portalAreas == NULL ) {
-		return;
-	}
+static void VK_LightGrid_TrackWorld( idRenderWorldLocal *world ) {
 	if ( vkLightGridResidencyWorld != world || vkLightGridResidencyLastTouched.Num() != world->numPortalAreas ) {
 		vkLightGridResidencyWorld = world;
 		vkLightGridResidencyLastTouched.SetNum( world->numPortalAreas );
@@ -506,8 +493,11 @@ static void VK_LightGrid_UpdateResidency( const viewDef_t *viewDef ) {
 			vkLightGridResidencyLastTouched[ i ] = VK_LIGHTGRID_RESIDENCY_UNTOUCHED;
 		}
 	}
+}
 
-	const int frameIndex = ++vkLightGridResidencyFrame;
+// Loads the areas one view can be lit from: visible ones, their neighbours and
+// every area a surface or the view weapon samples.
+static void VK_LightGrid_TouchView( const viewDef_t *viewDef, idRenderWorldLocal *world, int frameIndex ) {
 	for ( int areaIndex = 0; areaIndex < world->numPortalAreas; areaIndex++ ) {
 		const bool areaVisible = viewDef->visibleAreas != NULL
 			? viewDef->visibleAreas[ areaIndex ]
@@ -536,7 +526,9 @@ static void VK_LightGrid_UpdateResidency( const viewDef_t *viewDef ) {
 			}
 		}
 	}
+}
 
+static void VK_LightGrid_PurgeUntouched( idRenderWorldLocal *world, int frameIndex ) {
 	const int residencyFrames = r_lightGridResidencyFrames.GetInteger();
 	if ( residencyFrames <= 0 ) {
 		return;
@@ -551,6 +543,50 @@ static void VK_LightGrid_UpdateResidency( const viewDef_t *viewDef ) {
 		VK_LightGrid_PurgeImage( lightGrid.visibilityImage );
 		VK_LightGrid_PurgeImage( lightGrid.probeImage );
 	}
+}
+
+static void VK_LightGrid_UpdateResidency( const viewDef_t *viewDef ) {
+	// VK_LightGrid_PrepareFrame did this on the main thread before the hand-off
+	if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
+		return;
+	}
+	idRenderWorldLocal *world = viewDef->renderWorld;
+	if ( world == NULL || world->portalAreas == NULL ) {
+		return;
+	}
+	VK_LightGrid_TrackWorld( world );
+	const int frameIndex = ++vkLightGridResidencyFrame;
+	VK_LightGrid_TouchView( viewDef, world, frameIndex );
+	VK_LightGrid_PurgeUntouched( world, frameIndex );
+}
+
+/*
+====================
+VK_LightGrid_PrepareFrame
+
+The same for a frame another thread will draw while the next front end runs
+(r_vkRenderThread 2): files are read and textures freed on the main thread
+only, so R_PrepareRenderFrameResources does it at the hand-off, with the back
+end joined. All views of the world count as one frame, so an area only one of
+them sees is kept.
+====================
+*/
+void VK_LightGrid_PrepareFrame( idRenderWorldLocal *world, const emptyCommand_t *commands ) {
+	if ( world == NULL || world->portalAreas == NULL || !r_useLightGrid.GetBool() ) {
+		return;
+	}
+	VK_LightGrid_TrackWorld( world );
+	const int frameIndex = ++vkLightGridResidencyFrame;
+	for ( const emptyCommand_t *cmd = commands; cmd != NULL; cmd = reinterpret_cast<const emptyCommand_t *>( cmd->next ) ) {
+		if ( cmd->commandId != RC_DRAW_VIEW ) {
+			continue;
+		}
+		const viewDef_t *view = reinterpret_cast<const drawSurfsCommand_t *>( cmd )->viewDef;
+		if ( view != NULL && view->renderWorld == world && view->viewEntitys != NULL ) {
+			VK_LightGrid_TouchView( view, world, frameIndex );
+		}
+	}
+	VK_LightGrid_PurgeUntouched( world, frameIndex );
 }
 
 // ---- albedo (RB_LightGridFindRepresentativeAlbedo) ----
@@ -753,7 +789,7 @@ static bool VK_LightGrid_Draw( vkLightGridPassState_t &pass, const drawSurf_t *s
 		idImage *bumpImage, const idVec4 bumpMatrix[ 2 ], idImage *diffuseImage, const idVec4 diffuseMatrix[ 2 ],
 		vkLightGridBlock_t &block, const VkDescriptorSet gridSets[ 4 ] ) {
 	VkDescriptorSet allSets[ 7 ];
-	allSets[ 0 ] = VK_Scene_ImageSet( bumpImage );
+	allSets[ 0 ] = VK_Scene_ImageSet( bumpImage, globalImages->flatNormalMap );
 	allSets[ 1 ] = VK_Scene_ImageSet( diffuseImage );
 	for ( int i = 0; i < 4; i++ ) {
 		allSets[ 2 + i ] = gridSets[ i ];
@@ -1727,18 +1763,6 @@ static bool VK_SceneEffects_DrawCelOutlines( const viewDef_t *viewDef, drawSurf_
 	return submitted;
 }
 
-/*
-====================
-VK_SceneEffects_DrawPreFog
-
-RB_STD_DrawView's steps between the pre-fog material passes and the fog, in
-its order: light grid, player visibility effects,
-cel outline shells, over
-drawSurfs[0..processed), the surfaces sorted before SS_POST_PROCESS. Returns
-true when anything drew; the caller then restores its viewport and space
-tracking and treats _currentRender as stale.
-====================
-*/
 const char *VK_SceneEffects_HDRRejection( const viewDef_t *viewDef ) {
 	if ( r_useLightGrid.GetBool() && !r_skipDiffuse.GetBool() && viewDef->renderWorld != NULL
 			&& viewDef->renderWorld->AnyLightGridAvailable()
@@ -1760,15 +1784,23 @@ const char *VK_SceneEffects_HDRRejection( const viewDef_t *viewDef ) {
 	return NULL;
 }
 
-bool VK_SceneEffects_DrawPreFog( const viewDef_t *viewDef, int processed ) {
+/*
+====================
+VK_SceneEffects_DrawReadabilityOverlays
+
+RB_STD_DrawView's last steps before the reflections and the fog, in its order:
+player visibility effects, cel outline shells, over drawSurfs[0..processed), the
+surfaces sorted before SS_POST_PROCESS. They follow every light the opaque scene
+receives, or it would wash them out. Returns true when anything drew; the caller
+then restores its viewport and space tracking and treats _currentRender as stale.
+====================
+*/
+bool VK_SceneEffects_DrawReadabilityOverlays( const viewDef_t *viewDef, int processed ) {
 	if ( viewDef == NULL || viewDef->viewEntitys == NULL || !VK_GuiExecutor_FrameIsOpen() ) {
 		return false;
 	}
 	drawSurf_t **drawSurfs = (drawSurf_t **)viewDef->drawSurfs;
 	bool drew = false;
-	if ( VK_SceneEffects_DrawLightGrid( viewDef ) ) {
-		drew = true;
-	}
 	if ( VK_SceneEffects_DrawPlayerVisibility( viewDef, drawSurfs, processed ) ) {
 		drew = true;
 	}
@@ -1780,17 +1812,18 @@ bool VK_SceneEffects_DrawPreFog( const viewDef_t *viewDef, int processed ) {
 
 /*
 ====================
-VK_SceneEffects_DrawPathTracedPreFog
+VK_SceneEffects_DrawBakedLight
 
-A Path Traced view keeps the shipped light grid of a display-referred frame:
-classic adds it as baked bounce light, and the path tracer's own bounce,
-calibrated for maps without a grid, cannot stand in for it (RT-07, Rule 6).
-The floor and the readability overlays keep their Path Traced exclusion. A
+The light grid, first of these steps. A Path Traced view keeps the shipped grid
+of a display-referred frame: classic adds it as baked bounce light, and the
+path tracer's own bounce, calibrated for maps without a grid, cannot stand in
+for it (RT-07, Rule 6). The floor and the readability overlays keep their Path
+Traced exclusion. A
 linear HDR view composes the grid through its prepared baked receivers
 instead, so the grid pass declines there as it does for classic.
 ====================
 */
-bool VK_SceneEffects_DrawPathTracedPreFog( const viewDef_t *viewDef ) {
+bool VK_SceneEffects_DrawBakedLight( const viewDef_t *viewDef ) {
 	if ( viewDef == NULL || viewDef->viewEntitys == NULL || !VK_GuiExecutor_FrameIsOpen() ) {
 		return false;
 	}

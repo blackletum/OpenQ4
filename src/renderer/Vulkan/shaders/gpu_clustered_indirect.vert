@@ -54,6 +54,14 @@ layout(set = 4, binding = 4, std430) readonly buffer ClusteredDrawsBuffer {
     ClusteredDrawRecord draws[];
 } drawBuf;
 
+// The start of the fragment stage's view block; only the view origin is read here.
+layout(set = 4, binding = 0, std140) uniform ClusteredViewParams {
+    uvec4 gridDims;
+    vec4  depthParams;
+    vec4  viewportInfo;
+    vec4  viewOriginFb;       // xyz=world vieworg, w=fbHeight
+} view;
+
 layout(location = 0) out vec2 vBumpTexCoord;
 layout(location = 1) out vec2 vDiffuseTexCoord;
 layout(location = 2) out vec2 vSpecularTexCoord;
@@ -66,6 +74,9 @@ layout(location = 8) out vec2 vDepthAndLocalZ;
 layout(location = 9) out vec3 vShadowWorldNormal;
 layout(location = 10) out vec3 vLocalPos;
 layout(location = 11) flat out uint vDrawIndex;
+
+layout(location = 12) out vec3 vViewDirTangent;
+layout(location = 13) out vec3 vToViewTangent;
 
 vec3 TransformModelVec(vec3 v, vec4 r0, vec4 r1, vec4 r2) {
     return vec3(dot(r0.xyz, v), dot(r1.xyz, v), dot(r2.xyz, v));
@@ -98,16 +109,27 @@ void main() {
             vWorldTangent0 = TransformModelVec(pT0, d.normalRow0, d.normalRow1, d.normalRow2);
             vWorldTangent1 = TransformModelVec(pT1, d.normalRow0, d.normalRow1, d.normalRow2);
         }
-    } else if (isNonOrtho) {
-        vWorldNormal = inNormal;
-        vWorldTangent0 = inTangent0;
-        vWorldTangent1 = inTangent1;
     } else {
-        vWorldNormal = TransformModelVec(inNormal, d.normalRow0, d.normalRow1, d.normalRow2);
-        vWorldTangent0 = TransformModelVec(inTangent0, d.normalRow0, d.normalRow1, d.normalRow2);
-        vWorldTangent1 = TransformModelVec(inTangent1, d.normalRow0, d.normalRow1, d.normalRow2);
+        vWorldNormal = TransformModelVec(inNormal, d.modelRow0, d.modelRow1, d.modelRow2);
+        vWorldTangent0 = TransformModelVec(inTangent0, d.modelRow0, d.modelRow1, d.modelRow2);
+        vWorldTangent1 = TransformModelVec(inTangent1, d.modelRow0, d.modelRow1, d.modelRow2);
     }
     vLocalPos = inPosition;
+
+    // interaction.vert interpolates, in tangent space, the vectors from the vertex
+    // to the light and to the eye, and normalize(toLight) + normalize(toView).
+    // What depends on the light cannot be interpolated for each of them, but
+    //     tangents * (toLocal(light) - position)
+    //   = tangents * (toLocal(eye) - position) + (model * tangents) * (light - eye),
+    // so the pixel gets the very same vector from two parts that do not. Built
+    // per pixel instead, large triangles show highlights the classic pass lacks.
+    vec3 eyeOffset = view.viewOriginFb.xyz - vec3(d.modelRow0.w, d.modelRow1.w, d.modelRow2.w);
+    vec3 toView = vec3(
+        dot(eyeOffset, vec3(d.modelRow0.x, d.modelRow1.x, d.modelRow2.x)),
+        dot(eyeOffset, vec3(d.modelRow0.y, d.modelRow1.y, d.modelRow2.y)),
+        dot(eyeOffset, vec3(d.modelRow0.z, d.modelRow1.z, d.modelRow2.z))) - inPosition;
+    vToViewTangent = vec3(dot(inTangent0, toView), dot(inTangent1, toView), dot(inNormal, toView));
+    vViewDirTangent = vToViewTangent * inversesqrt(max(dot(toView, toView), 1.0e-12));
 
     vec3 rawWorldN = TransformModelVec(inNormal, d.modelRow0, d.modelRow1, d.modelRow2);
     float rawNLenSq = dot(rawWorldN, rawWorldN);

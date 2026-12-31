@@ -663,7 +663,7 @@ idCVar r_shadowMapCharacterSelfShadow( "r_shadowMapCharacterSelfShadow", "0", CV
 idCVar r_shadowMapTranslucentMoments( "r_shadowMapTranslucentMoments", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "accumulate experimental translucent shadow moments for blended casters" );
 idCVar r_shadowMapTranslucentDensity( "r_shadowMapTranslucentDensity", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "density scale applied when resolving translucent shadow moments", 0.0f, 8.0f );
 idCVar r_shadowMapTranslucentMinAlpha( "r_shadowMapTranslucentMinAlpha", "0.02", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "minimum per-stage alpha considered by translucent shadow moments", 0.0f, 1.0f );
-idCVar r_shadowMapCustomGLSLReceiverWrapper( "r_shadowMapCustomGLSLReceiverWrapper", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "allow compatible custom GLSL lighting materials to use stock shadow-map receiver interactions" );
+idCVar r_shadowMapCustomGLSLReceiverWrapper( "r_shadowMapCustomGLSLReceiverWrapper", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "OpenGL: light a surface that has both stock and custom GLSL lighting stages with the stock stages alone where its light is shadow-mapped; 0 = draw the custom stages too, with stencil shadows, as Vulkan always does" );
 idCVar r_shadowMapReport( "r_shadowMapReport", "0", CVAR_RENDERER | CVAR_INTEGER, "shadow-map diagnostics: 0 = off, 1 = per-view summary, 2 = per-light joined planner/ARB2/modern decisions, 3 = verbose receiver-submit decisions", 0, 3, idCmdSystem::ArgCompletion_Integer<0,3> );
 idCVar r_shadowMapReportInterval( "r_shadowMapReportInterval", "30", CVAR_RENDERER | CVAR_INTEGER, "frames between shadow-map diagnostic reports when r_shadowMapReport is enabled", 1, 3600 );
 idCVar r_shadowMapModernStrict( "r_shadowMapModernStrict", "0", CVAR_RENDERER | CVAR_BOOL, "fail-visible modern shadow contract: lights whose descriptor promises shadows but cannot deliver renders black instead of silently unshadowed" );
@@ -1071,7 +1071,7 @@ idCVar cl_gunfov( "cl_gunfov", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | 
 idCVar cl_gunfov_adjust( "cl_gunfov_adjust", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "when cl_gunfov is set, keep weapon FOV aspect-correct across screen ratios" );
 
 idCVar r_ignoreGLErrors( "r_ignoreGLErrors", "1", CVAR_RENDERER | CVAR_BOOL, "ignore GL errors" );
-idCVar r_finish( "r_finish", "0", CVAR_RENDERER | CVAR_BOOL, "force a call to glFinish() every frame" );
+idCVar r_finish( "r_finish", "0", CVAR_RENDERER | CVAR_BOOL, "OpenGL only: force a call to glFinish() every frame" );
 idCVar r_swapInterval( "r_swapInterval", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "controls the platform swap interval / VSync state" );
 idCVar r_vrr( "r_vrr", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "variable refresh rate (G-SYNC / FreeSync / Adaptive-Sync) frame pacing: keeps V-Sync enabled and caps presentation just below the active display refresh rate to avoid tearing and V-Sync latency" );
 idCVar r_lowLatency( "r_lowLatency", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "Vulkan low-latency frame pacing (VK_NV_low_latency2 / VK_AMD_anti_lag): 0 = off, 1 = on (minimise CPU-GPU render queue), 2 = on + boost (also requests higher GPU clocks on NVIDIA Reflex; acts as 1 on AMD Anti-Lag)", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
@@ -1153,7 +1153,7 @@ int R_WindowMultiSamplesForNewDevice( void ) {
 	return r_windowCarriesMultisampling ? r_multiSamples.GetInteger() : 0;
 }
 idCVar r_glCoreProfileFirst( "r_glCoreProfileFirst", "0", CVAR_RENDERER | CVAR_BOOL, "with a forced r_glTier, try core-profile contexts before the compatibility fallback; needed to reach the modern path on drivers that cap compatibility below 3.3 (macOS caps it at 2.1), diagnostic only" );
-idCVar r_vkValidation( "r_vkValidation", "0", CVAR_RENDERER | CVAR_BOOL, "enable Vulkan validation layers for the Vulkan renderer module and rendererVkProbe" );
+idCVar r_vkValidation( "r_vkValidation", "0", CVAR_RENDERER | CVAR_INTEGER, "Vulkan validation layers for the Vulkan renderer module and rendererVkProbe: 0 = off, 1 = the layer's standard checks, 2 = also synchronization, 3 = also thread safety by request; applies when the Vulkan device starts (vid_restart)", 0, 3, idCmdSystem::ArgCompletion_Integer<0,3> );
 idCVar r_vkSampleLocations( "r_vkSampleLocations", "1", CVAR_RENDERER | CVAR_BOOL, "use lower-left standard MSAA locations when supported; read at Vulkan initialization" );
 idCVar r_vkStartupFailure( "r_vkStartupFailure", "0", CVAR_RENDERER | CVAR_INTEGER,
 		"diagnostic Vulkan startup failure: 0 = off, 1 = window, 2 = surface, 3 = swapchain, 4 = renderer resources", 0, 4 );
@@ -1228,6 +1228,7 @@ idCVar r_levelshotSupersample( "r_levelshotSupersample", "1", CVAR_RENDERER | CV
 
 idCVar r_skipSuppress( "r_skipSuppress", "0", CVAR_RENDERER | CVAR_BOOL, "ignore the per-view suppressions" );
 idCVar r_skipPostProcess( "r_skipPostProcess", "0", CVAR_RENDERER | CVAR_BOOL, "skip all post-process renderings" );
+idCVar r_postProcessCaptureOnDemand( "r_postProcessCaptureOnDemand", "1", CVAR_RENDERER | CVAR_BOOL, "copy the view into _currentRender for a post-process pass only when a material in the pass samples it; 0 = copy it for every post-process pass" );
 idCVar r_skipLightScale( "r_skipLightScale", "0", CVAR_RENDERER | CVAR_BOOL, "don't do any post-interaction light scaling, makes things dim on low-dynamic range cards" );
 idCVar r_skipSky( "r_skipSky", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "skip sky rendering" );
 idCVar r_skipInteractions( "r_skipInteractions", "0", CVAR_RENDERER | CVAR_BOOL, "skip all light/surface interaction drawing" );
@@ -6063,8 +6064,6 @@ void GfxInfo_f( const idCmdArgs &args ) {
 	}
 	common->Printf( "CPU: %s\n", Sys_GetProcessorString() );
 
-	const char *active[2] = { "", " (ACTIVE)" };
-
 	common->Printf( "Requested renderer path: %s\n", r_renderer.GetString() );
 	common->Printf( "Active renderer path: %s\n", r_actualRenderer.GetString() );
 	common->Printf( "Requested GL tier: %s\n", r_glTier.GetString() );
@@ -6770,6 +6769,9 @@ void GfxInfo_f( const idCmdArgs &args ) {
 #endif
 	R_ModernClusteredLighting_PrintGfxInfo();
 	R_ModernShadowPlanner_PrintGfxInfo();
+#ifndef OPENQ4_RENDERER_VK_MODULE
+	// OpenGL state. The Vulkan module's memory, swapchain and present mode are
+	// printed above with its device information.
 	{
 		const rendererUploadStats_t &uploadStats = R_RendererUpload_Stats();
 		common->Printf(
@@ -6794,7 +6796,7 @@ void GfxInfo_f( const idCmdArgs &args ) {
 	}
 
 	if ( glConfig.allowARB2Path ) {
-		common->Printf( "ARB2 path ENABLED%s\n", active[tr.backEndRenderer == BE_ARB2] );
+		common->Printf( "ARB2 path ENABLED%s\n", tr.backEndRenderer == BE_ARB2 ? " (ACTIVE)" : "" );
 	} else {
 		common->Printf( "ARB2 path disabled\n" );
 	}
@@ -6853,6 +6855,11 @@ extern	PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT;
 	} else if ( tss ) {
 		common->Printf( "Using two sided stencil\n" );
 	}
+#else
+	if ( r_finish.GetBool() ) {
+		common->Printf( "r_finish has no effect on the Vulkan renderer\n" );
+	}
+#endif
 
 	if ( vertexCache.IsFast() ) {
 		common->Printf( "Vertex cache is fast\n" );
@@ -7559,6 +7566,7 @@ void R_InitCommands( void ) {
 	extern void R_RendererVulkanClusteredInfo_f( const idCmdArgs &args );
 	extern void R_RendererVulkanCheckpoints_f( const idCmdArgs &args );
 	extern void R_RendererVulkanPipelineStats_f( const idCmdArgs &args );
+	extern void R_RendererVulkanParallelRecordBench_f( const idCmdArgs &args );
 	cmdSystem->AddCommand( "rendererPresentTiming", R_RendererVulkanPresentTiming_f,
 			CMD_FL_RENDERER, "when frames reached the display since the last 'rendererPresentTiming reset' (r_vkPresentTiming 1, VK_KHR_present_wait)" );
 	cmdSystem->AddCommand( "rendererVulkanTemporalMotionSelfTest", R_RendererVulkanTemporalMotionSelfTest_f,
@@ -7575,6 +7583,8 @@ void R_InitCommands( void ) {
 			CMD_FL_RENDERER, "report VK_NV_device_diagnostic_checkpoints status, active queue checkpoints and recent breadcrumbs [count]" );
 	cmdSystem->AddCommand( "rendererVulkanPipelineStats", R_RendererVulkanPipelineStats_f,
 			CMD_FL_RENDERER, "report VK_KHR_pipeline_executable_properties shader statistics [filter | dump [filter] | reset]" );
+	cmdSystem->AddCommand( "vkParallelRecordBench", R_RendererVulkanParallelRecordBench_f,
+			CMD_FL_RENDERER, "time Vulkan command recording of this view's own draws against draw and worker counts: <depth,inter,shproj,shpoint|all> [draws,...] [workers,...] [iterations] [json file]" );
 	cmdSystem->AddCommand( "rendererVulkanHDRSelfTest", R_RendererVulkanHDRSelfTest_f,
 			CMD_FL_RENDERER, "test Vulkan floating-point scenes and exposure on the active GPU" );
 	cmdSystem->AddCommand( "rendererVulkanHDRInfo", R_RendererVulkanHDRInfo_f,

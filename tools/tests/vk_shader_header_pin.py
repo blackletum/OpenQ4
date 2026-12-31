@@ -176,7 +176,7 @@ EXTRA_HEADERS = [
         [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
          ("volumetric_inject.frag", "volumetric_inject_projected.frag",
           "volumetric_inject_point.frag", "volumetric_inject_point_split.frag",
-          "volumetric_composite.frag")],
+          "volumetric_composite.frag", "volumetric_depth.frag")],
         "__VK_VOLUMETRIC_SHADERS_SPV_H__",
     ),
     ( SCENE_COMMITTED, SCENE_SHADERS, SCENE_GUARD ),
@@ -220,6 +220,12 @@ EXTRA_HEADERS = [
 LIGHTGRID_BENT_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/lightgrid_bent_spv.h"
 LIGHTGRID_BENT_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders/lightgrid_indirect.frag"]
 LIGHTGRID_BENT_OPTIONS = ["--define", "LIGHTGRID_BENT_NORMAL", "--symbol-prefix", "vk_bent_"]
+
+# The layered point caster for a device that offers Vulkan 1.2's
+# shaderOutputLayer without VK_EXT_shader_viewport_index_layer.
+SHADOW_LAYERED_CORE_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/shadow_layered_core_spv.h"
+SHADOW_LAYERED_CORE_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders/shadow_point_caster_layered.vert"]
+SHADOW_LAYERED_CORE_OPTIONS = ["--target-env", "vulkan1.2", "--symbol-prefix", "vk_core_"]
 
 
 HDR_DOMAIN_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/hdr_domain_spv.h"
@@ -289,6 +295,11 @@ CLUSTERED_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name i
      "clustered_interaction_pbr_hdr.frag")]
 CLUSTERED_OPTIONS = ["--target-env", "vulkan1.2"]
 
+# Every volumetric march of a view in one dispatch (vk_VolumetricCompute.cpp)
+VOLUMETRIC_COMPUTE_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/volumetric_compute_spv.h"
+VOLUMETRIC_COMPUTE_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders/volumetric_march.comp"]
+VOLUMETRIC_COMPUTE_OPTIONS = ["--target-env", "vulkan1.2"]
+
 GPU_DRIVEN_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/gpu_driven_shaders_spv.h"
 GPU_DRIVEN_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
     ("hiz_downsample.comp",
@@ -357,6 +368,8 @@ def main() -> int:
         ok = check_header(committed, shaders, guard) and ok
     ok = check_header(LIGHTGRID_BENT_COMMITTED, LIGHTGRID_BENT_SHADERS,
                       "__VK_LIGHTGRID_BENT_SPV_H__", LIGHTGRID_BENT_OPTIONS) and ok
+    ok = check_header(SHADOW_LAYERED_CORE_COMMITTED, SHADOW_LAYERED_CORE_SHADERS,
+                      "__VK_SHADOW_LAYERED_CORE_SPV_H__", SHADOW_LAYERED_CORE_OPTIONS) and ok
     ok = check_header(HDR_DOMAIN_COMMITTED, HDR_DOMAIN_SHADERS,
                       "__VK_HDR_DOMAIN_SPV_H__", HDR_DOMAIN_OPTIONS) and ok
     ok = check_header(PBR_BLEND_COMMITTED, PBR_BLEND_SHADERS,
@@ -369,6 +382,8 @@ def main() -> int:
                       "__VK_RT_SHADERS_SPV_H__", RT_OPTIONS) and ok
     ok = check_header(CLUSTERED_COMMITTED, CLUSTERED_SHADERS,
                       "__VK_CLUSTERED_SHADERS_SPV_H__", CLUSTERED_OPTIONS) and ok
+    ok = check_header(VOLUMETRIC_COMPUTE_COMMITTED, VOLUMETRIC_COMPUTE_SHADERS,
+                      "__VK_VOLUMETRIC_COMPUTE_SPV_H__", VOLUMETRIC_COMPUTE_OPTIONS) and ok
     ok = check_header(GPU_DRIVEN_COMMITTED, GPU_DRIVEN_SHADERS,
                       "__VK_GPU_DRIVEN_SHADERS_SPV_H__", GPU_DRIVEN_OPTIONS) and ok
     if not ok:

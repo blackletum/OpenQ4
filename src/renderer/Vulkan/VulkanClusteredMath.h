@@ -32,7 +32,7 @@ static const uint32_t VK_CLUSTERED_COMPUTE_WORKGROUP_SIZE = 64u;
 
 static const uint32_t VK_CLUSTERED_MAX_LIGHTS = 256u;
 static const uint32_t VK_CLUSTERED_MASK_WORDS = VK_CLUSTERED_MAX_LIGHTS / 32u; // 8
-static const uint32_t VK_CLUSTERED_MAX_SHADOWS = 256u;
+static const uint32_t VK_CLUSTERED_MAX_SHADOWS = 128u;	// as many as a uniform block holds; further lights go to the classic pass
 static const uint32_t VK_CLUSTERED_MAX_VIEWS_PER_FRAME = 8u;
 static const uint32_t VK_CLUSTERED_MAX_DRAWS_PER_SLOT = 8192u;
 
@@ -64,6 +64,22 @@ static const uint32_t VK_CLUSTERED_SPEC_MOMENTS = 1u << 2;
 static const uint32_t VK_CLUSTERED_SPEC_CONTACT_SHADOWS = 1u << 3;
 static const uint32_t VK_CLUSTERED_SPEC_EXTRAS = 1u << 4;
 static const uint32_t VK_CLUSTERED_SPEC_USE_SUBGROUP = 1u << 5;
+static const uint32_t VK_CLUSTERED_SPEC_DISCARD_UNLIT = 1u << 6;
+static const uint32_t VK_CLUSTERED_SPEC_LIGHT_SHAPING = 1u << 7;		// skin or cel bands, which bend the light and need its parts apart
+static const uint32_t VK_CLUSTERED_SPEC_PASS_ROUNDING = 1u << 8;	// round each light as its own draw into 8 bits would
+
+// Projected shadow filters one draw can need (constant_id = 1). A draw whose
+// maps all use one filter compiles only that filter.
+static const uint32_t VK_CLUSTERED_PROJ_FILTER_POISSON = 0u;	// hardware compare, no union map
+static const uint32_t VK_CLUSTERED_PROJ_FILTER_PCSS9 = 1u;		// PCSS, 9 taps, no union map
+static const uint32_t VK_CLUSTERED_PROJ_FILTER_PCSS13 = 2u;		// PCSS, 13 taps or a union map
+static const uint32_t VK_CLUSTERED_PROJ_FILTER_GENERAL = 3u;	// every filter
+
+// Point shadow filters (constant_id = 2).
+static const uint32_t VK_CLUSTERED_POINT_FILTER_GRID = 0u;		// 9-tap hardware grid
+static const uint32_t VK_CLUSTERED_POINT_FILTER_GENERAL = 1u;	// every filter
+static const uint32_t VK_CLUSTERED_POINT_FILTER_DISC13 = 2u;	// 13-tap disc, hardware compare
+static const uint32_t VK_CLUSTERED_POINT_FILTER_RING5 = 3u;		// 5-tap ring, hardware compare
 
 // Per-draw flags packed into vkClusteredDrawGpu_t::flagsAndMeta[0] and vkClusteredPush_t::drawFlags
 static const uint32_t VK_CLUSTERED_DRAW_FLAG_PBR = 1u << 0;
@@ -201,6 +217,8 @@ struct vkClusteredPush_t {
 	uint32_t	pad1;
 };
 static_assert( sizeof( vkClusteredPush_t ) == 80u, "vkClusteredPush_t fits 128B Vulkan floor" );
+static_assert( VK_CLUSTERED_MAX_LIGHTS * sizeof( vkClusteredLightGpu_t ) <= 65536u, "the light records fit a uniform block" );
+static_assert( VK_CLUSTERED_MAX_SHADOWS * sizeof( vkClusteredShadowGpu_t ) <= 65536u, "the shadow records fit a uniform block" );
 
 // ---------------------------------------------------------------------------
 // Pure CPU math helpers mirroring clustered_light_bin.comp & vertex shaders
@@ -423,6 +441,21 @@ static inline void VK_Clustered_SliceDepthRange( uint32_t sz, uint32_t sliceCoun
 	outFar = n * std::pow( ratio, static_cast<float>( sz + 1u ) * invSlices );
 }
 
+// The depth span the logarithmic slices divide, from the farthest light and the
+// farthest lit surface of the view. A sun reaches far beyond anything on screen
+// and must not stretch the slices to it. Nothing lit may lie beyond the span,
+// because the boxes of the last slice end there; both limits guarantee that.
+// Slice 0 starts at the eye, whatever the near end is: what lies nearer than 16
+// units is mostly the weapon, which does not use the clusters.
+static inline void VK_Clustered_ChooseDepthSpan( float farthestLight, float farthestSurface,
+		float &outNear, float &outFar ) {
+	float f = ( farthestSurface < farthestLight ) ? farthestSurface : farthestLight;
+	if ( !( f > 512.0f ) ) { f = 512.0f; }
+	if ( f > 32768.0f ) { f = 32768.0f; }
+	outNear = 16.0f;
+	outFar = f;
+}
+
 // Compute the tight eye-space AABB [outMin, outMax] of frustum cluster (tx, ty, sz).
 // projParams = { P[0], P[5], P[8], P[9] }. Handles negative/mirrored P[0]/P[5].
 static inline void VK_Clustered_ComputeClusterEyeAABB( uint32_t tx, uint32_t ty, uint32_t sz,
@@ -537,6 +570,145 @@ static inline void VK_Clustered_ComputeScissorTileBounds( int scX1, int scY1, in
 	outTileMinMax[ 1 ] = minTy;
 	outTileMinMax[ 2 ] = maxTx;
 	outTileMinMax[ 3 ] = maxTy;
+}
+
+// ---------------------------------------------------------------------------
+// Per-surface link bounds and shadow filter choice
+// ---------------------------------------------------------------------------
+
+// The screen area and depth range one surface can receive light in, collected
+// from the light-surface pairs the front end linked. The classic path draws
+// each pair inside its own scissor and depth bounds; the single clustered draw
+// gets the union, because every pixel outside it only ever added zero.
+struct vkClusteredLinkBounds_t {
+	int		rect[ 4 ];		// inclusive x1, y1, x2, y2 relative to the viewport
+	float	depthMin;
+	float	depthMax;
+	bool	wholeSurface;	// a pair without a scissor of its own
+	bool	depthUsable;	// every light so far had a depth range
+	int		count;
+};
+
+static inline void VK_Clustered_LinkBoundsAdd( vkClusteredLinkBounds_t &b,
+		int x1, int y1, int x2, int y2, float depthMin, float depthMax ) {
+	const bool empty = x1 > x2 || y1 > y2;
+	const bool hasDepth = depthMin < depthMax;
+	if ( b.count == 0 ) {
+		b.rect[ 0 ] = x1; b.rect[ 1 ] = y1; b.rect[ 2 ] = x2; b.rect[ 3 ] = y2;
+		b.depthMin = depthMin;
+		b.depthMax = depthMax;
+		b.wholeSurface = empty;
+		b.depthUsable = hasDepth;
+		b.count = 1;
+		return;
+	}
+	++b.count;
+	if ( empty ) {
+		b.wholeSurface = true;
+	} else if ( !b.wholeSurface ) {
+		if ( x1 < b.rect[ 0 ] ) { b.rect[ 0 ] = x1; }
+		if ( y1 < b.rect[ 1 ] ) { b.rect[ 1 ] = y1; }
+		if ( x2 > b.rect[ 2 ] ) { b.rect[ 2 ] = x2; }
+		if ( y2 > b.rect[ 3 ] ) { b.rect[ 3 ] = y2; }
+	}
+	if ( !hasDepth ) {
+		b.depthUsable = false;
+	} else if ( b.depthUsable ) {
+		if ( depthMin < b.depthMin ) { b.depthMin = depthMin; }
+		if ( depthMax > b.depthMax ) { b.depthMax = depthMax; }
+	}
+}
+
+// Narrows an inclusive surface scissor to the link union. False when nothing
+// of the surface can receive light, so the draw can be left out.
+static inline bool VK_Clustered_LinkBoundsNarrow( const vkClusteredLinkBounds_t &b, int rect[ 4 ] ) {
+	if ( b.count == 0 || b.wholeSurface ) {
+		return true;
+	}
+	if ( b.rect[ 0 ] > rect[ 0 ] ) { rect[ 0 ] = b.rect[ 0 ]; }
+	if ( b.rect[ 1 ] > rect[ 1 ] ) { rect[ 1 ] = b.rect[ 1 ]; }
+	if ( b.rect[ 2 ] < rect[ 2 ] ) { rect[ 2 ] = b.rect[ 2 ]; }
+	if ( b.rect[ 3 ] < rect[ 3 ] ) { rect[ 3 ] = b.rect[ 3 ]; }
+	return rect[ 0 ] <= rect[ 2 ] && rect[ 1 ] <= rect[ 3 ];
+}
+
+// Pixels of an inclusive rectangle inside another; zero when they are apart.
+static inline float VK_Clustered_SharedPixels( const int rect[ 4 ], int x1, int y1, int x2, int y2 ) {
+	const int left = x1 > rect[ 0 ] ? x1 : rect[ 0 ];
+	const int bottom = y1 > rect[ 1 ] ? y1 : rect[ 1 ];
+	const int right = x2 < rect[ 2 ] ? x2 : rect[ 2 ];
+	const int top = y2 < rect[ 3 ] ? y2 : rect[ 3 ];
+	if ( left > right || bottom > top ) {
+		return 0.0f;
+	}
+	return static_cast<float>( right - left + 1 ) * static_cast<float>( top - bottom + 1 );
+}
+
+// The depth bounds the interaction passes use for a light depth range: padded a
+// little, clamped, and left off when they would keep everything.
+static inline bool VK_Clustered_InteractionDepthBounds( float zmin, float zmax,
+		float &outMin, float &outMax ) {
+	if ( !( zmin < zmax ) ) {
+		return false;
+	}
+	float lo = zmin - 1.0e-4f;
+	float hi = zmax + 1.0e-4f;
+	if ( lo < 0.0f ) { lo = 0.0f; }
+	if ( lo > 1.0f ) { lo = 1.0f; }
+	if ( hi < lo ) { hi = lo; }
+	if ( hi > 1.0f ) { hi = 1.0f; }
+	if ( !( lo < hi ) || ( lo <= 0.0f && hi >= 1.0f ) ) {
+		return false;
+	}
+	outMin = lo;
+	outMax = hi;
+	return true;
+}
+
+// What one shadow record needs from the fragment shader.
+struct vkClusteredShadowTraits_t {
+	uint32_t	kind;			// VK_CLUSTERED_SHADOW_KIND_*
+	uint32_t	filter;			// VK_CLUSTERED_PROJ_FILTER_* or VK_CLUSTERED_POINT_FILTER_*
+	bool		moments;
+};
+
+// The point filter a set of point shadow settings needs. The specialized
+// kernels are the general shader's own, with its tests decided beforehand.
+static inline uint32_t VK_Clustered_ClassifyPointFilter( bool hardwareCompare, float radius,
+		float taps, float mode, float texelScale ) {
+	if ( !hardwareCompare || !( radius > 0.0f ) || !( texelScale > 0.0f ) || mode > 1.5f || taps <= 1.0f ) {
+		return VK_CLUSTERED_POINT_FILTER_GENERAL;
+	}
+	if ( mode < 0.5f && taps > 5.0f && taps <= 9.0f && std::fabs( radius - 1.0f ) < 0.01f ) {
+		return VK_CLUSTERED_POINT_FILTER_GRID;
+	}
+	if ( taps > 9.0f ) {
+		return VK_CLUSTERED_POINT_FILTER_DISC13;
+	}
+	return taps <= 5.0f ? VK_CLUSTERED_POINT_FILTER_RING5 : VK_CLUSTERED_POINT_FILTER_GENERAL;
+}
+
+// The least general filter that still draws every record seen so far. 'seen' is
+// a bit mask of filters; zero means no record of that kind.
+static inline uint32_t VK_Clustered_ResolveProjFilter( uint32_t seen ) {
+	if ( seen == 0u || seen == ( 1u << VK_CLUSTERED_PROJ_FILTER_POISSON ) ) {
+		return VK_CLUSTERED_PROJ_FILTER_POISSON;
+	}
+	if ( ( seen & ( 1u << VK_CLUSTERED_PROJ_FILTER_GENERAL ) ) != 0u
+			|| ( seen & ( 1u << VK_CLUSTERED_PROJ_FILTER_POISSON ) ) != 0u ) {
+		return VK_CLUSTERED_PROJ_FILTER_GENERAL;
+	}
+	return ( seen & ( 1u << VK_CLUSTERED_PROJ_FILTER_PCSS13 ) ) != 0u
+			? VK_CLUSTERED_PROJ_FILTER_PCSS13 : VK_CLUSTERED_PROJ_FILTER_PCSS9;
+}
+
+static inline uint32_t VK_Clustered_ResolvePointFilter( uint32_t seen ) {
+	for ( uint32_t filter = 0u; filter < 4u; ++filter ) {
+		if ( seen == ( 1u << filter ) ) {
+			return filter;
+		}
+	}
+	return seen == 0u ? VK_CLUSTERED_POINT_FILTER_GRID : VK_CLUSTERED_POINT_FILTER_GENERAL;
 }
 
 #endif /* !__VULKAN_CLUSTERED_MATH_H__ */

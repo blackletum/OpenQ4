@@ -6,6 +6,9 @@
 #include <vector>
 
 vkGLSLProgramFamily_t VK_MaterialPrograms_NativeFamily( const char *program );
+// The same answer from the stage itself once R_ValidateGLSLProgram has filled
+// it in for the current sources: no lock and no name lookup.
+vkGLSLProgramFamily_t VK_MaterialPrograms_StageFamily( const newShaderStage_t *stage );
 vkMaterialProgramFamily_t VK_MaterialPrograms_NativeARBFamily( const char *fileName );
 bool VK_MaterialPrograms_Validate( const newShaderStage_t *stage );
 bool VK_MaterialPrograms_NeedsStencil( const idMaterial *material, const float *registers );

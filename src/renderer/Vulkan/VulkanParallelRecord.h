@@ -44,6 +44,10 @@ struct vkParallelBucketRange_t {
 
 struct vkParallelRecordStats_t {
 	uint64_t	passesRecorded[ VK_PARALLEL_PASS_KIND_COUNT ];
+	// microseconds on the calling thread: waking the workers until the last one
+	// is done, then the scope change and vkCmdExecuteCommands
+	uint64_t	recordUs[ VK_PARALLEL_PASS_KIND_COUNT ];
+	uint64_t	executeUs[ VK_PARALLEL_PASS_KIND_COUNT ];
 	uint64_t	secondaryCmdsRecorded;
 	uint64_t	secondaryDrawsRecorded;
 	uint64_t	fallbacksCapacity;

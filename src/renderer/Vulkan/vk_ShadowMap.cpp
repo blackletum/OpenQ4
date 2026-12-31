@@ -63,6 +63,7 @@
 
 #include "../tr_local.h"
 #include "../MaterialLightingHelpers.h"
+#include "../RendererMetrics.h"
 #include <atomic>
 #include <chrono>
 #include "../RenderWorld_local.h"
@@ -96,6 +97,7 @@
 #include "VulkanShadowTiming.h"
 #include "VulkanGpuFrameTiming.h"
 #include "vk_ShadowMap.h"
+#include "vk_ParallelRecordBench.h"
 
 static idCVar r_vkShadowFullAtlasClear( "r_vkShadowFullAtlasClear", "0", CVAR_RENDERER | CVAR_BOOL,
 	"clear unused projected shadow atlas space as a validation reference" );
@@ -388,6 +390,10 @@ typedef struct vkShadowMapState_s {
 	int					mappedUsedMsec;
 	int					projectedUsedMsec;
 	int					pointUsedMsec;
+	// frameSerial when the atlas was given back, 0 for never. Until the frames
+	// in flight then are done, their descriptor sets may not be written again.
+	unsigned int		atlasReleasedSerial;
+	int					frameBeganMsec;			// Sys_Milliseconds of the last VK_ShadowMap_BeginFrame
 
 	// r_shadowMapTranslucentMoments: the moment atlas (one RGBA16F image per
 	// color channel) and the cleared 1x1 placeholder that stands in for it.
@@ -747,11 +753,19 @@ void VK_ShadowMap_AbandonPreparedLights( void ) {
 Resources
 ====================
 */
-static void VK_ShadowMap_DestroyComposeTiles( void ) {
+// Destroying a whole class of shadow memory: outright with the device idle, or
+// deferred. As in VK_ShadowMap_DestroyPointCube, deferring covers the images
+// and views; the caller answers for no pending frame binding the sets.
+static void VK_ShadowMap_DestroyComposeTiles( bool deferDestroy ) {
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
 		for ( int i = 0 ; i < VK_SHADOW_MAX_COMPOSE_TILES ; i++ ) {
 			vkProjectedComposeTile_t &tile = vkShadow.composeTiles[ i ];
 			VK_Exec_FreeShadowCubeSets( tile.sets );
+			if ( deferDestroy ) {
+				VK_Device_DeferDestroy( tile.image, tile.attachmentView, VK_NULL_HANDLE,
+						tile.allocation, tile.sampleView );
+				continue;
+			}
 			if ( tile.sampleView != VK_NULL_HANDLE ) {
 				vkDestroyImageView( vkCtx.device, tile.sampleView, NULL );
 			}
@@ -766,10 +780,9 @@ static void VK_ShadowMap_DestroyComposeTiles( void ) {
 	memset( vkShadow.composeTiles, 0, sizeof( vkShadow.composeTiles ) );
 }
 
-// The device is idle whenever the atlas goes (VK_ShadowMap_DestroyAtlas), so
-// images, views and the records' descriptor sets are released outright.
-static void VK_ShadowMap_DestroyProjectedCaches( void ) {
-	VK_ShadowMap_DestroyComposeTiles();
+// Goes with the atlas (VK_ShadowMap_DestroyAtlas), or on its own.
+static void VK_ShadowMap_DestroyProjectedCaches( bool deferDestroy = false ) {
+	VK_ShadowMap_DestroyComposeTiles( deferDestroy );
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
 		for ( int i = 0 ; i < VK_SHADOW_MAX_CACHE_SLOTS ; i++ ) {
 			vkProjectedShadowCacheEntry_t &entry =
@@ -777,6 +790,10 @@ static void VK_ShadowMap_DestroyProjectedCaches( void ) {
 			// a record keeps its sets while its image is retired, so they are
 			// released whether or not it holds one now
 			VK_Exec_FreeShadowCubeSets( entry.sets );
+			if ( deferDestroy ) {
+				VK_Device_DeferDestroy( entry.image, entry.sampleView, VK_NULL_HANDLE, entry.allocation );
+				continue;
+			}
 			if ( entry.sampleView != VK_NULL_HANDLE ) {
 				vkDestroyImageView( vkCtx.device, entry.sampleView, NULL );
 			}
@@ -790,13 +807,21 @@ static void VK_ShadowMap_DestroyProjectedCaches( void ) {
 			sizeof( vkShadow.projectedCache ) );
 }
 
-static void VK_ShadowMap_DestroyAtlas( void ) {
+static void VK_ShadowMap_DestroyAtlas( bool deferDestroy = false ) {
 	// Reset class resource truth when the atlas disappears: the front-end
 	// elision gate must see false again until the resources prove out.
 	vkShadowProjectedResourcesOkGeneration = -1;
-	VK_ShadowMap_DestroyProjectedCaches();
+	VK_ShadowMap_DestroyProjectedCaches( deferDestroy );
 	if ( vkCtx.device == VK_NULL_HANDLE ) {
 		return;
+	}
+	if ( deferDestroy ) {
+		VK_Device_DeferDestroy( vkShadow.atlasImage, vkShadow.atlasAttachmentView, VK_NULL_HANDLE,
+				vkShadow.atlasAllocation, vkShadow.atlasSampleView );
+		vkShadow.atlasImage = VK_NULL_HANDLE;
+		vkShadow.atlasAttachmentView = VK_NULL_HANDLE;
+		vkShadow.atlasSampleView = VK_NULL_HANDLE;
+		vkShadow.atlasAllocation = NULL;
 	}
 	if ( vkShadow.atlasSampleView != VK_NULL_HANDLE ) {
 		vkDestroyImageView( vkCtx.device, vkShadow.atlasSampleView, NULL );
@@ -845,23 +870,23 @@ static void VK_ShadowMap_DestroyPointCube( vkPointShadowCube_t &cube, bool defer
 	memset( &cube, 0, sizeof( cube ) );
 }
 
-static void VK_ShadowMap_DestroyPointCaches( void ) {
+static void VK_ShadowMap_DestroyPointCaches( bool deferDestroy ) {
 	for ( int i = 0 ; i < VK_SHADOW_MAX_CACHE_SLOTS ; i++ ) {
-		VK_ShadowMap_DestroyPointCube( vkShadow.pointCache[ i ].cube, false );
+		VK_ShadowMap_DestroyPointCube( vkShadow.pointCache[ i ].cube, deferDestroy );
 		memset( &vkShadow.pointCache[ i ], 0,
 				sizeof( vkShadow.pointCache[ i ] ) );
 	}
 }
 
-static void VK_ShadowMap_DestroyPointCubes( void ) {
+static void VK_ShadowMap_DestroyPointCubes( bool deferDestroy = false ) {
 	vkShadowPointResourcesOkGeneration = -1;
 	if ( vkCtx.device == VK_NULL_HANDLE ) {
 		return;
 	}
 	for ( int i = 0 ; i < VK_SHADOW_MAX_POINT_CUBES ; i++ ) {
-		VK_ShadowMap_DestroyPointCube( vkShadow.pointCubes[ i ], false );
+		VK_ShadowMap_DestroyPointCube( vkShadow.pointCubes[ i ], deferDestroy );
 	}
-	VK_ShadowMap_DestroyPointCaches();
+	VK_ShadowMap_DestroyPointCaches( deferDestroy );
 	vkShadow.pointCubeFaceSize = 0;
 }
 
@@ -1333,7 +1358,7 @@ static void VK_ShadowMap_UpdateMomentAtlas( void ) {
 	VK_Device_FlushUploadBatch();
 	VK_Device_WaitUploadBatch();
 	{
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "shadow moment atlas" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow moment atlas idle wait" );
 			return;
@@ -1353,7 +1378,7 @@ static void VK_ShadowMap_UpdateMomentAtlas( void ) {
 				VK_Device_FlushUploadBatch();
 				VK_Device_WaitUploadBatch();
 				{
-					const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+					const VkResult waited = VK_Device_WaitIdle( "shadow moment atlas rollback" );
 					if ( waited != VK_SUCCESS ) {
 						VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow moment atlas rollback idle wait" );
 					}
@@ -1492,67 +1517,167 @@ static void VK_ShadowMap_TrimComposeTiles( void ) {
 
 static double VK_ShadowMap_ResidentBytes( void );
 
-// Shadow memory no view has used for half a minute goes back to the driver.
-// Nothing else ever released it short of a size change or a video restart:
-// stepping from Quality to Enhanced, which draws point shadows as stencil
-// volumes, left the point cube cache resident (up to 384 MiB at the default 64
-// slots of 512 cubes) on the tier meant for weaker cards, and r_useShadowMap 0
-// left the atlas and every resident tile behind it. A class that comes back
-// into use is created again as on first use. Called between frames with no
-// command buffer recording; the device is idled first, as for a resize.
+// Shadow memory no view has used for half a minute goes back to the driver, if
+// something else needs it or the settings turned its class off. Nothing else
+// ever released it short of a size change or a video restart: stepping from
+// Quality to Enhanced, which draws point shadows as stencil volumes, left the
+// point cube cache resident (up to 384 MiB at the default 64 slots of 512 cubes)
+// on the tier meant for weaker cards, and r_useShadowMap 0 left the atlas and
+// every resident tile behind it. With memory to spare it stays: a class that
+// comes back into use is created again inside a frame of play. Called between
+// frames with no command buffer recording. Frames in flight may still name the
+// atlas or a cube, so the images go when those are done; the device is not idled.
 static const int VK_SHADOW_IDLE_RELEASE_MSEC = 30000;
 
-static void VK_ShadowMap_ReleaseIdleResources( void ) {
-	const int now = Sys_Milliseconds();
-	bool havePointCubes = false;
-	for ( int i = 0 ; i < VK_SHADOW_MAX_POINT_CUBES && !havePointCubes ; i++ ) {
-		havePointCubes = vkShadow.pointCubes[ i ].image != VK_NULL_HANDLE;
+static idCVar r_vkShadowIdleRelease( "r_vkShadowIdleRelease", "1", CVAR_RENDERER | CVAR_INTEGER,
+	"Vulkan shadow map memory that no view has used for 30 seconds: 0 = keep it, 1 = give it back when video memory runs short or the settings no longer use it, 2 = always give it back", 0, 2 );
+
+static bool VK_ShadowMap_VideoMemoryIsShort( void ) {
+	VkDeviceSize usage = 0, limit = 0, budget = 0;
+	bool explicitLimit = false;
+	if ( !VK_Image_GetDeviceLocalBudget( usage, limit, budget, explicitLimit ) ) {
+		return true;	// unknown: weaker cards need it back more than stronger ones need it kept
 	}
-	bool haveProjectedTiles = false;
+	return usage > ( explicitLimit ? Min( limit, budget ) : budget ) / 20 * 17;	// 85%
+}
+
+static bool VK_ShadowMap_HavePointCubes( void ) {
+	for ( int i = 0 ; i < VK_SHADOW_MAX_POINT_CUBES ; i++ ) {
+		if ( vkShadow.pointCubes[ i ].image != VK_NULL_HANDLE ) {
+			return true;
+		}
+	}
 	for ( int i = 0 ; i < VK_SHADOW_MAX_CACHE_SLOTS ; i++ ) {
-		havePointCubes = havePointCubes || vkShadow.pointCache[ i ].cube.image != VK_NULL_HANDLE;
-		haveProjectedTiles = haveProjectedTiles || vkShadow.projectedCache[ i ].image != VK_NULL_HANDLE;
+		if ( vkShadow.pointCache[ i ].cube.image != VK_NULL_HANDLE ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool VK_ShadowMap_HaveProjectedTiles( void ) {
+	for ( int i = 0 ; i < VK_SHADOW_MAX_CACHE_SLOTS ; i++ ) {
+		if ( vkShadow.projectedCache[ i ].image != VK_NULL_HANDLE ) {
+			return true;
+		}
 	}
 	// compose tiles go with the projected caches (VK_ShadowMap_DestroyProjectedCaches)
 	for ( int i = 0 ; i < VK_SHADOW_MAX_COMPOSE_TILES ; i++ ) {
-		haveProjectedTiles = haveProjectedTiles || vkShadow.composeTiles[ i ].image != VK_NULL_HANDLE;
+		if ( vkShadow.composeTiles[ i ].image != VK_NULL_HANDLE ) {
+			return true;
+		}
 	}
-	const bool releasePoint = havePointCubes
-			&& now - vkShadow.pointUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC;
-	const bool releaseAtlas = vkShadow.atlasImage != VK_NULL_HANDLE
-			&& now - vkShadow.mappedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC;
-	// the atlas takes the resident tiles with it
-	const bool releaseProjected = !releaseAtlas && haveProjectedTiles
-			&& now - vkShadow.projectedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC;
-	if ( !releasePoint && !releaseAtlas && !releaseProjected ) {
+	return false;
+}
+
+static void VK_ShadowMap_ReleaseIdleResources( int now, int sinceLastFrame ) {
+	const int mode = r_vkShadowIdleRelease.GetInteger();
+	// The budget is a driver query and half a minute is no precise deadline.
+	// After a pause the last frame may be the one that used the memory, and it
+	// may still be in flight with the descriptor sets that are freed at once.
+	if ( mode == 0 || ( vkShadow.frameSerial % 30 ) != 0 || sinceLastFrame > 1000 ) {
 		return;
 	}
+	const bool pointIdle = now - vkShadow.pointUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC && VK_ShadowMap_HavePointCubes();
+	const bool atlasIdle = now - vkShadow.mappedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC && vkShadow.atlasImage != VK_NULL_HANDLE;
+	const bool tilesIdle = now - vkShadow.projectedUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC && VK_ShadowMap_HaveProjectedTiles();
+	if ( !pointIdle && !atlasIdle && !tilesIdle ) {
+		return;
+	}
+	const bool wanted = r_useShadowMap.GetBool() && r_shadows.GetBool();
+	const bool needed = mode == 2 || !wanted || VK_ShadowMap_VideoMemoryIsShort();
 	const double before = VK_ShadowMap_ResidentBytes();
-	const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
-	if ( waited != VK_SUCCESS ) {
-		VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow idle release wait" );
-		return;
-	}
-	if ( releasePoint ) {
-		VK_ShadowMap_DestroyPointCubes();
+	const char *released;
+	// one class at a time: each may be hundreds of megabytes to free
+	if ( pointIdle && ( needed || !r_shadowMapPointLights.GetBool() ) ) {
+		released = "point cubes";
+		VK_ShadowMap_DestroyPointCubes( true );
 		vkShadow.pointCubeFaceSize = 0;
 		vkShadow.pointCubesUsed = 0;
 		vkShadow.pointCubesPeakFrame = 0;
 		vkShadow.pointCubesPeakRecent[ 0 ] = 0;
 		vkShadow.pointCubesPeakRecent[ 1 ] = 0;
-	}
-	if ( releaseAtlas ) {
+	} else if ( atlasIdle && needed ) {
+		released = "atlas and projected tiles";	// the atlas takes the resident tiles with it
 		VK_Exec_UpdateShadowAtlasDescriptors( VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE );
-		VK_ShadowMap_DestroyAtlas();
-	} else if ( releaseProjected ) {
-		VK_ShadowMap_DestroyProjectedCaches();
+		VK_ShadowMap_DestroyAtlas( true );
+		vkShadow.atlasReleasedSerial = vkShadow.frameSerial;
+	} else if ( tilesIdle && needed ) {
+		released = "projected tiles";
+		VK_ShadowMap_DestroyProjectedCaches( true );
+	} else {
+		return;
 	}
-	common->Printf( "Vulkan: released idle shadow memory (%s%s%s): %.1f MiB resident, was %.1f\n",
-			releasePoint ? "point cubes" : "",
-			releasePoint && ( releaseAtlas || releaseProjected ) ? ", " : "",
-			releaseAtlas ? "atlas and projected tiles" : ( releaseProjected ? "projected tiles" : "" ),
-			VK_ShadowMap_ResidentBytes() / ( 1024.0 * 1024.0 ),
-			before / ( 1024.0 * 1024.0 ) );
+	common->Printf( "Vulkan: released idle shadow memory (%s): %.1f MiB resident, was %.1f\n", released,
+			VK_ShadowMap_ResidentBytes() / ( 1024.0 * 1024.0 ), before / ( 1024.0 * 1024.0 ) );
+}
+
+static idCVar r_vkShadowCubeBlockMegs( "r_vkShadowCubeBlockMegs", "0", CVAR_RENDERER | CVAR_INTEGER,
+	"video memory in MiB asked of the driver at a time for point shadow maps, which then share it; 0 = every one has memory of its own", 0, 256 );
+
+// The driver prefers memory of its own for each depth image. But most lights
+// that come into view need a cube, and one request in about fifty took the
+// driver 36 to 54 ms. From a pool of large blocks there are few requests.
+// Outlives vkShadow: destroyed cubes may still wait for their frame.
+static VmaPool vkShadowCubePool = VK_NULL_HANDLE;
+static VkDeviceSize vkShadowCubePoolBlockBytes = 0;
+
+static double VK_ShadowMap_DepthBytesPerPixel( void );
+
+static VmaPool VK_ShadowMap_CubePool( const VkImageCreateInfo &image, const VmaAllocationCreateInfo &allocation ) {
+	const VkDeviceSize blockBytes = static_cast<VkDeviceSize>( r_vkShadowCubeBlockMegs.GetInteger() ) << 20;
+	const VkDeviceSize cubeBytes = static_cast<VkDeviceSize>( static_cast<double>( image.extent.width )
+			* image.extent.height * image.arrayLayers * VK_ShadowMap_DepthBytesPerPixel() );
+	// a block that holds one cube saves nothing
+	if ( blockBytes == 0 || cubeBytes * 2 > ( vkShadowCubePool != VK_NULL_HANDLE ? vkShadowCubePoolBlockBytes : blockBytes ) ) {
+		return VK_NULL_HANDLE;
+	}
+	if ( vkShadowCubePool == VK_NULL_HANDLE ) {
+		VmaPoolCreateInfo info;
+		memset( &info, 0, sizeof( info ) );
+		info.blockSize = blockBytes;
+		info.priority = 0.5f;
+		if ( vmaFindMemoryTypeIndexForImageInfo( vkCtx.allocator, &image, &allocation, &info.memoryTypeIndex ) != VK_SUCCESS
+				|| vmaCreatePool( vkCtx.allocator, &info, &vkShadowCubePool ) != VK_SUCCESS ) {
+			vkShadowCubePool = VK_NULL_HANDLE;
+			return VK_NULL_HANDLE;
+		}
+		vkShadowCubePoolBlockBytes = blockBytes;
+	}
+	return vkShadowCubePool;
+}
+
+// What the pool holds beyond its cubes.
+static double VK_ShadowMap_CubePoolSpareBytes( void ) {
+	if ( vkShadowCubePool == VK_NULL_HANDLE ) {
+		return 0.0;
+	}
+	VmaStatistics stats;
+	vmaGetPoolStatistics( vkCtx.allocator, vkShadowCubePool, &stats );
+	return static_cast<double>( stats.blockBytes - stats.allocationBytes );
+}
+
+// Also for the device's shutdown, once every deferred destroy is done.
+void VK_ShadowMap_DestroyCubePoolIfEmpty( void ) {
+	if ( vkShadowCubePool == VK_NULL_HANDLE ) {
+		return;
+	}
+	VmaStatistics stats;
+	vmaGetPoolStatistics( vkCtx.allocator, vkShadowCubePool, &stats );
+	if ( stats.allocationCount == 0 ) {
+		vmaDestroyPool( vkCtx.allocator, vkShadowCubePool );
+		vkShadowCubePool = VK_NULL_HANDLE;
+	}
+}
+
+// The pool keeps one empty block, which goes when no light has needed a cube for
+// as long as the other shadow memory is kept, or video memory is short.
+static void VK_ShadowMap_TrimCubePool( int now ) {
+	if ( vkShadowCubePool != VK_NULL_HANDLE && ( vkShadow.frameSerial % 30 ) == 0 && r_vkShadowIdleRelease.GetInteger() != 0
+			&& !VK_ShadowMap_HavePointCubes()
+			&& ( now - vkShadow.pointUsedMsec > VK_SHADOW_IDLE_RELEASE_MSEC || VK_ShadowMap_VideoMemoryIsShort() ) ) {
+		VK_ShadowMap_DestroyCubePoolIfEmpty();
+	}
 }
 
 static void VK_ShadowMap_PublishLiveVramSample( void ) {
@@ -1582,9 +1707,13 @@ void VK_ShadowMap_BeginFrame( void ) {
 	if ( vkCtx.device == VK_NULL_HANDLE || VK_GuiExecutor_FrameIsOpen() ) {
 		return;
 	}
+	const int now = Sys_Milliseconds();
+	const int sinceLastFrame = now - vkShadow.frameBeganMsec;
+	vkShadow.frameBeganMsec = now;
 	VK_ShadowMap_PublishLiveVramSample();
 	VK_ShadowMap_TrimScratchCubes();
 	VK_ShadowMap_TrimComposeTiles();
+	VK_ShadowMap_TrimCubePool( now );
 	VK_ShadowMap_UpdateMomentAtlas();
 	vkShadow.scratchSizesMixed = false;
 	vkShadow.scratchSizesMixed = VK_ShadowMap_MixedScratchSizes();
@@ -1617,13 +1746,13 @@ void VK_ShadowMap_BeginFrame( void ) {
 		}
 	}
 	if ( !vkShadow.resizePending ) {
-		VK_ShadowMap_ReleaseIdleResources();
+		VK_ShadowMap_ReleaseIdleResources( now, sinceLastFrame );
 		return;
 	}
 	vkShadow.resizePending = false;
 	// No command buffer is recording; idle the frames still in flight, then
 	// let the next shadow pass rebuild everything at the new sizes.
-	const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+	const VkResult waited = VK_Device_WaitIdle( "shadow resize" );
 	if ( waited != VK_SUCCESS ) {
 		VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow resize idle wait" );
 		return;
@@ -1717,7 +1846,7 @@ static bool VK_ShadowMap_EnsureResources( void ) {
 			vkShadow.resizePending = true;
 			return false;
 		}
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "shadow atlas resize" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow atlas resize idle wait" );
 			return false;
@@ -1725,6 +1854,18 @@ static bool VK_ShadowMap_EnsureResources( void ) {
 		VK_Exec_UpdateShadowAtlasDescriptors( VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE );
 		VK_ShadowMap_DestroyAtlas();
 	}
+
+	if ( vkShadow.atlasReleasedSerial != 0
+			&& vkShadow.frameSerial - vkShadow.atlasReleasedSerial <= static_cast<unsigned int>( VK_FRAMES_IN_FLIGHT ) ) {
+		// Wanted again at once after half a minute: the frame before the
+		// release may still bind the other slot's set, which is written below.
+		const VkResult waited = VK_Device_WaitIdle( "shadow atlas returns" );
+		if ( waited != VK_SUCCESS ) {
+			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "shadow atlas idle wait" );
+			return false;
+		}
+	}
+	vkShadow.atlasReleasedSerial = 0;
 
 	VkImageCreateInfo ici;
 	memset( &ici, 0, sizeof( ici ) );
@@ -1742,6 +1883,8 @@ static bool VK_ShadowMap_EnsureResources( void ) {
 			| VK_IMAGE_USAGE_SAMPLED_BIT
 			| VK_IMAGE_USAGE_TRANSFER_SRC_BIT
 			| VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	uint32_t queueFamilies[ 2 ] = { 0u, 0u };
+	VK_Device_ApplyVolumetricImageSharing( ici, queueFamilies );
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
@@ -1870,7 +2013,7 @@ static bool VK_ShadowMap_EnsurePointConfiguration( void ) {
 			vkShadow.resizePending = true;
 			return false;
 		}
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "point shadow resize" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "point shadow resize idle wait" );
 			return false;
@@ -1924,12 +2067,21 @@ static bool VK_ShadowMap_CreatePointCube( vkPointShadowCube_t &cube, const int r
 	// and either pool can supply either role.
 	ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
 			| VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	uint32_t queueFamilies[ 2 ] = { 0u, 0u };
+	VK_Device_ApplyVolumetricImageSharing( ici, queueFamilies );
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
 	vaci.usage = VMA_MEMORY_USAGE_AUTO;
+	vaci.pool = VK_ShadowMap_CubePool( ici, vaci );
 
-	if ( vmaCreateImage( vkCtx.allocator, &ici, &vaci, &cube.image, &cube.allocation, NULL ) != VK_SUCCESS ) {
+	VkResult created = vmaCreateImage( vkCtx.allocator, &ici, &vaci, &cube.image, &cube.allocation, NULL );
+	if ( created != VK_SUCCESS && vaci.pool != VK_NULL_HANDLE ) {
+		// no room for another block
+		vaci.pool = VK_NULL_HANDLE;
+		created = vmaCreateImage( vkCtx.allocator, &ici, &vaci, &cube.image, &cube.allocation, NULL );
+	}
+	if ( created != VK_SUCCESS ) {
 		static bool warnedCube = false;
 		if ( !warnedCube ) {
 			warnedCube = true;
@@ -2196,11 +2348,14 @@ static vkShadowReceiverPass_t VK_ShadowMap_CachePassKind(
 	return requestedPass;
 }
 
+// builtState saves the cascade fit when the caller already has it: it must be
+// the state of this light, view and resourceSize.
 static int VK_ShadowMap_BuildPassSignatureForView(
 		const viewLight_t *vLight, const viewDef_t *viewDef,
 		const vkShadowReceiverPass_t passKind, const bool pointLight,
 		const int resourceSize, const int atlasDiv,
-		const int cascadeCount, const bool withCasters = true ) {
+		const int cascadeCount, const bool withCasters = true,
+		const shadowMapProjectedLightState_t *builtState = NULL ) {
 	int hash = static_cast<int>( 2166136261u );
 	hash = VK_ShadowMap_HashPointer( hash,
 			viewDef != NULL ? viewDef->renderWorld : NULL );
@@ -2272,10 +2427,14 @@ static int VK_ShadowMap_BuildPassSignatureForView(
 				r_shadowMapProjectionPad.GetFloat() );
 		hash = VK_ShadowMap_HashFloat( hash,
 				r_shadowMapTexelBiasScale.GetFloat() );
-		shadowMapProjectedLightState_t projectedState;
-		R_BuildShadowMapProjectedLightState( vLight, viewDef,
-				resourceSize, projectedState );
-		hash = R_ShadowMapProjectedStateHash( hash, projectedState );
+		if ( builtState != NULL ) {
+			hash = R_ShadowMapProjectedStateHash( hash, *builtState );
+		} else {
+			shadowMapProjectedLightState_t projectedState;
+			R_BuildShadowMapProjectedLightState( vLight, viewDef,
+					resourceSize, projectedState );
+			hash = R_ShadowMapProjectedStateHash( hash, projectedState );
+		}
 	}
 
 	if ( vLight != NULL ) {
@@ -2827,6 +2986,8 @@ static bool VK_ShadowMap_EnsureProjectedCacheImage( const int index,
 	ici.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT
 			| VK_IMAGE_USAGE_TRANSFER_DST_BIT
 			| VK_IMAGE_USAGE_SAMPLED_BIT;
+	uint32_t queueFamilies[ 2 ] = { 0u, 0u };
+	VK_Device_ApplyVolumetricImageSharing( ici, queueFamilies );
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
@@ -3330,7 +3491,8 @@ static vkShadowSchedule_t VK_ShadowMap_SchedulePass(
 		const vkShadowReceiverPass_t requestedPass,
 		const bool stencilFallbackAvailable,
 		const bool pointLight, const int resourceSize,
-		const int atlasDiv, const int cascadeCount ) {
+		const int atlasDiv, const int cascadeCount,
+		const shadowMapProjectedLightState_t *builtState = NULL ) {
 	vkShadowSchedule_t schedule;
 	memset( &schedule, 0, sizeof( schedule ) );
 	schedule.action = VK_SHADOW_SCHEDULE_UPDATE;
@@ -3339,7 +3501,7 @@ static vkShadowSchedule_t VK_ShadowMap_SchedulePass(
 			VK_ShadowMap_CachePassKind( vLight, requestedPass );
 	schedule.signature = VK_ShadowMap_BuildPassSignatureForView(
 			vLight, viewDef, schedule.cachePassKind, pointLight,
-			resourceSize, atlasDiv, cascadeCount );
+			resourceSize, atlasDiv, cascadeCount, true, builtState );
 	const int receiverMask =
 			requestedPass == VK_SHADOW_RECEIVER_LOCAL
 				? SHADOWMAP_RECEIVER_MASK_LOCAL
@@ -3750,6 +3912,8 @@ static bool VK_ShadowMap_EnsureComposeTileImage( vkProjectedComposeTile_t &tile,
 	ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
 			| VK_IMAGE_USAGE_TRANSFER_DST_BIT
 			| VK_IMAGE_USAGE_SAMPLED_BIT;
+	uint32_t queueFamilies[ 2 ] = { 0u, 0u };
+	VK_Device_ApplyVolumetricImageSharing( ici, queueFamilies );
 
 	VmaAllocationCreateInfo vaci;
 	memset( &vaci, 0, sizeof( vaci ) );
@@ -4651,6 +4815,7 @@ static double VK_ShadowMap_ResidentBytes( void ) {
 		}
 	}
 	bytes += VK_ShadowMap_ScratchCubeResidentBytes();
+	bytes += VK_ShadowMap_CubePoolSpareBytes();
 	return bytes;
 }
 
@@ -5492,7 +5657,8 @@ int VK_ShadowMap_PrepareViewLights( const viewDef_t *viewDef,
 							stencilFallbackAvailable, false,
 							entry.tileSize,
 							entry.projectedState.atlasDiv,
-							entry.projectedState.cascadeCount );
+							entry.projectedState.cascadeCount,
+							&entry.projectedState );
 			if ( schedule.action == VK_SHADOW_SCHEDULE_FALLBACK ) {
 				// Exact misses denied by budget/subview policy remain stencil
 				// this frame and deliberately do not set sticky fallback.
@@ -6256,6 +6422,116 @@ static bool VK_ShadowMap_PrepareCasterStages( vkCasterPassCtx_t &ctx,
 	return true;
 }
 
+// What a staged projected-caster list needs besides its items to be recorded.
+typedef struct vkShadowProjRecordState_s {
+	VkPipeline						casterPipeline;
+	VkPipelineLayout				layout;
+	const vkShadowAlphaStage_t *	stages;
+	bool							baseVertex;
+} vkShadowProjRecordState_t;
+
+typedef struct vkShadowRecordTotals_s {
+	int								draws;
+	int								indexes;
+	int								verts;
+} vkShadowRecordTotals_t;
+
+/*
+====================
+VK_ShadowMap_RecordProjectedItems
+
+Records items[ first, end ) into cmd, a secondary or the primary itself, from
+the pipeline bind on. Reads the prepared lights and its arguments and writes
+nothing shared, so any thread may call it: the recording workers, the inline
+replay and the recording benchmark all do.
+====================
+*/
+static void VK_ShadowMap_RecordProjectedItems( VkCommandBuffer cmd, const vkShadowProjRecordState_t &state,
+		const vkShadowProjItem_t *items, int first, int end, vkShadowRecordTotals_t &totals ) {
+	vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, state.casterPipeline );
+	VK_Device_SeedSecondaryDynamicState( cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE, VK_CULL_MODE_NONE,
+			VK_TRUE, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL );
+
+	int curLight = -1;
+	int curCascade = -1;
+	float clipMatrix[ 16 ] = {};
+	const idPlane *clipPlanes = NULL;
+	const viewEntity_t *curSpace = NULL;
+	float cachedMvp[ 16 ] = {};
+	float cachedDepthRow[ 4 ] = {};
+	vkTriStreamBinds_t streams( state.baseVertex );
+	VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
+	VkDescriptorSet boundSet = VK_NULL_HANDLE;
+	vkShadowRecordTotals_t local = {};
+
+	for ( int idx = first; idx < end; ++idx ) {
+		const vkShadowProjItem_t &it = items[ idx ];
+		const vkShadowLightState_t &light = vkShadow.lights[ it.lightIndex ];
+		if ( it.lightIndex != curLight || it.cascadeIndex != curCascade ) {
+			curLight = it.lightIndex;
+			curCascade = it.cascadeIndex;
+			curSpace = NULL;
+			clipPlanes = light.projectedState.clipPlanes[ curCascade ];
+			R_ShadowMapClipPlanesToGLMatrix( clipPlanes, clipMatrix );
+			VkViewport vp = { (float)it.tileX, (float)( it.tileY + it.tileSize ),
+					(float)it.tileSize, -(float)it.tileSize, 0.0f, 1.0f };
+			vkCmdSetViewport( cmd, 0, 1, &vp );
+			VkRect2D sc = { { it.tileX, it.tileY }, { (uint32_t)it.tileSize, (uint32_t)it.tileSize } };
+			vkCmdSetScissor( cmd, 0, 1, &sc );
+		}
+		if ( it.surf->space != curSpace ) {
+			curSpace = it.surf->space;
+			float mvpGL[ 16 ];
+			myGlMultMatrix( curSpace->modelMatrix, clipMatrix, mvpGL );
+			VK_FixupClipSpaceZ( cachedMvp, mvpGL );
+			idPlane localDepthPlane;
+			R_GlobalPlaneToLocal( curSpace->modelMatrix, clipPlanes[ 2 ], localDepthPlane );
+			memcpy( cachedDepthRow, localDepthPlane.ToFloatPtr(), sizeof( cachedDepthRow ) );
+		}
+		VK_Exec_CmdBindTriStreams( cmd, streams, it.vertBuffer, it.vertOffset, it.idxBuffer, it.idxOffset );
+		if ( it.cullMode != boundCull ) {
+			boundCull = it.cullMode;
+			vkCmdSetCullMode( cmd, boundCull );
+		}
+		for ( int s = 0; s < it.stageCount; ++s ) {
+			const vkShadowAlphaStage_t &st = state.stages[ it.stageFirst + s ];
+			if ( st.imageSet != boundSet ) {
+				boundSet = st.imageSet;
+				vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+						state.layout, 0, 1, &boundSet, 0, NULL );
+			}
+			vkCasterPush_t push;
+			memcpy( push.mvp, cachedMvp, sizeof( push.mvp ) );
+			memcpy( push.depthRow, cachedDepthRow, sizeof( push.depthRow ) );
+			memcpy( push.alphaS, st.alphaS, sizeof( push.alphaS ) );
+			memcpy( push.alphaT, st.alphaT, sizeof( push.alphaT ) );
+			memcpy( push.params, st.params, sizeof( push.params ) );
+			vkCmdPushConstants( cmd, state.layout,
+					VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+					0, sizeof( push ), &push );
+			vkCmdDrawIndexed( cmd, it.drawIndexCount, 1, streams.firstIndex, streams.vertexOffset, 0 );
+			++local.draws;
+			local.indexes += it.rawIndexCount;
+			local.verts += it.rawVertCount;
+		}
+	}
+	totals = local;
+}
+
+static void VK_ShadowMap_BenchRecordProjected( VkCommandBuffer cmd, const void *state, const void *items, int first, int end ) {
+	vkShadowRecordTotals_t totals;
+	VK_ShadowMap_RecordProjectedItems( cmd, *static_cast<const vkShadowProjRecordState_t *>( state ),
+			static_cast<const vkShadowProjItem_t *>( items ), first, end, totals );
+}
+
+static void VK_ShadowMap_AddRecordTotals( const vkShadowRecordTotals_t &totals ) {
+	vkShadow.casterDraws += totals.draws;
+	vkShadow.casterIndexes += totals.indexes;
+	backEnd.pc.c_drawElements += totals.draws;
+	backEnd.pc.c_drawIndexes += totals.indexes;
+	backEnd.pc.c_drawVertexes += totals.verts;
+}
+
 static void VK_ShadowMap_FlushProjectedSegmentParallel( VkCommandBuffer cmd, int slot,
 		VkPipeline casterPipeline, VkPipelineLayout layout,
 		VkRenderingInfo &ri, VkRenderingAttachmentInfo &depth,
@@ -6366,9 +6642,6 @@ static void VK_ShadowMap_FlushProjectedSegmentParallel( VkCommandBuffer cmd, int
 
 			for ( int k = runStart; k < runEnd; ++k ) {
 				const vkShadowProjItem_t &it = items[ k ];
-				if ( VK_ShadowMap_CasterOutsideCascade( light, it.surf, it.casterGeo, cascadeIdx ) ) {
-					continue;
-				}
 				const bool isSolid = ( it.stageCount == 1 ) && ( stages[ it.stageFirst ].params[ 0 ] == 0.0f );
 				const bool aligned = ( it.vertOffset % sizeof( idDrawVert ) ) == 0u
 						&& ( it.idxOffset % sizeof( glIndex_t ) ) == 0u
@@ -6561,100 +6834,11 @@ static void VK_ShadowMap_FlushProjectedSegmentParallel( VkCommandBuffer cmd, int
 		}
 	}
 
-	const int minDraws = VK_Device_ParallelRecordMinDraws();
-	const int maxWorkers = VK_Device_ParallelRecordMaxWorkers();
-	vkParallelBucketRange_t buckets[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-	const int bucketCount = VK_ParallelRecord_ComputeBuckets( itemCount, minDraws, maxWorkers, buckets );
-	VkCommandBuffer secCmds[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-	const bool useParallel = bucketCount >= 2
-			&& VK_Device_AcquireWorkerSecondaryCmds( slot, bucketCount, secCmds );
-
-	auto drawProjectedInline = [&]() {
-		ri.flags = 0u;
-		vkCmdBeginRendering( cmd, &ri );
-		vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, casterPipeline );
-		VK_Device_SeedSecondaryDynamicState( cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE, VK_CULL_MODE_NONE,
-				VK_TRUE, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL );
-		int curLight = -1;
-		int curCascade = -1;
-		float clipMatrix[ 16 ] = {};
-		const idPlane *clipPlanes = NULL;
-		const viewEntity_t *curSpace = NULL;
-		float cachedMvp[ 16 ] = {};
-		float cachedDepthRow[ 4 ] = {};
-		VkBuffer boundVB = VK_NULL_HANDLE, boundIB = VK_NULL_HANDLE;
-		VkDeviceSize boundVBO = 0, boundIBO = 0;
-		VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
-		VkDescriptorSet boundSet = VK_NULL_HANDLE;
-
-		for ( int idx = 0; idx < itemCount; ++idx ) {
-			const vkShadowProjItem_t &it = items[ idx ];
-			const vkShadowLightState_t &light = vkShadow.lights[ it.lightIndex ];
-			if ( it.lightIndex != curLight || it.cascadeIndex != curCascade ) {
-				curLight = it.lightIndex;
-				curCascade = it.cascadeIndex;
-				curSpace = NULL;
-				clipPlanes = light.projectedState.clipPlanes[ curCascade ];
-				R_ShadowMapClipPlanesToGLMatrix( clipPlanes, clipMatrix );
-				VkViewport vp = { (float)it.tileX, (float)( it.tileY + it.tileSize ),
-						(float)it.tileSize, -(float)it.tileSize, 0.0f, 1.0f };
-				vkCmdSetViewport( cmd, 0, 1, &vp );
-				VkRect2D sc = { { it.tileX, it.tileY }, { (uint32_t)it.tileSize, (uint32_t)it.tileSize } };
-				vkCmdSetScissor( cmd, 0, 1, &sc );
-			}
-			if ( VK_ShadowMap_CasterOutsideCascade( light, it.surf, it.casterGeo, curCascade ) ) {
-				continue;
-			}
-			if ( it.surf->space != curSpace ) {
-				curSpace = it.surf->space;
-				float mvpGL[ 16 ];
-				myGlMultMatrix( curSpace->modelMatrix, clipMatrix, mvpGL );
-				VK_FixupClipSpaceZ( cachedMvp, mvpGL );
-				idPlane localDepthPlane;
-				R_GlobalPlaneToLocal( curSpace->modelMatrix, clipPlanes[ 2 ], localDepthPlane );
-				memcpy( cachedDepthRow, localDepthPlane.ToFloatPtr(), sizeof( cachedDepthRow ) );
-			}
-			if ( it.vertBuffer != boundVB || it.vertOffset != boundVBO ) {
-				boundVB = it.vertBuffer; boundVBO = it.vertOffset;
-				vkCmdBindVertexBuffers( cmd, 0, 1, &boundVB, &boundVBO );
-			}
-			if ( it.idxBuffer != boundIB || it.idxOffset != boundIBO ) {
-				boundIB = it.idxBuffer; boundIBO = it.idxOffset;
-				vkCmdBindIndexBuffer( cmd, boundIB, boundIBO, VK_INDEX_TYPE_UINT32 );
-			}
-			if ( it.cullMode != boundCull ) {
-				boundCull = it.cullMode;
-				vkCmdSetCullMode( cmd, boundCull );
-			}
-			for ( int s = 0; s < it.stageCount; ++s ) {
-				const vkShadowAlphaStage_t &st = stages[ it.stageFirst + s ];
-				if ( st.imageSet != boundSet ) {
-					boundSet = st.imageSet;
-					vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &boundSet, 0, NULL );
-				}
-				vkCasterPush_t push;
-				memcpy( push.mvp, cachedMvp, sizeof( push.mvp ) );
-				memcpy( push.depthRow, cachedDepthRow, sizeof( push.depthRow ) );
-				memcpy( push.alphaS, st.alphaS, sizeof( push.alphaS ) );
-				memcpy( push.alphaT, st.alphaT, sizeof( push.alphaT ) );
-				memcpy( push.params, st.params, sizeof( push.params ) );
-				vkCmdPushConstants( cmd, layout,
-						VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( push ), &push );
-				vkShadow.casterDraws++;
-				vkShadow.casterIndexes += it.rawIndexCount;
-				VK_Device_CountDrawIndexed( it.rawIndexCount, it.rawVertCount );
-				vkCmdDrawIndexed( cmd, it.drawIndexCount, 1, 0, 0, 0 );
-			}
-		}
-		vkCmdEndRendering( cmd );
-		depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-	};
-
-	if ( !useParallel ) {
-		VK_Device_NoteParallelFallback( bucketCount >= 2 );
-		drawProjectedInline();
-		return;
-	}
+	vkShadowProjRecordState_t recordState;
+	recordState.casterPipeline = casterPipeline;
+	recordState.layout = layout;
+	recordState.stages = stages;
+	recordState.baseVertex = VK_Exec_UseBaseVertex();
 
 	VkCommandBufferInheritanceRenderingInfo inheritRender;
 	memset( &inheritRender, 0, sizeof( inheritRender ) );
@@ -6663,157 +6847,197 @@ static void VK_ShadowMap_FlushProjectedSegmentParallel( VkCommandBuffer cmd, int
 	inheritRender.stencilAttachmentFormat = VK_ShadowMap_UseStencilAttachment()
 			? vkCtx.shadowDepthFormat : VK_FORMAT_UNDEFINED;
 	inheritRender.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	VK_RecordBench_Offer( VK_PARALLEL_PASS_SHADOW_PROJECTED, inheritRender, VK_ShadowMap_BenchRecordProjected,
+			&recordState, items, itemCount, sizeof( vkShadowProjItem_t ) );
 
-	struct vkShadowProjWorkerCtx_t {
-		const vkShadowProjItem_t *		items;
-		const vkShadowAlphaStage_t *	stages;
-		const vkParallelBucketRange_t *	buckets;
-		const VkCommandBuffer *			secCmds;
-		VkCommandBufferInheritanceRenderingInfo inheritRender;
-		VkPipeline						casterPipeline;
-		VkPipelineLayout				layout;
-		int								bucketOk[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-		int								bucketDraws[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-		int								bucketIndexes[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-		int								bucketVerts[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-	} wctx;
-	memset( &wctx, 0, sizeof( wctx ) );
-	wctx.items = items;
-	wctx.stages = stages;
-	wctx.buckets = buckets;
-	wctx.secCmds = secCmds;
-	wctx.inheritRender = inheritRender;
-	wctx.casterPipeline = casterPipeline;
-	wctx.layout = layout;
+	const int minDraws = VK_Device_ParallelRecordMinDraws();
+	const int maxWorkers = VK_Device_ParallelRecordMaxWorkers();
+	vkParallelBucketRange_t buckets[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+	const int bucketCount = VK_ParallelRecord_ComputeBuckets( itemCount, minDraws, maxWorkers, buckets );
+	VkCommandBuffer secCmds[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+	// GPU-driven culling sends its leftovers through here with recording off too.
+	const bool useParallel = bucketCount >= 2
+			&& VK_Device_ParallelRecordActive()
+			&& VK_Device_AcquireWorkerSecondaryCmds( slot, bucketCount, secCmds );
 
-	common->RunFrameParallelForNamed( bucketCount,
-		[]( const idFrameJobContext &job ) {
-			vkShadowProjWorkerCtx_t *c = static_cast<vkShadowProjWorkerCtx_t *>( job.data );
-			for ( int bucketIdx = job.rangeStart; bucketIdx < job.rangeEnd; ++bucketIdx ) {
-			VkCommandBuffer scmd = c->secCmds[ bucketIdx ];
-			VkCommandBufferInheritanceInfo inheritInfo;
-			VkCommandBufferBeginInfo beginInfo;
-			VK_ParallelRecord_BuildInheritance( c->inheritRender, inheritInfo, beginInfo );
-			if ( vkBeginCommandBuffer( scmd, &beginInfo ) != VK_SUCCESS ) {
-				c->bucketOk[ bucketIdx ] = 0;
-				continue;
-			}
-			vkCmdBindPipeline( scmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->casterPipeline );
-			VK_Device_SeedSecondaryDynamicState( scmd, VK_FRONT_FACE_COUNTER_CLOCKWISE, VK_CULL_MODE_NONE,
-					VK_TRUE, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL );
+	bool recorded = false;
+	if ( useParallel ) {
+		struct vkShadowProjWorkerCtx_t {
+			const vkShadowProjItem_t *		items;
+			const vkParallelBucketRange_t *	buckets;
+			const VkCommandBuffer *			secCmds;
+			const vkShadowProjRecordState_t *recordState;
+			VkCommandBufferInheritanceRenderingInfo inheritRender;
+			int								bucketOk[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+			vkShadowRecordTotals_t			bucketTotals[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+		} wctx;
+		memset( &wctx, 0, sizeof( wctx ) );
+		wctx.items = items;
+		wctx.buckets = buckets;
+		wctx.secCmds = secCmds;
+		wctx.recordState = &recordState;
+		wctx.inheritRender = inheritRender;
 
-			int curLight = -1;
-			int curCascade = -1;
-			float clipMatrix[ 16 ] = {};
-			const idPlane *clipPlanes = NULL;
-			const viewEntity_t *curSpace = NULL;
-			float cachedMvp[ 16 ] = {};
-			float cachedDepthRow[ 4 ] = {};
-			VkBuffer boundVB = VK_NULL_HANDLE, boundIB = VK_NULL_HANDLE;
-			VkDeviceSize boundVBO = 0, boundIBO = 0;
-			VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
-			VkDescriptorSet boundSet = VK_NULL_HANDLE;
-			int localDraws = 0, localIndexes = 0, localVerts = 0;
-
-			const int first = c->buckets[ bucketIdx ].first;
-			const int end = first + c->buckets[ bucketIdx ].count;
-			for ( int idx = first; idx < end; ++idx ) {
-				const vkShadowProjItem_t &it = c->items[ idx ];
-				const vkShadowLightState_t &light = vkShadow.lights[ it.lightIndex ];
-				if ( it.lightIndex != curLight || it.cascadeIndex != curCascade ) {
-					curLight = it.lightIndex;
-					curCascade = it.cascadeIndex;
-					curSpace = NULL;
-					clipPlanes = light.projectedState.clipPlanes[ curCascade ];
-					R_ShadowMapClipPlanesToGLMatrix( clipPlanes, clipMatrix );
-					VkViewport vp = { (float)it.tileX, (float)( it.tileY + it.tileSize ),
-							(float)it.tileSize, -(float)it.tileSize, 0.0f, 1.0f };
-					vkCmdSetViewport( scmd, 0, 1, &vp );
-					VkRect2D sc = { { it.tileX, it.tileY }, { (uint32_t)it.tileSize, (uint32_t)it.tileSize } };
-					vkCmdSetScissor( scmd, 0, 1, &sc );
-				}
-				if ( VK_ShadowMap_CasterOutsideCascade( light, it.surf, it.casterGeo, curCascade ) ) {
-					continue;
-				}
-				if ( it.surf->space != curSpace ) {
-					curSpace = it.surf->space;
-					float mvpGL[ 16 ];
-					myGlMultMatrix( curSpace->modelMatrix, clipMatrix, mvpGL );
-					VK_FixupClipSpaceZ( cachedMvp, mvpGL );
-					idPlane localDepthPlane;
-					R_GlobalPlaneToLocal( curSpace->modelMatrix, clipPlanes[ 2 ], localDepthPlane );
-					memcpy( cachedDepthRow, localDepthPlane.ToFloatPtr(), sizeof( cachedDepthRow ) );
-				}
-				if ( it.vertBuffer != boundVB || it.vertOffset != boundVBO ) {
-					boundVB = it.vertBuffer; boundVBO = it.vertOffset;
-					vkCmdBindVertexBuffers( scmd, 0, 1, &boundVB, &boundVBO );
-				}
-				if ( it.idxBuffer != boundIB || it.idxOffset != boundIBO ) {
-					boundIB = it.idxBuffer; boundIBO = it.idxOffset;
-					vkCmdBindIndexBuffer( scmd, boundIB, boundIBO, VK_INDEX_TYPE_UINT32 );
-				}
-				if ( it.cullMode != boundCull ) {
-					boundCull = it.cullMode;
-					vkCmdSetCullMode( scmd, boundCull );
-				}
-				for ( int s = 0; s < it.stageCount; ++s ) {
-					const vkShadowAlphaStage_t &st = c->stages[ it.stageFirst + s ];
-					if ( st.imageSet != boundSet ) {
-						boundSet = st.imageSet;
-						vkCmdBindDescriptorSets( scmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-								c->layout, 0, 1, &boundSet, 0, NULL );
+		const unsigned long long clockBegin = R_RendererMetrics_CpuClock();
+		common->RunFrameParallelForNamed( bucketCount,
+			[]( const idFrameJobContext &job ) {
+				vkShadowProjWorkerCtx_t *c = static_cast<vkShadowProjWorkerCtx_t *>( job.data );
+				for ( int bucketIdx = job.rangeStart; bucketIdx < job.rangeEnd; ++bucketIdx ) {
+					VkCommandBuffer scmd = c->secCmds[ bucketIdx ];
+					VkCommandBufferInheritanceInfo inheritInfo;
+					VkCommandBufferBeginInfo beginInfo;
+					VK_ParallelRecord_BuildInheritance( c->inheritRender, inheritInfo, beginInfo );
+					if ( vkBeginCommandBuffer( scmd, &beginInfo ) != VK_SUCCESS ) {
+						c->bucketOk[ bucketIdx ] = 0;
+						continue;
 					}
-					vkCasterPush_t push;
-					memcpy( push.mvp, cachedMvp, sizeof( push.mvp ) );
-					memcpy( push.depthRow, cachedDepthRow, sizeof( push.depthRow ) );
-					memcpy( push.alphaS, st.alphaS, sizeof( push.alphaS ) );
-					memcpy( push.alphaT, st.alphaT, sizeof( push.alphaT ) );
-					memcpy( push.params, st.params, sizeof( push.params ) );
-					vkCmdPushConstants( scmd, c->layout,
-							VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-							0, sizeof( push ), &push );
-					vkCmdDrawIndexed( scmd, it.drawIndexCount, 1, 0, 0, 0 );
-					++localDraws;
-					localIndexes += it.rawIndexCount;
-					localVerts += it.rawVertCount;
+					const int first = c->buckets[ bucketIdx ].first;
+					VK_ShadowMap_RecordProjectedItems( scmd, *c->recordState, c->items, first,
+							first + c->buckets[ bucketIdx ].count, c->bucketTotals[ bucketIdx ] );
+					c->bucketOk[ bucketIdx ] = ( vkEndCommandBuffer( scmd ) == VK_SUCCESS ) ? 1 : 0;
 				}
-			}
-			c->bucketDraws[ bucketIdx ] = localDraws;
-			c->bucketIndexes[ bucketIdx ] = localIndexes;
-			c->bucketVerts[ bucketIdx ] = localVerts;
-			c->bucketOk[ bucketIdx ] = ( vkEndCommandBuffer( scmd ) == VK_SUCCESS ) ? 1 : 0;
-			}
-		}, &wctx, 1, JOB_LANE_FOREGROUND, "VkProjShSec", JOB_TRACE_CAT_VULKAN );
+			}, &wctx, 1, JOB_LANE_FOREGROUND, "VkProjShSec", JOB_TRACE_CAT_VULKAN );
+		const unsigned long long clockRecorded = R_RendererMetrics_CpuClock();
 
-	bool allOk = true;
-	for ( int b = 0; b < bucketCount; ++b ) {
-		if ( !wctx.bucketOk[ b ] ) {
-			allOk = false;
-			break;
+		recorded = true;
+		for ( int b = 0; b < bucketCount; ++b ) {
+			recorded = recorded && wctx.bucketOk[ b ] != 0;
+		}
+		if ( recorded ) {
+			ri.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+			vkCmdBeginRendering( cmd, &ri );
+			vkCmdExecuteCommands( cmd, static_cast<uint32_t>( bucketCount ), secCmds );
+			vkCmdEndRendering( cmd );
+			VK_Device_RecordParallelPassTimes( VK_PARALLEL_PASS_SHADOW_PROJECTED, clockBegin, clockRecorded,
+					R_RendererMetrics_CpuClock() );
+			int totalDraws = 0;
+			for ( int b = 0; b < bucketCount; ++b ) {
+				VK_ShadowMap_AddRecordTotals( wctx.bucketTotals[ b ] );
+				totalDraws += wctx.bucketTotals[ b ].draws;
+			}
+			VK_Device_RecordParallelPassStats( VK_PARALLEL_PASS_SHADOW_PROJECTED, bucketCount, totalDraws );
 		}
 	}
-	if ( !allOk ) {
-		VK_Device_NoteParallelFallback( true );
-		drawProjectedInline();
-		return;
+	if ( !recorded ) {
+		VK_Device_NoteParallelFallback( bucketCount >= 2 );
+		vkShadowRecordTotals_t totals;
+		ri.flags = 0u;
+		vkCmdBeginRendering( cmd, &ri );
+		VK_ShadowMap_RecordProjectedItems( cmd, recordState, items, 0, itemCount, totals );
+		vkCmdEndRendering( cmd );
+		VK_ShadowMap_AddRecordTotals( totals );
 	}
-
-	ri.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
-	vkCmdBeginRendering( cmd, &ri );
-	vkCmdExecuteCommands( cmd, static_cast<uint32_t>( bucketCount ), secCmds );
-	vkCmdEndRendering( cmd );
 	depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+}
 
-	int totalDraws = 0;
-	for ( int b = 0; b < bucketCount; ++b ) {
-		vkShadow.casterDraws += wctx.bucketDraws[ b ];
-		vkShadow.casterIndexes += wctx.bucketIndexes[ b ];
-		backEnd.pc.c_drawElements += wctx.bucketDraws[ b ];
-		backEnd.pc.c_drawIndexes += wctx.bucketIndexes[ b ];
-		backEnd.pc.c_drawVertexes += wctx.bucketVerts[ b ];
-		totalDraws += wctx.bucketDraws[ b ];
+// What the casters of a layered point cube need besides themselves to be recorded.
+typedef struct vkShadowPointRecordState_s {
+	VkPipeline						pipeline;
+	VkPipelineLayout				layout;
+	const vkShadowPointCaster_t *	casters;
+	int								casterCount;
+	const vkShadowAlphaStage_t *	stages;
+	const viewLight_t *				vLight;
+	idVec3							pointOrigin;
+	float							projRow[ 2 ];
+	float							farClip;
+	int								faceSize;
+	bool							baseVertex;
+} vkShadowPointRecordState_t;
+
+typedef struct vkShadowPointTotals_s {
+	vkShadowRecordTotals_t			record;
+	int								drawnCasters;
+	int								faceTests;
+	int								faceCulled;
+} vkShadowPointTotals_t;
+
+/*
+====================
+VK_ShadowMap_RecordPointCasters
+
+Records the caster-face pairs [ first, end ) into cmd, from the pipeline bind
+on. A pair is face * casterCount + caster, so a range may start and end inside
+a face. The benchmark passes a list of pairs, a cube being drawn NULL for all of
+them. Writes nothing shared, so any thread may call it.
+====================
+*/
+static void VK_ShadowMap_RecordPointCasters( VkCommandBuffer cmd, const vkShadowPointRecordState_t &state,
+		const int *pairs, int first, int end, vkShadowPointTotals_t &totals ) {
+	vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, state.pipeline );
+	VK_Device_SeedSecondaryDynamicState( cmd, VK_FRONT_FACE_CLOCKWISE, VK_CULL_MODE_NONE,
+			VK_TRUE, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL );
+	const VkViewport vp = { 0.0f, 0.0f, (float)state.faceSize, (float)state.faceSize, 0.0f, 1.0f };
+	vkCmdSetViewport( cmd, 0, 1, &vp );
+	const VkRect2D sc = { { 0, 0 }, { (uint32_t)state.faceSize, (uint32_t)state.faceSize } };
+	vkCmdSetScissor( cmd, 0, 1, &sc );
+
+	vkTriStreamBinds_t streams( state.baseVertex );
+	VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
+	VkDescriptorSet boundSet = VK_NULL_HANDLE;
+	int curFace = -1;
+	float faceViewMatrix[ 16 ] = {};
+	const viewEntity_t *curSpace = NULL;
+	float cachedMvp[ 16 ] = {};
+	vkShadowPointTotals_t local = {};
+
+	for ( int i = first; i < end; ++i ) {
+		const int pair = pairs != NULL ? pairs[ i ] : i;
+		const int cubeFace = pair / state.casterCount;
+		const vkShadowPointCaster_t &it = state.casters[ pair % state.casterCount ];
+		if ( cubeFace != curFace ) {
+			curFace = cubeFace;
+			curSpace = NULL;
+			VK_ShadowMap_PointFaceViewMatrix( state.pointOrigin, cubeFace, faceViewMatrix );
+		}
+		++local.faceTests;
+		if ( R_ShadowMapCasterOutsidePointFace( state.vLight, it.surf->space->modelMatrix,
+				it.casterGeo->bounds[ 0 ].ToFloatPtr(), it.casterGeo->bounds[ 1 ].ToFloatPtr(), cubeFace ) ) {
+			++local.faceCulled;
+			continue;
+		}
+		if ( it.surf->space != curSpace ) {
+			curSpace = it.surf->space;
+			myGlMultMatrix( curSpace->modelMatrix, faceViewMatrix, cachedMvp );
+		}
+		VK_Exec_CmdBindTriStreams( cmd, streams, it.vertBuffer, it.vertOffset, it.idxBuffer, it.idxOffset );
+		if ( it.cullMode != boundCull ) {
+			boundCull = it.cullMode;
+			vkCmdSetCullMode( cmd, boundCull );
+		}
+		for ( int s = 0; s < it.stageCount; ++s ) {
+			const vkShadowAlphaStage_t &st = state.stages[ it.stageFirst + s ];
+			if ( st.imageSet != boundSet ) {
+				boundSet = st.imageSet;
+				vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+						state.layout, 0, 1, &boundSet, 0, NULL );
+			}
+			vkCasterPush_t push;
+			memcpy( push.mvp, cachedMvp, sizeof( push.mvp ) );
+			push.depthRow[ 0 ] = state.projRow[ 0 ];
+			push.depthRow[ 1 ] = state.projRow[ 1 ];
+			push.depthRow[ 2 ] = state.farClip;
+			push.depthRow[ 3 ] = static_cast<float>( cubeFace );
+			memcpy( push.alphaS, st.alphaS, sizeof( push.alphaS ) );
+			memcpy( push.alphaT, st.alphaT, sizeof( push.alphaT ) );
+			memcpy( push.params, st.params, sizeof( push.params ) );
+			vkCmdPushConstants( cmd, state.layout,
+					VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+					0, sizeof( push ), &push );
+			vkCmdDrawIndexed( cmd, it.drawIndexCount, 1, streams.firstIndex, streams.vertexOffset, 0 );
+			++local.record.draws;
+			local.record.indexes += it.rawIndexCount;
+			local.record.verts += it.rawVertCount;
+		}
+		++local.drawnCasters;
 	}
-	VK_Device_RecordParallelPassStats( VK_PARALLEL_PASS_SHADOW_PROJECTED, bucketCount, totalDraws );
+	totals = local;
+}
+
+static void VK_ShadowMap_BenchRecordPoint( VkCommandBuffer cmd, const void *state, const void *items, int first, int end ) {
+	vkShadowPointTotals_t totals;
+	VK_ShadowMap_RecordPointCasters( cmd, *static_cast<const vkShadowPointRecordState_t *>( state ),
+			static_cast<const int *>( items ), first, end, totals );
 }
 
 static bool VK_ShadowMap_DrawPointCubeLayeredParallel( VkCommandBuffer cmd, int slot,
@@ -6829,7 +7053,7 @@ static bool VK_ShadowMap_DrawPointCubeLayeredParallel( VkCommandBuffer cmd, int 
 			|| light.vLight == NULL ) {
 		return false;
 	}
-	const int maxWorkers = Min( VK_Device_ParallelRecordMaxWorkers(), 6 );
+	const int maxWorkers = VK_Device_ParallelRecordMaxWorkers();
 	if ( maxWorkers < 2 || common == NULL || common->GetParallelWorkerCountForLane( JOB_LANE_FOREGROUND ) <= 0 ) {
 		VK_Device_NoteParallelFallback( false );
 		return false;
@@ -6929,17 +7153,19 @@ static bool VK_ShadowMap_DrawPointCubeLayeredParallel( VkCommandBuffer cmd, int 
 		return false;
 	}
 
-	vkParallelBucketRange_t faceBuckets[ 6 ];
-	const int bucketCount = VK_ParallelRecord_ComputeBuckets( 6, 1, maxWorkers, faceBuckets );
-	if ( bucketCount < 2 ) {
-		VK_Device_NoteParallelFallback( false );
-		return false;
-	}
-	VkCommandBuffer secCmds[ 6 ];
-	if ( !VK_Device_AcquireWorkerSecondaryCmds( slot, bucketCount, secCmds ) ) {
-		VK_Device_NoteParallelFallback( true );
-		return false;
-	}
+	vkShadowPointRecordState_t recordState;
+	recordState.pipeline = pointCasterLayeredPipeline;
+	recordState.layout = ctx.layout;
+	recordState.casters = vkShadowParallelPointCasters.Ptr();
+	recordState.casterCount = casterCount;
+	recordState.stages = vkShadowParallelStages.Ptr();
+	recordState.vLight = vLight;
+	recordState.pointOrigin = pointOrigin;
+	recordState.projRow[ 0 ] = projRow[ 0 ];
+	recordState.projRow[ 1 ] = projRow[ 1 ];
+	recordState.farClip = farClip;
+	recordState.faceSize = faceSize;
+	recordState.baseVertex = VK_Exec_UseBaseVertex();
 
 	VkCommandBufferInheritanceRenderingInfo inheritRender;
 	memset( &inheritRender, 0, sizeof( inheritRender ) );
@@ -6949,138 +7175,70 @@ static bool VK_ShadowMap_DrawPointCubeLayeredParallel( VkCommandBuffer cmd, int 
 			? vkCtx.shadowDepthFormat : VK_FORMAT_UNDEFINED;
 	inheritRender.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
+	const int pairCount = 6 * casterCount;
+	if ( VK_RecordBench_Armed() ) {
+		// Only what is drawn: a benchmark item is one draw.
+		idList<int> drawnPairs;
+		for ( int pair = 0; pair < pairCount; ++pair ) {
+			const vkShadowPointCaster_t &it = vkShadowParallelPointCasters[ pair % casterCount ];
+			if ( !R_ShadowMapCasterOutsidePointFace( vLight, it.surf->space->modelMatrix,
+					it.casterGeo->bounds[ 0 ].ToFloatPtr(), it.casterGeo->bounds[ 1 ].ToFloatPtr(),
+					pair / casterCount ) ) {
+				drawnPairs.Append( pair );
+			}
+		}
+		VK_RecordBench_Offer( VK_PARALLEL_PASS_SHADOW_POINT, inheritRender, VK_ShadowMap_BenchRecordPoint,
+				&recordState, drawnPairs.Ptr(), drawnPairs.Num(), sizeof( int ) );
+	}
+
+	// Cut between casters, not between faces: six faces over four workers leave
+	// two of them with twice the work of the others.
+	vkParallelBucketRange_t buckets[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+	const int bucketCount = VK_ParallelRecord_ComputeBuckets( pairCount, 1, maxWorkers, buckets );
+	if ( bucketCount < 2 ) {
+		VK_Device_NoteParallelFallback( false );
+		return false;
+	}
+	VkCommandBuffer secCmds[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+	if ( !VK_Device_AcquireWorkerSecondaryCmds( slot, bucketCount, secCmds ) ) {
+		VK_Device_NoteParallelFallback( true );
+		return false;
+	}
+
 	struct vkShadowPointWorkerCtx_t {
-		const vkShadowPointCaster_t *	casters;
-		int								casterCount;
-		const vkShadowAlphaStage_t *	stages;
-		const vkParallelBucketRange_t *	faceBuckets;
-		const VkCommandBuffer *			secCmds;
-		const viewLight_t *				vLight;
-		idVec3							pointOrigin;
-		float							projRow[ 2 ];
-		float							farClip;
-		int								faceSize;
+		const vkShadowPointRecordState_t *	recordState;
+		const vkParallelBucketRange_t *		buckets;
+		const VkCommandBuffer *				secCmds;
 		VkCommandBufferInheritanceRenderingInfo inheritRender;
-		VkPipeline						pipeline;
-		VkPipelineLayout				layout;
-		int								bucketOk[ 6 ];
-		int								bucketDrawnCasters[ 6 ];
-		int								bucketFaceTests[ 6 ];
-		int								bucketFaceCulled[ 6 ];
-		int								bucketDraws[ 6 ];
-		int								bucketIndexes[ 6 ];
-		int								bucketVerts[ 6 ];
+		int									bucketOk[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+		vkShadowPointTotals_t				bucketTotals[ VK_MAX_PARALLEL_RECORD_WORKERS ];
 	} wctx;
 	memset( &wctx, 0, sizeof( wctx ) );
-	wctx.casters = vkShadowParallelPointCasters.Ptr();
-	wctx.casterCount = casterCount;
-	wctx.stages = vkShadowParallelStages.Ptr();
-	wctx.faceBuckets = faceBuckets;
+	wctx.recordState = &recordState;
+	wctx.buckets = buckets;
 	wctx.secCmds = secCmds;
-	wctx.vLight = vLight;
-	wctx.pointOrigin = pointOrigin;
-	wctx.projRow[ 0 ] = projRow[ 0 ];
-	wctx.projRow[ 1 ] = projRow[ 1 ];
-	wctx.farClip = farClip;
-	wctx.faceSize = faceSize;
 	wctx.inheritRender = inheritRender;
-	wctx.pipeline = pointCasterLayeredPipeline;
-	wctx.layout = ctx.layout;
 
+	const unsigned long long clockBegin = R_RendererMetrics_CpuClock();
 	common->RunFrameParallelForNamed( bucketCount,
 		[]( const idFrameJobContext &job ) {
 			vkShadowPointWorkerCtx_t *c = static_cast<vkShadowPointWorkerCtx_t *>( job.data );
 			for ( int bucketIdx = job.rangeStart; bucketIdx < job.rangeEnd; ++bucketIdx ) {
-			VkCommandBuffer scmd = c->secCmds[ bucketIdx ];
-			VkCommandBufferInheritanceInfo inheritInfo;
-			VkCommandBufferBeginInfo beginInfo;
-			VK_ParallelRecord_BuildInheritance( c->inheritRender, inheritInfo, beginInfo );
-			if ( vkBeginCommandBuffer( scmd, &beginInfo ) != VK_SUCCESS ) {
-				c->bucketOk[ bucketIdx ] = 0;
-				continue;
-			}
-			vkCmdBindPipeline( scmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->pipeline );
-			VK_Device_SeedSecondaryDynamicState( scmd, VK_FRONT_FACE_CLOCKWISE, VK_CULL_MODE_NONE,
-					VK_TRUE, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL );
-			VkViewport vp = { 0.0f, 0.0f, (float)c->faceSize, (float)c->faceSize, 0.0f, 1.0f };
-			vkCmdSetViewport( scmd, 0, 1, &vp );
-			VkRect2D sc = { { 0, 0 }, { (uint32_t)c->faceSize, (uint32_t)c->faceSize } };
-			vkCmdSetScissor( scmd, 0, 1, &sc );
-
-			VkBuffer boundVB = VK_NULL_HANDLE, boundIB = VK_NULL_HANDLE;
-			VkDeviceSize boundVBO = 0, boundIBO = 0;
-			VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
-			VkDescriptorSet boundSet = VK_NULL_HANDLE;
-			int localDrawnCasters = 0, localTests = 0, localCulled = 0;
-			int localDraws = 0, localIndexes = 0, localVerts = 0;
-
-			const int firstFace = c->faceBuckets[ bucketIdx ].first;
-			const int endFace = firstFace + c->faceBuckets[ bucketIdx ].count;
-			for ( int cubeFace = firstFace; cubeFace < endFace; ++cubeFace ) {
-				float faceViewMatrix[ 16 ];
-				VK_ShadowMap_PointFaceViewMatrix( c->pointOrigin, cubeFace, faceViewMatrix );
-				const viewEntity_t *curSpace = NULL;
-				float cachedMvp[ 16 ] = {};
-				for ( int i = 0; i < c->casterCount; ++i ) {
-					const vkShadowPointCaster_t &it = c->casters[ i ];
-					++localTests;
-					if ( R_ShadowMapCasterOutsidePointFace( c->vLight, it.surf->space->modelMatrix,
-							it.casterGeo->bounds[ 0 ].ToFloatPtr(), it.casterGeo->bounds[ 1 ].ToFloatPtr(), cubeFace ) ) {
-						++localCulled;
-						continue;
-					}
-					if ( it.surf->space != curSpace ) {
-						curSpace = it.surf->space;
-						myGlMultMatrix( curSpace->modelMatrix, faceViewMatrix, cachedMvp );
-					}
-					if ( it.vertBuffer != boundVB || it.vertOffset != boundVBO ) {
-						boundVB = it.vertBuffer; boundVBO = it.vertOffset;
-						vkCmdBindVertexBuffers( scmd, 0, 1, &boundVB, &boundVBO );
-					}
-					if ( it.idxBuffer != boundIB || it.idxOffset != boundIBO ) {
-						boundIB = it.idxBuffer; boundIBO = it.idxOffset;
-						vkCmdBindIndexBuffer( scmd, boundIB, boundIBO, VK_INDEX_TYPE_UINT32 );
-					}
-					if ( it.cullMode != boundCull ) {
-						boundCull = it.cullMode;
-						vkCmdSetCullMode( scmd, boundCull );
-					}
-					for ( int s = 0; s < it.stageCount; ++s ) {
-						const vkShadowAlphaStage_t &st = c->stages[ it.stageFirst + s ];
-						if ( st.imageSet != boundSet ) {
-							boundSet = st.imageSet;
-							vkCmdBindDescriptorSets( scmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-									c->layout, 0, 1, &boundSet, 0, NULL );
-						}
-						vkCasterPush_t push;
-						memcpy( push.mvp, cachedMvp, sizeof( push.mvp ) );
-						push.depthRow[ 0 ] = c->projRow[ 0 ];
-						push.depthRow[ 1 ] = c->projRow[ 1 ];
-						push.depthRow[ 2 ] = c->farClip;
-						push.depthRow[ 3 ] = static_cast<float>( cubeFace );
-						memcpy( push.alphaS, st.alphaS, sizeof( push.alphaS ) );
-						memcpy( push.alphaT, st.alphaT, sizeof( push.alphaT ) );
-						memcpy( push.params, st.params, sizeof( push.params ) );
-						vkCmdPushConstants( scmd, c->layout,
-								VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-								0, sizeof( push ), &push );
-						vkCmdDrawIndexed( scmd, it.drawIndexCount, 1, 0, 0, 0 );
-						++localDraws;
-						localIndexes += it.rawIndexCount;
-						localVerts += it.rawVertCount;
-					}
-					++localDrawnCasters;
+				VkCommandBuffer scmd = c->secCmds[ bucketIdx ];
+				VkCommandBufferInheritanceInfo inheritInfo;
+				VkCommandBufferBeginInfo beginInfo;
+				VK_ParallelRecord_BuildInheritance( c->inheritRender, inheritInfo, beginInfo );
+				if ( vkBeginCommandBuffer( scmd, &beginInfo ) != VK_SUCCESS ) {
+					c->bucketOk[ bucketIdx ] = 0;
+					continue;
 				}
-			}
-			c->bucketDrawnCasters[ bucketIdx ] = localDrawnCasters;
-			c->bucketFaceTests[ bucketIdx ] = localTests;
-			c->bucketFaceCulled[ bucketIdx ] = localCulled;
-			c->bucketDraws[ bucketIdx ] = localDraws;
-			c->bucketIndexes[ bucketIdx ] = localIndexes;
-			c->bucketVerts[ bucketIdx ] = localVerts;
-			c->bucketOk[ bucketIdx ] = ( vkEndCommandBuffer( scmd ) == VK_SUCCESS ) ? 1 : 0;
+				const int first = c->buckets[ bucketIdx ].first;
+				VK_ShadowMap_RecordPointCasters( scmd, *c->recordState, NULL, first,
+						first + c->buckets[ bucketIdx ].count, c->bucketTotals[ bucketIdx ] );
+				c->bucketOk[ bucketIdx ] = ( vkEndCommandBuffer( scmd ) == VK_SUCCESS ) ? 1 : 0;
 			}
 		}, &wctx, 1, JOB_LANE_FOREGROUND, "VkPtShSec", JOB_TRACE_CAT_VULKAN );
+	const unsigned long long clockRecorded = R_RendererMetrics_CpuClock();
 
 	for ( int b = 0; b < bucketCount; ++b ) {
 		if ( !wctx.bucketOk[ b ] ) {
@@ -7114,17 +7272,17 @@ static bool VK_ShadowMap_DrawPointCubeLayeredParallel( VkCommandBuffer cmd, int 
 	vkCmdExecuteCommands( cmd, static_cast<uint32_t>( bucketCount ), secCmds );
 	vkCmdEndRendering( cmd );
 
+	VK_Device_RecordParallelPassTimes( VK_PARALLEL_PASS_SHADOW_POINT, clockBegin, clockRecorded,
+			R_RendererMetrics_CpuClock() );
+
 	int totalDraws = 0;
 	for ( int b = 0; b < bucketCount; ++b ) {
-		outDrawnCasters += wctx.bucketDrawnCasters[ b ];
-		vkShadow.pointCasterFaceTests += wctx.bucketFaceTests[ b ];
-		vkShadow.pointCasterFaceCulled += wctx.bucketFaceCulled[ b ];
-		vkShadow.casterDraws += wctx.bucketDraws[ b ];
-		vkShadow.casterIndexes += wctx.bucketIndexes[ b ];
-		backEnd.pc.c_drawElements += wctx.bucketDraws[ b ];
-		backEnd.pc.c_drawIndexes += wctx.bucketIndexes[ b ];
-		backEnd.pc.c_drawVertexes += wctx.bucketVerts[ b ];
-		totalDraws += wctx.bucketDraws[ b ];
+		const vkShadowPointTotals_t &totals = wctx.bucketTotals[ b ];
+		outDrawnCasters += totals.drawnCasters;
+		vkShadow.pointCasterFaceTests += totals.faceTests;
+		vkShadow.pointCasterFaceCulled += totals.faceCulled;
+		VK_ShadowMap_AddRecordTotals( totals.record );
+		totalDraws += totals.record.draws;
 	}
 	VK_Device_RecordParallelPassStats( VK_PARALLEL_PASS_SHADOW_POINT, bucketCount, totalDraws );
 	return true;
@@ -8985,20 +9143,14 @@ static float VK_ShadowMap_MomentAlphaTestMode( const int alphaTestMode ) {
 	return 1.0f;
 }
 
-// A static 2D stage image, loaded on demand as the material walk does.
+// A static 2D stage image, asked for as the material walk does.
 static VkDescriptorSet VK_ShadowMap_MomentStageImageSet( const textureStage_t *texture ) {
 	if ( texture == NULL || texture->cinematic != NULL || texture->dynamic != DI_STATIC
 			|| texture->image == NULL ) {
 		return VK_NULL_HANDLE;
 	}
-	idImage *image = texture->image;
-	if ( !image->IsLoaded() ) {
-		if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-			return VK_NULL_HANDLE;
-		}
-		image->ActuallyLoadImage( true );
-	}
-	return image->IsLoaded() ? VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true ) : VK_NULL_HANDLE;
+	idImage *const image = VK_Exec_ResidentImage( texture->image, NULL );
+	return image != NULL ? VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true ) : VK_NULL_HANDLE;
 }
 
 typedef struct vkMomentPassCtx_s {
@@ -9762,6 +9914,12 @@ bool VK_ShadowMap_RenderAtlas( const viewDef_t *viewDef ) {
 						srfTriangles_t *casterGeo = VK_ShadowMap_ResolveCasterGeo( surf );
 						if ( casterGeo == NULL ) {
 							VK_ShadowMap_ReportUnsupportedCaster( ctx, surf, "caster-geometry" );
+							continue;
+						}
+						// Culled here, before its geometry is resolved, as the inline
+						// walk does: the recorders draw every item they are given.
+						if ( VK_ShadowMap_CasterOutsideCascade( vkShadow.lights[ lightIdx ],
+								surf, casterGeo, cascadeIdx ) ) {
 							continue;
 						}
 						VkBuffer vb = VK_NULL_HANDLE, ib = VK_NULL_HANDLE;
@@ -11710,6 +11868,19 @@ void VK_ShadowMap_DebugOverlayDraw( const viewDef_t *viewDef ) {
 	VK_ShadowMap_OverlayString( draw, panelX, statsY + 30.0f, 0.8f, textColor, line4 );
 
 	VK_Exec_SetViewScissor( draw.cmd, viewDef, fbHeight );
+}
+
+bool VK_ShadowMap_GetSplitSampleResources( const vkShadowLightState_t *lightState,
+		const vkShadowPassState_t *passState, vkShadowPassSampleResources_t &staticOut, vkShadowPassSampleResources_t &moversOut ) {
+	if ( passState == NULL || !passState->splitMovers ) {
+		return false;
+	}
+	// cubeIndex names the movers cube and cacheEntry the resident one
+	vkShadowPassState_t cube = *passState;
+	cube.splitMovers = false;
+	const bool haveMovers = VK_ShadowMap_GetPassSampleResources( lightState, &cube, moversOut );
+	cube.cubeIndex = -1;
+	return haveMovers && VK_ShadowMap_GetPassSampleResources( lightState, &cube, staticOut );
 }
 
 bool VK_ShadowMap_GetPassSampleResources( const vkShadowLightState_t *lightState,

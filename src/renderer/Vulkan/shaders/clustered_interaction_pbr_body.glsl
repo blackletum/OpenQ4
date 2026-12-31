@@ -103,10 +103,7 @@ void main() {
     uint dFlags = CL_DRAW_FLAGS;
     if ((dFlags & kDrawFlagPBRDebug) != 0u) {
         // Diagnostics/emission stay on their ambient owner, matching pbr_direct.glsl pc.d.x > 2.5.
-        outColor = vec4(0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-        outPBRColor = vec4(0.0);
-#endif
+        ClusteredWriteUnlit();
         return;
     }
 
@@ -125,10 +122,7 @@ void main() {
     if (kSpecDebugMode != 0u && view.enhancedParams.w > 0.5) {
 #ifdef VK_CLUSTERED_INDIRECT
         if (!inScissor) {
-            outColor = vec4(0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-            outPBRColor = vec4(0.0);
-#endif
+            ClusteredWriteUnlit();
             return;
         }
 #endif
@@ -165,10 +159,7 @@ void main() {
 #endif
     if ((kSpecFlags & kSpecBitUseSubgroup) != 0u) {
         if (subgroupOr(anyWordMask) == 0u) {
-            outColor = vec4(0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-            outPBRColor = vec4(0.0);
-#endif
+            ClusteredWriteUnlit();
             return;
         }
     }
@@ -257,10 +248,7 @@ void main() {
     }
 
     if (anyWordMask == 0u) {
-        outColor = vec4(0.0);
-#ifdef VK_HDR_DOMAIN_MRT
-        outPBRColor = vec4(0.0);
-#endif
+        ClusteredWriteUnlit();
         return;
     }
 
@@ -420,6 +408,10 @@ void main() {
         }
     }
 
+    if (max(accum.r, max(accum.g, accum.b)) <= 0.0) {
+        ClusteredWriteUnlit();
+        return;
+    }
 #ifdef VK_HDR_DOMAIN_MRT
     outColor = vec4(0.0);
     outPBRColor = vec4(accum, 0.0);

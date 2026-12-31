@@ -76,12 +76,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
+import renderer_gameplay_benchmark
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BASEPATH_CANDIDATES = (
     Path(r"E:\SteamLibrary\steamapps\common\Quake 4"),
     Path(r"C:\Program Files (x86)\Steam\steamapps\common\Quake 4"),
+    Path("~/.steam/steam/steamapps/common/Quake 4").expanduser(),
+    Path("~/.local/share/Steam/steamapps/common/Quake 4").expanduser(),
 )
-CLIENT_EXE = "openQ4-client_x64.exe"
+CLIENT_NAME = "openQ4-client"			# the architecture and suffix depend on the host
+INSTANCE_CVAR = "win_allowMultipleInstances" if os.name == "nt" else "sys_allowMultipleInstances"
 CONFIG_FILE = "openQ4Config.cfg"
 GAME_DIR = "baseoq4"
 
@@ -336,6 +341,14 @@ def default_basepath() -> str:
     return ""
 
 
+def client_executable(runtime: Path) -> Path:
+    """The staged client of this host, with a one-line refusal when there is none."""
+    try:
+        return renderer_gameplay_benchmark.find_client_executable(runtime)
+    except FileNotFoundError:
+        raise SystemExit(f"runtime {runtime} has no {CLIENT_NAME}; stage the build or name another runtime") from None
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -347,7 +360,7 @@ def sha256_file(path: Path) -> str:
 def common_sets(cfg: RunConfig, log_name: str, width: int, height: int, fullscreen: bool, hidden: bool,
                 basepath: str, extra: Iterable[tuple[str, str]] = ()) -> list[str]:
     sets: list[tuple[str, str]] = [
-        ("win_allowMultipleInstances", "1"),
+        (INSTANCE_CVAR, "1"),
         ("logFile", "2"), ("logFileName", f"logs/{log_name}"), ("developer", "1"),
         ("com_timestampPrints", "2"),
         ("com_skipLoadingContinue", "1"), ("com_loadingContinueAutoAdvance", "1"),
@@ -381,7 +394,7 @@ def launch(cfg: RunConfig, args: list[str], timeout_s: float, sampler: "LoadSamp
     """Starts the client and waits for it to exit. Every launch first waits LAUNCH_SETTLE_S: an exclusive-fullscreen
     client created while the desktop is still restoring from the previous one can miss the foreground, and a client
     that is not the foreground fullscreen window renders nothing (see launch_suspect)."""
-    exe = cfg.runtime / CLIENT_EXE
+    exe = client_executable(cfg.runtime)
     time.sleep(LAUNCH_SETTLE_S)
     started = time.time()
     proc = subprocess.Popen([str(exe), *args], cwd=str(cfg.runtime), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -843,6 +856,7 @@ def parse_log(text: str, scenario: Scenario) -> dict[str, Any]:
         "mode": {"r_mode": mode.group(1).strip(), "width": int(mode.group(2)), "height": int(mode.group(3)), "kind": mode.group(4).lower()} if mode else None,
         "sweeps": [{"degrees": float(a), "ms": int(b)} for a, b in SWEEP_RE.findall(text)],
         "renderer": [m.group(1).strip() for m in RENDERER_RE.finditer(text)][:6],
+        "adapter": adapter_identity([m.group(1).strip() for m in RENDERER_RE.finditer(text)][:6]),
         "frame_work_phases": [{"phase": p, "samples": int(n), "mean": float(a), "p95": float(b), "p99": float(c), "max": float(d)} for p, n, a, b, c, d in PHASE_RE.findall(text)],
         "late_loads_per_window": late_loads,
         "warnings": sum(1 for l in lines if "WARNING:" in l),
@@ -953,8 +967,7 @@ def parse_config_arg(text: str) -> RunConfig:
     path = Path(runtime)
     if not path.is_absolute():
         path = (REPO_ROOT / path).resolve()
-    if not (path / CLIENT_EXE).is_file():
-        raise SystemExit(f"runtime {path} has no {CLIENT_EXE}")
+    client_executable(path)
     return RunConfig(label=label, runtime=path, api=api, settings=profile)
 
 
@@ -1016,10 +1029,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     basepath = args.basepath if args.basepath is not None else default_basepath()
     width, height = args.width, args.height
     fullscreen = not args.windowed and not args.hidden
+    if args.cpu_sample > 0 and os.name != "nt":
+        raise SystemExit("--cpu-sample needs Windows (tools/debug/cpu_sampler.py)")
     for cfg in configs:
         cfg.savepath = out_dir / cfg.label / "save"
-        cfg.exe_sha256 = sha256_file(cfg.runtime / CLIENT_EXE)
-        cfg.has_frame_logger = b"profileFrameWork" in (cfg.runtime / CLIENT_EXE).read_bytes()
+        cfg.exe_sha256 = sha256_file(client_executable(cfg.runtime))
+        cfg.has_frame_logger = b"profileFrameWork" in client_executable(cfg.runtime).read_bytes()
         cfg.has_head_cheats = is_head_build(cfg)
     plan = {
         "created": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -1090,11 +1105,8 @@ def parse_toggles(items: list[str]) -> list[tuple[str, list[str]]]:
 
 def is_head_build(cfg: RunConfig) -> bool:
     """True when the runtime's game module has the HEAD-only hitch triggers."""
-    dll = cfg.runtime / GAME_DIR / "game_x64.dll"
-    if not dll.is_file():
-        return False
-    data = dll.read_bytes()
-    return b"testWeaponScope" in data
+    modules = [path for path in sorted((cfg.runtime / GAME_DIR).glob("game_*")) if path.suffix in (".dll", ".so", ".dylib")]
+    return any(b"testWeaponScope" in path.read_bytes() for path in modules)
 
 
 def host_identity() -> dict[str, Any]:
@@ -1116,7 +1128,53 @@ def host_identity() -> dict[str, Any]:
                 info.update({"cpu": parts[0], "os": parts[1], "ram_gb": parts[2]})
         except Exception:
             pass
+    else:
+        info["os"] = platform.platform()
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            info["ram_gb"] = str(round(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 30))
+        with contextlib.suppress(OSError):
+            names = re.findall(r"^model name\s*: (.+)$", Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace"), re.M)
+            info["cpu"] = names[0].strip() if names else platform.machine()
+        if "cpu" not in info:			# FreeBSD and macOS name it through sysctl
+            for key in ("hw.model", "machdep.cpu.brand_string"):
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    name = subprocess.run(["sysctl", "-n", key], capture_output=True, text=True, timeout=10).stdout.strip()
+                    info["cpu"] = name or info.get("cpu", platform.machine())
     return info
+
+
+SOFTWARE_RE = re.compile(r"llvmpipe|softpipe|lavapipe|swiftshader|swrast|GDI Generic|Microsoft Basic Render", re.IGNORECASE)
+VK_DRIVER_RE = re.compile(r"Vulkan: driver '([^']*)' '([^']*)' \(driverID (\d+),.*?deviceType (\d+)")
+VK_DEVICE_TYPES = {"1": "integrated", "2": "discrete", "3": "virtual", "4": "cpu"}
+
+
+def adapter_identity(renderer_lines: list[str]) -> dict[str, Any]:
+    """What drew the frames, from the client's own lines: the driver, its Vulkan id and device type, and whether
+    it is a software rasterizer. Two GPUs of one machine, or a GPU and llvmpipe, share every other host field."""
+    text = "\n".join(renderer_lines)
+    if not text.strip():
+        return {}
+    found = VK_DRIVER_RE.search(text)
+    if found:
+        name, version, driver_id, device_type = found.groups()
+        return {"driver": f"{name} {version}".strip(), "driver_id": int(driver_id),
+                "device_type": VK_DEVICE_TYPES.get(device_type, "other"),
+                "software": device_type == "4" or bool(SOFTWARE_RE.search(name))}
+    return {"driver": renderer_lines[0], "software": bool(SOFTWARE_RE.search(text))}
+
+
+def drew_in_software(records: list[dict[str, Any]]) -> bool:
+    """Whether a software driver drew these launches. Mixing one with hardware compares a CPU with a GPU, so
+    that ends the command; launches that do not say (older runs) count as hardware."""
+    kinds: dict[bool, set[str]] = {}
+    for rec in records:
+        parsed = rec.get("parsed", {})
+        adapter = parsed.get("adapter") or adapter_identity(parsed.get("renderer", []))
+        kinds.setdefault(bool(adapter.get("software")), set()).add(f"{rec['label']} ({adapter.get('driver', 'unnamed driver')})")
+    if len(kinds) > 1:
+        raise SystemExit("refusing to compare a software driver with hardware: "
+                         f"{', '.join(sorted(kinds[True]))} against {', '.join(sorted(kinds[False]))}")
+    return True in kinds
 
 
 # ----------------------------------------------------------------------------
@@ -1138,6 +1196,7 @@ def load_records(run_dirs: list[Path], name: str = "summary.jsonl") -> list[dict
 
 
 def analyse(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    drew_in_software(records)
     rows = []
     for rec in records:
         order: dict[str, int] | None = None
@@ -1670,7 +1729,8 @@ def cmd_budgets(args: argparse.Namespace) -> int:
     doc = {
         "schema": BUDGET_SCHEMA,
         "declared": dt.date.today().isoformat(),
-        "machine": {"name": args.machine, **(plans[0].get("host", {}) if plans else {})},
+        "machine": {"name": args.machine, **(plans[0].get("host", {}) if plans else {}),
+                    **({"software": True} if drew_in_software(records) else {})},
         "display": plans[0].get("display", {}) if plans else {},
         "build": {"exe_sha256": exes, "version": versions},
         "runs": [_repo_relative(d) for d in run_dirs],
@@ -1731,6 +1791,8 @@ def evaluate_budgets(doc: dict[str, Any], run_dirs: list[Path], labels: list[str
     display that differs from the reference, and the launches used and left out as suspect."""
     selected = select_labels(load_records(run_dirs), labels)
     records = [rec for rec in selected if not launch_suspect(rec)]
+    if records and drew_in_software(records) != bool(doc.get("machine", {}).get("software")):
+        raise SystemExit("refusing to compare a software driver with hardware: the budgets were declared on the other kind")
     results = check_budgets(doc, budget_measurements(analyse(records)))
     plans = [json.loads((d / "plan.json").read_text(encoding="utf-8")) for d in run_dirs if (d / "plan.json").exists()]
     reference = {k: v for k, v in doc.get("machine", {}).items() if k in ("gpu", "cpu")}
@@ -2093,8 +2155,7 @@ def gate_run(args: argparse.Namespace, scope: dict[str, Any], out_dir: Path) -> 
     """Measure the scope on the staged runtime: one run directory per backend, the tiers interleaved inside it,
     labelled by tier as the reference runs are. Returns the run directories."""
     runtime = _absolute(args.runtime)
-    if not (runtime / CLIENT_EXE).is_file():
-        raise SystemExit(f"runtime {runtime} has no {CLIENT_EXE}; stage the build or pass --runtime")
+    client = client_executable(runtime)
     stale = ""
     try:
         # A stage is compared with the build beside it. A runtime named explicitly (a frozen release candidate,
@@ -2102,7 +2163,7 @@ def gate_run(args: argparse.Namespace, scope: dict[str, Any], out_dir: Path) -> 
         # only has to be a build the suite can drive.
         from mp_round_remote_smoke import verify_runtime_has_unified_game_module, verify_runtime_is_current
         if runtime.name == GATE_RUNTIME:
-            verify_runtime_is_current(runtime, CLIENT_EXE)
+            verify_runtime_is_current(runtime, client.name)
         else:
             verify_runtime_has_unified_game_module(runtime)
     except SystemExit as error:
@@ -2186,7 +2247,8 @@ SELF_TEST_DISPLAY = {"width": 2560, "height": 1440, "fullscreen": True, "hidden"
 
 
 def write_synthetic_run(run_dir: Path, api: str, tiers: Iterable[str], scenarios: Iterable[str], rounds: int = 2,
-                        scale: Any = None, host: dict[str, Any] | None = None, gpu_mean: float = 90.0) -> None:
+                        scale: Any = None, host: dict[str, Any] | None = None, gpu_mean: float = 90.0,
+                        renderer: str = "GL_RENDERER: Self-Test GPU") -> None:
     """A run directory shaped like `run` writes one, with frame traces instead of launches. Every pass is 400
     frames at a base interval that depends on the tier and scenario, five of them four times as long (so the p99
     is the slow frame); `scale(tier, scenario, api)` returns the factors applied to the base and to the tail."""
@@ -2220,9 +2282,43 @@ def write_synthetic_run(run_dir: Path, api: str, tiers: Iterable[str], scenarios
                         "label": tier, "runtime": "synthetic", "exe_sha256": "5e1f" * 16, "api": api, "key_cvars": {},
                         "settings": f"own-{tier}", "scenario": scenario, "map": SCENARIOS[scenario].map, "round": round_index,
                         "version": "openQ4 9.9.9-selftest+g0123abc", "launch": {"exit_code": 0, "timed_out": False, "wall_s": 1.0, "command": []},
-                        "parsed": {"snapshots": [], "loads": []}, "csv": csvs,
+                        "parsed": {"snapshots": [], "loads": [], "renderer": [renderer]}, "csv": csvs,
                         "load": {"samples": 60, "gpu_samples": 60, "cpu_mean": 20.0, "gpu_mean": gpu_mean},
                         "timestamp": "2031-01-01T00:00:00+00:00", "retries": 0}) + "\n")
+
+
+def stage_stand_in(runtime: Path, os_name: str) -> Path:
+    """A runtime folder with files named as that system stages them. Returns the client."""
+    suffix, module = (".exe", ".dll") if os_name == "nt" else ("", ".so")
+    (runtime / GAME_DIR).mkdir(parents=True, exist_ok=True)
+    client = runtime / f"{CLIENT_NAME}_{renderer_gameplay_benchmark.host_arch()}{suffix}"
+    client.write_bytes(b"stand-in client with profileFrameWork")
+    client.chmod(0o755)
+    (runtime / GAME_DIR / f"game_{renderer_gameplay_benchmark.host_arch()}{module}").write_bytes(b"stand-in module with testWeaponScope")
+    return client
+
+
+def self_test_hosts(expect: Any) -> None:
+    """The client, game module, instance switch and driver of each system, on any of them."""
+    import tempfile
+    from types import SimpleNamespace
+    from unittest import mock
+
+    for os_name in ("nt", "posix"):
+        with tempfile.TemporaryDirectory(prefix="openq4-perf-host-") as folder:
+            client = stage_stand_in(Path(folder), os_name)
+            # another system's file beside it is not picked up
+            (Path(folder) / f"{CLIENT_NAME}_{renderer_gameplay_benchmark.host_arch()}{'' if os_name == 'nt' else '.exe'}").write_bytes(b"")
+            host = SimpleNamespace(name=os_name, access=os.access, X_OK=os.X_OK, environ=os.environ)
+            with mock.patch.object(renderer_gameplay_benchmark, "os", host):
+                expect(client_executable(Path(folder)) == client, f"the {os_name} client is found")
+            expect(is_head_build(RunConfig(label="x", runtime=Path(folder), api="vk", settings=SETTINGS["own-quality"])), f"the {os_name} game module is read")
+    expect(("+set", INSTANCE_CVAR) == tuple(common_sets(RunConfig(label="x", runtime=Path("x"), api="vk", settings=SETTINGS["own-quality"], savepath=Path("x")),
+                                                        "x.log", 1, 1, False, True, "")[:2]), "the instance switch of this system is set")
+    expect(adapter_identity(["GL_RENDERER: llvmpipe (LLVM 20.1.2, 256 bits)"])["software"], "OpenGL llvmpipe is software")
+    nvidia = adapter_identity(["Vulkan: driver 'NVIDIA' '591.74' (driverID 4, driverVersion 0x93d28000, vendorID 0x10de, deviceID 0x28e0, "
+                               "deviceType 2, api 1.4.325)"])
+    expect(nvidia == {"driver": "NVIDIA 591.74", "driver_id": 4, "device_type": "discrete", "software": False}, f"a hardware driver: {nvidia}")
 
 
 def cmd_self_test(_: argparse.Namespace) -> int:
@@ -2420,8 +2516,7 @@ def cmd_self_test(_: argparse.Namespace) -> int:
             # The measuring path up to the first launch: the gate builds the same `run` the reference runs used.
             runtime = root / "runtime"
             (runtime / GAME_DIR).mkdir(parents=True)
-            (runtime / CLIENT_EXE).write_bytes(b"stand-in client with profileFrameWork")
-            (runtime / GAME_DIR / "game_x64.dll").write_bytes(b"stand-in game module")
+            stage_stand_in(runtime, os.name)
             code, text = call("gate", "--dry-run", "--runtime", str(runtime), "--output", str(root / "plan"), "--budgets", str(budgets), "--basepath", "")
             expect(code == 0 and "132 launches planned, none started" in text, f"the default gate plans 2 x 3 x (1 + 3 x 7) launches: {text[-600:]}")
             for api in GATE_BACKENDS:
@@ -2437,7 +2532,21 @@ def cmd_self_test(_: argparse.Namespace) -> int:
             code, text = call("gate", "--dry-run", "--runtime", str(runtime), "--output", str(root / "plan"), "--budgets", str(budgets), "--basepath", "")
             expect(code == 2 and "already holds a run" in text, "the gate does not append to an existing run")
             code, text = call("gate", "--runtime", str(root / "no-runtime"), "--output", str(root / "plan2"), "--budgets", str(budgets))
-            expect(code == 2 and CLIENT_EXE in text, "a runtime without a client is refused before anything runs")
+            expect(code == 2 and CLIENT_NAME in text, "a runtime without a client is refused before anything runs")
+
+            # A software driver's frame times say nothing about hardware, nor the other way round.
+            software = runs("software", renderer="Vulkan: driver 'llvmpipe' 'Mesa 25.2.8 (LLVM 20.1.2)' (driverID 13, driverVersion 0x06402008, "
+                                                 "vendorID 0x10005, deviceID 0x0000, deviceType 4, api 1.4.318)")
+            code, text = call("check", "--budgets", str(budgets), "--runs", *software)
+            expect(code == 2 and "software driver with hardware" in text, f"software launches against hardware budgets: {text[-300:]}")
+            code, text = call("report", "--runs", *reference, *software, "--out", str(root / "mixed"))
+            expect(code == 2 and "llvmpipe" in text, f"one report of both kinds: {text[-300:]}")
+            own = root / "software.json"
+            expect(call("budgets", "--runs", *software, "--machine", "llvmpipe", "--out", str(own))[0] == 0
+                   and json.loads(own.read_text(encoding="utf-8"))["machine"]["software"] is True, "software budgets say so")
+            expect(call("check", "--budgets", str(own), "--runs", *software)[0] == 0, "software against its own budgets")
+            expect(call("check", "--budgets", str(own), "--runs", *reference)[0] == 2, "hardware against software budgets")
+        self_test_hosts(expect)
         with tempfile.TemporaryDirectory(prefix="openq4-perf-hitch-") as hitch_tmp:
             hitch_root = Path(hitch_tmp)
             launch_dir = hitch_root / "run" / "ultra" / "hitch_firstuse" / "round1"

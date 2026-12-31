@@ -18,7 +18,7 @@ SUPPORT=r'''
 #include "RendererConsumedPolicy.h"
 static int checks=0,ordinary=0,borrowed=0,allocations=0,uploads=0,errors=0,observed=0,loaded=0,destructors=0,generators=0;
 static bool allowed=true,mutationAllowed=true,uses=true,acceptObservation=true,failBorrow=false,throwBorrow=false,context=true;
-static int failUpload=-1;
+static int failUpload=-1,loseUpload=-1;
 // This fixture has no renderer worker; worker retirement is tested separately.
 void R_RenderThread_Sync(const char*){}
 bool R_RenderThread_OnRenderThread(){return false;}
@@ -40,12 +40,15 @@ struct Renderer{bool IsOpenGLRunning(){return context;}}tr;
 struct idImageUploadErrorScope{};
 class idImage {
 public:bimageFile_t opts{9,9,9,9,9,9};bool defaulted=true,scratchImage=false,generatedCacheContent=true;std::string loadedSourceName="original";void(*generatorFunction)(idImage*)=nullptr;
+ // An upload that lost its pixels leaves no image behind (uploadCheck_t).
+ bool uploadFailed=false;int purges=0;bool UploadFailed()const{return uploadFailed;}void PurgeImage(){++purges;uploadFailed=false;}
  void DeriveOpts(){throw std::runtime_error("unexpected scratch-image path");}
  const char* GetName()const{return "textures/input";}void ActuallyLoadImage(bool);
  struct reductionKey_t{bool known=false;};reductionKey_t loadedReductionKey;reductionKey_t CurrentReductionKey()const{reductionKey_t k;k.known=true;return k;}
  void AllocImage(){++allocations;if(!allowed)return;TEST(opts.width==8&&opts.height==8&&opts.numLevels==4&&opts.format==7&&opts.textureType==1&&opts.colorFormat==0);}
  void SubImageUpload(int level,int x,int y,int side,int width,int height,const unsigned char* data){
   if(!allowed)return;TEST(x==0&&y==0&&side==0&&level==uploads&&width==(8>>level)&&height==(8>>level)&&data==binary.data[level].data());
+  if(level==loseUpload)uploadFailed=true;
   if(uploads==failUpload){R_ImagePolicyObserveError("injected native refusal");return;}++uploads;
  }
 };
@@ -57,14 +60,16 @@ int R_ImagePolicyBorrowPreparedContent(const idImage*,const idBinaryImage*& out,
  ++borrowed;if(throwBorrow)throw std::bad_alloc();if(failBorrow)return -1;
  d.version=1;d.scope=IPC_DIRECT_SOURCE;std::memcpy(d.file.qpath,"textures/owned.dds",19);out=&binary;return 1;
 }
+// the stall counters behind com_hitchLog
+enum {RENDER_STALL_IMAGE_LOAD};struct frameStallScope_t{frameStallScope_t(int,const char*){}};
 '''
 MAIN=r'''
 static void Reset(){ordinary=borrowed=allocations=uploads=errors=observed=loaded=destructors=generators=0;
- allowed=mutationAllowed=uses=acceptObservation=context=true;failBorrow=throwBorrow=false;failUpload=-1;
+ allowed=mutationAllowed=uses=acceptObservation=context=true;failBorrow=throwBorrow=false;failUpload=loseUpload=-1;
  for(int i=0;i<4;++i){binary.parts[i]={i,0,8>>i,8>>i};binary.data[i].fill(static_cast<unsigned char>(21+i));}}
 int main(){try{
  Reset();const auto pristine=binary.data;idImage image;image.ActuallyLoadImage(false);
- TEST(borrowed==1&&allocations==1&&uploads==4&&!ordinary&&!errors&&loaded==1&&!image.defaulted&&image.loadedSourceName=="textures/owned.dds");
+ TEST(borrowed==1&&allocations==1&&uploads==4&&!ordinary&&!errors&&loaded==1&&!image.defaulted&&image.loadedSourceName=="textures/owned.dds"&&!image.purges);
  // a direct source is not content the generated cache supplied
  TEST(!image.generatedCacheContent);TEST(binary.data==pristine&&!destructors);
  for(int mode=0;mode<6;++mode){Reset();idImage i;
@@ -72,6 +77,7 @@ int main(){try{
   i.ActuallyLoadImage(false);TEST(!allocations&&!uploads&&!ordinary&&i.opts.width==9&&i.defaulted&&i.generatedCacheContent&&i.loadedSourceName=="original"&&binary.data==pristine&&!destructors);
  }
  for(int n=0;n<4;++n){Reset();failUpload=n;idImage i;i.ActuallyLoadImage(false);TEST(uploads==n&&errors==1&&!ordinary&&binary.data==pristine&&!destructors);}
+ for(int n=0;n<4;++n){Reset();loseUpload=n;idImage i;i.ActuallyLoadImage(false);TEST(i.purges==1&&!i.uploadFailed&&binary.data==pristine);}
  Reset();uses=false;idImage other;other.ActuallyLoadImage(false);TEST(ordinary==1&&!borrowed&&!allocations);
  Reset();other.generatorFunction=[](idImage*){++generators;};other.ActuallyLoadImage(false);TEST(generators==1&&!borrowed&&!ordinary&&!allocations&&!other.generatedCacheContent);
  std::printf("PASS %d actual loader-entry checks\n",checks);return 0;
@@ -86,7 +92,7 @@ def main():
   part=method(paths[1].read_text(),'void idImage::ActuallyLoadImage(');part=part[:part.index('\tconst imageDownsizePolicy_t& consumedDownsize')]+ '\n++ordinary;\n}\n'
   cases=[('positive',part)]
   if a.mutations:
-   for label,before,after in [('fallback','if (selected<0) return;','if (selected<0) {++ordinary;return;}'),('width','opts.width=h.width;','opts.width=9;'),('data','prepared->GetImageData(i)','prepared->GetImageData(0)'),('source','loadedSourceName=descriptor.file.qpath;','loadedSourceName="wrong";'),('borrow-skip','if (R_ImagePolicyUsesPreparedContent()) try {','if (false) try {')]:
+   for label,before,after in [('fallback','if (selected<0) return;','if (selected<0) {++ordinary;return;}'),('width','opts.width=h.width;','opts.width=9;'),('data','prepared->GetImageData(i)','prepared->GetImageData(0)'),('source','loadedSourceName=descriptor.file.qpath;','loadedSourceName="wrong";'),('lost-upload','image->PurgeImage();','(void)0;'),('borrow-skip','if (R_ImagePolicyUsesPreparedContent()) try {','if (false) try {')]:
     assert part.count(before)==1,label;cases.append((label,part.replace(before,after)))
   for label,body in cases:
    cpp=out/(label+'.cpp');cpp.write_text(SUPPORT+body+MAIN);exe=out/(label+'.exe')

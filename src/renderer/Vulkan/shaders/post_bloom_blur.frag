@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Separable bloom blur. A port of content/baseoq4/pak0/glprogs/bloom_blur.fs
 // (RB_STD_Bloom).
@@ -7,7 +8,7 @@ layout(set = 0, binding = 0) uniform sampler2D Scene;
 
 layout(std140, set = 6, binding = 0) uniform BloomBlurBlock {
     vec4 params;			// xy: invTexSize, zw: blur axis
-    vec4 radius;			// x: blur radius
+    vec4 radius;			// x: blur radius, y: packed target
 } block;
 
 #define invTexSize			block.params.xy
@@ -16,6 +17,8 @@ layout(std140, set = 6, binding = 0) uniform BloomBlurBlock {
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
+
+#include "bloom_stored.glsl"
 
 void main() {
 	vec2 uv = fragUV;
@@ -29,5 +32,5 @@ void main() {
 	color += textureLod( Scene, uv + stepSize * 5.1764706, 0.0 ).rgb * 0.01038136;
 	color += textureLod( Scene, uv - stepSize * 5.1764706, 0.0 ).rgb * 0.01038136;
 
-	outColor = vec4( max( color, vec3( 0.0 ) ), 1.0 );
+	outColor = vec4( BloomStored( max( color, vec3( 0.0 ) ), block.radius.y ), 1.0 );
 }

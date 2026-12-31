@@ -13,9 +13,11 @@ Verifies without requiring a physical HDR monitor:
    - VK_Device_HDROutputLevels
    - VK_Device_UpdateHDRMetadata
    covering HDR10 / scRGB / SDR negotiation, live OS HDR toggles and monitor
-   moves, in-place SDR-off display-state refresh without redundant swapchain
-   recreation, VR SDR pinning, missing VK_EXT_swapchain_colorspace fallback,
-   driver-refusal retry on request change, hidden-window stand-in, and
+   moves, in-place refresh of the display state while SDR and of the display's
+   levels while HDR, without redundant swapchain recreation, VR SDR pinning,
+   missing VK_EXT_swapchain_colorspace fallback, driver-refusal retry on request
+   change, hidden-window stand-in, displays whose HDR state the window system
+   cannot report (plain X11, gamescope), Wayland's reference white, and
    VK_EXT_hdr_metadata ST 2086 primaries + live peak & paper-white updates.
 """
 
@@ -114,6 +116,14 @@ def test_static_contracts() -> None:
     require(sdl_cpp, "SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN", "sdl3_backend.cpp SDL3 window HDR state query")
     require(sdl_cpp, "SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT", "sdl3_backend.cpp SDL3 SDR white level query")
     require(sdl_cpp, "SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT", "sdl3_backend.cpp SDL3 HDR headroom query")
+    refresh = function_body(sdl_cpp, "static void SDL3_RefreshDisplayHDRState( void )")
+    require(refresh, "whiteLevel = openq4::sdl3::DisplayWhiteLevel(driver, enabled, whiteLevel);",
+            "sdl3_backend.cpp SDR white by video driver")
+    require(refresh, "s_displayHDRKnown.store(s_sdlWindow != nullptr && openq4::sdl3::ReportsDisplayHDR(driver)",
+            "sdl3_backend.cpp HDR state known by video driver")
+    require(function_body(sdl_cpp, "static bool SDL3_WindowServices_QueryDisplayHDRState(renderDisplayHDRState_t *outState)"),
+            "return s_displayHDRKnown.load(std::memory_order_acquire);", "sdl3_backend.cpp unknown HDR state")
+    require(dev_cpp, 'getenv( "GAMESCOPE_WAYLAND_DISPLAY" )', "VulkanDevice.cpp gamescope session")
     require(exec_cpp, "idMath::ClampInt( 0, 2, r_hdrOutputCalibration.GetInteger() )",
             "vk_GuiExecutor.cpp 0..2 calibration mode uniform")
     require(frag, "CalibrationScreenNits(fragUV, paperWhite, peak, pattern)",
@@ -173,6 +183,8 @@ def test_native_cpp_swapchain_and_metadata() -> None:
 #include <cstring>
 #include <string>
 #include <vector>
+#include "{(ROOT / 'src/renderer/Vulkan/VulkanPlatformPolicy.h').as_posix()}"
+#include "{(ROOT / 'src/sys/sdl3/SDL3WindowPolicy.h').as_posix()}"
 
 #ifndef NULL
 #define NULL nullptr
@@ -280,6 +292,8 @@ struct vkContext_t {{
 static const char *vkHDRRefused = NULL;
 static renderDisplayHDRState_t g_display;
 static bool g_displayQueryOk = true;
+static bool g_gamescope = false;
+static bool VK_Device_GamescopeSession( void ) {{ return g_gamescope; }}
 static std::vector<VkSurfaceFormatKHR> g_surfaceFormats;
 static int g_metaCalls = 0;
 static VkHdrMetadataEXT g_lastMeta;
@@ -346,6 +360,72 @@ int main() {{
     assert( present.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT );
     assert( std::string( vkCtx.hdrReason ) == "active" );
     assert( Near( vkCtx.hdrDisplayWhiteNits, 240.0f ) && Near( vkCtx.hdrDisplayPeakNits, 960.0f ) );
+
+    // 2b. X11: the window system cannot say what the display does. Plain X11
+    // stays SDR; a gamescope session lists HDR formats only while it outputs
+    // HDR, and its levels are the defaults because nobody reports them.
+    g_displayQueryOk = false;
+    assert( !VK_Device_SelectHDROutput( present, false ) );
+    assert( std::string( vkCtx.hdrReason ) == "the display's HDR state is unknown" );
+    g_gamescope = true;
+    assert( VK_Device_SelectHDROutput( present, false ) );
+    assert( present.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT );
+    assert( std::string( vkCtx.hdrReason ) == "active (gamescope surface; display levels unknown)" );
+    {{
+        float white = 0.0f, peak = 0.0f;
+        VK_Device_HDROutputLevels( white, peak );
+        assert( Near( white, 200.0f ) && Near( peak, 1000.0f ) );
+    }}
+    const std::vector<VkSurfaceFormatKHR> hdrFormats = g_surfaceFormats;
+    g_surfaceFormats = {{ {{ VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR }} }};
+    assert( !VK_Device_SelectHDROutput( present, false ) ); // gamescope without HDR
+    assert( std::string( vkCtx.hdrReason ) == "the surface offers no HDR colour space" );
+    g_surfaceFormats = hdrFormats;
+    g_displayQueryOk = true;
+    g_display.hdrEnabled = false;
+    assert( !VK_Device_SelectHDROutput( present, false ) ); // a known answer wins over the session
+    g_gamescope = false;
+
+    // 2c. SDL's Wayland backend reports SDR white 1.0 without measuring it and a
+    // headroom over 203 nits; Windows reports the system's own level.
+    using namespace openq4::sdl3;
+    assert( Near( DisplayWhiteLevel( VideoDriverKind::Windows, true, 1.0f ), 1.0f ) );
+    assert( Near( DisplayWhiteLevel( VideoDriverKind::Windows, true, 2.5f ), 2.5f ) );
+    assert( Near( DisplayWhiteLevel( VideoDriverKind::Wayland, false, 1.0f ), 1.0f ) );
+    assert( Near( DisplayWhiteLevel( VideoDriverKind::Wayland, true, 3.0f ), 3.0f ) ); // a later SDL that does measure it
+    assert( ReportsDisplayHDR( VideoDriverKind::Windows ) && ReportsDisplayHDR( VideoDriverKind::Wayland ) );
+    assert( !ReportsDisplayHDR( VideoDriverKind::X11 ) );
+    g_display = {{ true, true, DisplayWhiteLevel( VideoDriverKind::Wayland, true, 1.0f ), 1000.0f / 203.0f, 5 }};
+    assert( VK_Device_SelectHDROutput( present, false ) );
+    {{
+        float white = 0.0f, peak = 0.0f;
+        VK_Device_HDROutputLevels( white, peak );
+        assert( Near( white, 203.0f, 0.01f ) && Near( peak, 1000.0f, 0.1f ) );
+    }}
+    g_display = {{ true, true, 3.0f, 4.0f, 6 }};
+    // 2d. The operating system's SDR brightness or the panel's headroom moving
+    // changes only the levels: they are read in place, and only the display's
+    // HDR switch asks for another swapchain.
+    vkCtx.hdrOutput = true;
+    g_display = {{ true, true, 2.0f, 5.0f, 15 }};
+    assert( !VK_Device_HDROutputChanged() );
+    assert( vkCtx.hdrDisplayGeneration == 15 );
+    assert( Near( vkCtx.hdrDisplayWhiteNits, 160.0f ) && Near( vkCtx.hdrDisplayPeakNits, 800.0f ) );
+    g_display = {{ true, false, 1.0f, 1.0f, 16 }};
+    assert( VK_Device_HDROutputChanged() );
+    // An HDR display whose request still presents SDR looks for a format again.
+    vkCtx.hdrOutput = false;
+    g_display = {{ true, true, 3.0f, 4.0f, 17 }};
+    assert( VK_Device_HDROutputChanged() );
+    assert( VK_Device_SelectHDROutput( present, false ) );
+    // Waiting for a display whose HDR stays off: nothing to rebuild.
+    g_display = {{ true, false, 1.0f, 1.0f, 18 }};
+    assert( !VK_Device_SelectHDROutput( present, false ) );
+    g_display = {{ true, false, 1.0f, 1.0f, 19 }};
+    assert( !VK_Device_HDROutputChanged() );
+    g_display = {{ true, true, 3.0f, 4.0f, 20 }};
+    assert( VK_Device_HDROutputChanged() );
+    assert( VK_Device_SelectHDROutput( present, false ) );
 
     // 3. Explicit scRGB (r_hdrOutputFormat 2) and auto-fallback when surface only exposes scRGB.
     r_hdrOutputFormat.i = 2;

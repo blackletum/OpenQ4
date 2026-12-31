@@ -42,7 +42,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#if defined( MACOS_X )
+#if !defined( _WIN32 )
 #include <dlfcn.h>
 #endif
 #include "volk.h"
@@ -50,7 +50,15 @@
 
 #include "VulkanDevice.h"
 #include "VulkanDiagnosticTelemetry.h"
+#include "VulkanPlatformPolicy.h"
+#include "VulkanFramePacing.h"
+#include "VulkanPipelineCacheStore.h"
+#include "VulkanPipelineReplay.h"
+#include "VulkanGpuFrameTiming.h"
+#include "vk_VolumetricCompute.h"
 #include "vk_ExecutorHooks.h"
+#include "../FrameStall.h"
+#include "vk_ParallelRecordBench.h"
 #include "../RendererMetrics.h"
 #include "../RendererModule.h"
 #include "../RendererDeviceCatalog.h"
@@ -84,10 +92,13 @@ static idCVar r_vkDedicatedTransferQueue( "r_vkDedicatedTransferQueue", "0", CVA
 	"opt-in: submit Vulkan whole-texture uploads on a dedicated DMA transfer queue when the GPU exposes one (0 uses the graphics queue, faster during idle-GPU level loads; applies on renderer restart)" );
 static idCVar r_vkParallelRecord( "r_vkParallelRecord", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
 	"enable multi-threaded Vulkan secondary command buffer recording on CORE-18 frame jobs (0 = primary-buffer rollback; VK-09)" );
-static idCVar r_vkParallelRecordMinDraws( "r_vkParallelRecordMinDraws", "384", CVAR_RENDERER | CVAR_INTEGER,
+// vkParallelRecordBench: with four workers a pass has to hold about 550 to 700
+// interactions, 900 point casters or 1100 to 1700 projected casters or depth
+// draws before waking them pays off.
+static idCVar r_vkParallelRecordMinDraws( "r_vkParallelRecordMinDraws", "1024", CVAR_RENDERER | CVAR_INTEGER,
 	"minimum draw items in a pass before fanning out Vulkan secondary command buffer recording across worker pools (VK-09)", 2, 4096 );
 static idCVar r_vkParallelRecordMaxWorkers( "r_vkParallelRecordMaxWorkers", "4", CVAR_RENDERER | CVAR_INTEGER,
-	"maximum concurrent Vulkan secondary command buffer recording buckets per pass (1..16; clamped to job system workers; VK-09)", 1, 16 );
+	"maximum concurrent Vulkan secondary command buffer recording buckets per pass (1..16; clamped to the foreground job workers and the calling thread; VK-09)", 1, 16 );
 static idCVar r_vkAsyncCompute( "r_vkAsyncCompute", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
 	"enable dedicated Vulkan async compute queue overlap via timeline semaphores when exposed by the adapter (0 = single graphics queue rollback; VK-09)" );
 static idCVar r_vkAsyncComputeSSAO( "r_vkAsyncComputeSSAO", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
@@ -96,6 +107,10 @@ static idCVar r_vkAsyncComputeSkinning( "r_vkAsyncComputeSkinning", "1", CVAR_RE
 	"dispatch Vulkan GPU skinning compute workloads on the dedicated async compute queue via timeline semaphores (VK-09)" );
 static idCVar r_vkAsyncComputeRT( "r_vkAsyncComputeRT", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
 	"dispatch Vulkan ray-tracing BLAS/TLAS builds/refits and light-grid compute on the dedicated async compute queue via timeline semaphores (VK-09)" );
+static idCVar r_vkAsyncComputeVolumetrics( "r_vkAsyncComputeVolumetrics", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
+	"march volumetric lighting on the async compute queue while the graphics queue shades the view (needs r_vkVolumetricCompute); turning it on takes effect at the next vid_restart" );
+static idCVar r_vkAsyncComputeLoopback( "r_vkAsyncComputeLoopback", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT,
+	"test the async compute paths without a compute queue, also on a GPU that has none: their work goes to the graphics queue in the order it was submitted" );
 
 static std::mutex vkProfilerStatsMutex;
 static vkParallelRecordStats_t vkParallelStats;
@@ -111,6 +126,12 @@ static idCVar r_vkPipelineExecutableInfo( "r_vkPipelineExecutableInfo", "0", CVA
 // Keep overflow outside the memset-reset device context. Resources referenced
 // by the command buffer still being recorded cannot be retired by wait-idle.
 static idList<vkDeferredDestroy_t> vkDeferredDestroyOverflow[ VK_FRAMES_IN_FLIGHT ];
+// Resources past their own frame that an upload batch may still name, or that
+// one frame had no time left to free (r_vkDestroyMsec).
+static idList<vkDeferredDestroy_t> vkUploadHeldDestroys;
+static void VK_Device_ReleaseUploadHeldDestroys( bool all );
+static VkDeviceSize vkUploadHeldBytes = 0;
+static const VkDeviceSize VK_UPLOAD_HELD_LIMIT = 256u << 20;
 static int vkDeferredDestroyPeakSlot = 0;
 static uint64_t vkDeferredDestroyFlushedTotal = 0;
 
@@ -471,9 +492,30 @@ static uint64_t vkAntiLagSubmittedFrameIndex = 0;
 static uint64_t vkAntiLagFrameCount = 0;
 static int vkLowLatencyLastStatsPrintMs = 0;
 static vkLowLatencyTimingSample_t vkLowLatencyLastSample = {};
+// The r_lowLatency value the driver last refused to apply, -1 for none. It is
+// not asked again, or warned about, until the setting changes.
+static int vkLowLatencyRefusedMode = -1;
 static bool vkLowLatencyPublishedValid = false;
 static bool vkLowLatencyPublishedAvailable = false;
 static int vkLowLatencyPublishedStatusCode = -1;
+
+static idCVar r_vkLowLatencyFailure( "r_vkLowLatencyFailure", "0", CVAR_RENDERER | CVAR_BOOL,
+	"diagnostic: 1 treats every NVIDIA Reflex sleep mode call as refused by the driver" );
+
+// Off: Reflex counts the interval from the end of its last wait, so a late frame
+// is not made up for. On an RTX 4060 Laptop a cap of 120 gave 104 to 113 frames a
+// second this way against 113 to 118 with the limiter, and input was no fresher.
+static idCVar r_vkLowLatencyCap( "r_vkLowLatencyCap", "0", CVAR_RENDERER | CVAR_BOOL,
+	"with r_lowLatency on, let NVIDIA Reflex keep the frame rate cap (com_maxfps, or the one of r_vrr) in its own wait; 0 = the engine's limiter waits first, then Reflex" );
+
+// The cap of the coming frame, 0 for none, and the shortest frame the driver
+// was last told to allow.
+static int vkLowLatencyFrameCap = 0;
+static uint32_t vkLowLatencyAppliedIntervalUs = 0;
+
+static uint32_t VK_LowLatency_WantedIntervalUs( int mode ) {
+	return mode >= 1 && r_vkLowLatencyCap.GetBool() ? VK_FrameCapIntervalMicroseconds( vkLowLatencyFrameCap ) : 0;
+}
 
 static const char *VK_LowLatency_ModeName( int mode ) {
 	if ( mode >= 2 ) return "on+boost";
@@ -492,9 +534,11 @@ void VK_LowLatency_PublishAvailabilityCVars( void ) {
 	if ( R_RenderThread_OnRenderThread() || cvarSystem == NULL ) {
 		return;
 	}
-	const bool available = vkCtx.initialized && ( vkCtx.lowLatency2Supported || vkCtx.antiLagSupported );
+	// a driver that refuses the mode offers nothing, whatever it advertises
+	const bool refused = vkLowLatencyRefusedMode >= 0 && !vkCtx.lowLatencySwapchainActive;
+	const bool available = vkCtx.initialized && ( vkCtx.lowLatency2Supported ? !refused : vkCtx.antiLagSupported );
 	const int statusCode = !vkCtx.initialized ? 0
-		: ( vkCtx.lowLatency2Supported ? 1 : ( vkCtx.antiLagSupported ? 2 : 3 ) );
+		: ( vkCtx.lowLatency2Supported ? ( refused ? 3 : 1 ) : ( vkCtx.antiLagSupported ? 2 : 3 ) );
 	if ( vkLowLatencyPublishedValid
 			&& vkLowLatencyPublishedAvailable == available
 			&& vkLowLatencyPublishedStatusCode == statusCode ) {
@@ -514,6 +558,7 @@ void VK_LowLatency_PublishAvailabilityCVars( void ) {
 }
 
 static void VK_LowLatency_ResetPublishedCVars( void ) {
+	vkLowLatencyRefusedMode = -1;
 	vkLowLatencyPublishedValid = false;
 	vkLowLatencyPublishedAvailable = false;
 	vkLowLatencyPublishedStatusCode = -1;
@@ -530,17 +575,23 @@ static bool VK_LowLatency_ApplySleepMode( VkSwapchainKHR swapchain, int mode ) {
 	sleepMode.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV;
 	sleepMode.lowLatencyMode = clamped >= 1 ? VK_TRUE : VK_FALSE;
 	sleepMode.lowLatencyBoost = clamped >= 2 ? VK_TRUE : VK_FALSE;
-	sleepMode.minimumIntervalUs = 0;
+	sleepMode.minimumIntervalUs = VK_LowLatency_WantedIntervalUs( clamped );
 	VkResult res;
 	{
 		vkSwapchainUseLock_t swapLock;
-		res = vkSetLatencySleepModeNV( vkCtx.device, swapchain, &sleepMode );
+		res = r_vkLowLatencyFailure.GetBool() ? VK_ERROR_INITIALIZATION_FAILED
+				: vkSetLatencySleepModeNV( vkCtx.device, swapchain, &sleepMode );
 	}
 	if ( res != VK_SUCCESS ) {
-		common->Warning( "Vulkan low latency: vkSetLatencySleepModeNV(%s) failed (%d)",
-				VK_LowLatency_ModeName( clamped ), (int)res );
+		if ( vkLowLatencyRefusedMode != clamped ) {
+			common->Warning( "Vulkan low latency: the driver refused NVIDIA Reflex mode %s (%d)",
+					VK_LowLatency_ModeName( clamped ), (int)res );
+		}
+		vkLowLatencyRefusedMode = clamped;
 		return false;
 	}
+	vkLowLatencyRefusedMode = -1;
+	vkLowLatencyAppliedIntervalUs = sleepMode.minimumIntervalUs;
 	vkCtx.lowLatencyAppliedMode = clamped;
 	return true;
 }
@@ -577,6 +628,7 @@ static void VK_LowLatency_SendAntiLagOff( void ) {
 
 static void VK_LowLatency_OnSwapchainDestroy( void ) {
 	std::lock_guard<std::mutex> lock( vkLowLatencyMutex );
+	vkCtx.lowLatencySwapchainCreated = false;
 	vkCtx.lowLatencySwapchainActive = false;
 	vkCtx.lowLatencyAppliedMode = 0;
 	vkLowLatencyActiveSimId = 0;
@@ -591,6 +643,7 @@ static void VK_LowLatency_OnSwapchainDestroy( void ) {
 static void VK_LowLatency_OnSwapchainCreated( VkSwapchainKHR swapchain, bool latencyEnabled ) {
 	{
 		std::lock_guard<std::mutex> lock( vkLowLatencyMutex );
+		vkCtx.lowLatencySwapchainCreated = latencyEnabled && swapchain != VK_NULL_HANDLE;
 		vkCtx.lowLatencySwapchainActive = false;
 		vkCtx.lowLatencyAppliedMode = 0;
 		vkLowLatencyActiveSimId = 0;
@@ -608,6 +661,7 @@ static void VK_LowLatency_OnSwapchainCreated( VkSwapchainKHR swapchain, bool lat
 		common->Printf( "Vulkan: low-latency swapchain active (NVIDIA Reflex, mode=%s)\n",
 				VK_LowLatency_ModeName( vkCtx.lowLatencyAppliedMode ) );
 	}
+	VK_LowLatency_PublishAvailabilityCVars();
 }
 
 static bool VK_LowLatency_QueryLatestTiming( vkLowLatencyTimingSample_t &outSample ) {
@@ -667,16 +721,52 @@ bool VK_Device_LowLatencySwapchainChanged( void ) {
 	if ( !vkCtx.initialized || !vkCtx.lowLatency2Supported || vkCtx.swapchain == VK_NULL_HANDLE ) {
 		return false;
 	}
-	return VK_LowLatency_WantReflexSwapchain( vkCtx.offscreenFrames ) != vkCtx.lowLatencySwapchainActive;
+	// how the swapchain was made, not whether the driver then took the mode: a
+	// refused mode would otherwise rebuild the swapchain every frame
+	return VK_LowLatency_WantReflexSwapchain( vkCtx.offscreenFrames ) != vkCtx.lowLatencySwapchainCreated;
+}
+
+static idCVar r_vkWaitBeforeInput( "r_vkWaitBeforeInput", "1", CVAR_RENDERER | CVAR_BOOL,
+	"while the GPU limits the frame rate, wait for it before reading input instead of after, so that each frame shows newer input; 0 = wait after, where the frame is recorded" );
+
+static vkInputWaitGate_t vkInputWaitGate;		// the thread that records the frame
+static std::atomic<bool> vkInputWaitOpen( false );
+static uint64_t vkInputWaitedUs = 0;			// of the coming frame's slot wait
+
+// The rest of the slot wait, made where the frame is recorded.
+void VK_Device_NoteFrameSlotWait( uint64_t microseconds ) {
+	vkInputWaitGate.Frame( vkInputWaitedUs + microseconds );
+	vkInputWaitedUs = 0;
+	vkInputWaitOpen.store( vkInputWaitGate.Open(), std::memory_order_relaxed );
+}
+
+// The coming frame's slot wait, made before its input is read. It leaves the
+// fence signalled, so the frame's own wait then returns at once.
+static bool VK_Device_WaitFrameSlotBeforeInput( void ) {
+	if ( !r_vkWaitBeforeInput.GetBool() || !vkInputWaitOpen.load( std::memory_order_relaxed ) ) {
+		return false;
+	}
+	// a render thread still submitting the last frame owns the slots
+	R_RenderThread_Sync( "input" );
+	if ( vkCtx.presentationBlocked ) {
+		return false;
+	}
+	frameStallScope_t stall( RENDER_STALL_FRAME_FENCE );
+	const unsigned long long begin = R_RendererMetrics_CpuClock();
+	// Bounded, and its result unused: a lost device is dealt with where the
+	// frame begins, which waits again.
+	(void)vkWaitForFences( vkCtx.device, 1, &vkCtx.frameFences[ vkCtx.frameSlot ], VK_TRUE, 100000000ull );
+	vkInputWaitedUs = R_RendererMetrics_CpuClock() - begin;
+	return true;
 }
 
 static uint64_t VK_LowLatency_CurrentPresentId( void ) {
 	return vkLowLatencyActivePresentId.load( std::memory_order_acquire );
 }
 
-void VK_LowLatency_BeginFrame( void ) {
+int VK_LowLatency_BeginFrame( int presentationCap ) {
 	if ( R_RenderThread_OnRenderThread() ) {
-		return;
+		return 0;
 	}
 	if ( !vkCtx.initialized || vkCtx.device == VK_NULL_HANDLE || vkCtx.swapchain == VK_NULL_HANDLE
 			|| vkCtx.presentationBlocked || vkCtx.offscreenFrames || vkCtx.surfaceExtentZero
@@ -684,28 +774,39 @@ void VK_LowLatency_BeginFrame( void ) {
 		if ( vkCtx.antiLagSupported && vkCtx.antiLagActive && !vkCtx.presentationBlocked ) {
 			VK_LowLatency_SendAntiLagOff();
 		}
-		return;
+		return 0;
 	}
+	int result = VK_Device_WaitFrameSlotBeforeInput() ? LOW_LATENCY_FRAME_HELD : 0;
+	vkLowLatencyFrameCap = presentationCap;
 
 	const int requested = idMath::ClampInt( 0, 2, r_lowLatency.GetInteger() );
 
 	// NVIDIA Reflex (VK_NV_low_latency2)
 	if ( vkCtx.lowLatency2Supported ) {
-		if ( !vkCtx.lowLatencySwapchainActive ) {
-			return;
+		if ( !vkCtx.lowLatencySwapchainCreated ) {
+			return result;
 		}
 		const bool wantStats = r_lowLatencyStats.GetBool();
-		if ( requested != vkCtx.lowLatencyAppliedMode ) {
+		if ( ( !vkCtx.lowLatencySwapchainActive || requested != vkCtx.lowLatencyAppliedMode )
+				&& requested != vkLowLatencyRefusedMode ) {
 			if ( VK_LowLatency_ApplySleepMode( vkCtx.swapchain, requested ) ) {
+				vkCtx.lowLatencySwapchainActive = true;
 				common->Printf( "Vulkan low latency: NVIDIA Reflex mode -> %s\n",
 						VK_LowLatency_ModeName( vkCtx.lowLatencyAppliedMode ) );
 			}
+			VK_LowLatency_PublishAvailabilityCVars();
+		} else if ( vkCtx.lowLatencySwapchainActive && requested != vkLowLatencyRefusedMode
+				&& VK_LowLatency_WantedIntervalUs( requested ) != vkLowLatencyAppliedIntervalUs ) {
+			(void)VK_LowLatency_ApplySleepMode( vkCtx.swapchain, requested );
+		}
+		if ( !vkCtx.lowLatencySwapchainActive ) {
+			return result;
 		}
 		if ( requested == 0 && !wantStats ) {
 			std::lock_guard<std::mutex> lock( vkLowLatencyMutex );
 			vkLowLatencyActiveSimId = 0;
 			vkLowLatencyActiveSimEnded = false;
-			return;
+			return result;
 		}
 
 		// Periodically report driver-measured pipeline latency when r_lowLatencyStats 1.
@@ -751,8 +852,15 @@ void VK_LowLatency_BeginFrame( void ) {
 				waitInfo.pSemaphores = &vkCtx.latencySleepSemaphore;
 				waitInfo.pValues = &sleepVal;
 				// Bounded 100 ms wait so a driver/display stall never hangs the frame loop.
-				(void)vkWaitSemaphores( vkCtx.device, &waitInfo, 100000000ull );
+				frameStallScope_t stall( RENDER_STALL_LATENCY_SLEEP );
+				const VkResult waited = vkWaitSemaphores( vkCtx.device, &waitInfo, 100000000ull );
 				++vkLowLatencySleepCount;
+				result |= LOW_LATENCY_FRAME_HELD;
+				// The driver keeps the cap only as long as its waits end by themselves.
+				if ( waited == VK_SUCCESS && presentationCap > 0
+						&& vkLowLatencyAppliedIntervalUs == VK_FrameCapIntervalMicroseconds( presentationCap ) ) {
+					result |= LOW_LATENCY_CAP_KEPT;
+				}
 			}
 		}
 
@@ -764,7 +872,7 @@ void VK_LowLatency_BeginFrame( void ) {
 		}
 		VK_LowLatency_SetMarker( vkCtx.swapchain, frameId, VK_LATENCY_MARKER_SIMULATION_START_NV );
 		VK_LowLatency_SetMarker( vkCtx.swapchain, frameId, VK_LATENCY_MARKER_INPUT_SAMPLE_NV );
-		return;
+		return result;
 	}
 
 	// AMD Anti-Lag (VK_AMD_anti_lag)
@@ -776,7 +884,7 @@ void VK_LowLatency_BeginFrame( void ) {
 			}
 			std::lock_guard<std::mutex> lock( vkLowLatencyMutex );
 			vkAntiLagActiveFrameIndex = 0;
-			return;
+			return result;
 		}
 		if ( !vkCtx.antiLagActive ) {
 			common->Printf( "Vulkan low latency: AMD Anti-Lag -> on\n" );
@@ -801,6 +909,7 @@ void VK_LowLatency_BeginFrame( void ) {
 		vkCtx.antiLagActive = true;
 		++vkAntiLagFrameCount;
 	}
+	return result;
 }
 
 void VK_LowLatency_MarkSimulationEnd( void ) {
@@ -930,7 +1039,7 @@ void VK_LowLatency_PrintInfo( void ) {
 		common->Printf( "Vulkan low latency: backend=NVIDIA Reflex (VK_NV_low_latency2) requested=%d (%s) swapchain=%s appliedMode=%s sleeps=%llu stats=%d\n",
 				r_lowLatency.GetInteger(),
 				VK_LowLatency_ModeName( r_lowLatency.GetInteger() ),
-				vkCtx.lowLatencySwapchainActive ? "enabled" : "disabled",
+				vkCtx.lowLatencySwapchainActive ? "enabled" : vkLowLatencyRefusedMode >= 0 ? "refused" : "disabled",
 				VK_LowLatency_ModeName( vkCtx.lowLatencyAppliedMode ),
 				static_cast<unsigned long long>( vkLowLatencySleepCount ),
 				r_lowLatencyStats.GetBool() ? 1 : 0 );
@@ -1022,6 +1131,45 @@ static bool VK_Device_WantDebugUtils( bool wantValidation ) {
 	}
 #endif
 	return false;
+}
+
+// The settings r_vkValidation 2 and 3 chain to instance creation. The structures
+// point into each other, so they must outlive the vkCreateInstance call.
+typedef struct vkValidationRequest_s {
+	VkBool32						on;
+	VkLayerSettingEXT				settings[ 2 ];
+	VkLayerSettingsCreateInfoEXT	settingsInfo;
+	VkValidationFeatureEnableEXT	sync;
+	VkValidationFeaturesEXT			features;
+} vkValidationRequest_t;
+
+static const void *VK_Device_FillValidationRequest( const vkValidationPlan_t &plan, const char *layer, vkValidationRequest_t &request ) {
+	memset( &request, 0, sizeof( request ) );
+	if ( plan.route == VK_VALIDATION_ROUTE_SETTINGS ) {
+		static const char *const names[] = { "validate_sync", "thread_safety" };
+		const bool wanted[] = { plan.sync == VK_VALIDATION_CHECK_ON, plan.threads == VK_VALIDATION_CHECK_ON };
+		request.on = VK_TRUE;
+		request.settingsInfo.sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT;
+		request.settingsInfo.pSettings = request.settings;
+		for ( int i = 0; i < 2; i++ ) {
+			if ( !wanted[ i ] ) { continue; }
+			VkLayerSettingEXT &setting = request.settings[ request.settingsInfo.settingCount++ ];
+			setting.pLayerName = layer;
+			setting.pSettingName = names[ i ];
+			setting.type = VK_LAYER_SETTING_TYPE_BOOL32_EXT;
+			setting.valueCount = 1;
+			setting.pValues = &request.on;
+		}
+		return &request.settingsInfo;
+	}
+	if ( plan.route == VK_VALIDATION_ROUTE_FEATURES ) {
+		request.sync = VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+		request.features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+		request.features.enabledValidationFeatureCount = 1;
+		request.features.pEnabledValidationFeatures = &request.sync;
+		return &request.features;
+	}
+	return NULL;
 }
 
 // Multisampled image attachments use GL window coordinates and a positive
@@ -1135,8 +1283,8 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL VK_DebugMessengerCallback(
 ====================
 VK_Device_InitLoader
 
-volk resolves the loader itself on Windows and Linux. On macOS its Apple branch
-dlopens bare leaf names (libvulkan.dylib, libMoltenVK.dylib, ...), which dyld
+volk resolves the loader by its system name on Windows, Linux and FreeBSD. On
+macOS its Apple branch dlopens bare leaf names (libvulkan.dylib, libMoltenVK.dylib, ...), which dyld
 resolves against DYLD paths and /usr/local/lib but never against the app
 bundle -- so a MoltenVK shipped in openQ4.app/Contents/Frameworks is invisible
 to it, while SDL binds that same bundled copy because its own search list starts
@@ -1146,13 +1294,16 @@ The engine creates the surface through SDL and the module creates the instance
 through volk, so the two MUST resolve to the same image; two libraries behind
 one VkInstance is undefined behavior. This mirrors SDL's precedence exactly:
 
-  1. SDL_VULKAN_LIBRARY (the environment backing of SDL_HINT_VULKAN_LIBRARY)
-  2. the bundled MoltenVK in an app bundle, a loose Frameworks directory,
-     then beside the executable
+  1. SDL_VULKAN_LIBRARY (the environment backing of SDL_HINT_VULKAN_LIBRARY),
+     on every platform
+  2. macOS: the bundled MoltenVK in an app bundle, a loose Frameworks
+     directory, then beside the executable
   3. whatever volk finds on its own (a system Vulkan loader)
 
 so every case lands on one library. Developers who want validation layers point
-SDL_VULKAN_LIBRARY at an SDK loader and both halves follow.
+SDL_VULKAN_LIBRARY at an SDK loader and both halves follow. SDL never looks past
+a library named that way, so one that cannot be loaded ends the Vulkan start here
+and names itself, instead of failing later at the surface.
 
 The bring-up probe resolves its library through this function too, because the
 engine runs that probe to decide whether to activate this module at all; a probe
@@ -1160,7 +1311,40 @@ that looked only where volk looks would find no MoltenVK inside the app bundle
 and send every packaged Mac back to OpenGL.
 ====================
 */
-#if defined( MACOS_X )
+#if defined( _WIN32 )
+// SDL reads the variable as UTF-16 and opens the library the same way, so a
+// path outside the ANSI code page has to survive here too.
+static bool VK_Device_PinnedLoader( std::wstring &path ) {
+	const DWORD length = GetEnvironmentVariableW( L"SDL_VULKAN_LIBRARY", NULL, 0 );
+	if ( length <= 1 ) {
+		return false;
+	}
+	path.resize( length );
+	path.resize( GetEnvironmentVariableW( L"SDL_VULKAN_LIBRARY", &path[ 0 ], length ) );
+	return !path.empty() && path.size() < length;
+}
+
+static bool VK_Device_AdoptLoaderAt( const wchar_t *path ) {
+	HMODULE handle = LoadLibraryW( path );
+	if ( handle == NULL ) {
+		return false;
+	}
+	PFN_vkGetInstanceProcAddr getInstanceProcAddr =
+			(PFN_vkGetInstanceProcAddr)(void ( * )( void ))GetProcAddress( handle, "vkGetInstanceProcAddr" );
+	if ( getInstanceProcAddr == NULL ) {
+		FreeLibrary( handle );
+		return false;
+	}
+	volkInitializeCustom( getInstanceProcAddr );
+	return true;
+}
+#else
+static bool VK_Device_PinnedLoader( std::string &path ) {
+	const char *pinned = getenv( "SDL_VULKAN_LIBRARY" );
+	path = pinned != NULL ? pinned : "";
+	return !path.empty();
+}
+
 static bool VK_Device_AdoptLoaderAt( const char *path ) {
 	void *handle = dlopen( path, RTLD_NOW | RTLD_LOCAL );
 	if ( handle == NULL ) {
@@ -1173,18 +1357,47 @@ static bool VK_Device_AdoptLoaderAt( const char *path ) {
 		return false;
 	}
 	volkInitializeCustom( getInstanceProcAddr );
-	common->Printf( "Vulkan: loader %s\n", path );
 	return true;
 }
 #endif
 
+// Names the file the entry point really lives in, not the name asked for.
+static bool VK_Device_ReportLoader( void ) {
+	const char *file = NULL;
+#if defined( _WIN32 )
+	char path[ MAX_PATH ];
+	HMODULE module = NULL;
+	if ( GetModuleHandleExA( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			(LPCSTR)(void ( * )( void ))vkGetInstanceProcAddr, &module )
+			&& GetModuleFileNameA( module, path, sizeof( path ) ) > 0 ) {
+		path[ sizeof( path ) - 1 ] = '\0';
+		file = path;
+	}
+#else
+	Dl_info info;
+	if ( dladdr( (void *)vkGetInstanceProcAddr, &info ) != 0 ) {
+		file = info.dli_fname;
+	}
+#endif
+	common->Printf( "Vulkan: loader %s\n", file != NULL ? file : "at an unnamed address" );
+	return true;
+}
+
 bool VK_Device_InitLoader( void ) {
-#if defined( MACOS_X )
-	const char *pinned = getenv( "SDL_VULKAN_LIBRARY" );
-	if ( pinned != NULL && pinned[ 0 ] != '\0' && VK_Device_AdoptLoaderAt( pinned ) ) {
-		return true;
+#if defined( _WIN32 )
+	std::wstring pinned;
+#else
+	std::string pinned;
+#endif
+	if ( VK_Device_PinnedLoader( pinned ) ) {
+		if ( VK_Device_AdoptLoaderAt( pinned.c_str() ) ) {
+			return VK_Device_ReportLoader();
+		}
+		common->Warning( "Vulkan: the library SDL_VULKAN_LIBRARY names cannot be loaded; correct or unset the variable" );
+		return false;
 	}
 
+#if defined( MACOS_X )
 	idStr exeDir = Sys_EXEPath();
 	exeDir.StripFilename();
 
@@ -1192,18 +1405,18 @@ bool VK_Device_InitLoader( void ) {
 	// either supported loose package layout: Frameworks/ or executable-adjacent.
 	const idStr bundled = exeDir + "/../Frameworks/libMoltenVK.dylib";
 	if ( VK_Device_AdoptLoaderAt( bundled.c_str() ) ) {
-		return true;
+		return VK_Device_ReportLoader();
 	}
 	const idStr looseFramework = exeDir + "/Frameworks/libMoltenVK.dylib";
 	if ( VK_Device_AdoptLoaderAt( looseFramework.c_str() ) ) {
-		return true;
+		return VK_Device_ReportLoader();
 	}
 	const idStr adjacent = exeDir + "/libMoltenVK.dylib";
 	if ( VK_Device_AdoptLoaderAt( adjacent.c_str() ) ) {
-		return true;
+		return VK_Device_ReportLoader();
 	}
 #endif
-	return volkInitialize() == VK_SUCCESS;
+	return volkInitialize() == VK_SUCCESS && VK_Device_ReportLoader();
 }
 #endif
 
@@ -1697,6 +1910,12 @@ static bool VK_Device_QueryDisplayHDR( renderDisplayHDRState_t &state ) {
 		&& vkWindowServices->QueryDisplayHDRState( &state );
 }
 
+// gamescope names its own Wayland socket in the environment of the games it runs.
+static bool VK_Device_GamescopeSession( void ) {
+	const char *socket = getenv( "GAMESCOPE_WAYLAND_DISPLAY" );
+	return socket != NULL && socket[ 0 ] != '\0';
+}
+
 // One image per frame slot in the given format, for the composition (the SDR
 // format, sampled by the output pass) or the hidden window's stand-in for the
 // presented image.
@@ -1840,12 +2059,11 @@ static bool VK_Device_SelectHDROutput( VkSurfaceFormatKHR &present, bool offscre
 			: "the surface does not offer the requested encoding (r_hdrOutputFormat)";
 		return false;
 	}
-	if ( vkCtx.hdrRequest == 1 && !vkCtx.hdrDisplayOn ) {
-		vkCtx.hdrReason = displayKnown ? "the display is not in HDR mode" : "the display's HDR state is unknown";
+	vkCtx.hdrReason = "active";
+	if ( vkCtx.hdrRequest == 1 && !VK_AutomaticHDROutput( displayKnown, vkCtx.hdrDisplayOn, VK_Device_GamescopeSession(), vkCtx.hdrReason ) ) {
 		return false;
 	}
 	present = wantHDR10 ? hdr10 : scRGB;
-	vkCtx.hdrReason = "active";
 	return true;
 }
 
@@ -1862,9 +2080,15 @@ bool VK_Device_HDROutputChanged( void ) {
 	if ( !VK_Device_QueryDisplayHDR( display ) || display.generation == vkCtx.hdrDisplayGeneration ) {
 		return false;
 	}
-	if ( vkCtx.hdrRequest == 0 && !vkCtx.hdrOutput ) {
-		// SDR output stays SDR regardless of display HDR toggles or monitor moves;
-		// refresh the cached display state in place without recreating the swapchain.
+	// SDR output stays SDR regardless of display HDR toggles or monitor moves,
+	// and so does a request that waits for the display while its HDR stays off.
+	// HDR output whose display only changed its levels (the operating system's
+	// SDR brightness, an adaptive panel's headroom) keeps its format too: the
+	// output pass and its metadata read the levels each frame.
+	const bool levelsOnly = display.hdrEnabled == vkCtx.hdrDisplayOn
+		&& ( vkCtx.hdrOutput || ( vkCtx.hdrRequest == 1 && !display.hdrEnabled ) );
+	if ( ( vkCtx.hdrRequest == 0 && !vkCtx.hdrOutput ) || levelsOnly ) {
+		// Refresh the cached display state in place without recreating the swapchain.
 		vkCtx.hdrDisplayGeneration = display.generation;
 		vkCtx.hdrDisplayOn = display.hdrEnabled;
 		vkCtx.hdrDisplayWhiteNits = vkCtx.hdrDisplayOn ? display.sdrWhiteLevel * 80.0f : 0.0f;
@@ -1957,6 +2181,16 @@ static bool VK_Device_WindowHidden( void ) {
 	return r_hiddenWindow.GetBool();
 }
 
+static idCVar r_vkPresentMode( "r_vkPresentMode", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE,
+	"how Vulkan presents without V-Sync (r_swapInterval 0): 0 = at once, which may tear, 1 = the newest finished frame at each refresh (mailbox): no tearing and less delay than V-Sync, at the cost of drawing frames that are never shown", 0, 1, idCmdSystem::ArgCompletion_Integer<0,1> );
+
+// The present mode is a property of the swapchain, so a change rebuilds it.
+bool VK_Device_PresentModeChanged( void ) {
+	const int interval = VK_Device_RequestedSwapInterval();
+	return interval != vkCtx.swapInterval
+		|| ( interval == 0 && r_vkPresentMode.GetInteger() != vkCtx.presentModePreference );
+}
+
 /*
 ====================
 VK_Device_CreateSwapchain
@@ -1974,10 +2208,16 @@ static bool VK_Device_SelectPresentMode( int requestedInterval, bool strict, VkP
 		const auto supported = [modes]( VkPresentModeKHR mode ) { return ( modes & ( 1u << (uint32_t)mode ) ) != 0; };
 		if ( requestedInterval == -1 ) {
 			if ( supported( VK_PRESENT_MODE_FIFO_RELAXED_KHR ) ) presentMode = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+			else common->Printf( "Vulkan: this display offers no adaptive V-Sync; presenting with V-Sync\n" );
+		} else if ( r_vkPresentMode.GetInteger() == 1 && supported( VK_PRESENT_MODE_MAILBOX_KHR ) ) {
+			presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
 		} else if ( supported( VK_PRESENT_MODE_IMMEDIATE_KHR ) ) {
 			presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
 		} else if ( supported( VK_PRESENT_MODE_MAILBOX_KHR ) ) {
 			presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+		}
+		if ( requestedInterval == 0 && r_vkPresentMode.GetInteger() == 1 && presentMode != VK_PRESENT_MODE_MAILBOX_KHR ) {
+			common->Printf( "Vulkan: this display offers no mailbox presentation (r_vkPresentMode 1); presenting at once\n" );
 		}
 	}
 	if ( strict && requestedInterval != 1 && presentMode == VK_PRESENT_MODE_FIFO_KHR ) {
@@ -2093,6 +2333,11 @@ static bool VK_Device_CreateSwapchainOnce( void ) {
 	vkCtx.surfaceExtentZero = false;
 
 	uint32_t imageCount = caps.minImageCount + 1;
+	// Mailbox holds one image on the display and one waiting for the next
+	// refresh. With fewer than four, a frame could still wait for an image.
+	if ( presentMode == VK_PRESENT_MODE_MAILBOX_KHR && imageCount < 4 ) {
+		imageCount = 4;
+	}
 	if ( caps.maxImageCount > 0 && imageCount > caps.maxImageCount ) {
 		imageCount = caps.maxImageCount;
 	}
@@ -2323,6 +2568,7 @@ static bool VK_Device_CreateSwapchainOnce( void ) {
 	const int actualInterval = presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? -1 :
 		presentMode == VK_PRESENT_MODE_FIFO_KHR ? 1 : 0;
 	VK_Device_RecordSwapInterval( requestedInterval );
+	vkCtx.presentModePreference = r_vkPresentMode.GetInteger();
 	R_DisplayPresentationParameters( 0, actualInterval, (int32_t)presentMode,
 		RDP_PARAMETER_SAMPLES | RDP_PARAMETER_SWAP_INTERVAL | RDP_PARAMETER_PRESENT_MODE );
 	return true;
@@ -2384,9 +2630,10 @@ void VK_Device_PrintMemoryInfo( void ) {
 		deferredPending += vkCtx.numDeferredDestroys[ i ] + vkDeferredDestroyOverflow[ i ].Num();
 		deferredOverflow += vkDeferredDestroyOverflow[ i ].Num();
 	}
-	common->Printf( "Vulkan deferred destroys: pending=%d overflow=%d peakSlot=%d flushed=%llu slotCapacity=%d\n",
+	common->Printf( "Vulkan deferred destroys: pending=%d overflow=%d peakSlot=%d flushed=%llu slotCapacity=%d heldForUploads=%d (%.1f MiB)\n",
 			deferredPending, deferredOverflow, vkDeferredDestroyPeakSlot,
-			(unsigned long long)vkDeferredDestroyFlushedTotal, VK_MAX_DEFERRED_DESTROYS );
+			(unsigned long long)vkDeferredDestroyFlushedTotal, VK_MAX_DEFERRED_DESTROYS,
+			vkUploadHeldDestroys.Num(), static_cast<double>( vkUploadHeldBytes ) * mib );
 }
 
 /*
@@ -2399,8 +2646,9 @@ first drawn, which shows up as first-encounter hitching rather than as a lower
 average frame rate. The blob is a disposable generated cache under fs_savepath:
 it is read from the savepath only, never from a PK4, and a blob that does not
 match this device is discarded rather than handed to the driver. It is written
-back at shutdown and before every level load, through a staged file and an
-atomic replace. Measured 2026-10-06 (Intel Xe, airdefense1 plus a full camera
+back at shutdown and before every level load, and in play by a background thread
+(VulkanPipelineCacheStore.h), through a staged file and an atomic replace.
+Measured 2026-10-06 (Intel Xe, airdefense1 plus a full camera
 sweep): the whole session creates 33 pipelines, 49 ms in total with a slowest
 creation of 11 ms from an empty cache, and 4 ms in total (slowest 0.5 ms) from
 a restored one, so stock content needs no background or prewarmed compilation.
@@ -2408,11 +2656,16 @@ a restored one, so stock content needs no background or prewarmed compilation.
 */
 static const char *VK_PIPELINE_CACHE_FILE = "generated/vulkan/pipeline.cache";
 static const char *VK_PIPELINE_CACHE_STAGED_FILE = "generated/vulkan/pipeline.cache.partial";
+static const char *VK_PIPELINE_RECIPES_FILE = "generated/vulkan/pipeline.recipes";
 // a creation this slow is a visible hitch at any refresh rate
 static const uint64 VK_PIPELINE_SLOW_CREATE_US = 4000;
 
 // VkPipelineCacheHeaderVersionOne: 32 bytes, little-endian.
 static const int VK_PIPELINE_CACHE_HEADER_BYTES = 32;
+static const int VK_PIPELINE_CACHE_MAX_BYTES = 256 << 20;
+
+static idCVar r_vkPipelineCacheCheckpoint( "r_vkPipelineCacheCheckpoint", "2", CVAR_RENDERER | CVAR_INTEGER,
+	"writing the Vulkan pipeline cache to disk in play, a few seconds after new pipelines were built: 0 never (level loads and exit still write it), 1 inside a frame, 2 on a background thread", 0, 2 );
 
 static bool VK_Device_PipelineCacheBlobMatchesDevice( const byte *blob, int blobBytes ) {
 	if ( blob == NULL || blobBytes < VK_PIPELINE_CACHE_HEADER_BYTES ) {
@@ -2438,6 +2691,7 @@ static bool VK_Device_PipelineCacheBlobMatchesDevice( const byte *blob, int blob
 }
 
 static bool VK_Device_CreatePipelineCache( void ) {
+	VK_PipelineReplay_Load( VK_PIPELINE_RECIPES_FILE );
 	VkPipelineCacheCreateInfo pcci;
 	memset( &pcci, 0, sizeof( pcci ) );
 	pcci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
@@ -2448,7 +2702,7 @@ static bool VK_Device_CreatePipelineCache( void ) {
 	idFile *file = osPath != NULL ? fileSystem->OpenExplicitFileRead( osPath ) : NULL;
 	if ( file != NULL ) {
 		const int length = file->Length();
-		if ( length >= VK_PIPELINE_CACHE_HEADER_BYTES && length < ( 256 << 20 ) ) {
+		if ( length >= VK_PIPELINE_CACHE_HEADER_BYTES && length < VK_PIPELINE_CACHE_MAX_BYTES ) {
 			blob = (byte *)Mem_Alloc( length );
 			if ( file->Read( blob, length ) == length ) {
 				blobBytes = length;
@@ -2474,6 +2728,7 @@ static bool VK_Device_CreatePipelineCache( void ) {
 	}
 
 	const VkResult res = vkCreatePipelineCache( vkCtx.device, &pcci, NULL, &vkCtx.pipelineCache );
+	VK_PipelineCacheStore_SetPersisted( blob, static_cast<size_t>( blobBytes ) );
 	if ( blob != NULL ) {
 		Mem_Free( blob );
 	}
@@ -2489,10 +2744,38 @@ static bool VK_Device_CreatePipelineCache( void ) {
 	return true;
 }
 
+// Takes the result of a background write; with wait, waits for it first.
+static void VK_Device_FinishPipelineCacheWrite( bool wait ) {
+	vkPipelineCacheWrite_t write;
+	if ( !VK_PipelineCacheStore_Finish( wait, write ) ) {
+		return;
+	}
+	if ( write.outcome == VK_PIPELINE_CACHE_WRITE_FAILED ) {
+		common->Warning( "Vulkan: could not write the pipeline cache" );
+		return;
+	}
+	vkCtx.pipelineCacheBytes = write.bytes;
+	common->Printf( "Vulkan: pipeline cache %s (%.1f MiB, %.1f ms in the background)\n",
+		write.outcome == VK_PIPELINE_CACHE_WRITE_DONE ? "written" : "unchanged",
+		static_cast<double>( write.bytes ) / ( 1024.0 * 1024.0 ), write.milliseconds );
+}
+
+static bool VK_Device_BeginPipelineCacheWrite( void ) {
+	if ( VK_PipelineExec_ShouldBypassCache() ) {
+		return false;
+	}
+	// The path helper returns a shared buffer; keep the first before asking again.
+	const idStr stagedPath = fileSystem->RelativePathToOSPath( VK_PIPELINE_CACHE_STAGED_FILE, "fs_savepath" );
+	const idStr finalPath = fileSystem->RelativePathToOSPath( VK_PIPELINE_CACHE_FILE, "fs_savepath" );
+	return VK_PipelineCacheStore_Begin( vkCtx.device, vkCtx.pipelineCache, stagedPath.c_str(), finalPath.c_str(),
+		VK_PIPELINE_CACHE_HEADER_BYTES, VK_PIPELINE_CACHE_MAX_BYTES );
+}
+
 static void VK_Device_SavePipelineCache( void ) {
 	if ( vkCtx.device == VK_NULL_HANDLE || vkCtx.pipelineCache == VK_NULL_HANDLE ) {
 		return;
 	}
+	VK_Device_FinishPipelineCacheWrite( true );
 	if ( VK_PipelineExec_ShouldBypassCache() ) {
 		return;	// never pollute the shipping pipeline cache with diagnostic capture metadata
 	}
@@ -2501,11 +2784,15 @@ static void VK_Device_SavePipelineCache( void ) {
 			|| blobBytes < (size_t)VK_PIPELINE_CACHE_HEADER_BYTES ) {
 		return;
 	}
-	if ( blobBytes >= static_cast<size_t>( 256 << 20 ) ) {
+	if ( blobBytes >= static_cast<size_t>( VK_PIPELINE_CACHE_MAX_BYTES ) ) {
 		return;	// the loader would refuse it anyway
 	}
 	byte *blob = (byte *)Mem_Alloc( (int)blobBytes );
 	if ( vkGetPipelineCacheData( vkCtx.device, vkCtx.pipelineCache, &blobBytes, blob ) != VK_SUCCESS ) {
+		Mem_Free( blob );
+		return;
+	}
+	if ( VK_PipelineCacheStore_IsPersisted( blob, blobBytes ) ) {
 		Mem_Free( blob );
 		return;
 	}
@@ -2517,6 +2804,7 @@ static void VK_Device_SavePipelineCache( void ) {
 			&& fileSystem->PromoteFile( VK_PIPELINE_CACHE_STAGED_FILE, VK_PIPELINE_CACHE_FILE,
 				"fs_savepath" ) ) {
 		vkCtx.pipelineCacheBytes = blobBytes;
+		VK_PipelineCacheStore_SetPersisted( blob, blobBytes );
 	} else {
 		fileSystem->RemoveFileChecked( VK_PIPELINE_CACHE_STAGED_FILE, "fs_savepath" );
 		common->Warning( "Vulkan: could not write the pipeline cache" );
@@ -2525,6 +2813,7 @@ static void VK_Device_SavePipelineCache( void ) {
 }
 
 void VK_Device_RecordPipelineCreation( uint64 microseconds ) {
+	R_FrameStall_Add( RENDER_STALL_PIPELINE, microseconds );
 	vkCtx.lastPipelineCreationMs = Sys_Milliseconds();
 	vkCtx.pipelineCreationsSincePersist++;
 	vkCtx.pipelineCreateMicrosecondsSincePersist += microseconds;
@@ -2539,23 +2828,33 @@ void VK_Device_RecordPipelineCreation( uint64 microseconds ) {
 	}
 }
 
-void VK_Device_PersistPipelineCache( const char *reason ) {
-	if ( vkCtx.device == VK_NULL_HANDLE || vkCtx.pipelineCache == VK_NULL_HANDLE
-			|| vkCtx.pipelineCreationsSincePersist <= 0 ) {
-		return;	// nothing new to keep
-	}
+static void VK_Device_ReportPipelineCreations( const char *reason ) {
 	common->Printf( "Vulkan: %d pipelines created %s (%.1f ms total, slowest %.1f ms, %d over %.0f ms)\n",
 		vkCtx.pipelineCreationsSincePersist, reason != NULL ? reason : "",
 		static_cast<double>( vkCtx.pipelineCreateMicrosecondsSincePersist ) / 1000.0,
 		static_cast<double>( vkCtx.pipelineCreateMaxMicrosecondsSincePersist ) / 1000.0,
 		vkCtx.pipelineSlowCreationsSincePersist,
 		static_cast<double>( VK_PIPELINE_SLOW_CREATE_US ) / 1000.0 );
-	VK_Device_SavePipelineCache();
 	vkCtx.lastPipelineCachePersistMs = Sys_Milliseconds();
 	vkCtx.pipelineCreationsSincePersist = 0;
 	vkCtx.pipelineCreateMicrosecondsSincePersist = 0;
 	vkCtx.pipelineCreateMaxMicrosecondsSincePersist = 0;
 	vkCtx.pipelineSlowCreationsSincePersist = 0;
+}
+
+void VK_Device_PersistPipelineCache( const char *reason ) {
+	if ( vkCtx.device == VK_NULL_HANDLE || vkCtx.pipelineCache == VK_NULL_HANDLE ) {
+		return;
+	}
+	frameStallScope_t stall( RENDER_STALL_CACHE_WRITE );
+	// before the count is looked at: a background checkpoint clears that, and
+	// writes the cache only
+	VK_PipelineReplay_Save( VK_PIPELINE_RECIPES_FILE );
+	if ( vkCtx.pipelineCreationsSincePersist <= 0 ) {
+		return;	// nothing new to keep
+	}
+	VK_Device_ReportPipelineCreations( reason );
+	VK_Device_SavePipelineCache();
 }
 
 /*
@@ -2567,16 +2866,20 @@ session that was killed (how Android and iOS end an app) lost every pipeline
 its last map compiled, and the next launch compiled them again mid-play. Wait
 for a few quiet seconds so a burst of compiles is written once, not once per
 pipeline. From openQ4-ios, which checkpointed every 600 frames on the render
-thread; this runs on the main thread with the render thread joined.
+thread; this decides on the main thread with the render thread joined, and a
+background thread reads and writes the cache, because that quiet moment is
+smooth play and the write is several megabytes.
 ====================
 */
 static const int VK_PIPELINE_CACHE_QUIET_MS = 3000;
 static const int VK_PIPELINE_CACHE_CHECKPOINT_MS = 30000;
 
 void VK_Device_CheckpointPipelineCache( void ) {
+	VK_Device_FinishPipelineCacheWrite( false );
 	extern void VK_GuiExecutor_PollAsyncPipelineWarmup( void );
 	VK_GuiExecutor_PollAsyncPipelineWarmup();
-	if ( vkCtx.pipelineCreationsSincePersist <= 0 ) {
+	const int mode = r_vkPipelineCacheCheckpoint.GetInteger();
+	if ( vkCtx.pipelineCreationsSincePersist <= 0 || mode == 0 || vkCtx.pipelineCache == VK_NULL_HANDLE ) {
 		return;
 	}
 	const int now = Sys_Milliseconds();
@@ -2584,7 +2887,11 @@ void VK_Device_CheckpointPipelineCache( void ) {
 			|| now - vkCtx.lastPipelineCachePersistMs < VK_PIPELINE_CACHE_CHECKPOINT_MS ) {
 		return;
 	}
-	VK_Device_PersistPipelineCache( "since the last checkpoint" );
+	if ( mode == 1 ) {
+		VK_Device_PersistPipelineCache( "since the last checkpoint" );
+	} else if ( !VK_PipelineCacheStore_Busy() && VK_Device_BeginPipelineCacheWrite() ) {
+		VK_Device_ReportPipelineCreations( "since the last checkpoint" );
+	}
 }
 
 void VK_Device_PrintPipelineInfo( void ) {
@@ -2602,6 +2909,16 @@ void VK_Device_PrintPipelineInfo( void ) {
 static vkRecreateAccounting_t vkRecreateAccounting;
 static vkRecreateReason_t vkPendingRecreateReason = VK_RECREATE_OTHER;
 
+static const char *VK_Device_PresentModeName( VkPresentModeKHR mode ) {
+	switch ( mode ) {
+		case VK_PRESENT_MODE_IMMEDIATE_KHR: return "immediate";
+		case VK_PRESENT_MODE_MAILBOX_KHR: return "mailbox";
+		case VK_PRESENT_MODE_FIFO_KHR: return "fifo";
+		case VK_PRESENT_MODE_FIFO_RELAXED_KHR: return "fifo-relaxed";
+		default: return "other";
+	}
+}
+
 void VK_Device_PrintSwapchainInfo( void ) {
 	const uint64_t total = VK_RecreateAccounting_LifetimeTotal( vkRecreateAccounting );
 	common->Printf( "Vulkan swapchain: extent=%ux%u recreates=%llu (poll=%llu acquire=%llu presentSuboptimal=%llu presentOutOfDate=%llu swapInterval=%llu hdr=%llu lowLatency=%llu restored=%llu other=%llu) surfaceRecoveries=%llu lastReason=%s\n",
@@ -2618,16 +2935,78 @@ void VK_Device_PrintSwapchainInfo( void ) {
 		static_cast<unsigned long long>( vkRecreateAccounting.lifetimeCounts[ VK_RECREATE_OTHER ] ),
 		static_cast<unsigned long long>( vkRecreateAccounting.surfaceRecoveries ),
 		vkRecreateAccounting.hasLast ? VK_RecreateAccounting_ReasonName( vkRecreateAccounting.lastReason ) : "none" );
+	// Zero for a hidden window, whose frames never reach the swapchain: a test
+	// that means to cover presentation has to see these move.
+	common->Printf( "Vulkan presentation: r_swapInterval=%d presentMode=%s acquired=%llu presented=%llu\n",
+		r_swapInterval.GetInteger(), VK_Device_PresentModeName( vkCtx.presentMode ),
+		static_cast<unsigned long long>( vkCtx.imagesAcquired ), static_cast<unsigned long long>( vkCtx.imagesPresented ) );
 }
 
 uint64_t VK_Device_TakeRecreateCounts( uint64_t outCounts[ VK_RECREATE_REASON_COUNT ] ) {
 	return VK_RecreateAccounting_TakeWindow( vkRecreateAccounting, outCounts );
 }
 
+// VMA carves most resources out of blocks it already holds, so the driver is
+// asked for memory rarely, but it may clear or evict memory to answer and the
+// frame that asked waits. These two see every such call, whatever it is for.
+static VKAPI_ATTR VkResult VKAPI_CALL VK_Device_TimedAllocateMemory( VkDevice device,
+		const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *callbacks, VkDeviceMemory *memory ) {
+	const unsigned long long begin = R_RendererMetrics_CpuClock();
+	const VkResult result = vkAllocateMemory( device, info, callbacks, memory );
+	char size[ RENDER_STALL_DETAIL_CHARS ];
+	idStr::snPrintf( size, sizeof( size ), "%.1f MiB", static_cast<double>( info->allocationSize ) / ( 1024.0 * 1024.0 ) );
+	R_FrameStall_Add( RENDER_STALL_ALLOCATION, R_RendererMetrics_CpuClock() - begin, size );
+	return result;
+}
+
+// vkFreeMemory is not told the size; VMA calls this right before it, on the
+// same thread.
+static thread_local VkDeviceSize vkFreedMemoryBytes = 0;
+
+static void VKAPI_PTR VK_Device_NoteFreedMemory( VmaAllocator allocator, uint32_t memoryType,
+		VkDeviceMemory memory, VkDeviceSize size, void *userData ) {
+	(void)allocator;
+	(void)memoryType;
+	(void)memory;
+	(void)userData;
+	vkFreedMemoryBytes = size;
+}
+
+static VKAPI_ATTR void VKAPI_CALL VK_Device_TimedFreeMemory( VkDevice device,
+		VkDeviceMemory memory, const VkAllocationCallbacks *callbacks ) {
+	char size[ RENDER_STALL_DETAIL_CHARS ];
+	idStr::snPrintf( size, sizeof( size ), "%.1f MiB freed", static_cast<double>( vkFreedMemoryBytes ) / ( 1024.0 * 1024.0 ) );
+	frameStallScope_t stall( RENDER_STALL_ALLOCATION, size );
+	vkFreeMemory( device, memory, callbacks );
+}
+
+VkResult VK_Device_WaitIdle( const char *reason ) {
+	frameStallScope_t stall( RENDER_STALL_DEVICE_IDLE, reason );
+	return vkDeviceWaitIdle( vkCtx.device );
+}
+
+// A card that ran out of video memory shows as a GPU that takes long, so a long
+// wait for the GPU says how much of it was in use. Asked for only then.
+void VK_Device_ExplainLongWait( renderFrameStalls_t &stalls ) {
+	extern bool VK_Image_GetDeviceLocalBudget( VkDeviceSize &usage, VkDeviceSize &limit, VkDeviceSize &budget, bool &explicitLimit );
+	const int kind = RENDER_STALL_FRAME_FENCE;
+	if ( stalls.microseconds[ kind ] < 15000u || stalls.details[ kind ][ 0 ] != '\0'
+			|| !vkCtx.initialized || vkCtx.presentationBlocked ) {
+		return;
+	}
+	VkDeviceSize usage = 0, limit = 0, budget = 0;
+	bool explicitLimit = false;
+	if ( VK_Image_GetDeviceLocalBudget( usage, limit, budget, explicitLimit ) ) {
+		const double gib = 1024.0 * 1024.0 * 1024.0;
+		idStr::snPrintf( stalls.details[ kind ], RENDER_STALL_DETAIL_CHARS, "video memory %.1f of %.1f GiB",
+				static_cast<double>( usage ) / gib, static_cast<double>( budget ) / gib );
+	}
+}
+
 void VK_Device_WaitIdleForTiming( void ) {
 	R_RenderThread_Sync( "device" );
 	if ( vkCtx.initialized && vkCtx.device != VK_NULL_HANDLE && !vkCtx.presentationBlocked ) {
-		const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+		const VkResult waited = VK_Device_WaitIdle( "timing" );
 		if ( waited != VK_SUCCESS ) {
 			VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "timing idle wait" );
 		}
@@ -2720,7 +3099,8 @@ bool VK_Device_RecreateSwapchain( void ) {
 		return false;
 	}
 	renderDisplayChangeScope_t presentation( RDP_RECREATE_FAILED );
-	const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+	frameStallScope_t stall( RENDER_STALL_SWAPCHAIN, VK_RecreateAccounting_ReasonName( reason ) );
+	const VkResult waited = VK_Device_WaitIdle( "swapchain" );
 	if ( waited != VK_SUCCESS ) { VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "swapchain idle wait" ); return false; }
 	R_RendererMetrics_ResetGpuFrameTiming( "Vulkan swapchain recreation" );
 	if ( !VK_Device_CreateSwapchain() ) return false;
@@ -2751,7 +3131,8 @@ bool VK_Device_RecoverSurface( void ) {
 		VK_Device_BlockPresentation( RDP_RECREATE_FAILED, VK_ERROR_SURFACE_LOST_KHR, "surface recovery" );
 		return false;
 	}
-	const VkResult waited = vkDeviceWaitIdle( vkCtx.device );
+	frameStallScope_t stall( RENDER_STALL_SWAPCHAIN, "surface lost" );
+	const VkResult waited = VK_Device_WaitIdle( "surface recovery" );
 	if ( waited != VK_SUCCESS ) { VK_Device_BlockPresentation( RDP_WAIT_FAILED, waited, "surface recovery idle wait" ); return false; }
 	VK_Device_DestroySwapchainObjects();
 	if ( vkCtx.surface != VK_NULL_HANDLE ) {
@@ -2878,7 +3259,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	}
 
 	if ( !VK_Device_InitLoader() ) {
-		common->Warning( "Vulkan: no Vulkan loader available (volkInitialize failed)" );
+		common->Warning( "Vulkan: no Vulkan loader available" );
 		return false;
 	}
 
@@ -2941,7 +3322,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 #endif
 
 	const char *validationLayer = "VK_LAYER_KHRONOS_validation";
-	const bool wantValidation = r_vkValidation.GetBool();
+	const bool wantValidation = r_vkValidation.GetInteger() > 0;
 	// Only enable VK_EXT_debug_utils when explicitly requested or when validation
 	// / a GPU capture tool (RenderDoc, Nsight, PIX, VK_INSTANCE_LAYERS) is active,
 	// avoiding per-frame debug-label dispatch through implicit Vulkan layers during
@@ -2959,6 +3340,18 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	if ( portabilityEnumeration ) {
 		extensions.Append( VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME );
 	}
+	// Synchronization and thread checks are asked of the layer itself. Its
+	// extension goes last, so a start without the layer can drop it again.
+	bool layerCheckExtensions[ 2 ] = { false, false };
+	if ( r_vkValidation.GetInteger() > 1 ) {
+		static const char *const names[] = { VK_EXT_LAYER_SETTINGS_EXTENSION_NAME, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME };
+		VK_Device_FindInstanceExtensions( validationLayer, names, 2, layerCheckExtensions );
+	}
+	const vkValidationPlan_t validationPlan = VK_ValidationPlan( r_vkValidation.GetInteger(),
+			layerCheckExtensions[ 0 ], layerCheckExtensions[ 1 ] );
+	vkValidationRequest_t validationRequest;
+	const int validationIndex = validationPlan.route != VK_VALIDATION_ROUTE_NONE
+			? extensions.Append( VK_ValidationRouteName( validationPlan.route ) ) : -1;
 
 	VkApplicationInfo appInfo;
 	memset( &appInfo, 0, sizeof( appInfo ) );
@@ -2979,19 +3372,24 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	if ( wantValidation ) {
 		ici.enabledLayerCount = 1;
 		ici.ppEnabledLayerNames = &validationLayer;
+		ici.pNext = VK_Device_FillValidationRequest( validationPlan, validationLayer, validationRequest );
 	}
 
 	VkResult res = VK_Device_CreateInstance( ici );
 	if ( res != VK_SUCCESS && wantValidation ) {
 		common->Warning( "Vulkan: instance creation with validation failed (%d); retrying without", (int)res );
+		ici.pNext = NULL;
 		ici.enabledLayerCount = 0;
 		ici.ppEnabledLayerNames = NULL;
+		if ( validationIndex >= 0 ) {
+			extensions.RemoveIndex( validationIndex );
+		}
 		if ( layerDebugUtils && debugUtilsIndex >= 0 ) {
 			extensions.RemoveIndex( debugUtilsIndex );
 			debugUtilsIndex = -1;
-			ici.enabledExtensionCount = (uint32_t)extensions.Num();
-			ici.ppEnabledExtensionNames = extensions.Ptr();
 		}
+		ici.enabledExtensionCount = (uint32_t)extensions.Num();
+		ici.ppEnabledExtensionNames = extensions.Ptr();
 		res = VK_Device_CreateInstance( ici );
 	}
 	if ( res != VK_SUCCESS ) {
@@ -3017,6 +3415,14 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	if ( wantValidation ) {
 		if ( ici.enabledLayerCount > 0 && vkCtx.debugMessenger != VK_NULL_HANDLE ) {
 			common->Printf( "Vulkan: validation enabled (VK_LAYER_KHRONOS_validation, debug messenger active)\n" );
+			// A clean log proves nothing about a check that never ran, so the
+			// test runners read these states instead of trusting the setting.
+			common->Printf( "Vulkan: validation checks level=%d sync=%s threads=%s route=%s\n", r_vkValidation.GetInteger(),
+					VK_ValidationCheckName( validationPlan.sync ), VK_ValidationCheckName( validationPlan.threads ),
+					VK_ValidationRouteName( validationPlan.route ) );
+			if ( validationPlan.sync == VK_VALIDATION_CHECK_UNAVAILABLE ) {
+				common->Warning( "Vulkan: this validation layer cannot be asked for synchronization checks" );
+			}
 		} else {
 			common->Warning( "Vulkan: requested validation is not active" );
 		}
@@ -3175,7 +3581,12 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 			&& selected.hasDedicatedTransferQueue
 			&& vrDevice < 0
 			&& selected.transferQueueFamily != vkCtx.graphicsQueueFamily;
-	const bool wantDedicatedCompute = selected.hasDedicatedComputeQueue
+	// r_vkAsyncComputeLoopback: the graphics queue stands in for the compute
+	// queue. One thread submits to both, and every wait names a value whose
+	// signal was submitted before it, so sharing the queue cannot lock up.
+	const bool loopbackCompute = r_vkAsyncComputeLoopback.GetBool()
+			&& selected.hasTimelineSemaphore && vrDevice < 0;
+	const bool wantDedicatedCompute = !loopbackCompute && selected.hasDedicatedComputeQueue
 			&& selected.hasTimelineSemaphore
 			&& vrDevice < 0
 			&& selected.computeQueueFamily != vkCtx.graphicsQueueFamily
@@ -3235,6 +3646,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	if ( enableCoreShaderOutputLayer ) {
 		vkCtx.shaderViewportIndexLayer = true;
 	}
+	vkCtx.shaderOutputLayerCore = enableCoreShaderOutputLayer;
 	common->Printf( "Vulkan: point shadow cubes %s\n",
 			selected.hasShaderViewportIndexLayer
 				? "draw as one layered target (VK_EXT_shader_viewport_index_layer)"
@@ -3559,7 +3971,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		common->Printf( "Vulkan: presented-frame timing %s\n", presentTiming ? "enabled (VK_KHR_present_wait)" : "unavailable on this device" );
 	}
 	const bool enableLowLatency2 = candidateLowLatency2 && enablePresentId;
-	const bool enableTimelineSemaphore = selected.hasTimelineSemaphore && ( enableLowLatency2 || wantDedicatedCompute );
+	const bool enableTimelineSemaphore = selected.hasTimelineSemaphore && ( enableLowLatency2 || wantDedicatedCompute || loopbackCompute );
 	if ( enableTimelineSemaphore ) {
 		features12.timelineSemaphore = VK_TRUE;
 	}
@@ -3833,6 +4245,8 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		return false;
 	}
 	volkLoadDevice( vkCtx.device );
+	VK_PipelineReplay_Attach( ( static_cast<uint64_t>( vkCtx.deviceProperties.vendorID ) << 32 )
+			| vkCtx.deviceProperties.deviceID );
 	vkCtx.depthClipNegativeOneToOne = depthClipControl;
 	vkCtx.bufferDeviceAddressEnabled = enableRayTracing;
 	vkCtx.descriptorIndexingEnabled = enableDescriptorIndexing || enableRayTracing;
@@ -3960,9 +4374,10 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 			&& vkWaitSemaphores != NULL
 			&& vkGetSemaphoreCounterValue != NULL;
 	vkCtx.dedicatedComputeQueueActive = false;
-	if ( wantDedicatedCompute && vkCtx.timelineSemaphoreEnabled ) {
+	vkCtx.volumetricImageSharing = false;
+	if ( ( wantDedicatedCompute || loopbackCompute ) && vkCtx.timelineSemaphoreEnabled ) {
 		vkGetDeviceQueue( vkCtx.device, vkCtx.computeQueueFamily, 0, &vkCtx.computeQueue );
-		if ( vkCtx.computeQueue != VK_NULL_HANDLE ) {
+		if ( vkCtx.computeQueue != VK_NULL_HANDLE && !loopbackCompute ) {
 			VK_Debug_SetObjectName( VK_OBJECT_TYPE_QUEUE, (uint64_t)vkCtx.computeQueue, "openQ4.computeQueue" );
 		}
 	}
@@ -4068,7 +4483,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	}
 
 	// Dedicated async compute queue pools + Vulkan 1.2 timeline semaphores (VK-09).
-	if ( wantDedicatedCompute && vkCtx.computeQueue != VK_NULL_HANDLE && vkCtx.timelineSemaphoreEnabled ) {
+	if ( ( wantDedicatedCompute || loopbackCompute ) && vkCtx.computeQueue != VK_NULL_HANDLE && vkCtx.timelineSemaphoreEnabled ) {
 		bool computeOk = true;
 		VkSemaphoreTypeCreateInfo timelineType;
 		memset( &timelineType, 0, sizeof( timelineType ) );
@@ -4129,8 +4544,16 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		}
 		if ( computeOk ) {
 			vkCtx.dedicatedComputeQueueActive = true;
-			common->Printf( "Vulkan: dedicated async compute queue active (compute family %u <-> graphics family %u, timeline semaphores ready, r_vkAsyncCompute=%d)\n",
-					vkCtx.computeQueueFamily, vkCtx.graphicsQueueFamily, r_vkAsyncCompute.GetBool() ? 1 : 0 );
+			// An upload on the transfer queue hands the image over between two
+			// families, which an image shared between families does not allow.
+			vkCtx.volumetricImageSharing = r_vkAsyncComputeVolumetrics.GetBool() && !wantDedicatedTransfer;
+			if ( loopbackCompute ) {
+				common->Printf( "Vulkan: async compute looped back to the graphics queue (family %u, r_vkAsyncComputeLoopback=1); this tests the async paths and saves no time\n",
+						vkCtx.graphicsQueueFamily );
+			} else {
+				common->Printf( "Vulkan: dedicated async compute queue active (compute family %u <-> graphics family %u, timeline semaphores ready, r_vkAsyncCompute=%d)\n",
+						vkCtx.computeQueueFamily, vkCtx.graphicsQueueFamily, r_vkAsyncCompute.GetBool() ? 1 : 0 );
+			}
 		} else {
 			if ( vkCtx.ssaoTimeline != VK_NULL_HANDLE ) {
 				vkDestroySemaphore( vkCtx.device, vkCtx.ssaoTimeline, NULL );
@@ -4170,6 +4593,8 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		memset( &vmaFunctions, 0, sizeof( vmaFunctions ) );
 		vmaFunctions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
 		vmaFunctions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+		vmaFunctions.vkAllocateMemory = VK_Device_TimedAllocateMemory;
+		vmaFunctions.vkFreeMemory = VK_Device_TimedFreeMemory;
 
 		VmaAllocatorCreateInfo aci;
 		memset( &aci, 0, sizeof( aci ) );
@@ -4177,6 +4602,10 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		aci.device = vkCtx.device;
 		aci.instance = vkCtx.instance;
 		aci.pVulkanFunctions = &vmaFunctions;
+		VmaDeviceMemoryCallbacks memoryCallbacks;
+		memset( &memoryCallbacks, 0, sizeof( memoryCallbacks ) );
+		memoryCallbacks.pfnFree = VK_Device_NoteFreedMemory;
+		aci.pDeviceMemoryCallbacks = &memoryCallbacks;
 		aci.vulkanApiVersion = VK_API_VERSION_1_3;
 		if ( vkCtx.memoryBudgetEnabled ) {
 			aci.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
@@ -4342,6 +4771,8 @@ void VK_Device_Shutdown( void ) {
 	// before the swapchain and device it waits on go away
 	VK_PresentTiming_Stop();
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
+		// merging into the cache needs it to itself
+		VK_Device_FinishPipelineCacheWrite( true );
 		extern void VK_GuiExecutor_StopAsyncPipelineWarmup( bool mergeBeforeStop );
 		VK_GuiExecutor_StopAsyncPipelineWarmup( true );
 		vkDeviceWaitIdle( vkCtx.device );
@@ -4350,6 +4781,7 @@ void VK_Device_Shutdown( void ) {
 	}
 	if ( vkCtx.pipelineCache != VK_NULL_HANDLE ) {
 		VK_Device_PersistPipelineCache( "this session" );
+		VK_Device_FinishPipelineCacheWrite( true );
 		vkDestroyPipelineCache( vkCtx.device, vkCtx.pipelineCache, NULL );
 		vkCtx.pipelineCache = VK_NULL_HANDLE;
 	}
@@ -4393,7 +4825,11 @@ void VK_Device_Shutdown( void ) {
 		}
 		for ( int i = 0; i < VK_FRAMES_IN_FLIGHT; i++ ) {
 			VK_Device_FlushDeferredDestroys( i );
+			// the device is idle and the open upload batch was abandoned
+			VK_Device_ReleaseUploadHeldDestroys( true );
 		}
+		extern void VK_ShadowMap_DestroyCubePoolIfEmpty( void );
+		VK_ShadowMap_DestroyCubePoolIfEmpty();
 		vkDeferredDestroyPeakSlot = 0;
 		vkDeferredDestroyFlushedTotal = 0;
 		VK_Device_DestroySwapchainObjects();
@@ -4558,7 +4994,11 @@ static bool VK_Device_RetireUploadSlot( int slotIdx ) {
 	if ( slot.transferUsed && slot.transferFence != VK_NULL_HANDLE ) {
 		waitFences[ waitFenceCount++ ] = slot.transferFence;
 	}
-	VkResult res = vkWaitForFences( vkCtx.device, waitFenceCount, waitFences, VK_TRUE, UINT64_MAX );
+	VkResult res;
+	{
+		frameStallScope_t stall( RENDER_STALL_UPLOAD );
+		res = vkWaitForFences( vkCtx.device, waitFenceCount, waitFences, VK_TRUE, UINT64_MAX );
+	}
 	if ( res != VK_SUCCESS ) { VK_Device_BlockPresentation( RDP_WAIT_FAILED, res, "upload fence wait" ); return false; }
 	if ( !completedBatch || slot.serial != completedBatch || vkCtx.device != completedDevice
 			|| !slot.inFlight || vkCtx.presentationBlocked ) {
@@ -5020,6 +5460,7 @@ void VK_Device_DeferDestroy( VkImage image, VkImageView view, VkBuffer buffer, V
 	entry.secondaryView = secondaryView;
 	entry.buffer = buffer;
 	entry.allocation = allocation;
+	entry.uploadSerial = vkCtx.uploadBatchOpen || vkCtx.uploadBatchInFlight ? vkCtx.uploadBatchSerial : 0;
 	if ( vkCtx.numDeferredDestroys[ slot ] < VK_MAX_DEFERRED_DESTROYS ) {
 		vkCtx.deferredDestroys[ slot ][ vkCtx.numDeferredDestroys[ slot ]++ ] = entry;
 	} else {
@@ -5033,40 +5474,98 @@ void VK_Device_DeferDestroy( VkImage image, VkImageView view, VkBuffer buffer, V
 	}
 }
 
-void VK_Device_FlushDeferredDestroys( int slot ) {
-	// An open or still-in-flight upload batch may reference images this slot
-	// is about to release; the slot fence does not cover it, because an open
-	// batch is not submitted yet and a polled in-flight batch may still be
-	// executing on the GPU. Submit and retire it before destroying anything.
-	if ( vkCtx.numDeferredDestroys[ slot ] > 0
-			|| vkDeferredDestroyOverflow[ slot ].Num() > 0 ) {
-		if ( vkCtx.uploadBatchOpen ) {
-			VK_Device_FlushUploadBatch();
-		}
-		if ( vkCtx.uploadBatchInFlight ) {
-			VK_Device_WaitUploadBatch();
+static idCVar r_vkWaitForUploads( "r_vkWaitForUploads", "0", CVAR_RENDERER | CVAR_BOOL,
+	"diagnostic: 1 = a frame that frees old resources first waits for every upload in flight, as before; 0 = only what an upload may still use is kept a little longer" );
+
+static idCVar r_vkDestroyMsec( "r_vkDestroyMsec", "0", CVAR_RENDERER | CVAR_INTEGER,
+	"milliseconds a frame may spend on freeing old Vulkan resources before it leaves the rest to the next frame; 0 = no limit", 0, 100 );
+
+static unsigned long long vkDestroyDeadline = 0;	// 0 for none
+
+static void VK_Device_StartDestroyTime( void ) {
+	const unsigned long long limit = static_cast<unsigned long long>( r_vkDestroyMsec.GetInteger() ) * 1000ull;
+	vkDestroyDeadline = limit > 0 ? R_RendererMetrics_CpuClock() + limit : 0;
+}
+
+static bool VK_Device_DestroyTimeIsUp( void ) {
+	return vkDestroyDeadline != 0 && R_RendererMetrics_CpuClock() >= vkDestroyDeadline;
+}
+
+static VkDeviceSize VK_Device_DeferredBytes( const vkDeferredDestroy_t &entry ) {
+	if ( entry.allocation == NULL || vkCtx.allocator == NULL ) {
+		return 0;
+	}
+	VmaAllocationInfo info;
+	vmaGetAllocationInfo( vkCtx.allocator, entry.allocation, &info );
+	return info.size;
+}
+
+static void VK_Device_DestroyDeferred( const vkDeferredDestroy_t &entry ) {
+	if ( entry.view != VK_NULL_HANDLE ) {
+		vkDestroyImageView( vkCtx.device, entry.view, NULL );
+	}
+	if ( entry.secondaryView != VK_NULL_HANDLE && entry.secondaryView != entry.view ) {
+		vkDestroyImageView( vkCtx.device, entry.secondaryView, NULL );
+	}
+	if ( entry.image != VK_NULL_HANDLE && vkCtx.allocator != NULL ) {
+		vmaDestroyImage( vkCtx.allocator, entry.image, entry.allocation );
+	} else if ( entry.buffer != VK_NULL_HANDLE && vkCtx.allocator != NULL ) {
+		vmaDestroyBuffer( vkCtx.allocator, entry.buffer, entry.allocation );
+	}
+	vkDeferredDestroyFlushedTotal++;
+}
+
+// Destroys what no upload batch names any more while there is time; with all,
+// everything.
+static void VK_Device_ReleaseUploadHeldDestroys( bool all ) {
+	int kept = 0;
+	vkUploadHeldBytes = 0;
+	for ( int i = 0; i < vkUploadHeldDestroys.Num(); i++ ) {
+		const vkDeferredDestroy_t entry = vkUploadHeldDestroys[ i ];
+		if ( all || ( VK_Device_IsUploadBatchComplete( entry.uploadSerial ) && !VK_Device_DestroyTimeIsUp() ) ) {
+			VK_Device_DestroyDeferred( entry );
+		} else {
+			vkUploadHeldBytes += VK_Device_DeferredBytes( entry );
+			vkUploadHeldDestroys[ kept++ ] = entry;
 		}
 	}
+	vkUploadHeldDestroys.SetNum( kept, false );
+}
+
+void VK_Device_FlushDeferredDestroys( int slot ) {
+	// The slot's fence covers its frame, not the upload batches: an open one is
+	// not submitted yet, and one submitted since runs behind the frame before
+	// this. Waiting for it here would wait for that frame and lose the overlap
+	// of CPU and GPU, so what a batch may still name outlives the slot instead.
 	const int fixedCount = vkCtx.numDeferredDestroys[ slot ];
 	const int totalCount = fixedCount + vkDeferredDestroyOverflow[ slot ].Num();
+	// Returning memory to the driver took up to 7 ms for one image, and 20 shadow
+	// cubes go at once when their class is released.
+	VK_Device_StartDestroyTime();
+	VK_Device_ReleaseUploadHeldDestroys( false );
 	for ( int i = 0; i < totalCount; i++ ) {
 		const vkDeferredDestroy_t &entry = i < fixedCount
 				? vkCtx.deferredDestroys[ slot ][ i ] : vkDeferredDestroyOverflow[ slot ][ i - fixedCount ];
-		if ( entry.view != VK_NULL_HANDLE ) {
-			vkDestroyImageView( vkCtx.device, entry.view, NULL );
-		}
-		if ( entry.secondaryView != VK_NULL_HANDLE && entry.secondaryView != entry.view ) {
-			vkDestroyImageView( vkCtx.device, entry.secondaryView, NULL );
-		}
-		if ( entry.image != VK_NULL_HANDLE && vkCtx.allocator != NULL ) {
-			vmaDestroyImage( vkCtx.allocator, entry.image, entry.allocation );
-		} else if ( entry.buffer != VK_NULL_HANDLE && vkCtx.allocator != NULL ) {
-			vmaDestroyBuffer( vkCtx.allocator, entry.buffer, entry.allocation );
+		if ( VK_Device_IsUploadBatchComplete( entry.uploadSerial ) && !VK_Device_DestroyTimeIsUp() ) {
+			VK_Device_DestroyDeferred( entry );
+		} else {
+			vkUploadHeldBytes += VK_Device_DeferredBytes( entry );
+			vkUploadHeldDestroys.Append( entry );
 		}
 	}
-	vkDeferredDestroyFlushedTotal += (uint64_t)totalCount;
 	vkCtx.numDeferredDestroys[ slot ] = 0;
 	vkDeferredDestroyOverflow[ slot ].Clear();
+	// Memory does not grow without bound: past the limit the frame frees it all,
+	// and waits for the uploads if that is not enough.
+	vkDestroyDeadline = 0;
+	if ( vkUploadHeldBytes > VK_UPLOAD_HELD_LIMIT ) {
+		VK_Device_ReleaseUploadHeldDestroys( false );
+	}
+	if ( vkUploadHeldBytes > VK_UPLOAD_HELD_LIMIT || ( r_vkWaitForUploads.GetBool() && totalCount > 0 ) ) {
+		VK_Device_FlushUploadBatch();
+		VK_Device_WaitUploadBatch();
+		VK_Device_ReleaseUploadHeldDestroys( false );
+	}
 }
 
 static int vkDebugLabelDepth = 0;
@@ -5993,14 +6492,24 @@ bool VK_Device_ParallelRecordActive( void ) {
 }
 
 int VK_Device_ParallelRecordMinDraws( void ) {
+	if ( VK_RecordBench_Armed() ) {
+		return 2;
+	}
 	return Max( 2, r_vkParallelRecordMinDraws.GetInteger() );
 }
 
+// 0 while recording is off, so a pass that forgets to ask still records inline.
 int VK_Device_ParallelRecordMaxWorkers( void ) {
+	if ( !VK_Device_ParallelRecordActive() ) {
+		return 0;
+	}
 	const int req = idMath::ClampInt( 1, static_cast<int>( VK_MAX_PARALLEL_RECORD_WORKERS ),
 			r_vkParallelRecordMaxWorkers.GetInteger() );
 	const int poolCap = static_cast<int>( vkCtx.workerCommandPoolCount );
-	return Min( req, poolCap );
+	// The calling thread records too. A bucket more than there are threads only
+	// adds a command buffer to begin, seed and execute.
+	const int threads = common->GetParallelWorkerCountForLane( JOB_LANE_FOREGROUND ) + 1;
+	return Min( req, Min( poolCap, threads ) );
 }
 
 bool VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandBuffer *outCmds ) {
@@ -6009,21 +6518,24 @@ bool VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandB
 			|| bucketCount < 2 || bucketCount > static_cast<int>( vkCtx.workerCommandPoolCount ) ) {
 		return false;
 	}
+	// A caller that gets false reports it with VK_Device_NoteParallelFallback.
 	for ( int b = 0; b < bucketCount; ++b ) {
 		const vkWorkerCommandPool_t &pool = vkCtx.workerCommandPools[ slot ][ b ];
 		if ( pool.pool == VK_NULL_HANDLE || pool.usedCount >= VK_MAX_SECONDARY_CMDS_PER_WORKER ) {
-			++vkParallelStats.fallbacksCapacity;
 			return false;
 		}
 	}
+	uint32_t newlyAllocated = 0u;
+	uint32_t peakUsed = 0u;
+	bool acquired = true;
 	for ( int b = 0; b < bucketCount; ++b ) {
 		vkWorkerCommandPool_t &pool = vkCtx.workerCommandPools[ slot ][ b ];
 		if ( pool.usedCount >= pool.allocatedCount ) {
 			const uint32_t remaining = VK_MAX_SECONDARY_CMDS_PER_WORKER - pool.allocatedCount;
 			const uint32_t chunk = Min( VK_SECONDARY_CMD_ALLOC_CHUNK, remaining );
 			if ( chunk == 0u ) {
-				++vkParallelStats.fallbacksCapacity;
-				return false;
+				acquired = false;
+				break;
 			}
 			VkCommandBufferAllocateInfo cbai;
 			memset( &cbai, 0, sizeof( cbai ) );
@@ -6032,8 +6544,8 @@ bool VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandB
 			cbai.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
 			cbai.commandBufferCount = chunk;
 			if ( vkAllocateCommandBuffers( vkCtx.device, &cbai, &pool.cmds[ pool.allocatedCount ] ) != VK_SUCCESS ) {
-				++vkParallelStats.fallbacksCapacity;
-				return false;
+				acquired = false;
+				break;
 			}
 			for ( uint32_t k = 0; k < chunk; ++k ) {
 				// Not va(): its shared ring is not thread-safe and this runs on the render thread.
@@ -6044,19 +6556,21 @@ bool VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandB
 						(uint64_t)pool.cmds[ pool.allocatedCount + k ], secName );
 			}
 			pool.allocatedCount += chunk;
-			vkParallelStats.totalSecondaryCmdsAllocated += chunk;
+			newlyAllocated += chunk;
 		}
 		outCmds[ b ] = pool.cmds[ pool.usedCount ];
 	}
 	// Commit reservations only after every bucket succeeded.
-	for ( int b = 0; b < bucketCount; ++b ) {
+	for ( int b = 0; acquired && b < bucketCount; ++b ) {
 		vkWorkerCommandPool_t &pool = vkCtx.workerCommandPools[ slot ][ b ];
 		pool.usedCount++;
-		if ( pool.usedCount > vkParallelStats.peakCmdsPerWorkerInSlot ) {
-			vkParallelStats.peakCmdsPerWorkerInSlot = pool.usedCount;
-		}
+		peakUsed = Max( peakUsed, pool.usedCount );
 	}
-	return true;
+	// The info command and the profiler read these counters from other threads.
+	std::lock_guard<std::mutex> lock( vkProfilerStatsMutex );
+	vkParallelStats.totalSecondaryCmdsAllocated += newlyAllocated;
+	vkParallelStats.peakCmdsPerWorkerInSlot = Max( vkParallelStats.peakCmdsPerWorkerInSlot, peakUsed );
+	return acquired;
 }
 
 void VK_Device_ResetWorkerCommandPools( int slot ) {
@@ -6087,6 +6601,20 @@ void VK_Device_RecordParallelPassStats( vkParallelPassKind_t kind, int secondary
 	}
 	if ( drawCount > 0 ) {
 		vkParallelStats.secondaryDrawsRecorded += static_cast<uint64_t>( drawCount );
+	}
+}
+
+vkParallelRecordStats_t VK_Device_ParallelRecordStats( void ) {
+	std::lock_guard<std::mutex> lock( vkProfilerStatsMutex );
+	return vkParallelStats;
+}
+
+void VK_Device_RecordParallelPassTimes( vkParallelPassKind_t kind, unsigned long long begin,
+		unsigned long long recorded, unsigned long long executed ) {
+	std::lock_guard<std::mutex> lock( vkProfilerStatsMutex );
+	if ( kind >= 0 && kind < VK_PARALLEL_PASS_KIND_COUNT && begin <= recorded && recorded <= executed ) {
+		vkParallelStats.recordUs[ kind ] += recorded - begin;
+		vkParallelStats.executeUs[ kind ] += executed - recorded;
 	}
 }
 
@@ -6143,6 +6671,10 @@ bool VK_Device_AsyncComputeRTEnabled( void ) {
 	return VK_Device_AsyncComputeActive() && r_vkAsyncComputeRT.GetBool();
 }
 
+bool VK_Device_AsyncComputeVolumetricsEnabled( void ) {
+	return VK_Device_AsyncComputeActive() && vkCtx.volumetricImageSharing && r_vkAsyncComputeVolumetrics.GetBool();
+}
+
 void VK_Device_ApplyAsyncComputeBufferSharing( VkBufferCreateInfo &bci, uint32_t queueFamilies[ 2 ] ) {
 	if ( !vkCtx.dedicatedComputeQueueActive
 			|| vkCtx.computeQueueFamily == vkCtx.graphicsQueueFamily ) {
@@ -6167,6 +6699,19 @@ void VK_Device_ApplyAsyncComputeImageSharing( VkImageCreateInfo &ici, uint32_t q
 	ici.pQueueFamilyIndices = queueFamilies;
 }
 
+// The shadow maps and light images the volumetric march reads. Sharing may cost
+// a GPU the compression of a depth image, so they are shared only when the
+// march was to run on the compute queue as the device was created.
+bool VK_Device_ShadowMapsSharedWithCompute( void ) {
+	return vkCtx.volumetricImageSharing;
+}
+
+void VK_Device_ApplyVolumetricImageSharing( VkImageCreateInfo &ici, uint32_t queueFamilies[ 2 ] ) {
+	if ( vkCtx.volumetricImageSharing ) {
+		VK_Device_ApplyAsyncComputeImageSharing( ici, queueFamilies );
+	}
+}
+
 VkCommandBuffer VK_Device_BeginAsyncComputeCmd( int slot ) {
 	if ( !VK_Device_AsyncComputeActive() || vkCtx.presentationBlocked
 			|| slot < 0 || slot >= VK_FRAMES_IN_FLIGHT ) {
@@ -6189,6 +6734,7 @@ VkCommandBuffer VK_Device_BeginAsyncComputeCmd( int slot ) {
 	if ( vkBeginCommandBuffer( cmd, &cbbi ) != VK_SUCCESS ) {
 		return VK_NULL_HANDLE;
 	}
+	VK_AsyncComputeTiming_Begin( cmd, slot, state.computeCmdUsed );
 	state.computeCmdUsed++;
 	return cmd;
 }
@@ -6206,6 +6752,13 @@ uint64_t VK_Device_SubmitAsyncComputeCmd( int slot, VkCommandBuffer computeCmd,
 			? vkCtx.ssaoTimeline : vkCtx.asyncComputeTimelines[ slot ];
 	if ( targetTimeline == VK_NULL_HANDLE ) {
 		return 0;
+	}
+	for ( uint32_t batch = 0u; batch < vkCtx.asyncComputeSlots[ slot ].computeCmdUsed; ++batch ) {
+		if ( vkCtx.computeCommandBuffers[ slot ][ batch ] == computeCmd ) {
+			// with the value the submit below is going to signal
+			VK_AsyncComputeTiming_End( computeCmd, slot, batch, workloadTag, targetTimeline,
+					1u + ( useSSAOTimeline ? vkCtx.ssaoTimelineValue : vkCtx.asyncComputeTimelineValues[ slot ] ) );
+		}
 	}
 	const VkResult endRes = vkEndCommandBuffer( computeCmd );
 	if ( endRes != VK_SUCCESS ) {
@@ -6343,7 +6896,11 @@ bool VK_Device_WaitSlotAsyncComputeIdle( int slot ) {
 	wi.semaphoreCount = waitCount;
 	wi.pSemaphores = waitSems;
 	wi.pValues = waitVals;
-	const VkResult waitRes = vkWaitSemaphores( vkCtx.device, &wi, UINT64_MAX );
+	VkResult waitRes;
+	{
+		frameStallScope_t stall( RENDER_STALL_FRAME_FENCE, "async compute" );
+		waitRes = vkWaitSemaphores( vkCtx.device, &wi, UINT64_MAX );
+	}
 	if ( waitRes != VK_SUCCESS ) {
 		VK_Device_BlockPresentation( RDP_WAIT_FAILED, waitRes, "async compute timeline wait" );
 		return false;
@@ -6381,6 +6938,7 @@ void VK_Device_NoteAsyncComputeStat( int kind ) {
 		case 5: vkAsyncStats.timelineWaits++; break;
 		case 6: vkAsyncStats.timelineSignals++; break;
 		case 7: vkAsyncStats.clusteredBinDispatches++; break;
+		case 8: vkAsyncStats.volumetricDispatches++; break;
 		default: break;
 	}
 }
@@ -6466,7 +7024,16 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			static_cast<unsigned long long>( parallelCopy.secondaryDrawsRecorded ),
 			static_cast<unsigned long long>( parallelCopy.fallbacksCapacity ),
 			static_cast<unsigned long long>( parallelCopy.fallbacksThreshold ) );
-	common->Printf( "Vulkan async compute: active=%d dedicatedQueue=%d family=%u (gfx=%u) timeline=%d cvars(all=%d ssao=%d skin=%d rt=%d) submits=%llu splits=%llu ssao=%llu(dirty=%llu) skin=%llu rt=%llu clusterBin=%llu timeline(sig=%llu wait=%llu) fallbacks(noq=%llu cap=%llu)\n",
+	common->Printf( "Vulkan parallel recording time: shProj(record=%llu execute=%llu) shPoint(record=%llu execute=%llu) depth(record=%llu execute=%llu) inter(record=%llu execute=%llu) us\n",
+			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_SHADOW_PROJECTED ] ),
+			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_SHADOW_PROJECTED ] ),
+			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_SHADOW_POINT ] ),
+			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_SHADOW_POINT ] ),
+			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_DEPTH_FILL ] ),
+			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_DEPTH_FILL ] ),
+			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_INTERACTIONS ] ),
+			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_INTERACTIONS ] ) );
+	common->Printf( "Vulkan async compute: active=%d dedicatedQueue=%d family=%u (gfx=%u) timeline=%d cvars(all=%d ssao=%d skin=%d rt=%d vol=%d) submits=%llu splits=%llu ssao=%llu(dirty=%llu) skin=%llu rt=%llu clusterBin=%llu volumetrics=%llu timeline(sig=%llu wait=%llu) fallbacks(noq=%llu cap=%llu)\n",
 			VK_Device_AsyncComputeActive() ? 1 : 0,
 			vkCtx.dedicatedComputeQueueActive ? 1 : 0,
 			vkCtx.computeQueueFamily,
@@ -6476,6 +7043,7 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			r_vkAsyncComputeSSAO.GetBool() ? 1 : 0,
 			r_vkAsyncComputeSkinning.GetBool() ? 1 : 0,
 			r_vkAsyncComputeRT.GetBool() ? 1 : 0,
+			r_vkAsyncComputeVolumetrics.GetBool() ? 1 : 0,
 			static_cast<unsigned long long>( asyncCopy.computeSubmits ),
 			static_cast<unsigned long long>( asyncCopy.splitGraphicsSubmits ),
 			static_cast<unsigned long long>( asyncCopy.ssaoDispatches ),
@@ -6483,10 +7051,13 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			static_cast<unsigned long long>( asyncCopy.skinningDispatches ),
 			static_cast<unsigned long long>( asyncCopy.rtPrepareDispatches ),
 			static_cast<unsigned long long>( asyncCopy.clusteredBinDispatches ),
+			static_cast<unsigned long long>( asyncCopy.volumetricDispatches ),
 			static_cast<unsigned long long>( asyncCopy.timelineSignals ),
 			static_cast<unsigned long long>( asyncCopy.timelineWaits ),
 			static_cast<unsigned long long>( asyncCopy.fallbacksNoQueue ),
 			static_cast<unsigned long long>( asyncCopy.fallbacksBudget ) );
+	VK_VolumetricCompute_PrintInfo( reset );
+	VK_AsyncComputeTiming_PrintInfo( reset );
 }
 
 void VK_Device_FillProfilerSnapshot( renderProfilerSnapshot_t &out ) {

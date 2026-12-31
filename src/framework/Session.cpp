@@ -4330,6 +4330,7 @@ void idSessionLocal::Clear() {
 	startupLoadingHandoff = false;
 	openq4::NativeInputBeforeSessionChange();
 	insideExecuteMapChange = false;
+	loadingVSyncRestored = false;
 	stopDepth = 0;
 	preserveWipeDuringStop = false;
 
@@ -8771,6 +8772,7 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 				LoadingPresentation_End();
 			}
 			sess.insideExecuteMapChange = false;
+			sess.loadingVSyncRestored = false;
 			sess.retainedLoadingActive = false;
 			sess.loadingAssetQueueActive = false;
 		}
@@ -8986,7 +8988,7 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 		va( common->GetLanguageDict()->GetString( "#str_231534" ), loadTenths / 10, loadTenths % 10 ) );
 	if ( guiLoading ) {
 		float pct = idMath::ClampFloat( 0.0f, 1.0f, guiLoading->State().GetFloat( "map_loading" ) );
-		while ( pct < 1.0f ) {
+		do {
 			Session_BeginBlockingLoadPresentationFrame();
 
 			// Ease out quickly to full once loading has completed while keeping the motion smooth.
@@ -8997,8 +8999,12 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 			guiLoading->SetStateFloat( "map_loading", pct );
 			guiLoading->StateChanged( common->GetPresentationTime() );
 			Sys_GenerateEvents();
+			// The full bar is always drawn, with the player's V-Sync setting
+			// back: Vulkan rebuilds its swapchain to change it, which belongs
+			// under the loading screen and not in the first frame of play.
+			loadingVSyncRestored = pct >= 1.0f;
 			UpdateScreen();
-		}
+		} while ( pct < 1.0f );
 		// Diagnostic: the finished loading screen, as the screenshot command
 		// draws it while the load still owns the screen. Console commands do
 		// not run inside a load, so nothing else can capture it.
@@ -11917,7 +11923,7 @@ void idSessionLocal::UpdateScreen( bool outOfSequence ) {
 		Sys_GrabMouseCursor( false );
 	}
 
-	renderSystem->SetLoadingScreenSwapIntervalBypass( insideExecuteMapChange );
+	renderSystem->SetLoadingScreenSwapIntervalBypass( insideExecuteMapChange && !loadingVSyncRestored );
 
 	// a video recording reads back the frames of the ordinary frame loop
 	if ( !outOfSequence ) {
@@ -11941,11 +11947,8 @@ void idSessionLocal::UpdateScreen( bool outOfSequence ) {
 	if ( recordHud ) {
 		renderSystem->SetDebugHudTimings( time_gameFrame, framePacingStats.lastWaitMsec );
 	}
-	if ( com_speeds.GetBool() ) {
-		renderSystem->EndFrame( &time_frontend, &time_backend );
-	} else {
-		renderSystem->EndFrame( NULL, NULL );
-	}
+	// com_speeds, the profiler overlay and the hitch log read these
+	renderSystem->EndFrame( &time_frontend, &time_backend );
 	settingsFrame.Presented();
 	if ( recordHud ) {
 		UI_RecordDebugHudFrame( );

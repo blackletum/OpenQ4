@@ -72,6 +72,7 @@ def validate_push_workflow() -> None:
         "push verification runtime smoke",
     )
     require(source, '--runtime-cases "${runtime_cases}"', "push verification runtime smoke")
+    require(source, "vulkan-software", "push verification Vulkan cases on the software driver")
     require(source, "sdl3-x11-display-diagnostics", "push verification X11 display diagnostics case")
     require(source, "OPENQ4_FORCE_X11=1 xvfb-run -a python tools/tests/renderer_validation_matrix.py", "push verification OPENQ4_FORCE_X11 runtime smoke")
     require(source, "--cases sdl3-force-x11-display-diagnostics", "push verification OPENQ4_FORCE_X11 runtime smoke")
@@ -99,7 +100,7 @@ def validate_commit_workflow() -> None:
         "--runtime-cases renderer-foundation-selftests,renderer-pbr-visible-selftest,renderer-cluster-grid-selftest,renderer-default-safety-selftest",
         "commit validation runtime smoke",
     )
-    require(source, "sdl3-x11-display-diagnostics", "commit validation X11 display diagnostics case")
+    require(source, "sdl3-x11-display-diagnostics,vulkan-software", "commit validation X11 display diagnostics and Vulkan cases")
     require(source, "OPENQ4_FORCE_X11=1 xvfb-run -a python tools/tests/renderer_validation_matrix.py", "commit validation OPENQ4_FORCE_X11 runtime smoke")
     require(source, "--cases sdl3-force-x11-display-diagnostics", "commit validation OPENQ4_FORCE_X11 runtime smoke")
     require(source, "--runtime-skip-official-pak-validation", "commit validation assetless runtime smoke")
@@ -162,6 +163,7 @@ def validate_commit_workflow() -> None:
     require(source, "sdl3-wayland-mouse-capture", "commit validation Wayland mouse capture case")
     require(source, "sdl3-wayland-mouse-capture-stress", "commit validation Wayland mouse capture stress case")
     require(source, "sdl3-wayland-display-diagnostics", "commit validation Wayland display diagnostics case")
+    require(source, "--cases renderer-vk-wayland-present", "commit validation Vulkan presentation on Wayland")
     require(source, "commit-linux-wayland-${{ matrix.artifact_suffix }}-renderer-validation", "commit validation Wayland renderer report artifact")
 
 

@@ -68,6 +68,7 @@
 #include "../ModernSpecularProbeAtlas.h"
 #include "../PBREnvironment.h"
 #include "../PBRNativeContract.h"
+#include "../RendererMetrics.h"
 #include "../MaterialLightingHelpers.h"
 
 extern idCVar r_vkShadowFallbackTest;
@@ -122,6 +123,7 @@ static idCVar r_vkPBRBakedFailureAfter( "r_vkPBRBakedFailureAfter", "0", CVAR_RE
 #include "volk.h"
 
 #include "VulkanDevice.h"
+#include "VulkanInteractionVariant.h"
 #include "vk_ExecutorHooks.h"
 #include "vk_Image.h"
 #include "vk_PBRProbes.h"
@@ -148,6 +150,8 @@ void VK_LightGrid_PrepareModernView( const viewDef_t *view );
 #include "vk_ShadowMap.h"
 #include "vk_RayTracing.h"
 #include "vk_ClusteredLighting.h"
+#include "vk_ParallelRecordBench.h"
+#include "VulkanGpuFrameTiming.h"
 #include "../BlueNoiseCore.h"
 
 // vk_GuiExecutor.cpp narrow accessors (vkExec stays file-static there)
@@ -184,6 +188,8 @@ VkPipeline VK_Exec_PointShadowInteractionPipeline( void );
 VkPipelineLayout VK_Exec_ShadowInteractionPipelineLayout( void );
 VkPipeline VK_Exec_PBRBlendInteractionPipeline( int shadowMode, bool bentNormals );
 VkPipeline VK_Exec_PointShadowSplitPipeline( bool blendLayer );
+int VK_Exec_InteractionVariantTarget( void );
+VkPipeline VK_Exec_InteractionVariant( int variantTarget, const vkInterVariant_t &variant );
 VkPipelineLayout VK_Exec_PBRBlendInteractionPipelineLayout( bool shadowed );
 VkPipeline VK_Exec_PBRBlendProbeEnvironmentPipeline( bool bentNormals );
 VkPipelineLayout VK_Exec_PBRBlendProbeEnvironmentPipelineLayout();
@@ -394,8 +400,6 @@ typedef struct vkInterPass_s {
 	int					lightCount;
 	int					drawCount;
 	int					nativePBRDrawCount;
-	VkDescriptorSet		lastImageSets[ 6 ];	// sets 0-5 as last bound by VK_DrawSingleInteractionMode
-	bool				imageSetsValid;		// lastImageSets mirror live bindings on cmd
 	VkCullModeFlags		lastCullMode;
 	bool				cullModeValid;
 	unsigned int		lastLightFalloffHandle;
@@ -415,6 +419,8 @@ typedef struct vkInterPass_s {
 	VkPipeline			pipelinePointShadowed;	// point receiver (cube)
 	VkPipeline			pipelinePointSplit;		// the same beside a movers cube (r_shadowMapPointSplit)
 	VkPipelineLayout	layoutShadowed;
+	int					variantTarget;		// VK_Exec_InteractionVariantTarget, 0 = no variants
+	bool				variantBound;		// the last draw left a variant bound in the chain's place
 	VkDescriptorSet		shadowSetAtlas;		// the executor's atlas set (projected lights)
 	VkDescriptorSet		shadowSet;			// active light's set-7 set (atlas or cube)
 	int					shadowMode;			// 0 = unshadowed, 1 = projected, 2 = point
@@ -424,6 +430,8 @@ typedef struct vkInterPass_s {
 	vkPointShadowBlock_t cachedPointShadowBlock;	// light-constant point shadow params cached per light pass
 	vkShadowBlock_t		cachedProjectedShadowBlock;	// light-constant projected shadow params cached per light pass
 	int					cachedProjectedCascadeCount;
+	int					shadowVariantFeatures;	// what the cached block asks of a variant (VulkanInteractionVariant.h)
+	int					shadowVariantFilter;
 	bool				cachedShadowBlockValid;
 	int					shadowSliceOffset;	// ring offset of the current space's shadow block, -1 = unset
 	int					shadowLightCount;
@@ -490,6 +498,12 @@ static vkInterPass_t interPass;
 static VkPipeline VK_Inter_PointPipeline( const vkShadowPassState_t *passState ) {
 	return passState != NULL && passState->splitMovers
 		? interPass.pipelinePointSplit : interPass.pipelinePointShadowed;
+}
+
+static VkPipeline VK_Inter_ChainPipeline( void ) {
+	return interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
+		: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
+		: interPass.shadowMode == 1 ? interPass.pipelineShadowed : interPass.pipelineUnshadowed;
 }
 
 typedef struct vkInterParallelDraw_s {
@@ -3731,6 +3745,44 @@ bool VK_PBR_DrawTransparentStage( VkCommandBuffer cmd, const viewDef_t *viewDef,
 	return true;
 }
 
+/*
+====================
+VK_Inter_VariantPipeline
+
+The pipeline specialized for what a draw just wrote to its uniforms and push
+constants, or VK_NULL_HANDLE for the one that chooses by them. The debug modes
+and ray-traced shadows keep the latter.
+====================
+*/
+static VkPipeline VK_Inter_VariantPipeline( const vkInteractionBlock_t &block, const vkInteractionPush_t &push,
+		bool shadowDraw, bool blendPBR, bool contactShadows, bool skinSSS, bool decalSurface ) {
+	if ( interPass.variantTarget == 0 || push.d[ 0 ] > 1.5f || ( shadowDraw && interPass.shadowMode == 3 ) ) {
+		return VK_NULL_HANDLE;
+	}
+	vkInterVariant_t variant;
+	variant.nativePBR = push.d[ 0 ] > 0.5f;
+	variant.blendLayer = blendPBR;
+	variant.receiver = VK_INTER_RECEIVER_UNSHADOWED;
+	variant.shadowFilter = 0;
+	variant.features = ( contactShadows ? VK_INTER_FEATURE_CONTACT : 0 )
+		| ( skinSSS ? VK_INTER_FEATURE_SKIN : 0 )
+		| ( decalSurface ? VK_INTER_FEATURE_DECAL : 0 )
+		| ( block.celParams[ 0 ] > 0.5f ? VK_INTER_FEATURE_CEL : 0 )
+		| ( ( variant.nativePBR ? block.celParams[ 2 ] : push.c[ 2 ] ) > 0.5f ? VK_INTER_FEATURE_PARALLAX : 0 )
+		| ( !variant.nativePBR && push.c[ 3 ] > 0.5f ? VK_INTER_FEATURE_ENHANCED : 0 )
+		| ( push.a[ 2 ] > 0.5f ? VK_INTER_FEATURE_AMBIENT : 0 )
+		| ( block.flatDiffuseParams[ 0 ] > 0.0f ? VK_INTER_FEATURE_FLAT_DIFFUSE : 0 )
+		| ( block.localLightOrigin[ 3 ] > 0.5f ? VK_INTER_FEATURE_LIGHT_PROFILE : 0 )
+		| ( push.a[ 3 ] > 0.0f ? VK_INTER_FEATURE_COVERAGE : 0 );
+	if ( shadowDraw ) {
+		variant.receiver = interPass.shadowMode == 1 ? VK_INTER_RECEIVER_PROJECTED
+			: interPass.shadowPassState->splitMovers ? VK_INTER_RECEIVER_POINT_SPLIT : VK_INTER_RECEIVER_POINT;
+		variant.features |= interPass.shadowVariantFeatures;
+		variant.shadowFilter = interPass.shadowVariantFilter;
+	}
+	return VK_Exec_InteractionVariant( interPass.variantTarget, variant );
+}
+
 static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 									  bool parallax,
 									  float parallaxScale,
@@ -3882,7 +3934,8 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 		VK_PBRWriteBlendParams( block, pbr );
 	}
 
-	const int uboOffset = VK_Exec_InteractionUniformAlloc( &block, sizeof( block ) );
+	// Surfaces of one light and one space mostly agree on all of it.
+	const int uboOffset = VK_Exec_InteractionUniformAllocShared( &block, sizeof( block ) );
 	if ( VK_PBRPrepareFault( 7 ) || uboOffset < 0 ) {
 		VK_PBRPrepareFailed( "direct-uniform" );
 		return;
@@ -4011,6 +4064,12 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 	dynamicOffsets[ 1 ] = (uint32_t)fxOffset;
 	dynamicOffsets[ 2 ] = (uint32_t)interPass.shadowSliceOffset;
 
+	const VkPipeline variantPipeline = vkPBRTransparentView.preparing || rtShadowOverflowFallback ? VK_NULL_HANDLE
+		: VK_Inter_VariantPipeline( block, push, shadowDraw, blendPBR, drawContactShadows, drawSkinSSS, drawDecalSurface );
+	if ( blendPBR && variantPipeline != VK_NULL_HANDLE ) {
+		blendPipeline = variantPipeline;
+	}
+
 	// Native ordered transparency: record the admitted draw instead of adding
 	// it. The material walk composites the recorded lights through the authored
 	// source alpha, in that stage's own sort position.
@@ -4047,10 +4106,7 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 			item.dynamicOffsetCount = 2u;
 			item.isBlendPBR = false;
 		} else {
-			item.pipeline = interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
-					: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
-					: interPass.shadowMode == 1 ? interPass.pipelineShadowed
-					: interPass.pipelineUnshadowed;
+			item.pipeline = variantPipeline != VK_NULL_HANDLE ? variantPipeline : VK_Inter_ChainPipeline();
 			item.layout = layout;
 			item.setCount = setCount;
 			item.dynamicOffsetCount = shadowDraw ? 3u : 2u;
@@ -4105,12 +4161,8 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 		VK_Device_CountDrawIndexed( geo->numIndexes, geo->numVerts );
 		VK_Exec_PassTraceNoteDraw();
 		vkCmdDrawIndexed( interPass.cmd, VK_Device_DrawIndexCount( geo->numIndexes ), 1, 0, 0, 0 );
-		interPass.imageSetsValid = false;
 		VK_Exec_InvalidateStateCacheDescriptors();
-		VK_Exec_CmdBindPipeline( interPass.cmd,
-				interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
-				: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
-				: interPass.shadowMode == 1 ? interPass.pipelineShadowed : interPass.pipelineUnshadowed );
+		VK_Exec_CmdBindPipeline( interPass.cmd, VK_Inter_ChainPipeline() );
 	} else if ( rtShadowOverflowFallback ) {
 		// Fall back cleanly to the unshadowed interaction pipeline for this draw,
 		// then restore the RT-shadowed pipeline for subsequent draws in the chain.
@@ -4123,18 +4175,22 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 		VK_Device_CountDrawIndexed( geo->numIndexes, geo->numVerts );
 		VK_Exec_PassTraceNoteDraw();
 		vkCmdDrawIndexed( interPass.cmd, VK_Device_DrawIndexCount( geo->numIndexes ), 1, 0, 0, 0 );
-		interPass.imageSetsValid = false;
 		VK_Exec_InvalidateStateCacheDescriptors();
 		VK_Exec_CmdBindPipeline( interPass.cmd, interPass.pipelineRTShadowed );
 	} else {
+		if ( variantPipeline != VK_NULL_HANDLE ) {
+			VK_Exec_CmdBindPipeline( interPass.cmd, variantPipeline );
+			interPass.variantBound = true;
+		} else if ( interPass.variantBound ) {
+			VK_Exec_CmdBindPipeline( interPass.cmd, VK_Inter_ChainPipeline() );
+			interPass.variantBound = false;
+		}
 		// Sets 0-5 are pass/material-constant image sets. The direct interaction and
 		// direct shadow-interaction pipeline layouts share set layouts 0..6 and the
 		// 128B push range, so suffix rebinds leave sets 0..5 defined. Sets 6..7 carry
 		// the per-draw dynamic offsets and are always rebound.
 		VK_Exec_CmdBindDescriptorSetsStaticPrefix( interPass.cmd, layout, true,
 				sets, 6, setCount, shadowDraw ? 3u : 2u, dynamicOffsets );
-		memcpy( interPass.lastImageSets, sets, sizeof( interPass.lastImageSets ) );
-		interPass.imageSetsValid = true;
 		vkCmdPushConstants( interPass.cmd, layout,
 				VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( push ), &push );
 		VK_Device_CountDrawIndexed( geo->numIndexes, geo->numVerts );
@@ -4246,8 +4302,7 @@ static void VK_DrawCustomLightingStage( const shaderStage_t *surfaceStage,
 		return;
 	}
 
-	const vkGLSLProgramFamily_t family =
-		R_GetGLSLProgramFamily( newStage->glslProgramName );
+	const vkGLSLProgramFamily_t family = VK_MaterialPrograms_StageFamily( newStage );
 	const bool native = family == VK_GLSL_PROGRAM_FAMILY_CUSTOM_LIT
 		|| family == VK_GLSL_PROGRAM_FAMILY_PARALLAX_BUMP;
 	if ( !native && !R_ValidateGLSLProgram( const_cast<newShaderStage_t *>( newStage ) ) ) { return; }
@@ -4356,7 +4411,6 @@ static void VK_DrawCustomLightingStage( const shaderStage_t *surfaceStage,
 		// The stock descriptor prefix is incompatible with authored programs.
 		// The following stage may reuse this same light and space, so restore
 		// its pipeline now and force all image sets to be rebound on its draw.
-		interPass.imageSetsValid = false;
 		VK_Exec_InvalidateStateCache();
 		VK_Exec_CmdBindPipeline( interPass.cmd,
 			interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
@@ -4442,6 +4496,12 @@ static void VK_Inter_PrepareShadowBlockTemplate( void ) {
 			memcpy( pointBlock.momentRect, passState->momentAtlas, sizeof( pointBlock.momentRect ) );
 			VK_Inter_MomentParams( pointBlock.momentParams, pointBlock.filterParams[ 0 ] );
 		}
+		const bool pointDebug = pointBlock.debugParams[ 0 ] > 0.5f;
+		interPass.shadowVariantFeatures = ( pointDebug ? VK_INTER_FEATURE_SHADOW_DEBUG : 0 )
+			| ( !passState->splitMovers && pointBlock.momentRect[ 2 ] > 0.0f ? VK_INTER_FEATURE_MOMENTS : 0 );
+		interPass.shadowVariantFilter = pointDebug ? 0
+			: VK_InterVariant_PointFilter( pointBlock.samplingParams[ 0 ] > 0.5f, (int)pointBlock.filterParams[ 2 ],
+				(int)pointBlock.filterParams[ 1 ], pointBlock.filterParams[ 0 ] );
 		interPass.cachedShadowBlockValid = true;
 		return;
 	}
@@ -4518,6 +4578,12 @@ static void VK_Inter_PrepareShadowBlockTemplate( void ) {
 		memcpy( block.momentAtlas, passState->momentAtlas, sizeof( block.momentAtlas ) );
 		VK_Inter_MomentParams( block.momentParams, filterSettings.filterRadius );
 	}
+	interPass.shadowVariantFeatures = ( block.debugParams[ 0 ] > 0.5f ? VK_INTER_FEATURE_SHADOW_DEBUG : 0 )
+		| ( block.momentAtlas[ 0 ] > 0.0f ? VK_INTER_FEATURE_MOMENTS : 0 )
+		| ( block.debugParams[ 2 ] != 0.0f || block.debugParams[ 3 ] != 0.0f ? VK_INTER_FEATURE_UNION : 0 )
+		| ( cascadeCount > 1 || projected.wholeLightCascade >= 0 ? VK_INTER_FEATURE_CASCADES : 0 );
+	interPass.shadowVariantFilter = VK_InterVariant_ProjectedFilter( filterSettings.filterMode,
+		filterSettings.filterTaps, (int)block.filterParams[ 3 ] );
 	interPass.cachedShadowBlockValid = true;
 }
 
@@ -5588,6 +5654,7 @@ static void VK_CreateSingleDrawInteractions( const drawSurf_t *surf ) {
 
 	const int lightStageCount = lightShader->GetNumStages();
 	const int surfaceStageCount = surfaceShader->GetNumStages();
+	const bool hasCustomLighting = !preparing && surfaceShader->HasActiveCustomGLSLLighting( surfaceRegs );
 	// Only the final decomposition submit may own a complete PBR BRDF.
 	// The topology check also makes every intermediate flush impossible for an
 	// admitted material; false admission leaves every classic draw untouched.
@@ -5721,7 +5788,7 @@ static void VK_CreateSingleDrawInteractions( const drawSurf_t *surf ) {
 		// They use their own named surface images but the same origins,
 		// projection planes, light color, shadows, and additive state as the
 		// standard interaction decomposition above.
-		if ( !preparing ) {
+		if ( hasCustomLighting ) {
 			for ( int surfaceStageNum = 0 ; surfaceStageNum < surfaceStageCount ; surfaceStageNum++ ) {
 				VK_DrawCustomLightingStage( surfaceShader->GetStage( surfaceStageNum ),
 					surfaceRegs, lightStage, lightColor, &inter );
@@ -5771,9 +5838,8 @@ static bool VK_EnhancedMaterialChainEligible( const drawSurf_t *chain ) {
 	return true;
 }
 
-static void VK_DrawInteractionChain( const drawSurf_t *surf, bool authoredOnly = false, bool opaqueChain = true ) {
-	const drawSurf_t *chain = surf;
-	interPass.enhancedChain = VK_EnhancedMaterialChainEligible( chain );
+// Whether the surfaces of the current light may use its depth range.
+static void VK_Inter_BeginChainDepthBounds( bool opaqueChain ) {
 	interPass.interactionDepthBoundsAllowed = false;
 	interPass.interactionDepthBoundsSet = false;
 	if ( opaqueChain && vkCtx.depthBoundsSupported
@@ -5789,6 +5855,23 @@ static void VK_DrawInteractionChain( const drawSurf_t *surf, bool authoredOnly =
 			interPass.interactionDepthBoundsAllowed = true;
 		}
 	}
+}
+
+static void VK_Inter_EndChainDepthBounds( void ) {
+	if ( !interPass.parallelCapture && interPass.interactionDepthBoundsActive && vkCtx.depthBoundsSupported ) {
+		// Through the state cache, as the per-surface enable was: a raw disable
+		// leaves the cache believing it is still on, and the next chain's or
+		// shadow pass's enable is then skipped.
+		VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
+		interPass.interactionDepthBoundsActive = false;
+	}
+	interPass.interactionDepthBoundsAllowed = false;
+}
+
+static void VK_DrawInteractionChain( const drawSurf_t *surf, bool authoredOnly = false, bool opaqueChain = true ) {
+	const drawSurf_t *chain = surf;
+	interPass.enhancedChain = VK_EnhancedMaterialChainEligible( chain );
+	VK_Inter_BeginChainDepthBounds( opaqueChain );
 	for ( ; surf ; surf = surf->nextOnLight ) {
 		const bool authored = VK_MaterialPrograms_NeedsStencil( surf->material, surf->shaderRegisters );
 		if ( authoredOnly && !authored ) { continue; }
@@ -5802,14 +5885,231 @@ static void VK_DrawInteractionChain( const drawSurf_t *surf, bool authoredOnly =
 		}
 		VK_CreateSingleDrawInteractions( surf );
 	}
-	if ( !interPass.parallelCapture && interPass.interactionDepthBoundsActive && vkCtx.depthBoundsSupported ) {
-		// Through the state cache, as the per-surface enable was: a raw disable
-		// leaves the cache believing it is still on, and the next chain's or
-		// shadow pass's enable is then skipped.
-		VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
-		interPass.interactionDepthBoundsActive = false;
+	VK_Inter_EndChainDepthBounds();
+}
+
+// What a captured item list needs besides its items to be recorded.
+typedef struct vkInterRecordState_s {
+	VkViewport			baseViewport;		// the view's, maxDepth 1
+	VkFrontFace			canonicalFront;
+	VkFrontFace			flippedFront;
+	float				offsetFactor;
+	bool				depthBoundsSupported;
+	bool				baseVertex;
+} vkInterRecordState_t;
+
+typedef struct vkInterRecordTotals_s {
+	int					draws;
+	int					indexes;
+	int					verts;
+	int					nativePBRDraws;
+	int					shadowDraws;
+} vkInterRecordTotals_t;
+
+static vkInterRecordState_t VK_Inter_RecordState( void ) {
+	vkInterRecordState_t state;
+	state.baseViewport = interPass.viewport;
+	state.baseViewport.maxDepth = 1.0f;
+	state.canonicalFront = VK_Exec_CanonicalFrontFace();
+	state.flippedFront = ( state.canonicalFront == VK_FRONT_FACE_CLOCKWISE )
+			? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+	state.offsetFactor = r_offsetFactor.GetFloat();
+	state.depthBoundsSupported = vkCtx.depthBoundsSupported;
+	state.baseVertex = VK_Exec_UseBaseVertex();
+	return state;
+}
+
+// The dynamic state a secondary starts with; VK_Inter_RecordItems assumes it.
+static void VK_Inter_SeedSecondary( VkCommandBuffer cmd, const vkInterRecordState_t &state ) {
+	VK_Device_SeedSecondaryDynamicState( cmd, state.canonicalFront, VK_CULL_MODE_NONE,
+			VK_TRUE, VK_FALSE, VK_COMPARE_OP_EQUAL );
+	vkCmdSetViewport( cmd, 0, 1, &state.baseViewport );
+}
+
+/*
+====================
+VK_Inter_RecordItems
+
+Records items[ first, end ) into cmd, a secondary or the primary itself. Touches
+nothing but its arguments, so any thread may call it: the recording workers, the
+inline replay and the recording benchmark all do. The caller has set the state
+VK_Inter_SeedSecondary sets.
+====================
+*/
+static void VK_Inter_RecordItems( VkCommandBuffer cmd, const vkInterRecordState_t &state,
+		const vkInterParallelDraw_t *items, int first, int end, vkInterRecordTotals_t &totals ) {
+	VkViewport vp = state.baseViewport;
+	VkPipeline boundPipe = VK_NULL_HANDLE;
+	vkTriStreamBinds_t streams( state.baseVertex );
+	VkRect2D boundScissor = {};
+	bool boundScissorValid = false;
+	bool boundWeaponRange = false;
+	bool boundMirrored = false;
+	VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
+	VkCompareOp boundDepthOp = VK_COMPARE_OP_EQUAL;
+	bool boundBiasEnable = false;
+	float boundBiasConst = 0.0f;
+	bool boundDepthBoundsEnable = false;
+	float boundDepthBoundsMin = 0.0f;
+	float boundDepthBoundsMax = 1.0f;
+	VkDescriptorSet boundStaticSets[ 6 ] = {};
+	bool boundStaticValid = false;
+	bool boundWasBlendPBR = false;
+	const vkInterParallelDraw_t *boundSets = NULL;	// whose sets are all bound
+	vkInterRecordTotals_t local = {};
+
+	for ( int i = first; i < end; ++i ) {
+		const vkInterParallelDraw_t &d = items[ i ];
+		if ( d.pipeline != boundPipe ) {
+			boundPipe = d.pipeline;
+			vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipe );
+		}
+		VK_Exec_CmdBindTriStreams( cmd, streams, d.vertBuf, d.vertOff, d.idxBuf, d.idxOff );
+		if ( !boundScissorValid || d.scissor.offset.x != boundScissor.offset.x
+				|| d.scissor.offset.y != boundScissor.offset.y
+				|| d.scissor.extent.width != boundScissor.extent.width
+				|| d.scissor.extent.height != boundScissor.extent.height ) {
+			boundScissor = d.scissor;
+			boundScissorValid = true;
+			vkCmdSetScissorClamped( cmd, 0, 1, &boundScissor );
+		}
+		if ( d.weaponDepthRange != boundWeaponRange ) {
+			boundWeaponRange = d.weaponDepthRange;
+			vp.maxDepth = boundWeaponRange ? 0.5f : 1.0f;
+			vkCmdSetViewport( cmd, 0, 1, &vp );
+		}
+		if ( d.mirrored != boundMirrored ) {
+			boundMirrored = d.mirrored;
+			vkCmdSetFrontFace( cmd, boundMirrored ? state.flippedFront : state.canonicalFront );
+		}
+		if ( d.cullMode != boundCull ) {
+			boundCull = d.cullMode;
+			vkCmdSetCullMode( cmd, boundCull );
+		}
+		if ( d.depthCompareOp != boundDepthOp ) {
+			boundDepthOp = d.depthCompareOp;
+			vkCmdSetDepthCompareOp( cmd, boundDepthOp );
+		}
+		if ( d.depthBiasEnable != boundBiasEnable
+				|| ( d.depthBiasEnable && d.depthBiasConst != boundBiasConst ) ) {
+			boundBiasEnable = d.depthBiasEnable;
+			boundBiasConst = d.depthBiasConst;
+			vkCmdSetDepthBiasEnable( cmd, boundBiasEnable ? VK_TRUE : VK_FALSE );
+			if ( boundBiasEnable ) {
+				vkCmdSetDepthBias( cmd, boundBiasConst, 0.0f, state.offsetFactor );
+			}
+		}
+		if ( state.depthBoundsSupported ) {
+			if ( d.depthBoundsEnable != boundDepthBoundsEnable ) {
+				boundDepthBoundsEnable = d.depthBoundsEnable;
+				vkCmdSetDepthBoundsTestEnable( cmd, boundDepthBoundsEnable ? VK_TRUE : VK_FALSE );
+			}
+			if ( boundDepthBoundsEnable && ( d.depthBoundsMin != boundDepthBoundsMin
+					|| d.depthBoundsMax != boundDepthBoundsMax ) ) {
+				boundDepthBoundsMin = d.depthBoundsMin;
+				boundDepthBoundsMax = d.depthBoundsMax;
+				vkCmdSetDepthBounds( cmd, boundDepthBoundsMin, boundDepthBoundsMax );
+			}
+		}
+
+		int firstSet = 0;
+		if ( !d.isBlendPBR && boundStaticValid && !boundWasBlendPBR ) {
+			while ( firstSet < 6 && boundStaticSets[ firstSet ] == d.sets[ firstSet ] ) {
+				++firstSet;
+			}
+		}
+		// A surface that differs from the last one in its geometry alone has the
+		// uniform slices bound as well.
+		const bool allBound = firstSet == 6 && boundSets != NULL
+				&& boundSets->layout == d.layout && boundSets->setCount == d.setCount
+				&& boundSets->sets[ 6 ] == d.sets[ 6 ] && boundSets->sets[ 7 ] == d.sets[ 7 ]
+				&& boundSets->dynamicOffsets[ 0 ] == d.dynamicOffsets[ 0 ]
+				&& boundSets->dynamicOffsets[ 1 ] == d.dynamicOffsets[ 1 ]
+				&& boundSets->dynamicOffsets[ 2 ] == d.dynamicOffsets[ 2 ];
+		if ( !allBound ) {
+			vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d.layout,
+					static_cast<uint32_t>( firstSet ), static_cast<uint32_t>( d.setCount - firstSet ),
+					d.sets + firstSet, d.dynamicOffsetCount, d.dynamicOffsets );
+		}
+		boundSets = &d;
+		if ( d.isBlendPBR ) {
+			boundStaticValid = false;
+			boundWasBlendPBR = true;
+		} else {
+			for ( int s = firstSet; s < 6; ++s ) {
+				boundStaticSets[ s ] = d.sets[ s ];
+			}
+			boundStaticValid = true;
+			boundWasBlendPBR = false;
+		}
+
+		vkCmdPushConstants( cmd, d.layout,
+				VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+				0, sizeof( d.push ), &d.push );
+		vkCmdDrawIndexed( cmd, d.drawIndexCount, 1, streams.firstIndex, streams.vertexOffset, 0 );
+		++local.draws;
+		local.indexes += d.rawIndexCount;
+		local.verts += d.rawVertCount;
+		if ( d.isNativePBR ) { ++local.nativePBRDraws; }
+		if ( d.isShadowDraw ) { ++local.shadowDraws; }
 	}
-	interPass.interactionDepthBoundsAllowed = false;
+	totals = local;
+}
+
+static void VK_Inter_BenchRecord( VkCommandBuffer cmd, const void *state, const void *items, int first, int end ) {
+	const vkInterRecordState_t &recordState = *static_cast<const vkInterRecordState_t *>( state );
+	vkInterRecordTotals_t totals;
+	VK_Inter_SeedSecondary( cmd, recordState );
+	VK_Inter_RecordItems( cmd, recordState, static_cast<const vkInterParallelDraw_t *>( items ), first, end, totals );
+}
+
+static void VK_Inter_AddRecordTotals( const vkInterRecordTotals_t &totals ) {
+	backEnd.pc.c_drawElements += totals.draws;
+	backEnd.pc.c_drawIndexes += totals.indexes;
+	backEnd.pc.c_drawVertexes += totals.verts;
+	interPass.drawCount += totals.draws;
+	interPass.nativePBRDrawCount += totals.nativePBRDraws;
+	interPass.shadowDrawCount += totals.shadowDraws;
+}
+
+/*
+====================
+VK_Inter_EndParallelFlush
+
+Shared end of both flush paths: the items are on the primary, which is back at
+the pass baseline, so nothing the walk remembers about its last surface holds.
+The space has to go as well: only a space change applies the weapon depth range,
+and a weapon surface that follows in the same space would otherwise test at
+0..1 against a prepass laid at 0..0.5. The shadow slice stays, because the
+surface that forced the flush may still draw with it.
+====================
+*/
+static void VK_Inter_EndParallelFlush( bool restorePrimaryBaseline ) {
+	vkInterParallelDraws.SetNum( 0, false );
+	interPass.cullModeValid = false;
+	interPass.weaponDepthRange = false;
+	interPass.currentSpace = NULL;
+	interPass.viewport.maxDepth = 1.0f;
+	interPass.interactionDepthBoundsActive = false;
+	if ( !restorePrimaryBaseline || interPass.cmd == VK_NULL_HANDLE ) {
+		return;
+	}
+	VK_Exec_CmdSetViewport( interPass.cmd, interPass.viewport );
+	VK_Exec_CmdSetDepthTestEnable( interPass.cmd, VK_TRUE );
+	VK_Exec_CmdSetDepthWriteEnable( interPass.cmd, VK_FALSE );
+	VK_Exec_CmdSetDepthBiasEnable( interPass.cmd, VK_FALSE );
+	VK_Exec_CmdSetStencilTestEnable( interPass.cmd, VK_FALSE );
+	if ( vkCtx.depthBoundsSupported ) {
+		VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
+	}
+	VK_Exec_CmdSetFrontFace( interPass.cmd, VK_Exec_CanonicalFrontFace() );
+	VkPipeline curPipe = interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
+			: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
+			: interPass.shadowMode == 1 ? interPass.pipelineShadowed
+			: interPass.pipelineUnshadowed;
+	if ( curPipe != VK_NULL_HANDLE ) {
+		VK_Exec_CmdBindPipeline( interPass.cmd, curPipe );
+	}
 }
 
 static void VK_Inter_FlushParallelDraws( bool restorePrimaryBaseline ) {
@@ -5817,12 +6117,7 @@ static void VK_Inter_FlushParallelDraws( bool restorePrimaryBaseline ) {
 	if ( totalDraws <= 0 ) {
 		return;
 	}
-	const float offsetFactor = r_offsetFactor.GetFloat();
-	const VkFrontFace canonicalFront = VK_Exec_CanonicalFrontFace();
-	const VkFrontFace flippedFront = ( canonicalFront == VK_FRONT_FACE_CLOCKWISE )
-			? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
-	const bool depthBoundsSupported = vkCtx.depthBoundsSupported;
-	const VkViewport baseViewport = interPass.viewport;
+	const vkInterRecordState_t recordState = VK_Inter_RecordState();
 
 	const int baseMinDraws = VK_Device_ParallelRecordMinDraws();
 	const int minDraws = ( VK_Exec_ActiveSampleCount() > VK_SAMPLE_COUNT_1_BIT )
@@ -5833,335 +6128,53 @@ static void VK_Inter_FlushParallelDraws( bool restorePrimaryBaseline ) {
 	VkCommandBufferInheritanceRenderingInfo inheritRender;
 	VkFormat inheritColorFormats[ 5 ];
 	VkCommandBuffer secCmds[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+	if ( VK_RecordBench_Armed() && VK_Exec_FillMainSecondaryInheritance( inheritRender, inheritColorFormats ) ) {
+		VK_RecordBench_Offer( VK_PARALLEL_PASS_INTERACTIONS, inheritRender, VK_Inter_BenchRecord, &recordState,
+				vkInterParallelDraws.Ptr(), totalDraws, sizeof( vkInterParallelDraw_t ) );
+	}
 	const bool useParallel = bucketCount >= 2
 			&& !vkCtx.pipelineStatisticsEnabled
 			&& VK_Exec_FillMainSecondaryInheritance( inheritRender, inheritColorFormats )
 			&& VK_Device_AcquireWorkerSecondaryCmds( interPass.slot, bucketCount, secCmds );
-
-	auto recordDrawList = [&]( VkCommandBuffer targetCmd, int first, int end, bool isSecondary,
-			int &outDraws, int &outIndexes, int &outVerts, int &outNativePBR, int &outShadowDraws ) {
-		if ( isSecondary ) {
-			VK_Device_SeedSecondaryDynamicState( targetCmd, canonicalFront, VK_CULL_MODE_NONE,
-					VK_TRUE, VK_FALSE, VK_COMPARE_OP_EQUAL );
-		} else {
-			VK_Exec_InvalidateStateCache();
-			VK_Exec_CmdSetDepthTestEnable( targetCmd, VK_TRUE );
-			VK_Exec_CmdSetDepthWriteEnable( targetCmd, VK_FALSE );
-			// The inline replay starts with the same depth state as a worker.
-			// Invalidating the cache alone leaves the preceding pass's compare
-			// op in effect, and the first opaque draw assumes EQUAL (#321).
-			VK_Exec_CmdSetDepthCompareOp( targetCmd, VK_COMPARE_OP_EQUAL );
-			VK_Exec_CmdSetDepthBiasEnable( targetCmd, VK_FALSE );
-			if ( depthBoundsSupported ) {
-				VK_Exec_CmdSetDepthBoundsTestEnable( targetCmd, VK_FALSE );
-			}
-			VK_Exec_CmdSetStencilTestEnable( targetCmd, VK_FALSE );
-			VK_Exec_CmdSetFrontFace( targetCmd, canonicalFront );
-		}
-		VkViewport vp = baseViewport;
-		vp.maxDepth = 1.0f;
-		vkCmdSetViewport( targetCmd, 0, 1, &vp );
-
-		VkPipeline boundPipe = VK_NULL_HANDLE;
-		VkBuffer boundVB = VK_NULL_HANDLE, boundIB = VK_NULL_HANDLE;
-		VkDeviceSize boundVBO = 0, boundIBO = 0;
-		VkRect2D boundScissor = {};
-		bool boundScissorValid = false;
-		bool boundWeaponRange = false;
-		bool boundMirrored = false;
-		VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
-		VkCompareOp boundDepthOp = VK_COMPARE_OP_EQUAL;
-		bool boundBiasEnable = false;
-		float boundBiasConst = 0.0f;
-		bool boundDepthBoundsEnable = false;
-		float boundDepthBoundsMin = 0.0f;
-		float boundDepthBoundsMax = 1.0f;
-		VkDescriptorSet boundStaticSets[ 6 ] = {};
-		bool boundStaticValid = false;
-		bool boundWasBlendPBR = false;
-
-		int localDraws = 0, localIndexes = 0, localVerts = 0, localPBR = 0, localShadow = 0;
-
-		for ( int i = first; i < end; ++i ) {
-			const vkInterParallelDraw_t &d = vkInterParallelDraws[ i ];
-			if ( d.pipeline != boundPipe ) {
-				boundPipe = d.pipeline;
-				vkCmdBindPipeline( targetCmd, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipe );
-			}
-			if ( d.vertBuf != boundVB || d.vertOff != boundVBO ) {
-				boundVB = d.vertBuf; boundVBO = d.vertOff;
-				vkCmdBindVertexBuffers( targetCmd, 0, 1, &boundVB, &boundVBO );
-			}
-			if ( d.idxBuf != boundIB || d.idxOff != boundIBO ) {
-				boundIB = d.idxBuf; boundIBO = d.idxOff;
-				vkCmdBindIndexBuffer( targetCmd, boundIB, boundIBO, VK_INDEX_TYPE_UINT32 );
-			}
-			if ( !boundScissorValid || d.scissor.offset.x != boundScissor.offset.x
-					|| d.scissor.offset.y != boundScissor.offset.y
-					|| d.scissor.extent.width != boundScissor.extent.width
-					|| d.scissor.extent.height != boundScissor.extent.height ) {
-				boundScissor = d.scissor;
-				boundScissorValid = true;
-				vkCmdSetScissorClamped( targetCmd, 0, 1, &boundScissor );
-			}
-			if ( d.weaponDepthRange != boundWeaponRange ) {
-				boundWeaponRange = d.weaponDepthRange;
-				vp.maxDepth = boundWeaponRange ? 0.5f : 1.0f;
-				vkCmdSetViewport( targetCmd, 0, 1, &vp );
-			}
-			if ( d.mirrored != boundMirrored ) {
-				boundMirrored = d.mirrored;
-				vkCmdSetFrontFace( targetCmd, boundMirrored ? flippedFront : canonicalFront );
-			}
-			if ( d.cullMode != boundCull ) {
-				boundCull = d.cullMode;
-				vkCmdSetCullMode( targetCmd, boundCull );
-			}
-			if ( d.depthCompareOp != boundDepthOp ) {
-				boundDepthOp = d.depthCompareOp;
-				vkCmdSetDepthCompareOp( targetCmd, boundDepthOp );
-			}
-			if ( d.depthBiasEnable != boundBiasEnable
-					|| ( d.depthBiasEnable && d.depthBiasConst != boundBiasConst ) ) {
-				boundBiasEnable = d.depthBiasEnable;
-				boundBiasConst = d.depthBiasConst;
-				vkCmdSetDepthBiasEnable( targetCmd, boundBiasEnable ? VK_TRUE : VK_FALSE );
-				if ( boundBiasEnable ) {
-					vkCmdSetDepthBias( targetCmd, boundBiasConst, 0.0f, offsetFactor );
-				}
-			}
-			if ( depthBoundsSupported ) {
-				if ( d.depthBoundsEnable != boundDepthBoundsEnable ) {
-					boundDepthBoundsEnable = d.depthBoundsEnable;
-					vkCmdSetDepthBoundsTestEnable( targetCmd, boundDepthBoundsEnable ? VK_TRUE : VK_FALSE );
-				}
-				if ( boundDepthBoundsEnable && ( d.depthBoundsMin != boundDepthBoundsMin
-						|| d.depthBoundsMax != boundDepthBoundsMax ) ) {
-					boundDepthBoundsMin = d.depthBoundsMin;
-					boundDepthBoundsMax = d.depthBoundsMax;
-					vkCmdSetDepthBounds( targetCmd, boundDepthBoundsMin, boundDepthBoundsMax );
-				}
-			}
-
-			int firstSet = 0;
-			if ( !d.isBlendPBR && boundStaticValid && !boundWasBlendPBR ) {
-				while ( firstSet < 6 && boundStaticSets[ firstSet ] == d.sets[ firstSet ] ) {
-					++firstSet;
-				}
-			}
-			const int bindCount = d.setCount - firstSet;
-			vkCmdBindDescriptorSets( targetCmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d.layout,
-					static_cast<uint32_t>( firstSet ), static_cast<uint32_t>( bindCount ),
-					d.sets + firstSet, d.dynamicOffsetCount, d.dynamicOffsets );
-			if ( d.isBlendPBR ) {
-				boundStaticValid = false;
-				boundWasBlendPBR = true;
-			} else {
-				for ( int s = firstSet; s < 6; ++s ) {
-					boundStaticSets[ s ] = d.sets[ s ];
-				}
-				boundStaticValid = true;
-				boundWasBlendPBR = false;
-			}
-
-			vkCmdPushConstants( targetCmd, d.layout,
-					VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-					0, sizeof( d.push ), &d.push );
-			vkCmdDrawIndexed( targetCmd, d.drawIndexCount, 1, 0, 0, 0 );
-			++localDraws;
-			localIndexes += d.rawIndexCount;
-			localVerts += d.rawVertCount;
-			if ( d.isNativePBR ) { ++localPBR; }
-			if ( d.isShadowDraw ) { ++localShadow; }
-		}
-		if ( !isSecondary ) {
-			if ( boundMirrored ) {
-				vkCmdSetFrontFace( targetCmd, canonicalFront );
-			}
-			if ( boundBiasEnable ) {
-				vkCmdSetDepthBiasEnable( targetCmd, VK_FALSE );
-			}
-			if ( depthBoundsSupported && boundDepthBoundsEnable ) {
-				vkCmdSetDepthBoundsTestEnable( targetCmd, VK_FALSE );
-			}
-			if ( boundWeaponRange ) {
-				vp.maxDepth = 1.0f;
-				vkCmdSetViewport( targetCmd, 0, 1, &vp );
-			}
-		}
-		outDraws = localDraws;
-		outIndexes = localIndexes;
-		outVerts = localVerts;
-		outNativePBR = localPBR;
-		outShadowDraws = localShadow;
-	};
 
 	if ( useParallel ) {
 		struct vkInterWorkerCtx_t {
 			const vkInterParallelDraw_t *	draws;
 			const vkParallelBucketRange_t *	buckets;
 			const VkCommandBuffer *			secCmds;
+			const vkInterRecordState_t *	recordState;
 			VkCommandBufferInheritanceRenderingInfo inheritRender;
-			VkViewport						baseViewport;
-			VkFrontFace						canonicalFront;
-			VkFrontFace						flippedFront;
-			float							offsetFactor;
-			bool							depthBoundsSupported;
 			int								bucketOk[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-			int								bucketDraws[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-			int								bucketIndexes[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-			int								bucketVerts[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-			int								bucketPBR[ VK_MAX_PARALLEL_RECORD_WORKERS ];
-			int								bucketShadow[ VK_MAX_PARALLEL_RECORD_WORKERS ];
+			vkInterRecordTotals_t			bucketTotals[ VK_MAX_PARALLEL_RECORD_WORKERS ];
 		} wctx;
 		memset( &wctx, 0, sizeof( wctx ) );
 		wctx.draws = vkInterParallelDraws.Ptr();
 		wctx.buckets = buckets;
 		wctx.secCmds = secCmds;
+		wctx.recordState = &recordState;
 		wctx.inheritRender = inheritRender;
-		wctx.baseViewport = baseViewport;
-		wctx.canonicalFront = canonicalFront;
-		wctx.flippedFront = flippedFront;
-		wctx.offsetFactor = offsetFactor;
-		wctx.depthBoundsSupported = depthBoundsSupported;
 
+		const unsigned long long clockBegin = R_RendererMetrics_CpuClock();
 		common->RunFrameParallelForNamed( bucketCount,
 			[]( const idFrameJobContext &job ) {
 				vkInterWorkerCtx_t *c = static_cast<vkInterWorkerCtx_t *>( job.data );
 				for ( int bucketIdx = job.rangeStart; bucketIdx < job.rangeEnd; ++bucketIdx ) {
-				VkCommandBuffer scmd = c->secCmds[ bucketIdx ];
-				VkCommandBufferInheritanceInfo inheritInfo;
-				VkCommandBufferBeginInfo beginInfo;
-				VK_ParallelRecord_BuildInheritance( c->inheritRender, inheritInfo, beginInfo );
-				if ( vkBeginCommandBuffer( scmd, &beginInfo ) != VK_SUCCESS ) {
-					c->bucketOk[ bucketIdx ] = 0;
-					continue;
-				}
-				VK_Device_SeedSecondaryDynamicState( scmd, c->canonicalFront, VK_CULL_MODE_NONE,
-						VK_TRUE, VK_FALSE, VK_COMPARE_OP_EQUAL );
-				VkViewport vp = c->baseViewport;
-				vp.maxDepth = 1.0f;
-				vkCmdSetViewport( scmd, 0, 1, &vp );
-
-				VkPipeline boundPipe = VK_NULL_HANDLE;
-				VkBuffer boundVB = VK_NULL_HANDLE, boundIB = VK_NULL_HANDLE;
-				VkDeviceSize boundVBO = 0, boundIBO = 0;
-				VkRect2D boundScissor = {};
-				bool boundScissorValid = false;
-				bool boundWeaponRange = false;
-				bool boundMirrored = false;
-				VkCullModeFlags boundCull = (VkCullModeFlags)~0u;
-				VkCompareOp boundDepthOp = VK_COMPARE_OP_EQUAL;
-				bool boundBiasEnable = false;
-				float boundBiasConst = 0.0f;
-				bool boundDepthBoundsEnable = false;
-				float boundDepthBoundsMin = 0.0f;
-				float boundDepthBoundsMax = 1.0f;
-				VkDescriptorSet boundStaticSets[ 6 ] = {};
-				bool boundStaticValid = false;
-				bool boundWasBlendPBR = false;
-				int localDraws = 0, localIndexes = 0, localVerts = 0, localPBR = 0, localShadow = 0;
-
-				const int first = c->buckets[ bucketIdx ].first;
-				const int end = first + c->buckets[ bucketIdx ].count;
-				for ( int i = first; i < end; ++i ) {
-					const vkInterParallelDraw_t &d = c->draws[ i ];
-					if ( d.pipeline != boundPipe ) {
-						boundPipe = d.pipeline;
-						vkCmdBindPipeline( scmd, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipe );
+					VkCommandBuffer scmd = c->secCmds[ bucketIdx ];
+					VkCommandBufferInheritanceInfo inheritInfo;
+					VkCommandBufferBeginInfo beginInfo;
+					VK_ParallelRecord_BuildInheritance( c->inheritRender, inheritInfo, beginInfo );
+					if ( vkBeginCommandBuffer( scmd, &beginInfo ) != VK_SUCCESS ) {
+						c->bucketOk[ bucketIdx ] = 0;
+						continue;
 					}
-					if ( d.vertBuf != boundVB || d.vertOff != boundVBO ) {
-						boundVB = d.vertBuf; boundVBO = d.vertOff;
-						vkCmdBindVertexBuffers( scmd, 0, 1, &boundVB, &boundVBO );
-					}
-					if ( d.idxBuf != boundIB || d.idxOff != boundIBO ) {
-						boundIB = d.idxBuf; boundIBO = d.idxOff;
-						vkCmdBindIndexBuffer( scmd, boundIB, boundIBO, VK_INDEX_TYPE_UINT32 );
-					}
-					if ( !boundScissorValid || d.scissor.offset.x != boundScissor.offset.x
-							|| d.scissor.offset.y != boundScissor.offset.y
-							|| d.scissor.extent.width != boundScissor.extent.width
-							|| d.scissor.extent.height != boundScissor.extent.height ) {
-						boundScissor = d.scissor;
-						boundScissorValid = true;
-						vkCmdSetScissorClamped( scmd, 0, 1, &boundScissor );
-					}
-					if ( d.weaponDepthRange != boundWeaponRange ) {
-						boundWeaponRange = d.weaponDepthRange;
-						vp.maxDepth = boundWeaponRange ? 0.5f : 1.0f;
-						vkCmdSetViewport( scmd, 0, 1, &vp );
-					}
-					if ( d.mirrored != boundMirrored ) {
-						boundMirrored = d.mirrored;
-						vkCmdSetFrontFace( scmd, boundMirrored ? c->flippedFront : c->canonicalFront );
-					}
-					if ( d.cullMode != boundCull ) {
-						boundCull = d.cullMode;
-						vkCmdSetCullMode( scmd, boundCull );
-					}
-					if ( d.depthCompareOp != boundDepthOp ) {
-						boundDepthOp = d.depthCompareOp;
-						vkCmdSetDepthCompareOp( scmd, boundDepthOp );
-					}
-					if ( d.depthBiasEnable != boundBiasEnable
-							|| ( d.depthBiasEnable && d.depthBiasConst != boundBiasConst ) ) {
-						boundBiasEnable = d.depthBiasEnable;
-						boundBiasConst = d.depthBiasConst;
-						vkCmdSetDepthBiasEnable( scmd, boundBiasEnable ? VK_TRUE : VK_FALSE );
-						if ( boundBiasEnable ) {
-							vkCmdSetDepthBias( scmd, boundBiasConst, 0.0f, c->offsetFactor );
-						}
-					}
-					if ( c->depthBoundsSupported ) {
-						if ( d.depthBoundsEnable != boundDepthBoundsEnable ) {
-							boundDepthBoundsEnable = d.depthBoundsEnable;
-							vkCmdSetDepthBoundsTestEnable( scmd, boundDepthBoundsEnable ? VK_TRUE : VK_FALSE );
-						}
-						if ( boundDepthBoundsEnable && ( d.depthBoundsMin != boundDepthBoundsMin
-								|| d.depthBoundsMax != boundDepthBoundsMax ) ) {
-							boundDepthBoundsMin = d.depthBoundsMin;
-							boundDepthBoundsMax = d.depthBoundsMax;
-							vkCmdSetDepthBounds( scmd, boundDepthBoundsMin, boundDepthBoundsMax );
-						}
-					}
-					int firstSet = 0;
-					if ( !d.isBlendPBR && boundStaticValid && !boundWasBlendPBR ) {
-						while ( firstSet < 6 && boundStaticSets[ firstSet ] == d.sets[ firstSet ] ) {
-							++firstSet;
-						}
-					}
-					const int bindCount = d.setCount - firstSet;
-					vkCmdBindDescriptorSets( scmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d.layout,
-							static_cast<uint32_t>( firstSet ), static_cast<uint32_t>( bindCount ),
-							d.sets + firstSet, d.dynamicOffsetCount, d.dynamicOffsets );
-					if ( d.isBlendPBR ) {
-						boundStaticValid = false;
-						boundWasBlendPBR = true;
-					} else {
-						for ( int s = firstSet; s < 6; ++s ) {
-							boundStaticSets[ s ] = d.sets[ s ];
-						}
-						boundStaticValid = true;
-						boundWasBlendPBR = false;
-					}
-					vkCmdPushConstants( scmd, d.layout,
-							VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-							0, sizeof( d.push ), &d.push );
-					vkCmdDrawIndexed( scmd, d.drawIndexCount, 1, 0, 0, 0 );
-					++localDraws;
-					localIndexes += d.rawIndexCount;
-					localVerts += d.rawVertCount;
-					if ( d.isNativePBR ) { ++localPBR; }
-					if ( d.isShadowDraw ) { ++localShadow; }
-				}
-				c->bucketDraws[ bucketIdx ] = localDraws;
-				c->bucketIndexes[ bucketIdx ] = localIndexes;
-				c->bucketVerts[ bucketIdx ] = localVerts;
-				c->bucketPBR[ bucketIdx ] = localPBR;
-				c->bucketShadow[ bucketIdx ] = localShadow;
-				c->bucketOk[ bucketIdx ] = ( vkEndCommandBuffer( scmd ) == VK_SUCCESS ) ? 1 : 0;
+					VK_Inter_SeedSecondary( scmd, *c->recordState );
+					const int first = c->buckets[ bucketIdx ].first;
+					VK_Inter_RecordItems( scmd, *c->recordState, c->draws, first,
+							first + c->buckets[ bucketIdx ].count, c->bucketTotals[ bucketIdx ] );
+					c->bucketOk[ bucketIdx ] = ( vkEndCommandBuffer( scmd ) == VK_SUCCESS ) ? 1 : 0;
 				}
 			}, &wctx, 1, JOB_LANE_FOREGROUND, "VkInterSec", JOB_TRACE_CAT_VULKAN );
+		const unsigned long long clockRecorded = R_RendererMetrics_CpuClock();
 
 		bool allOk = true;
 		for ( int b = 0; b < bucketCount; ++b ) {
@@ -6174,47 +6187,19 @@ static void VK_Inter_FlushParallelDraws( bool restorePrimaryBaseline ) {
 			vkCmdExecuteCommands( VK_Exec_ActiveCmd(), static_cast<uint32_t>( bucketCount ), secCmds );
 			VK_Exec_EndMainRenderingSecondary();
 			(void)VK_Exec_BeginMainRendering( false );
+			VK_Device_RecordParallelPassTimes( VK_PARALLEL_PASS_INTERACTIONS, clockBegin, clockRecorded,
+					R_RendererMetrics_CpuClock() );
 			int mergedDraws = 0;
 			for ( int b = 0; b < bucketCount; ++b ) {
-				backEnd.pc.c_drawElements += wctx.bucketDraws[ b ];
-				backEnd.pc.c_drawIndexes += wctx.bucketIndexes[ b ];
-				backEnd.pc.c_drawVertexes += wctx.bucketVerts[ b ];
-				interPass.drawCount += wctx.bucketDraws[ b ];
-				interPass.nativePBRDrawCount += wctx.bucketPBR[ b ];
-				interPass.shadowDrawCount += wctx.bucketShadow[ b ];
-				mergedDraws += wctx.bucketDraws[ b ];
+				VK_Inter_AddRecordTotals( wctx.bucketTotals[ b ] );
+				mergedDraws += wctx.bucketTotals[ b ].draws;
 			}
 			if ( mergedDraws > 0 ) {
 				VK_Exec_PassTraceNoteDraw();
 			}
 			VK_Device_RecordParallelPassStats( VK_PARALLEL_PASS_INTERACTIONS, bucketCount, mergedDraws );
-			vkInterParallelDraws.SetNum( 0, false );
 			interPass.cmd = VK_Exec_ActiveCmd();
-			interPass.imageSetsValid = false;
-			interPass.cullModeValid = false;
-			interPass.weaponDepthRange = false;
-			interPass.viewport.maxDepth = 1.0f;
-			interPass.interactionDepthBoundsActive = false;
-			if ( restorePrimaryBaseline && interPass.cmd != VK_NULL_HANDLE ) {
-				VkViewport vp = interPass.viewport;
-				vp.maxDepth = 1.0f;
-				VK_Exec_CmdSetViewport( interPass.cmd, vp );
-				VK_Exec_CmdSetDepthTestEnable( interPass.cmd, VK_TRUE );
-				VK_Exec_CmdSetDepthWriteEnable( interPass.cmd, VK_FALSE );
-				VK_Exec_CmdSetDepthBiasEnable( interPass.cmd, VK_FALSE );
-				VK_Exec_CmdSetStencilTestEnable( interPass.cmd, VK_FALSE );
-				if ( depthBoundsSupported ) {
-					VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
-				}
-				VK_Exec_CmdSetFrontFace( interPass.cmd, canonicalFront );
-				VkPipeline curPipe = interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
-						: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
-						: interPass.shadowMode == 1 ? interPass.pipelineShadowed
-						: interPass.pipelineUnshadowed;
-				if ( curPipe != VK_NULL_HANDLE ) {
-					VK_Exec_CmdBindPipeline( interPass.cmd, curPipe );
-				}
-			}
+			VK_Inter_EndParallelFlush( restorePrimaryBaseline );
 			return;
 		}
 		VK_Device_NoteParallelFallback( true );
@@ -6232,44 +6217,35 @@ static void VK_Inter_FlushParallelDraws( bool restorePrimaryBaseline ) {
 		return;
 	}
 	interPass.cmd = VK_Exec_ActiveCmd();
-	int draws = 0, indexes = 0, verts = 0, pbr = 0, shadow = 0;
-	recordDrawList( interPass.cmd, 0, totalDraws, false, draws, indexes, verts, pbr, shadow );
-	backEnd.pc.c_drawElements += draws;
-	backEnd.pc.c_drawIndexes += indexes;
-	backEnd.pc.c_drawVertexes += verts;
-	interPass.drawCount += draws;
-	interPass.nativePBRDrawCount += pbr;
-	interPass.shadowDrawCount += shadow;
-	if ( draws > 0 ) {
+	// The inline replay starts with the same state as a worker. Invalidating
+	// the cache alone leaves the preceding pass's compare op in effect, and the
+	// first opaque draw assumes EQUAL (#321).
+	VK_Exec_InvalidateStateCache();
+	VK_Exec_CmdSetDepthTestEnable( interPass.cmd, VK_TRUE );
+	VK_Exec_CmdSetDepthWriteEnable( interPass.cmd, VK_FALSE );
+	VK_Exec_CmdSetDepthCompareOp( interPass.cmd, VK_COMPARE_OP_EQUAL );
+	VK_Exec_CmdSetDepthBiasEnable( interPass.cmd, VK_FALSE );
+	if ( recordState.depthBoundsSupported ) {
+		VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
+	}
+	VK_Exec_CmdSetStencilTestEnable( interPass.cmd, VK_FALSE );
+	VK_Exec_CmdSetFrontFace( interPass.cmd, recordState.canonicalFront );
+	VK_Exec_CmdSetViewport( interPass.cmd, recordState.baseViewport );
+	vkInterRecordTotals_t totals;
+	VK_Inter_RecordItems( interPass.cmd, recordState, vkInterParallelDraws.Ptr(), 0, totalDraws, totals );
+	VK_Inter_AddRecordTotals( totals );
+	if ( totals.draws > 0 ) {
 		VK_Exec_PassTraceNoteDraw();
 	}
-	vkInterParallelDraws.SetNum( 0, false );
+	// The items set their own state past the cache: put the primary back.
 	VK_Exec_InvalidateStateCache();
-	interPass.imageSetsValid = false;
-	interPass.cullModeValid = false;
-	interPass.weaponDepthRange = false;
-	interPass.viewport.maxDepth = 1.0f;
-	interPass.interactionDepthBoundsActive = false;
-	if ( restorePrimaryBaseline && interPass.cmd != VK_NULL_HANDLE ) {
-		VkViewport vp = interPass.viewport;
-		vp.maxDepth = 1.0f;
-		VK_Exec_CmdSetViewport( interPass.cmd, vp );
-		VK_Exec_CmdSetDepthTestEnable( interPass.cmd, VK_TRUE );
-		VK_Exec_CmdSetDepthWriteEnable( interPass.cmd, VK_FALSE );
-		VK_Exec_CmdSetDepthBiasEnable( interPass.cmd, VK_FALSE );
-		VK_Exec_CmdSetStencilTestEnable( interPass.cmd, VK_FALSE );
-		if ( depthBoundsSupported ) {
-			VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
-		}
-		VK_Exec_CmdSetFrontFace( interPass.cmd, canonicalFront );
-		VkPipeline curPipe = interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
-				: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
-				: interPass.shadowMode == 1 ? interPass.pipelineShadowed
-				: interPass.pipelineUnshadowed;
-		if ( curPipe != VK_NULL_HANDLE ) {
-			VK_Exec_CmdBindPipeline( interPass.cmd, curPipe );
-		}
+	VK_Exec_CmdSetFrontFace( interPass.cmd, recordState.canonicalFront );
+	VK_Exec_CmdSetViewport( interPass.cmd, recordState.baseViewport );
+	VK_Exec_CmdSetDepthBiasEnable( interPass.cmd, VK_FALSE );
+	if ( recordState.depthBoundsSupported ) {
+		VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE );
 	}
+	VK_Inter_EndParallelFlush( restorePrimaryBaseline );
 }
 
 static void VK_DrawAuthoredStencilReceivers( const viewLight_t *light, const drawSurf_t *chain,
@@ -6583,6 +6559,69 @@ bool VK_PBR_RetargetTransparentView( const viewDef_t *view ) {
 	return true;
 }
 
+// Whether the light may draw stencil volumes, which go to the primary command
+// buffer and so end a captured run. True whenever VK_Interactions_DrawLights
+// ends up with a stencil fallback, and now and then without one; the answer
+// only decides how draws are recorded, never what they draw.
+static bool VK_Inter_LightMayDrawStencil( const viewLight_t *vLight, bool stencilReady ) {
+	if ( !stencilReady || interPass.rtShadowsActive || !r_shadows.GetBool()
+			|| !vLight->lightShader->LightCastsShadows()
+			|| ( vLight->lightDef != NULL && vLight->lightDef->parms.noShadows ) ) {
+		return false;
+	}
+	if ( vLight->globalShadows == NULL && vLight->localShadows == NULL
+			&& vLight->globalShadowMapStencilSupplements == NULL
+			&& vLight->localShadowMapStencilSupplements == NULL ) {
+		return false;	// no volume to draw
+	}
+	if ( ( vLight->shadowMapIncompleteMapMask | vLight->shadowMapPrelightMapMissingMask ) != 0 ) {
+		return true;
+	}
+	const vkShadowLightState_t *state = interPass.shadowPassPrepared ? VK_ShadowMap_LightState( vLight ) : NULL;
+	return state == NULL
+			|| ( vLight->localInteractions != NULL
+				&& VK_ShadowMap_PassState( state, VK_SHADOW_RECEIVER_LOCAL ) == NULL )
+			|| ( ( vLight->globalInteractions != NULL || vLight->translucentInteractions != NULL )
+				&& VK_ShadowMap_PassState( state, VK_SHADOW_RECEIVER_GLOBAL ) == NULL );
+}
+
+static bool VK_Inter_ClusteredLightHasResidual( const vkClusteredViewPlan_t &plan, const viewLight_t *vLight ) {
+	for ( int i = 0; i < plan.residualSurfaces.Num(); ++i ) {
+		if ( plan.residualSurfaces[ i ].vLight == vLight ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Interactions from firstLight up to the next light that ends a captured run,
+// counted no further than limit.
+static int VK_Inter_CountCaptureRun( const viewLight_t *firstLight, const vkClusteredViewPlan_t &plan,
+		bool stencilReady, int limit ) {
+	int count = 0;
+	for ( const viewLight_t *vl = firstLight; vl != NULL && count < limit; vl = vl->next ) {
+		if ( vl->lightShader == NULL || vl->lightShader->IsFogLight() || vl->lightShader->IsBlendLight() ) {
+			continue;
+		}
+		if ( plan.active && plan.OwnsLight( vl ) ) {
+			if ( VK_Inter_ClusteredLightHasResidual( plan, vl ) ) {
+				break;
+			}
+			continue;
+		}
+		if ( vl != firstLight && VK_Inter_LightMayDrawStencil( vl, stencilReady ) ) {
+			break;
+		}
+		const drawSurf_t *const chains[ 3 ] = { vl->localInteractions, vl->globalInteractions, vl->translucentInteractions };
+		for ( const drawSurf_t *ds : chains ) {
+			for ( ; ds != NULL && count < limit; ds = ds->nextOnLight ) {
+				++count;
+			}
+		}
+	}
+	return count;
+}
+
 void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	if ( viewDef == NULL || viewDef->viewLights == NULL ) {
 		return;
@@ -6611,6 +6650,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	interPass.shadowSliceOffset = -1;
 	interPass.zeroEffectsOffset = -1;
 	interPass.nativePBRDrawCount = vkPBRTransparentDrawCount;
+	interPass.variantTarget = VK_Exec_InteractionVariantTarget();
 
 	// Phase G1: the stencil volume pipeline serves every shadow-casting
 	// light the shadow-map path does not admit. Never create or use it for
@@ -6714,6 +6754,9 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	}
 	cmd = VK_Exec_ActiveCmd();
 	interPass.cmd = cmd;
+	if ( !clusteredPlan.active ) {
+		VK_Clustered_WarmAutomatic( viewDef );
+	}
 
 	// the specular table rides slot 0 for every draw (ARB2 binds it once
 	// on unit 6); without a device-resident table the pass cannot draw
@@ -6744,6 +6787,12 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	interPass.ambientDir[ 2 ] = ( (float)(byte)( 255 * tr.ambientLightVector[2] ) / 255.0f ) * 2.0f - 1.0f;
 
 	VK_DetermineLightScale();
+
+	// VK-09: the shadow maps are drawn and nothing is shaded yet: from here to
+	// its composite the volumetric march can run on the compute queue.
+	(void)VK_PostProcess_KickVolumetrics( viewDef );
+	cmd = VK_Exec_ActiveCmd();
+	interPass.cmd = cmd;
 
 	// Native Vulkan Clustered Forward+ Phase 2: shade all admitted clustered
 	// lights in one pass directly into the native LDR/HDR/MSAA target.
@@ -6811,6 +6860,9 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	interPass.viewport.maxDepth = 1.0f;
 
 	if ( needClassicLightLoop ) {
+	const bool profileMainView = !viewDef->isSubview && viewDef->superView == NULL
+		&& ( viewDef->renderFlags & RF_PORTAL_SKY ) == 0;
+	vkGpuPhaseScope loopTiming( cmd, VK_GPU_PHASE_CLASSIC_INTERACTIONS, profileMainView );
 	// batch state: one pipeline (ONE/ONE additive), depth test on with
 	// writes off (GLS_DEPTHMASK), bias off until a decal material needs it.
 	// The viewport is issued unconditionally: the depth-fill walk may have
@@ -6824,35 +6876,26 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	VK_Exec_CmdSetDepthBiasEnable( cmd, VK_FALSE );
 	VK_Exec_CmdSetFrontFace( cmd, VK_Exec_CanonicalFrontFace() );
 
-	bool parallelInteractionsEnabled = VK_Device_ParallelRecordActive() && !vkCtx.pipelineStatisticsEnabled;
-	if ( parallelInteractionsEnabled ) {
-		const int baseMinDraws = VK_Device_ParallelRecordMinDraws();
-		const int effectiveMinDraws = ( VK_Exec_ActiveSampleCount() > VK_SAMPLE_COUNT_1_BIT )
-				? ( baseMinDraws * 2 ) : baseMinDraws;
-		int estSurfs = 0;
-		for ( const viewLight_t *vl = viewDef->viewLights; vl != NULL && estSurfs < effectiveMinDraws; vl = vl->next ) {
-			if ( vl->lightShader == NULL || vl->lightShader->IsFogLight() || vl->lightShader->IsBlendLight() ) {
-				continue;
-			}
-			if ( clusteredPlan.active && clusteredPlan.OwnsLight( vl ) ) {
-				continue;
-			}
-			for ( const drawSurf_t *ds = vl->localInteractions; ds != NULL && estSurfs < effectiveMinDraws; ds = ds->nextOnLight ) {
-				++estSurfs;
-			}
-			for ( const drawSurf_t *ds = vl->globalInteractions; ds != NULL && estSurfs < effectiveMinDraws; ds = ds->nextOnLight ) {
-				++estSurfs;
-			}
-			for ( const drawSurf_t *ds = vl->translucentInteractions; ds != NULL && estSurfs < effectiveMinDraws; ds = ds->nextOnLight ) {
-				++estSurfs;
+	// A stencil-shadowed light draws on the primary command buffer and records
+	// what was captured before it, so what counts is the run of lights between
+	// two of them: a short run would only pay for the capture. The count holds
+	// for its whole run.
+	const bool parallelInteractionsEnabled = VK_Device_ParallelRecordActive() && !vkCtx.pipelineStatisticsEnabled;
+	const int captureMinDraws = VK_Device_ParallelRecordMinDraws()
+			* ( VK_Exec_ActiveSampleCount() > VK_SAMPLE_COUNT_1_BIT ? 2 : 1 );
+	bool captureRunCounted = false;
+	bool captureRun = false;
+	auto captureLight = [&]( const viewLight_t *light ) {
+		if ( parallelInteractionsEnabled && !captureRunCounted ) {
+			const bool stencilReady = activeTargetHasStencil && interPass.pipelineStencilShadow != VK_NULL_HANDLE;
+			captureRunCounted = true;
+			captureRun = VK_Inter_CountCaptureRun( light, clusteredPlan, stencilReady, captureMinDraws ) >= captureMinDraws;
+			if ( !captureRun ) {
+				VK_Device_NoteParallelFallback( false );
 			}
 		}
-		estSurfs += clusteredPlan.residualSurfaces.Num();
-		if ( estSurfs < effectiveMinDraws ) {
-			VK_Device_NoteParallelFallback( false );
-			parallelInteractionsEnabled = false;
-		}
-	}
+		return captureRun;
+	};
 	vkInterParallelDraws.SetNum( 0, false );
 	interPass.parallelCapture = false;
 	interPass.captureDepthCompareOp = VK_COMPARE_OP_EQUAL;
@@ -6874,19 +6917,16 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 			continue;
 		}
 
-		// If Clustered Forward+ already shaded this light, replay ONLY any
-		// individual residual surfaces (authored/custom/pbrBlend/unmatched).
-		if ( clusteredPlan.active && clusteredPlan.OwnsLight( vLight ) ) {
-			bool hasResidual = false;
-			for ( int ri = 0; ri < clusteredPlan.residualSurfaces.Num(); ++ri ) {
-				if ( clusteredPlan.residualSurfaces[ ri ].vLight == vLight ) {
-					hasResidual = true;
-					break;
-				}
-			}
-			if ( !hasResidual ) {
+		// If Clustered Forward+ already shaded this light, replay ONLY the
+		// light-surface pairs it left (authored/custom/pbrBlend/unmatched, and
+		// surfaces that gain nothing from a shared draw).
+		const int clusteredLightIndex = clusteredPlan.active ? clusteredPlan.OwnedLightIndex( vLight ) : -1;
+		if ( clusteredLightIndex >= 0 ) {
+			const int *residualFirst = clusteredPlan.residualFirst.Ptr() + clusteredLightIndex * 3;
+			if ( residualFirst[ 0 ] == residualFirst[ 3 ] ) {
 				continue;
 			}
+			captureRunCounted = false;
 			VK_Exec_StateCacheBeginLight();
 			interPass.lightEffectsOffsets[ 0 ] = -1;
 			interPass.lightEffectsOffsets[ 1 ] = -1;
@@ -6908,11 +6948,6 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 						lightPosOrDir.ToFloatPtr(),
 						vLight->parallel,
 						interPass.contactShadowsLightView );
-			}
-			if ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) {
-				interPass.parallelCapture = false;
-				VK_Inter_FlushParallelDraws( true );
-				cmd = interPass.cmd;
 			}
 			const vkShadowLightState_t *rShState = ( interPass.shadowPassPrepared
 					&& !( vLight->shadowMapFade >= 0.999f && VK_ShadowMap_DebugModeValue() < 0.5f )
@@ -6942,28 +6977,34 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 			}
 			const bool rStencilReady = activeTargetHasStencil
 					&& interPass.pipelineStencilShadow != VK_NULL_HANDLE;
-			interPass.parallelCapture = false;
-			VK_Exec_CmdSetStencilTestEnable( cmd, VK_FALSE );
+			// What is left of this light is a run of its own. A short one goes
+			// straight to the primary, after whatever was captured before it.
+			const bool captureResidual = parallelInteractionsEnabled
+					&& residualFirst[ 3 ] - residualFirst[ 0 ] >= captureMinDraws;
+			if ( !captureResidual && ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) ) {
+				interPass.parallelCapture = false;
+				VK_Inter_FlushParallelDraws( true );
+				cmd = interPass.cmd;
+			}
+			interPass.parallelCapture = captureResidual;
+			if ( !interPass.parallelCapture ) {
+				VK_Exec_CmdSetStencilTestEnable( cmd, VK_FALSE );
+			}
 
 			auto drawResidualKind = [&]( int kind, const vkShadowPassState_t *passSt, VkCompareOp cmpOp ) {
-				bool anyKind = false;
-				for ( int ri = 0; ri < clusteredPlan.residualSurfaces.Num(); ++ri ) {
-					if ( clusteredPlan.residualSurfaces[ ri ].vLight == vLight
-							&& clusteredPlan.residualSurfaces[ ri ].chainKind == kind ) {
-						anyKind = true;
-						break;
-					}
-				}
-				if ( !anyKind ) {
+				if ( residualFirst[ kind ] == residualFirst[ kind + 1 ] ) {
 					return;
 				}
 				VK_Inter_SelectShadowMode( passSt != NULL ? rShState : NULL, passSt );
-				VK_Exec_CmdSetDepthCompareOp( cmd, cmpOp );
-				interPass.interactionDepthBoundsAllowed = false;
+				interPass.captureDepthCompareOp = cmpOp;
+				if ( !interPass.parallelCapture ) {
+					VK_Exec_CmdSetDepthCompareOp( cmd, cmpOp );
+				}
+				VK_Inter_BeginChainDepthBounds( kind != 2 );
 				const bool enhancedWanted = r_enhancedMaterials.GetBool();
-				for ( int ri = 0; ri < clusteredPlan.residualSurfaces.Num(); ++ri ) {
+				for ( int ri = residualFirst[ kind ]; ri < residualFirst[ kind + 1 ]; ++ri ) {
 					const vkClusteredFallbackSurf_t &fb = clusteredPlan.residualSurfaces[ ri ];
-					if ( fb.vLight != vLight || fb.chainKind != kind || fb.surf == NULL ) {
+					if ( fb.surf == NULL ) {
 						continue;
 					}
 					if ( interPass.shadowActive && VK_MaterialPrograms_NeedsStencil( fb.surf->material, fb.surf->shaderRegisters ) ) {
@@ -6974,6 +7015,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 					VK_CreateSingleDrawInteractions( fb.surf );
 				}
 				interPass.enhancedChain = false;
+				VK_Inter_EndChainDepthBounds();
 			};
 			drawResidualKind( 0, rLocalSh, VK_COMPARE_OP_EQUAL );
 			drawResidualKind( 1, rGlobalSh, VK_COMPARE_OP_EQUAL );
@@ -6982,6 +7024,11 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 						VK_COMPARE_OP_LESS_OR_EQUAL );
 			}
 			if ( interPass.authoredStencilChains != 0 ) {
+				if ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) {
+					interPass.parallelCapture = false;
+					VK_Inter_FlushParallelDraws( true );
+					cmd = interPass.cmd;
+				}
 				VK_ShadowMap_MarkStencilFallbackSticky( vLight );
 				++interPass.stencilLightCount;
 				if ( ( interPass.authoredStencilChains & 1 ) != 0 ) {
@@ -7026,7 +7073,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 		// against the view TLAS handles opaque, alpha-tested cutouts, noSelfShadow,
 		// view-weapon exclusion, and soft penumbra without shadow maps or stencil volumes.
 		if ( interPass.rtShadowsActive ) {
-			interPass.parallelCapture = parallelInteractionsEnabled;
+			interPass.parallelCapture = captureLight( vLight );
 			const bool rtLightShadowed = r_shadows.GetBool()
 					&& vLight->lightShader->LightCastsShadows()
 					&& !vLight->lightShader->IsAmbientLight()
@@ -7319,6 +7366,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 		bool localReceiverDrewWithStencil = false;
 		bool globalStencilPassComplete = false;
 		if ( anyStencilFallback ) {
+			captureRunCounted = false;
 			if ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) {
 				interPass.parallelCapture = false;
 				VK_Inter_FlushParallelDraws( true );
@@ -7471,7 +7519,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 			// each ownership map immediately before its receiver chain so a
 			// shared model space still receives the pass-specific atlas rect
 			// or point-cube descriptor.
-			interPass.parallelCapture = parallelInteractionsEnabled;
+			interPass.parallelCapture = captureLight( vLight );
 			interPass.captureDepthCompareOp = VK_COMPARE_OP_EQUAL;
 			if ( !interPass.parallelCapture && ( vLight->localInteractions != NULL || vLight->globalInteractions != NULL ) ) {
 				VK_Exec_CmdSetDepthCompareOp( cmd, VK_COMPARE_OP_EQUAL );
@@ -7581,6 +7629,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 		// this after translucent submission preserves any full/hybrid stencil
 		// ownership that those earlier passes still needed.
 		if ( interPass.authoredStencilChains != 0 ) {
+			captureRunCounted = false;
 			if ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) {
 				interPass.parallelCapture = false;
 				VK_Inter_FlushParallelDraws( true );

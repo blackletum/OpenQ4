@@ -31,13 +31,14 @@ struct srfTriangles_t {vertCache_t* ambientCache=nullptr; int numVerts=0,numInde
 struct viewDef_t {void* viewEntitys=nullptr;};
 struct {viewDef_t* viewDef=nullptr;} backEnd;
 struct {void* Position(const vertCache_t* c){return static_cast<unsigned char*>(c->virtMem)+c->offset;}} vertexCache;
-struct vkVertUpload_t {const void* vertKey=nullptr; int vertexOffset=-1;};
-struct vkIdxUpload_t {const void* idxKey=nullptr; int indexOffset=-1;};
+struct vkVertUpload_t {const void* vertKey=nullptr; int vertexOffset=-1; unsigned serial=0;};
+struct vkIdxUpload_t {const void* idxKey=nullptr; int indexOffset=-1; unsigned serial=0;};
 struct GpuMemo {const void* ambientKey=nullptr; int vertexOffset=-1;};
 struct Ring {std::array<unsigned char,4096> bytes{}; int capacity=4096,used=0,uploads=0;};
 struct State {
     std::array<vkVertUpload_t,VK_TRI_MEMO_SIZE> vertMemo{};
     std::array<vkIdxUpload_t,VK_TRI_MEMO_SIZE> idxMemo{};
+    unsigned uploadMemoSerial=1;
     std::array<GpuMemo,1> gpuSkinningMemo{};
     std::array<Ring,VK_FRAMES_IN_FLIGHT> vertexRings{},indexRings{};
 } vkExec;
@@ -116,6 +117,10 @@ int main(){
     vkExec.gpuSkinningMemo[0]={&vertexHeader,1024};
     assert(VK_Exec_UploadTriGeometry(0,&tri,v1,i1) && v1==1024 && i1==i0);
     assert(vkExec.vertexRings[0].uploads==1);
+    // Forgetting the uploads is a new serial: the next use copies both again.
+    vkExec.gpuSkinningMemo[0]={};++vkExec.uploadMemoSerial;
+    assert(VK_Exec_UploadTriGeometry(0,&tri,v1,i1) && v1!=v0 && i1!=i0);
+    assert(vkExec.vertexRings[0].uploads==2 && vkExec.indexRings[0].uploads==2);
 
     // Nothing above offered an index list to the resident cache: every vertex
     // stream was streamed, and a list held in an index cache block never is.

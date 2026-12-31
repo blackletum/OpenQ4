@@ -43,6 +43,7 @@ typedef struct vkImageEntry_s {
 	// of the missing levels and stores the rest this many levels higher.
 	int				droppedLevels;
 	int				numLayers;		// 6 for cube maps, the layer count for arrays
+	bool			sharedWithCompute;	// a light image the async compute queue may sample
 	bool			isCube;
 	// The sampled view's type (2D, CUBE, 3D or 2D_ARRAY)
 	// and a volume's slice count at level 0 (1 for every other type). Only
@@ -52,6 +53,7 @@ typedef struct vkImageEntry_s {
 	int				depth;
 	bool			everUploaded;	// first upload transitions from UNDEFINED
 	bool			lastUploadSucceeded; // all-or-nothing generated image admission
+	bool			uploadFailed;	// a copy could not be made, so parts of the image hold no data
 	// True when stored rows run top-down relative to GL image coordinates.
 	// Writers and resolves maintain this for both color and depth. Material
 	// UVs and native temporal sampling normalize each image at the consumer.

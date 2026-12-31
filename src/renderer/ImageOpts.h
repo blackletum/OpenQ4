@@ -148,11 +148,19 @@ enum textureFormat_t {
 	//------------------------
 
 	FMT_BC6H_UF16 = 20,	// 8 bpp, unsigned half float
-	FMT_BC6H_SF16 = 21	// 8 bpp, signed half float
+	FMT_BC6H_SF16 = 21,	// 8 bpp, signed half float
+
+	//------------------------
+	// Vulkan render targets only: three unsigned floats, no alpha, 5 exponent
+	// bits each. No loader makes one and no cache file may name one, so it
+	// stays past FMT_MAX_VALID.
+	//------------------------
+
+	FMT_R11G11B10F = 22	// 32 bpp
 };
 
 // the last value the generated-image cache will accept; keep in step with the
-// enum above
+// stored formats of the enum above
 #define FMT_MAX_VALID		FMT_BC6H_SF16
 
 // the BPTC formats: FMT_BC7 and both BC6H variants

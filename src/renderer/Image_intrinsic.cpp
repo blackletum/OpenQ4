@@ -124,6 +124,21 @@ static void R_BlackImage( idImage *image ) {
 		TF_DEFAULT, TR_REPEAT, TD_DEFAULT );
 }
 
+// Stands in for a colour texture that is on its way (ImageDemandLoad.h): dark
+// enough not to flash in a lit room, and opaque.
+static void R_PendingImage( idImage *image ) {
+	byte	data[DEFAULT_SIZE][DEFAULT_SIZE][4];
+
+	memset( data, 64, sizeof( data ) );
+	for ( int y = 0; y < DEFAULT_SIZE; y++ ) {
+		for ( int x = 0; x < DEFAULT_SIZE; x++ ) {
+			data[y][x][3] = 255;
+		}
+	}
+	image->GenerateImage( (byte *)data, DEFAULT_SIZE, DEFAULT_SIZE,
+		TF_DEFAULT, TR_REPEAT, TD_DEFAULT );
+}
+
 static void R_RGBA8Image( idImage *image ) {
 	byte	data[DEFAULT_SIZE][DEFAULT_SIZE][4];
 
@@ -642,6 +657,7 @@ void idImageManager::CreateIntrinsicImages() {
 	defaultImage = ImageFromFunction("_default", R_DefaultImage);
 	whiteImage = ImageFromFunction("_white", R_WhiteImage);
 	blackImage = ImageFromFunction("_black", R_BlackImage);
+	pendingImage = ImageFromFunction("_pending", R_PendingImage);
 	//borderClampImage = ImageFromFunction("_borderClamp", R_BorderClampImage);
 	flatNormalMap = ImageFromFunction("_flat", R_FlatNormalImage);
 	specularTableImage = ImageFromFunction("_specularTable", R_SpecularTableImage);

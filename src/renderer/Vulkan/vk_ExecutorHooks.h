@@ -1,6 +1,8 @@
 #ifndef __VK_EXECUTOR_HOOKS_H__
 #define __VK_EXECUTOR_HOOKS_H__
 
+#include "VulkanStateCache.h"
+
 // Opt-in executor-only operation counts and current bounded descriptor usage.
 void VK_Exec_PrintResourceInfo( bool reset = false );
 
@@ -114,7 +116,7 @@ void				VK_Exec_ClearRenderTarget( bool clearColor, bool clearDepth, float depth
 bool				VK_Exec_CopyRender( idImage *image, int x, int y, int width, int height,
 							int cubeFace, bool copyDepth, bool resumeScope = true );
 bool				VK_Exec_ResolveRenderTargets( idRenderTexture *sourceRenderTexture,
-							idRenderTexture *destinationRenderTexture, bool resolveDepth );
+							idRenderTexture *destinationRenderTexture, bool resolveDepth, bool resumeScope = true );
 // _currentDepth for this view, captured once (backEnd.currentDepthCopied)
 bool				VK_Exec_CaptureViewDepth( const viewDef_t *viewDef );
 
@@ -141,11 +143,13 @@ VkPipeline			VK_Exec_CreateClusteredInteractionPipeline( VkShaderModule vertModu
 							VkPipelineLayout layout, bool isPBR,
 							uint32_t specFlags, uint32_t projFilterMode,
 							uint32_t pointFilterMode, uint32_t debugMode,
-							bool indirect = false );
+							bool indirect = false, bool background = false );
+void				VK_Exec_StopClusteredPipelineBuilds( void );
 VkPipeline			VK_Exec_CreateGpuDrivenDepthPipeline( VkShaderModule vertModule,
 							VkShaderModule fragModule, VkPipelineLayout layout,
 							bool colorWriteOff );
 VkFormat			VK_Exec_ActiveDepthFormat( void );
+VkFormat			VK_Exec_ActiveColorFormat( void );	// of the first colour target; undefined while HDR lighting accumulates
 bool				VK_Exec_SampleActiveDepth( VkImageView &outView, bool &outLowerOrigin,
 							uint32_t &outActiveWidth, uint32_t &outActiveHeight );
 bool				VK_Exec_CaptureConservativeHiZDepth( VkImage dstDepthImage,
@@ -165,6 +169,7 @@ VkPipeline			VK_Exec_TransparentInteractionPipeline( int shadowMode, bool compos
 VkDescriptorSet		VK_Exec_ImageDescriptor( unsigned int texnum, bool require2D );
 VkDescriptorSet		VK_Exec_InteractionUniformSet( void );
 int					VK_Exec_InteractionUniformAlloc( const void *data, int bytes );
+int					VK_Exec_InteractionUniformAllocShared( const void *data, int bytes );
 // Update a reserved, not-yet-consumed slice in the current frame slot. Submission
 // flushes the mapped ring; callers must keep the slice private until its draw.
 bool VK_Exec_UpdateInteractionUniform( int offset, const void *data, int bytes );
@@ -225,6 +230,16 @@ void VK_PostProcess_ResetLinearCapture();
 bool VK_PostProcess_LinearScreenshot( const char *fileName );
 void				VK_PostProcess_ConsumeHDRSample( unsigned int generation, int frame, float logLuminance );
 bool				VK_PostProcess_HDRSceneRequested( void );
+// The tone map gives every sample of a multisampled scene one value, which
+// RC_RESOLVE_MSAA then only averages back. When that resolve is all that still
+// happens to the target, the tone map waits and draws into its destination.
+// Plan reads the commands after the view about to be drawn. Opening a target
+// that waits draws the tone map first (VK_Exec_BeginMainRendering).
+void				VK_PostProcess_PlanToneMapResolve( const emptyCommand_t *next );
+bool				VK_PostProcess_ToneMapWaits( const idRenderTexture *target );
+void				VK_PostProcess_DrawWaitingToneMap( bool visible );
+bool				VK_PostProcess_ResolveToneMap( idRenderTexture *source, idRenderTexture *destination );
+void				VK_PostProcess_FlushToneMap( void );
 // Called before any temporary scene scaling mutates the incoming viewport.
 void VK_PostProcess_BeginView( const viewDef_t *viewDef );
 // VK-09: kick GTAO/SSAO depth-pack, occlusion, and bilateral filter onto the
@@ -232,6 +247,7 @@ void VK_PostProcess_BeginView( const viewDef_t *viewDef );
 // shadow maps, direct lighting, and ambient rasterization.
 bool VK_PostProcess_KickAsyncSSAO( const viewDef_t *viewDef );
 bool VK_PostProcess_ImageUsedByAsyncSSAO( const idImage *image );
+bool VK_PostProcess_KickVolumetrics( const viewDef_t *viewDef );
 // Portal-sky mask: pair each backdrop view with the main view it backs, once
 // per executed command list; then, at the backdrop's depth clear, draw the
 // main view's world depth and keep the backdrop to the pixels it leaves far.
@@ -310,6 +326,21 @@ void				VK_Exec_StateCacheBeginSpace( void );
 void				VK_Exec_StateCacheBeginMaterial( void );
 bool				VK_Exec_StateCacheEnabled( void );
 void				VK_Exec_CmdBindPipeline( VkCommandBuffer cmd, VkPipeline pipeline );
+bool				VK_Exec_UseBaseVertex( void );
+// Binds what the next surface of a recording still needs; the draw then takes
+// streams.firstIndex and streams.vertexOffset. Any thread may call it.
+static ID_INLINE void VK_Exec_CmdBindTriStreams( VkCommandBuffer cmd, vkTriStreamBinds_t &streams,
+		VkBuffer vertexBuffer, VkDeviceSize vertexByteOffset,
+		VkBuffer indexBuffer, VkDeviceSize indexByteOffset ) {
+	const int binds = streams.Next( vertexBuffer, vertexByteOffset, sizeof( idDrawVert ),
+			indexBuffer, indexByteOffset, sizeof( glIndex_t ) );
+	if ( binds & vkTriStreamBinds_t::BIND_VERTEX ) {
+		vkCmdBindVertexBuffers( cmd, 0, 1, &streams.vertexBuffer, &streams.vertexBindOffset );
+	}
+	if ( binds & vkTriStreamBinds_t::BIND_INDEX ) {
+		vkCmdBindIndexBuffer( cmd, streams.indexBuffer, streams.indexBindOffset, VK_INDEX_TYPE_UINT32 );
+	}
+}
 void				VK_Exec_CmdBindDescSet0( VkCommandBuffer cmd, VkPipelineLayout layout, VkDescriptorSet set0 );
 void				VK_Exec_CmdBindDescriptorSetsStaticPrefix( VkCommandBuffer cmd, VkPipelineLayout layout,
 							bool layoutsCompatible, const VkDescriptorSet *sets, int staticSetCount,

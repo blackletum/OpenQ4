@@ -10,8 +10,10 @@
 // it holds when it is drawn in a rendering scope of its own. Keep the two in
 // step.
 //
-// Writing gl_Layer from a vertex stage needs VK_EXT_shader_viewport_index_layer;
-// the module is only created where the device has it.
+// Writing gl_Layer from a vertex stage needs VK_EXT_shader_viewport_index_layer
+// or Vulkan 1.2's shaderOutputLayer, and a module declares one of the two: this
+// file is compiled for Vulkan 1.0 (gui_shaders_spv.h) and again for 1.2
+// (shadow_layered_core_spv.h). Neither is created where the device has neither.
 
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec2 inTexCoord;

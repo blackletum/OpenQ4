@@ -24,7 +24,8 @@ static const char *vkGpuPhaseNames[] = { "ssaoDepth", "ssaoColor", "ssaoDraw", "
 	"rtIrradResolve", "rtSVGFTemporal", "rtSVGFAtrous", "rtCompositeUpscale",
 	"hdrOutputRef", "hdrOutput",
 	"occlusionDepth", "occlusionPyramid", "occlusionCull", "occlusionRescue",
-	"surfaceFill", "surfaceDepth", "surfaceOcclusion", "surfaceReflection" };
+	"surfaceFill", "surfaceDepth", "surfaceOcclusion", "surfaceReflection",
+	"clusteredBin", "clusteredDraw", "classicInteractions", "volumetricMarch", "volumetricComposite", "volumetricFogComposite" };
 static_assert( sizeof( vkGpuPhaseNames ) / sizeof( vkGpuPhaseNames[0] ) == VK_GPU_PHASE_COUNT, "GPU phase names must match query pairs" );
 static_assert( VK_GPU_PHASE_COUNT <= 64, "GPU phase masks must contain every query pair" );
 // Result order follows increasing VkQueryPipelineStatisticFlagBits values.
@@ -38,6 +39,19 @@ static const VkQueryPipelineStatisticFlags vkGpuPipelineCounters =
 static const char *vkGpuPipelineNames[] = { "projectedVertices", "projectedPrimitives", "projectedVertexInvocations",
 	"projectedClipInvocations", "projectedClipPrimitives", "projectedFragmentInvocations" };
 static constexpr int VK_GPU_PIPELINE_COUNTER_COUNT = sizeof( vkGpuPipelineNames ) / sizeof( vkGpuPipelineNames[0] );
+// Batches of the compute queue by the tag their submit carries.
+static const char *vkAsyncWorkloadNames[] = { "async.ssao", "async.gpuSkinning", "async.rtPrepare",
+	"async.clusteredLightBin", "async.volumetricMarch", "async.other" };
+static constexpr int VK_ASYNC_WORKLOAD_COUNT = sizeof( vkAsyncWorkloadNames ) / sizeof( vkAsyncWorkloadNames[0] );
+// Microseconds of one frame, all batches of a workload together.
+struct vkAsyncWorkloadTime_t {
+	int batches;
+	std::uint64_t busy;		// between a batch's own stamps
+	int placed;				// batches whose place in the graphics frame is known
+	std::uint64_t start, end;	// of the last placed one, after the frame's first graphics command
+	int joins;				// waits the graphics queue made on them
+	std::uint64_t joinWait;	// how long it stood there
+};
 struct vkGpuPhaseSample_t {
 	int frame;
 	std::uint64_t mask;
@@ -46,6 +60,7 @@ struct vkGpuPhaseSample_t {
 	bool pipelineValid;
 	int pipelineScope, pipelineLight, pipelineOrthographic;
 	std::uint64_t pipeline[VK_GPU_PIPELINE_COUNTER_COUNT];
+	vkAsyncWorkloadTime_t async[VK_ASYNC_WORKLOAD_COUNT];
 };
 static std::vector<vkGpuPhaseSample_t> vkGpuPhaseSamples;
 static int vkGpuPhaseRequested = 0;
@@ -67,6 +82,23 @@ typedef struct vkGpuFrameTimingSlot_s {
 
 static VkQueryPool vkGpuTimingQueryPool = VK_NULL_HANDLE;
 static VkQueryPool vkGpuPipelineQueryPool = VK_NULL_HANDLE;
+// Per frame slot a begin and an end query for every compute batch, written on
+// the compute queue, then a join query for each, written on the graphics queue.
+static const int VK_ASYNC_QUERIES_PER_FRAME = VK_MAX_ASYNC_COMPUTE_BATCHES * 3;
+static VkQueryPool vkAsyncTimingQueryPool = VK_NULL_HANDLE;
+struct vkAsyncTimingBatch_t {
+	bool begun, ended, joined;
+	int workload;
+	VkSemaphore timeline;
+	std::uint64_t value;
+};
+struct vkAsyncTimingSlot_t {
+	bool open;
+	vkAsyncTimingBatch_t batches[VK_MAX_ASYNC_COMPUTE_BATCHES];
+	vkAsyncWorkloadTime_t resolved[VK_ASYNC_WORKLOAD_COUNT];
+};
+static vkAsyncTimingSlot_t vkAsyncTimingSlots[ VK_FRAMES_IN_FLIGHT ];
+static struct { int frames; std::uint64_t maxBusy; vkAsyncWorkloadTime_t sum; } vkAsyncTimingTotals[VK_ASYNC_WORKLOAD_COUNT];
 static VkDevice vkGpuTimingOwnerDevice = VK_NULL_HANDLE;
 static vkGpuFrameTimingSlot_t vkGpuTimingSlots[ VK_FRAMES_IN_FLIGHT ];
 static bool vkGpuTimingEnableStateKnown = false;
@@ -93,7 +125,9 @@ static bool VK_GpuFrameTiming_EnsureQueryPool( void ) {
 		// must not be presented to the replacement device.
 		vkGpuTimingQueryPool = VK_NULL_HANDLE;
 		vkGpuPipelineQueryPool = VK_NULL_HANDLE;
+		vkAsyncTimingQueryPool = VK_NULL_HANDLE;
 		memset( vkGpuTimingSlots, 0, sizeof( vkGpuTimingSlots ) );
+		memset( vkAsyncTimingSlots, 0, sizeof( vkAsyncTimingSlots ) );
 		R_RendererMetrics_ResetGpuFrameTiming( "Vulkan device generation changed" );
 	}
 
@@ -126,9 +160,150 @@ static bool VK_GpuFrameTiming_EnsurePipelineQueryPool() {
 	return true;
 }
 
+static bool VK_AsyncComputeTiming_EnsureQueryPool() {
+	if ( vkCtx.computeTimestampValidBits == 0u || !VK_Device_AsyncComputeActive() ) return false;
+	if ( vkAsyncTimingQueryPool != VK_NULL_HANDLE ) return true;
+	VkQueryPoolCreateInfo info = {};
+	info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+	info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+	info.queryCount = VK_FRAMES_IN_FLIGHT * VK_ASYNC_QUERIES_PER_FRAME;
+	if ( vkCreateQueryPool( vkCtx.device, &info, NULL, &vkAsyncTimingQueryPool ) != VK_SUCCESS ) {
+		vkAsyncTimingQueryPool = VK_NULL_HANDLE;
+		return false;
+	}
+	return true;
+}
+
+// Ticks from one stamp to a later one in microseconds. The stamps may come from
+// two queues, so one that lies behind the other by an implausible time does not
+// count as later.
+static bool VK_AsyncComputeTiming_After( std::uint64_t from, std::uint64_t to, std::uint64_t &microseconds ) {
+	const std::uint32_t bits = Min( vkCtx.graphicsTimestampValidBits, vkCtx.computeTimestampValidBits );
+	microseconds = GpuFrameTimingCore_TicksToMicroseconds( GpuFrameTimingCore_TimestampDelta( from, to, bits ),
+		vkCtx.deviceProperties.limits.timestampPeriod );
+	return microseconds < 1000000u;
+}
+
+// Reads the batches of a slot whose compute work the frame boundary has already
+// waited for (VK_Device_WaitSlotAsyncComputeIdle); frameBegin is the frame's
+// first graphics stamp, 0 when unknown.
+static void VK_AsyncComputeTiming_ResolveSlot( int frameSlot, std::uint64_t frameBegin ) {
+	vkAsyncTimingSlot_t &slot = vkAsyncTimingSlots[frameSlot];
+	memset( slot.resolved, 0, sizeof( slot.resolved ) );
+	if ( !slot.open ) return;
+	slot.open = false;
+	const std::uint32_t first = static_cast<std::uint32_t>( frameSlot * VK_ASYNC_QUERIES_PER_FRAME );
+	for ( std::uint32_t i = 0; i < VK_MAX_ASYNC_COMPUTE_BATCHES; ++i ) {
+		const vkAsyncTimingBatch_t &batch = slot.batches[i];
+		std::uint64_t pair[2] = {};
+		if ( !batch.ended || vkGetQueryPoolResults( vkCtx.device, vkAsyncTimingQueryPool, first + i * 2, 2,
+				sizeof( pair ), pair, sizeof( pair[0] ), VK_QUERY_RESULT_64_BIT ) != VK_SUCCESS ) continue;
+		vkAsyncWorkloadTime_t &time = slot.resolved[batch.workload];
+		++time.batches;
+		time.busy += GpuFrameTimingCore_TicksToMicroseconds( GpuFrameTimingCore_TimestampDelta(
+			pair[0], pair[1], vkCtx.computeTimestampValidBits ), vkCtx.deviceProperties.limits.timestampPeriod );
+		std::uint64_t start = 0, end = 0;
+		if ( frameBegin != 0 && VK_AsyncComputeTiming_After( frameBegin, pair[0], start )
+				&& VK_AsyncComputeTiming_After( frameBegin, pair[1], end ) ) {
+			++time.placed;
+			time.start = start;
+			time.end = end;
+		}
+		std::uint64_t join = 0, wait = 0;
+		if ( batch.joined && vkGetQueryPoolResults( vkCtx.device, vkAsyncTimingQueryPool,
+				first + VK_MAX_ASYNC_COMPUTE_BATCHES * 2 + i, 1, sizeof( join ), &join, sizeof( join ),
+				VK_QUERY_RESULT_64_BIT ) == VK_SUCCESS ) {
+			++time.joins;
+			if ( VK_AsyncComputeTiming_After( join, pair[1], wait ) ) time.joinWait += wait;
+		}
+	}
+	for ( int i = 0; i < VK_ASYNC_WORKLOAD_COUNT; ++i ) {
+		const vkAsyncWorkloadTime_t &time = slot.resolved[i];
+		if ( time.batches == 0 ) continue;
+		auto &total = vkAsyncTimingTotals[i];
+		++total.frames;
+		total.maxBusy = Max( total.maxBusy, time.busy );
+		total.sum.batches += time.batches;
+		total.sum.busy += time.busy;
+		total.sum.placed += time.placed > 0 ? 1 : 0;
+		total.sum.start += time.start;
+		total.sum.end += time.end;
+		total.sum.joins += time.joins;
+		total.sum.joinWait += time.joinWait;
+	}
+}
+
+static void VK_AsyncComputeTiming_OpenSlot( VkCommandBuffer graphicsCmd, int frameSlot ) {
+	vkAsyncTimingSlot_t &slot = vkAsyncTimingSlots[frameSlot];
+	if ( !VK_AsyncComputeTiming_EnsureQueryPool() ) return;
+	memset( slot.batches, 0, sizeof( slot.batches ) );
+	vkCmdResetQueryPool( graphicsCmd, vkAsyncTimingQueryPool, frameSlot * VK_ASYNC_QUERIES_PER_FRAME
+		+ VK_MAX_ASYNC_COMPUTE_BATCHES * 2, VK_MAX_ASYNC_COMPUTE_BATCHES );
+	slot.open = true;
+}
+
+void VK_AsyncComputeTiming_Begin( VkCommandBuffer computeCmd, int frameSlot, uint32_t batch ) {
+	if ( frameSlot < 0 || frameSlot >= VK_FRAMES_IN_FLIGHT || batch >= VK_MAX_ASYNC_COMPUTE_BATCHES
+			|| computeCmd == VK_NULL_HANDLE || !vkAsyncTimingSlots[frameSlot].open ) return;
+	const std::uint32_t query = frameSlot * VK_ASYNC_QUERIES_PER_FRAME + batch * 2;
+	vkCmdResetQueryPool( computeCmd, vkAsyncTimingQueryPool, query, 2 );
+	// Behind the batch's semaphore waits, which hold back the compute stage.
+	vkCmdWriteTimestamp( computeCmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, vkAsyncTimingQueryPool, query );
+	vkAsyncTimingSlots[frameSlot].batches[batch].begun = true;
+}
+
+void VK_AsyncComputeTiming_End( VkCommandBuffer computeCmd, int frameSlot, uint32_t batch,
+		const char *workloadTag, VkSemaphore timeline, uint64_t signalValue ) {
+	if ( frameSlot < 0 || frameSlot >= VK_FRAMES_IN_FLIGHT || batch >= VK_MAX_ASYNC_COMPUTE_BATCHES
+			|| computeCmd == VK_NULL_HANDLE || !vkAsyncTimingSlots[frameSlot].open ) return;
+	vkAsyncTimingBatch_t &entry = vkAsyncTimingSlots[frameSlot].batches[batch];
+	if ( !entry.begun || entry.ended ) return;
+	vkCmdWriteTimestamp( computeCmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vkAsyncTimingQueryPool,
+		frameSlot * VK_ASYNC_QUERIES_PER_FRAME + batch * 2 + 1 );
+	entry.ended = true;
+	entry.workload = VK_ASYNC_WORKLOAD_COUNT - 1;
+	for ( int i = 0; workloadTag != NULL && i < VK_ASYNC_WORKLOAD_COUNT - 1; ++i ) {
+		if ( strcmp( workloadTag, vkAsyncWorkloadNames[i] ) == 0 ) entry.workload = i;
+	}
+	entry.timeline = timeline;
+	entry.value = signalValue;
+}
+
+void VK_AsyncComputeTiming_Join( VkCommandBuffer graphicsCmd, int frameSlot, VkSemaphore timeline, uint64_t waitValue ) {
+	if ( frameSlot < 0 || frameSlot >= VK_FRAMES_IN_FLIGHT || graphicsCmd == VK_NULL_HANDLE
+			|| waitValue == 0u || !vkAsyncTimingSlots[frameSlot].open ) return;
+	for ( std::uint32_t i = 0; i < VK_MAX_ASYNC_COMPUTE_BATCHES; ++i ) {
+		vkAsyncTimingBatch_t &entry = vkAsyncTimingSlots[frameSlot].batches[i];
+		if ( !entry.ended || entry.joined || entry.timeline != timeline || entry.value != waitValue ) continue;
+		vkCmdWriteTimestamp( graphicsCmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vkAsyncTimingQueryPool,
+			frameSlot * VK_ASYNC_QUERIES_PER_FRAME + VK_MAX_ASYNC_COMPUTE_BATCHES * 2 + i );
+		entry.joined = true;
+		return;
+	}
+}
+
+void VK_AsyncComputeTiming_PrintInfo( bool reset ) {
+	if ( vkCtx.computeTimestampValidBits == 0u ) {
+		common->Printf( "Vulkan compute queue time: the queue has no timestamps\n" );
+	}
+	for ( int i = 0; i < VK_ASYNC_WORKLOAD_COUNT; ++i ) {
+		const auto &total = vkAsyncTimingTotals[i];
+		if ( total.frames == 0 ) continue;
+		const double frames = total.frames;
+		common->Printf( "Vulkan compute queue time: %s frames=%d batches=%d mean_us=%.1f max_us=%llu start_us~%.0f end_us~%.0f joins=%d wait_us~%.1f\n",
+			vkAsyncWorkloadNames[i], total.frames, total.sum.batches, total.sum.busy / frames,
+			static_cast<unsigned long long>( total.maxBusy ),
+			total.sum.placed ? double( total.sum.start ) / total.sum.placed : 0.0,
+			total.sum.placed ? double( total.sum.end ) / total.sum.placed : 0.0,
+			total.sum.joins, total.sum.joins ? double( total.sum.joinWait ) / total.sum.joins : 0.0 );
+	}
+	if ( reset ) memset( vkAsyncTimingTotals, 0, sizeof( vkAsyncTimingTotals ) );
+}
+
 static void VK_GpuFrameTiming_ResolveRetiredSlot( int frameSlot, int currentFrameNumber ) {
 	vkGpuFrameTimingSlot_t &slot = vkGpuTimingSlots[ frameSlot ];
 	if ( !slot.pending ) {
+		VK_AsyncComputeTiming_ResolveSlot( frameSlot, 0 );
 		return;
 	}
 
@@ -136,6 +311,7 @@ static void VK_GpuFrameTiming_ResolveRetiredSlot( int frameSlot, int currentFram
 	const VkResult result = vkGetQueryPoolResults( vkCtx.device, vkGpuTimingQueryPool,
 		static_cast<std::uint32_t>( frameSlot * VK_GPU_QUERIES_PER_FRAME ), 2, sizeof( timestamps ), timestamps,
 		sizeof( timestamps[ 0 ] ), VK_QUERY_RESULT_64_BIT );
+	VK_AsyncComputeTiming_ResolveSlot( frameSlot, result == VK_SUCCESS ? timestamps[ 0 ] : 0 );
 	// Deliberately no VK_QUERY_RESULT_WAIT_BIT: this function is reached only
 	// after the normal frame-slot fence has retired, but readiness is still
 	// treated as fallible and never escalated into an extra wait.
@@ -182,6 +358,7 @@ static void VK_GpuFrameTiming_ResolveRetiredSlot( int frameSlot, int currentFram
 				VK_QUERY_RESULT_64_BIT ) == VK_SUCCESS;
 			if ( !sample.pipelineValid ) memset( sample.pipeline, 0, sizeof( sample.pipeline ) );
 		}
+		memcpy( sample.async, vkAsyncTimingSlots[ frameSlot ].resolved, sizeof( sample.async ) );
 		vkGpuPhaseSamples.push_back(sample);
 		if ( static_cast<int>(vkGpuPhaseSamples.size()) == vkGpuPhaseRequested ) {
 			const idStr profilePath = vkGpuPipelineScopeRequested == 0 ? "diagnostics/gpu-phases.csv" :
@@ -192,6 +369,7 @@ static void VK_GpuFrameTiming_ResolveRetiredSlot( int frameSlot, int currentFram
 				for ( const char *name : vkGpuPhaseNames ) file->Printf( ",%sUs", name );
 				file->Printf( ",projectedPipelineValid,projectedScope,projectedLight,projectedOrthographic" );
 				for ( const char *name : vkGpuPipelineNames ) file->Printf( ",%s", name );
+				for ( const char *name : vkAsyncWorkloadNames ) file->Printf( ",%sUs,%sJoinWaitUs", name, name );
 				file->Printf( "\n" );
 				for (const auto& value:vkGpuPhaseSamples) {
 					file->Printf("%d,%llu,%llu",value.frame,static_cast<unsigned long long>(value.mask),static_cast<unsigned long long>(value.total));
@@ -199,6 +377,8 @@ static void VK_GpuFrameTiming_ResolveRetiredSlot( int frameSlot, int currentFram
 					file->Printf( ",%d,%d,%d,%d", value.pipelineValid ? 1 : 0,
 						value.pipelineScope, value.pipelineLight, value.pipelineOrthographic );
 					for ( auto counter : value.pipeline ) file->Printf( ",%llu", static_cast<unsigned long long>( counter ) );
+					for ( const auto &time : value.async ) file->Printf( ",%llu,%llu",
+						static_cast<unsigned long long>( time.busy ), static_cast<unsigned long long>( time.joinWait ) );
 					file->Printf("\n");
 				}
 				fileSystem->CloseFile(file);
@@ -210,6 +390,23 @@ static void VK_GpuFrameTiming_ResolveRetiredSlot( int frameSlot, int currentFram
 				}
 				common->Printf("Vulkan GPU phase=%s samples=%d mean_us=%.3f max_us=%llu\n",vkGpuPhaseNames[phase],count,
 					count ? double(total)/count : 0.0,static_cast<unsigned long long>(maximum));
+			}
+			// The compute queue's work of the same frames. It overlaps the phases
+			// above and is no part of their sum.
+			for ( int i = 0; i < VK_ASYNC_WORKLOAD_COUNT; ++i ) {
+				std::uint64_t busy = 0, maximum = 0, wait = 0, maximumWait = 0; int count = 0, joined = 0;
+				for ( const auto &value : vkGpuPhaseSamples ) {
+					const vkAsyncWorkloadTime_t &time = value.async[i];
+					if ( time.batches == 0 ) continue;
+					++count; busy += time.busy; maximum = Max( maximum, time.busy );
+					if ( time.joins == 0 ) continue;
+					++joined; wait += time.joinWait; maximumWait = Max( maximumWait, time.joinWait );
+				}
+				if ( count == 0 ) continue;
+				common->Printf( "Vulkan GPU phase=%s samples=%d mean_us=%.3f max_us=%llu\n", vkAsyncWorkloadNames[i],
+					count, double( busy ) / count, static_cast<unsigned long long>( maximum ) );
+				if ( joined > 0 ) common->Printf( "Vulkan GPU phase=%s.joinWait samples=%d mean_us=%.3f max_us=%llu\n",
+					vkAsyncWorkloadNames[i], joined, double( wait ) / joined, static_cast<unsigned long long>( maximumWait ) );
 			}
 			common->Printf("Vulkan GPU phase trace: %s\n",file ? profilePath.c_str() : "write failed");
 			r_vkGpuPhaseProfile.SetInteger(0);
@@ -270,6 +467,7 @@ void VK_GpuFrameTiming_BeginFrame( VkCommandBuffer commandBuffer, int frameSlot,
 	if ( slot.profile && VK_GpuFrameTiming_EnsurePipelineQueryPool() ) {
 		vkCmdResetQueryPool( commandBuffer, vkGpuPipelineQueryPool, frameSlot, 1 );
 	}
+	VK_AsyncComputeTiming_OpenSlot( commandBuffer, frameSlot );
 	vkGpuPhaseActiveSlot = frameSlot;
 }
 
@@ -428,12 +626,15 @@ void VK_GpuFrameTiming_Shutdown( void ) {
 		// buffer; normal frame sampling never calls a device/queue wait.
 		vkDeviceWaitIdle( vkGpuTimingOwnerDevice );
 		if ( vkGpuPipelineQueryPool != VK_NULL_HANDLE ) vkDestroyQueryPool( vkGpuTimingOwnerDevice, vkGpuPipelineQueryPool, NULL );
+		if ( vkAsyncTimingQueryPool != VK_NULL_HANDLE ) vkDestroyQueryPool( vkGpuTimingOwnerDevice, vkAsyncTimingQueryPool, NULL );
 		vkDestroyQueryPool( vkGpuTimingOwnerDevice, vkGpuTimingQueryPool, NULL );
 	}
 	vkGpuTimingQueryPool = VK_NULL_HANDLE;
 	vkGpuPipelineQueryPool = VK_NULL_HANDLE;
+	vkAsyncTimingQueryPool = VK_NULL_HANDLE;
 	vkGpuTimingOwnerDevice = VK_NULL_HANDLE;
 	memset( vkGpuTimingSlots, 0, sizeof( vkGpuTimingSlots ) );
+	memset( vkAsyncTimingSlots, 0, sizeof( vkAsyncTimingSlots ) );
 	vkGpuTimingEnableStateKnown = false;
 	vkGpuTimingEnabledLastFrame = false;
 	vkGpuPhaseActiveSlot = -1;

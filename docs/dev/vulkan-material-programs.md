@@ -143,8 +143,11 @@ contract. When mapped shadows are requested, affected opaque and translucent
 (`r_shadowMapTranslucentReceivers 1`) receivers run through a separate
 stencil-filtered interaction walk (`VK_DrawAuthoredStencilReceivers`); other
 surfaces retain their mapped shadows. This matches OpenGL's
-`RB_ShadowMapDrawReceiverFallbacks` stencil caster policy and does not add
-support for expanded map-only casters. The front end conservatively retains
+`RB_ShadowMapDrawReceiverFallbacks` stencil caster policy with
+`r_shadowMapCustomGLSLReceiverWrapper 0` and does not add support for expanded
+map-only casters. At the default of 1, OpenGL lights a surface that also has
+stock interaction stages with those stages alone under a mapped light and drops
+the authored shader; Vulkan draws the authored shader whatever the setting. The front end conservatively retains
 volumes for custom or unresolved interactions before submitting any receiver.
 The two verified native lighting families keep their existing mapped path.
 

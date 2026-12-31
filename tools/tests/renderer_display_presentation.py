@@ -56,7 +56,13 @@ struct Cvar {
     bool IsModified(){return modified;} void ClearModified(){modified=false;}
     int GetInteger()const{return value;} bool GetBool()const{return value!=0;}
 } r_swapInterval,r_vrr,r_rendererMetrics,r_hiddenWindow;
-static Cvar r_vkResourceProfile{false,0};
+static Cvar r_vkPresentMode{false,0};
+// The stall counters behind com_hitchLog are not this double's business.
+enum renderStall_t {RENDER_STALL_FRAME_FENCE,RENDER_STALL_ACQUIRE,RENDER_STALL_SUBMIT,RENDER_STALL_PRESENT,RENDER_STALL_SWAPCHAIN,RENDER_STALL_UPLOAD};
+struct frameStallScope_t { explicit frameStallScope_t(renderStall_t,const char* cause=nullptr){(void)cause;} };
+static unsigned long long slotWaits=0;
+static void VK_Device_NoteFrameSlotWait(uint64_t){++slotWaits;}
+static Cvar r_vkResourceProfile{false,0},r_vkStateCache{false,1};
 static struct { unsigned long long frames=0, barriers=0, submissions=0; } vkResourceProfile;
 enum {RENDERER_WAIT_FRAME_FENCE,RENDERER_WAIT_SWAPCHAIN_IMAGE,RENDERER_PRESENT_WINDOW_STATE,RENDERER_PRESENT_CONTEXT,RENDERER_PRESENT_SWAP,RENDERER_PRESENT_SUBMIT};
 static unsigned long long R_RendererMetrics_CpuClock(){return 0;}
@@ -88,6 +94,7 @@ static void VK_Debug_CloseOpenLabels(VkCommandBuffer){}
 static void VK_Checkpoint_Set(VkCommandBuffer,const char*,bool,int=-1,bool=false){}
 static void VK_Checkpoint_DumpQueues(const char*){}
 static void VK_Exec_InteractionEffectsBeginFrame(int){}
+static void VK_Exec_ReleaseInteractionVariants(){}
 constexpr int VK_FRAMES_IN_FLIGHT=2;
 constexpr int VK_UPLOAD_RING_SLOTS=2;
 struct vkUploadSlot_t {
@@ -140,9 +147,10 @@ struct Context {
     int numUploadBatchPending=0,numUploadBatchInFlight=0;
     VkDeviceSize uploadBatchPendingBytes=0;
     uint64_t uploadBatchSerial=1,uploadBatchCompletedSerial=0;
-    int frameSlot=0,recordingSlot=0,swapInterval=1;
+    int frameSlot=0,recordingSlot=0,swapInterval=1,presentModePreference=0;
     bool strictSwapInterval=false; int strictSwapIntervalValue=0,strictSwapIntervalCvar=0;
     bool strictVrrCvar=false;
+    uint64_t imagesAcquired=0,imagesPresented=0;
 } vkCtx;
 static constexpr size_t VK_VERTEX_RING_BYTES = 96u * 1024u * 1024u;
 // production ring ceilings: an index ring never grows past VK_INDEX_RING_BYTES
@@ -158,6 +166,7 @@ struct Executor {
     PassTrim passTrim;
     float clearColor[4]={};
     bool frameOpen=false,acquireWaitPending=false,displayColorMapped=false;
+    bool stateCacheOn=false,resourceProfileOn=false; int sharedUniformBytes=0;
     bool acquireTimedOut=false; int acquireTimeoutFrame=0;
     int frameSlot=0; uint32_t swapImageIndex=0; VkCommandBuffer cmd=handle<VkCommandBuffer>(4);
     VkImage frameImage{}; VkImageView frameImageView{}; bool framePresentable=false,windowless=false,frameHDROutput=false;
@@ -170,9 +179,9 @@ struct Executor {
     void *activeRenderTexture=nullptr,*activeColorEntry=nullptr,*activeDepthEntry=nullptr;
     void *activeColorEntries[4]{};VkImageView activeColorAttachmentViews[4]{};int activeCubeFace=0;
     VkImageView activeDepthAttachmentView{}; VkExtent2D activeExtent{}; int activePipelineTarget=0;
-    int vertMemo[2]{},idxMemo[2]{},gpuSkinningMemo[2]{};
 PIPELINE_FIELDS
 } vkExec;
+void VK_Exec_ForgetUploads(){}
 // an eye or the VR virtual screen as the default output; every frame opens on
 // the window, and without a VR frame never without it
 static bool vkExecVROutputActive=false;
@@ -214,6 +223,7 @@ static void VK_ShadowMap_BeginFrame(){}
 // ray-tracing slot retirement and ring growth are not this double's business
 static void VK_RayTracing_BeginFrame(int){}
 static void VK_Clustered_BeginFrame(int){}
+static void VK_VolumetricCompute_BeginFrame(int){}
 static void VK_GpuDriven_BeginFrame(int){}
 static void VK_SurfaceBuffer_BeginFrame(int){}
 static void VK_GpuDriven_InvalidateHistory(){}
@@ -263,6 +273,7 @@ static void VK_GpuFrameTiming_SubmitFailed(int){++timingFailures;}
 static bool VK_GuiExecutor_Init(){calls.emplace_back("executor-init");return executorOkay;}
 static void VK_Device_FlushDeferredDestroys(int){calls.emplace_back("destroy-deferred");}
 static VkResult vkDeviceWaitIdle(VkDevice){calls.emplace_back("idle");return idleResult;}
+static VkResult VK_Device_WaitIdle(const char* reason){assert(reason&&*reason);return vkDeviceWaitIdle(vkCtx.device);}
 static void vkDestroyPipeline(VkDevice,VkPipeline,const void*){calls.emplace_back("destroy-pipeline");}
 static VkResult vkFreeDescriptorSets(VkDevice,VkDescriptorPool,uint32_t,const VkDescriptorSet*){return VK_SUCCESS;}
 static VkResult vkWaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t){++waitCalls;return waitResult;}
@@ -315,6 +326,7 @@ static bool VK_Device_CreateSwapchain(){
         mode=VK_PRESENT_MODE_FIFO_KHR;
     }
     VK_Device_RecordSwapInterval(interval);
+    vkCtx.presentModePreference=r_vkPresentMode.GetInteger();
     R_DisplayPresentationParameters(0,mode==VK_PRESENT_MODE_FIFO_RELAXED_KHR?-1:mode==VK_PRESENT_MODE_FIFO_KHR?1:0,mode,7);
     return true;
 }
@@ -401,12 +413,14 @@ int main(){
     reset();auto baseline=snapshot();open();assert(VK_GuiExecutor_SubmitFrame(true));s=snapshot();
     assert(s.submittedSequence==baseline.submittedSequence+1 && s.presentedSequence==baseline.presentedSequence+1 && s.outcome==RDP_PRESENTED);
     assert(submittedWaits==1 && submittedSignals==1 && presentCalls==1);
+    assert(vkCtx.imagesAcquired==1 && vkCtx.imagesPresented==1);
     // Capture-only submission consumes acquisition once; a resumed composition
     // submits without a second acquisition wait and presents exactly once.
     reset();baseline=snapshot();open();assert(VK_GuiExecutor_SubmitFrame(false));
     s=snapshot();assert(s.submittedSequence==baseline.submittedSequence+1 && s.presentedSequence==baseline.presentedSequence && presentCalls==0 && submittedSignals==0);
     vkExec.frameOpen=true;assert(VK_GuiExecutor_SubmitFrame(true));
     assert(submittedWaits==0 && submittedSignals==1 && snapshot().presentedSequence==baseline.presentedSequence+1);
+    assert(vkCtx.imagesAcquired==1 && vkCtx.imagesPresented==1);
     // Neither OOM nor device loss may synthesize success or reuse a slot.
     for(VkResult failure:{VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_OUT_OF_DEVICE_MEMORY,VK_ERROR_DEVICE_LOST}){
         reset();baseline=snapshot();open();queueResult=failure;
@@ -417,6 +431,7 @@ int main(){
     reset();baseline=snapshot();open();presentResult=VK_ERROR_OUT_OF_HOST_MEMORY;
     assert(!VK_GuiExecutor_SubmitFrame(true));s=snapshot();
     assert(s.submittedSequence==baseline.submittedSequence+1 && s.presentedSequence==baseline.presentedSequence && s.outcome==RDP_PRESENT_FAILED);stopped();
+    assert(vkCtx.imagesAcquired==1 && vkCtx.imagesPresented==0);
     // The frame was submitted whatever the presentation engine reports, so
     // submission succeeds; only the image's display is lost. A partial
     // vid_restart must not escalate that into a full device restart.
@@ -495,6 +510,8 @@ int main(){
     s=snapshot();assert(s.presentedSequence==baseline.presentedSequence && presentCalls==0 && submittedSignals==0);
     vkExec.frameOpen=true;assert(VK_GuiExecutor_SubmitFrame(true));
     assert(snapshot().presentedSequence==baseline.presentedSequence+1 && presentCalls==0 && submittedWaits==0);
+    // The engine counts it as presented; the counters of the window do not.
+    assert(vkCtx.imagesAcquired==0 && vkCtx.imagesPresented==0);
     // A displayed window's frame reads the acquired swapchain image. The
     // withheld-image drill runs before acquisition and stops the frame when
     // returning its images fails.
@@ -594,6 +611,34 @@ int main(){
         VkPresentModeKHR mode=VK_PRESENT_MODE_IMMEDIATE_KHR;
         assert(VK_Device_SelectPresentMode(-1,false,mode) && mode==VK_PRESENT_MODE_FIFO_KHR);
     }
+    // r_vkPresentMode 1 asks for mailbox where V-Sync is off, and only there.
+    // Without it, or without the mode, IMMEDIATE stays first as before.
+    {
+        struct { int preference,interval; std::vector<VkPresentModeKHR> offered; VkPresentModeKHR expected; } table[]={
+            {0, 0,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_IMMEDIATE_KHR,VK_PRESENT_MODE_MAILBOX_KHR},VK_PRESENT_MODE_IMMEDIATE_KHR},
+            {0, 0,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_MAILBOX_KHR},VK_PRESENT_MODE_MAILBOX_KHR},
+            {0, 0,{VK_PRESENT_MODE_FIFO_KHR},VK_PRESENT_MODE_FIFO_KHR},
+            {1, 0,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_IMMEDIATE_KHR,VK_PRESENT_MODE_MAILBOX_KHR},VK_PRESENT_MODE_MAILBOX_KHR},
+            {1, 0,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_IMMEDIATE_KHR},VK_PRESENT_MODE_IMMEDIATE_KHR},
+            {1, 1,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_MAILBOX_KHR},VK_PRESENT_MODE_FIFO_KHR},
+            {1,-1,{VK_PRESENT_MODE_FIFO_KHR,VK_PRESENT_MODE_MAILBOX_KHR,VK_PRESENT_MODE_FIFO_RELAXED_KHR},VK_PRESENT_MODE_FIFO_RELAXED_KHR},
+        };
+        for(const auto& row:table){
+            r_vkPresentMode.value=row.preference;supportedModes=row.offered;
+            VkPresentModeKHR mode=VK_PRESENT_MODE_MAX_ENUM_KHR;
+            assert(VK_Device_SelectPresentMode(row.interval,false,mode) && mode==row.expected);
+        }
+        // a strict request still fails where only FIFO is left
+        r_vkPresentMode.value=1;supportedModes={VK_PRESENT_MODE_FIFO_KHR};
+        VkPresentModeKHR mode=VK_PRESENT_MODE_MAX_ENUM_KHR;
+        assert(!VK_Device_SelectPresentMode(0,true,mode));
+        // The choice applies live, and only while it decides anything.
+        reset();r_swapInterval.value=0;vkCtx.swapInterval=0;vkCtx.presentModePreference=0;r_vkPresentMode.value=0;
+        assert(!VK_Device_PresentModeChanged());
+        r_vkPresentMode.value=1;assert(VK_Device_PresentModeChanged());
+        r_swapInterval.value=1;vkCtx.swapInterval=1;assert(!VK_Device_PresentModeChanged());
+        r_vkPresentMode.value=0;
+    }
     // Non-blocking upload poll retires completed batches in FIFO serial order without waiting when still in flight.
     reset();
     vkCtx.uploadSlots[0].inFlight=true;vkCtx.uploadSlots[0].serial=1;
@@ -638,6 +683,7 @@ def main():
     source += method(device, "int VK_Device_RequestedSwapInterval( void )")
     source += method(device, "static void VK_Device_RecordSwapInterval( int interval )")
     source += method(device, "static bool VK_Device_SelectPresentMode( int requestedInterval, bool strict, VkPresentModeKHR &selected )")
+    source += method(device, "bool VK_Device_PresentModeChanged( void )")
     source += method(device, "static bool VK_Device_WindowHidden( void )")
     source += SWAPCHAIN_SUPPORT
     source += method(device, "void VK_Device_BlockPresentation( renderDisplayOutcome_t outcome, VkResult error, const char *operation )")
@@ -664,7 +710,7 @@ def main():
     failed_submit = readback.split("if ( !VK_GuiExecutor_SubmitFrame( !resumeAfterReadback ) ) {", 1)[1].split("return false;", 1)[0]
     assert "VK_Device_DeferDestroy" in failed_submit and "vmaDestroyBuffer" not in failed_submit
     recreate = function_body(device, "bool VK_Device_RecreateSwapchain(")
-    assert recreate.index("presentationBlocked") < recreate.index("vkDeviceWaitIdle")
+    assert recreate.index("presentationBlocked") < recreate.index("VK_Device_WaitIdle(")
     # No acquisition may wait forever: a presentation engine that withholds
     # images (the display off, an unmapped surface) would hang the frame loop.
     for path in sorted((RENDERER / "Vulkan").glob("*.cpp")):
