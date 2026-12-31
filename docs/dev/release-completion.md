@@ -16,6 +16,22 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — The Lightning Gun holds one light (#344)
+
+The Lightning Gun flashes on every game tic while its beam burns, and each
+classic muzzle flash lives 100 ms. Six or seven of them lay on the muzzle at
+once, each with its own shadows on Quality, Ultra and Maximum. One held light
+now stands for them. It builds up, burns and fades as the separate flashes did
+together.
+
+- **What looks different.** The light is steady. The old ones faded and were
+  renewed on every tic, so together they swung from 43.7 to 26.8 (of 255, on a
+  wall of a dark room) within each one. The held light is 5 to 6% darker than
+  the middle of that. Slow motion no longer makes the beam brighter.
+- **What stays.** Every other weapon, the stock muzzle flash and its shadows, and
+  `g_classicDynamicLights` and `g_dynamicLightShadows`.
+- **Not measured.** The frame rate before and after was not compared.
+
 ## Unreleased — Russian subtitles and sound effect captions (#307, #299)
 
 - **Russian subtitles.** With the language set to Russian, the original

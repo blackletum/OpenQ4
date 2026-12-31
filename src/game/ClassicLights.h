@@ -63,8 +63,13 @@ bool					G_ClassicProjectileLight	( const idDict &spawnArgs, renderLight_t &ligh
 // body and gun already suppress their shadows; an explosion flash instead asks
 // the entities it starts inside, such as a barrel's burnt shell, to stay out
 // of its shadows.
+//
+// source tells the weapons apart (G_NewClassicFlashSource): one that flashes on
+// every tic, as the Lightning Gun does, holds a single light as bright as the
+// separate flashes together.  0 raises a flash of its own every time.
 void					G_ClassicFlash				( const idVec3 &origin, const idVec3 &color, float radius, int durationMS );
-void					G_ClassicMuzzleFlash		( const idDict &weaponDef, const idVec3 &origin, int shadowLightId = 0, bool castShadows = false );
+void					G_ClassicMuzzleFlash		( const idDict &weaponDef, const idVec3 &origin, int shadowLightId = 0, bool castShadows = false, int source = 0 );
+int						G_NewClassicFlashSource		( void );
 
 // Explosion flash for an effect nothing else lights: an explosion, detonation
 // or death effect that burns (it draws fire materials) and carries no light

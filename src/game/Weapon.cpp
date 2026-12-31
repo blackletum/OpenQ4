@@ -774,6 +774,7 @@ rvWeapon::rvWeapon ( void ) {
 	memset ( &wsfl, 0, sizeof(wsfl) );
 	memset ( &wfl, 0, sizeof(wfl) );
 	netRaiseStartTime = -1;
+	classicFlashSource = G_NewClassicFlashSource();
 
 	hitscanAttackDef = -1;
 	
@@ -3468,7 +3469,8 @@ void rvWeapon::MuzzleFlash ( void ) {
 		}
 		const bool classicShadows = MuzzleFlashCastsShadows();
 		G_ClassicMuzzleFlash( spawnArgs, classicOrigin,
-			classicShadows ? ( WPLIGHT_MUZZLEFLASH + 1 ) * 100 + owner->entityNumber : 0, classicShadows );
+			classicShadows ? ( WPLIGHT_MUZZLEFLASH + 1 ) * 100 + owner->entityNumber : 0, classicShadows,
+			classicFlashSource );
 	}
 // openQ4 END
 
