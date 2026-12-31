@@ -123,8 +123,16 @@ def vulkan() -> None:
           "both strict pipeline lookups must compare alpha to coverage")
 
     front = function_body(executor, "void VK_GuiExecutor_FrontEndFrame( int frameCount )")
-    for memo in ("vertMemo", "idxMemo", "gpuSkinningMemo"):
-        check(f"memset( vkExec.{memo}, 0, sizeof( vkExec.{memo} ) )" in front, f"a new front-end frame must forget {memo}")
+    check("VK_Exec_ForgetUploads();" in front and executor.count("\tVK_Exec_ForgetUploads();") == 3,
+          "a new front-end frame, a new frame and a tiled readback must forget the upload memos")
+    forget = function_body(executor, "static void VK_Exec_ForgetUploads( void )")
+    check("++vkExec.uploadMemoSerial" in forget and "memset( vkExec.gpuSkinningMemo, 0, sizeof( vkExec.gpuSkinningMemo ) )" in forget,
+          "forgetting the uploads must reach all three memos")
+    for name, key in (("vert", "vertKey"), ("idx", "idxKey")):
+        used = len(re.findall(rf"memo\.{key} [!=]= \w+ (?:&&|\|\|) memo\.serial [!=]= vkExec\.uploadMemoSerial", executor))
+        written = len(re.findall(rf"memo\.{key} = {key};\s+memo\.\w+ = \w+;\s+memo\.serial = vkExec\.uploadMemoSerial;", executor))
+        check(used == (2 if name == "vert" else 3) and written == 2 and len(re.findall(rf"memo\.{key} = {key};", executor)) == 2,
+              f"every use of the {name} memo must compare and write its serial")
     backend = read("src/renderer/Vulkan/vk_Backend.cpp")
     check("VK_GuiExecutor_FrontEndFrame( cmd->frameCount );" in backend, "the set-buffer command must announce its front-end frame")
     check(backend.count("!VK_Device_RecreateSwapchain() && !vkCtx.surfaceExtentZero") == 2,
@@ -227,14 +235,22 @@ def vulkan() -> None:
           "the ray-tracing cinematic pre-pass must record its upload in the executor's residency record")
 
     interactions = read("src/renderer/Vulkan/vk_Interactions.cpp")
-    replay = function_body(interactions, "auto recordDrawList =")
-    primary = function_body(replay, "} else {")
+    flush = function_body(interactions, "static void VK_Inter_FlushParallelDraws( bool restorePrimaryBaseline ) {")
+    inline_replay = flush[flush.index("VK_Exec_InvalidateStateCache();"):flush.index("VK_Inter_RecordItems( interPass.cmd,")]
     for state in (
-        "VK_Exec_CmdSetDepthCompareOp( targetCmd, VK_COMPARE_OP_EQUAL )",
-        "VK_Exec_CmdSetDepthBiasEnable( targetCmd, VK_FALSE )",
-        "VK_Exec_CmdSetDepthBoundsTestEnable( targetCmd, VK_FALSE )",
+        "VK_Exec_CmdSetDepthCompareOp( interPass.cmd, VK_COMPARE_OP_EQUAL )",
+        "VK_Exec_CmdSetDepthBiasEnable( interPass.cmd, VK_FALSE )",
+        "VK_Exec_CmdSetDepthBoundsTestEnable( interPass.cmd, VK_FALSE )",
     ):
-        check(state in primary, f"inline Vulkan light replay must initialize {state} before drawing (#321)")
+        check(state in inline_replay, f"inline Vulkan light replay must initialize {state} before drawing (#321)")
+    # Only a space change applies the weapon depth range, so a flush that resets
+    # the range must also forget the space, on both of its exits.
+    flush_end = function_body(interactions, "static void VK_Inter_EndParallelFlush( bool restorePrimaryBaseline ) {")
+    check("interPass.weaponDepthRange = false;" in flush_end and "interPass.currentSpace = NULL;" in flush_end,
+          "a parallel interaction flush must forget the current space with the weapon depth range")
+    check(flush.count("VK_Inter_EndParallelFlush( restorePrimaryBaseline );") == 2
+          and "interPass.weaponDepthRange" not in flush,
+          "both exits of the parallel interaction flush must share VK_Inter_EndParallelFlush")
     fog = function_body(interactions, "static void VK_FogPass(")
     check(fog.find("GetNumStages() < 1") != -1 and fog.find("GetNumStages() < 1") < fog.find("= lightShader->GetStage( 0 );"),
           "the Vulkan fog pass must not read the stage of a material that has none")

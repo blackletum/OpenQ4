@@ -7566,6 +7566,7 @@ void R_InitCommands( void ) {
 	extern void R_RendererVulkanClusteredInfo_f( const idCmdArgs &args );
 	extern void R_RendererVulkanCheckpoints_f( const idCmdArgs &args );
 	extern void R_RendererVulkanPipelineStats_f( const idCmdArgs &args );
+	extern void R_RendererVulkanParallelRecordBench_f( const idCmdArgs &args );
 	cmdSystem->AddCommand( "rendererPresentTiming", R_RendererVulkanPresentTiming_f,
 			CMD_FL_RENDERER, "when frames reached the display since the last 'rendererPresentTiming reset' (r_vkPresentTiming 1, VK_KHR_present_wait)" );
 	cmdSystem->AddCommand( "rendererVulkanTemporalMotionSelfTest", R_RendererVulkanTemporalMotionSelfTest_f,
@@ -7582,6 +7583,8 @@ void R_InitCommands( void ) {
 			CMD_FL_RENDERER, "report VK_NV_device_diagnostic_checkpoints status, active queue checkpoints and recent breadcrumbs [count]" );
 	cmdSystem->AddCommand( "rendererVulkanPipelineStats", R_RendererVulkanPipelineStats_f,
 			CMD_FL_RENDERER, "report VK_KHR_pipeline_executable_properties shader statistics [filter | dump [filter] | reset]" );
+	cmdSystem->AddCommand( "vkParallelRecordBench", R_RendererVulkanParallelRecordBench_f,
+			CMD_FL_RENDERER, "time Vulkan command recording of this view's own draws against draw and worker counts: <depth,inter,shproj,shpoint|all> [draws,...] [workers,...] [iterations] [json file]" );
 	cmdSystem->AddCommand( "rendererVulkanHDRSelfTest", R_RendererVulkanHDRSelfTest_f,
 			CMD_FL_RENDERER, "test Vulkan floating-point scenes and exposure on the active GPU" );
 	cmdSystem->AddCommand( "rendererVulkanHDRInfo", R_RendererVulkanHDRInfo_f,

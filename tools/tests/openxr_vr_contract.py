@@ -777,7 +777,7 @@ def check_body() -> None:
     interactions = read("src/renderer/Vulkan/vk_Interactions.cpp")
     for needle in ("\tvkSurfaceWinding_t winding( interPass.cmd, surf, !preparing && !capturing );",
                    "interPass.captureMirrored = VK_Exec_SurfaceMirrored( surf );",
-                   "vkCmdSetFrontFace( scmd, boundMirrored ? c->flippedFront : c->canonicalFront );",
+                   "vkCmdSetFrontFace( cmd, boundMirrored ? state.flippedFront : state.canonicalFront );",
                    "static void VK_T_BasicFog( const drawSurf_t *surf ) {\n\tconst srfTriangles_t *tri = surf->geo;\n\tvkSurfaceWinding_t winding( interPass.cmd, surf );",
                    "static void VK_T_BlendLight( const drawSurf_t *surf ) {\n\tconst srfTriangles_t *tri = surf->geo;\n\tvkSurfaceWinding_t winding( interPass.cmd, surf );"):
         require(interactions, needle, "Vulkan interactions, fog and blend lights wind reflected surfaces")

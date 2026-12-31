@@ -62,7 +62,7 @@ enum renderStall_t {RENDER_STALL_FRAME_FENCE,RENDER_STALL_ACQUIRE,RENDER_STALL_S
 struct frameStallScope_t { explicit frameStallScope_t(renderStall_t,const char* cause=nullptr){(void)cause;} };
 static unsigned long long slotWaits=0;
 static void VK_Device_NoteFrameSlotWait(uint64_t){++slotWaits;}
-static Cvar r_vkResourceProfile{false,0};
+static Cvar r_vkResourceProfile{false,0},r_vkStateCache{false,1};
 static struct { unsigned long long frames=0, barriers=0, submissions=0; } vkResourceProfile;
 enum {RENDERER_WAIT_FRAME_FENCE,RENDERER_WAIT_SWAPCHAIN_IMAGE,RENDERER_PRESENT_WINDOW_STATE,RENDERER_PRESENT_CONTEXT,RENDERER_PRESENT_SWAP,RENDERER_PRESENT_SUBMIT};
 static unsigned long long R_RendererMetrics_CpuClock(){return 0;}
@@ -165,6 +165,7 @@ struct Executor {
     PassTrim passTrim;
     float clearColor[4]={};
     bool frameOpen=false,acquireWaitPending=false,displayColorMapped=false;
+    bool stateCacheOn=false,resourceProfileOn=false; int sharedUniformBytes=0;
     bool acquireTimedOut=false; int acquireTimeoutFrame=0;
     int frameSlot=0; uint32_t swapImageIndex=0; VkCommandBuffer cmd=handle<VkCommandBuffer>(4);
     VkImage frameImage{}; VkImageView frameImageView{}; bool framePresentable=false,windowless=false,frameHDROutput=false;
@@ -177,9 +178,9 @@ struct Executor {
     void *activeRenderTexture=nullptr,*activeColorEntry=nullptr,*activeDepthEntry=nullptr;
     void *activeColorEntries[4]{};VkImageView activeColorAttachmentViews[4]{};int activeCubeFace=0;
     VkImageView activeDepthAttachmentView{}; VkExtent2D activeExtent{}; int activePipelineTarget=0;
-    int vertMemo[2]{},idxMemo[2]{},gpuSkinningMemo[2]{};
 PIPELINE_FIELDS
 } vkExec;
+void VK_Exec_ForgetUploads(){}
 // an eye or the VR virtual screen as the default output; every frame opens on
 // the window, and without a VR frame never without it
 static bool vkExecVROutputActive=false;

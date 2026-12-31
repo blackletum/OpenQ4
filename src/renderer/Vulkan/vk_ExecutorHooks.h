@@ -1,6 +1,8 @@
 #ifndef __VK_EXECUTOR_HOOKS_H__
 #define __VK_EXECUTOR_HOOKS_H__
 
+#include "VulkanStateCache.h"
+
 // Opt-in executor-only operation counts and current bounded descriptor usage.
 void VK_Exec_PrintResourceInfo( bool reset = false );
 
@@ -165,6 +167,7 @@ VkPipeline			VK_Exec_TransparentInteractionPipeline( int shadowMode, bool compos
 VkDescriptorSet		VK_Exec_ImageDescriptor( unsigned int texnum, bool require2D );
 VkDescriptorSet		VK_Exec_InteractionUniformSet( void );
 int					VK_Exec_InteractionUniformAlloc( const void *data, int bytes );
+int					VK_Exec_InteractionUniformAllocShared( const void *data, int bytes );
 // Update a reserved, not-yet-consumed slice in the current frame slot. Submission
 // flushes the mapped ring; callers must keep the slice private until its draw.
 bool VK_Exec_UpdateInteractionUniform( int offset, const void *data, int bytes );
@@ -320,6 +323,21 @@ void				VK_Exec_StateCacheBeginSpace( void );
 void				VK_Exec_StateCacheBeginMaterial( void );
 bool				VK_Exec_StateCacheEnabled( void );
 void				VK_Exec_CmdBindPipeline( VkCommandBuffer cmd, VkPipeline pipeline );
+bool				VK_Exec_UseBaseVertex( void );
+// Binds what the next surface of a recording still needs; the draw then takes
+// streams.firstIndex and streams.vertexOffset. Any thread may call it.
+static ID_INLINE void VK_Exec_CmdBindTriStreams( VkCommandBuffer cmd, vkTriStreamBinds_t &streams,
+		VkBuffer vertexBuffer, VkDeviceSize vertexByteOffset,
+		VkBuffer indexBuffer, VkDeviceSize indexByteOffset ) {
+	const int binds = streams.Next( vertexBuffer, vertexByteOffset, sizeof( idDrawVert ),
+			indexBuffer, indexByteOffset, sizeof( glIndex_t ) );
+	if ( binds & vkTriStreamBinds_t::BIND_VERTEX ) {
+		vkCmdBindVertexBuffers( cmd, 0, 1, &streams.vertexBuffer, &streams.vertexBindOffset );
+	}
+	if ( binds & vkTriStreamBinds_t::BIND_INDEX ) {
+		vkCmdBindIndexBuffer( cmd, streams.indexBuffer, streams.indexBindOffset, VK_INDEX_TYPE_UINT32 );
+	}
+}
 void				VK_Exec_CmdBindDescSet0( VkCommandBuffer cmd, VkPipelineLayout layout, VkDescriptorSet set0 );
 void				VK_Exec_CmdBindDescriptorSetsStaticPrefix( VkCommandBuffer cmd, VkPipelineLayout layout,
 							bool layoutsCompatible, const VkDescriptorSet *sets, int staticSetCount,

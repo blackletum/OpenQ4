@@ -260,7 +260,7 @@ def validate_lit_draw_residency_contract() -> None:
         require(depth, "VK_Exec_ResidentImage( depthImage, globalImages->whiteImage )", signature)
     # a freed slot ends the refusal, or one full level would block loads for good
     purge = braced_body(read("src/renderer/Vulkan/vk_Image.cpp"), "void idImage::PurgeImage( void )", "Vulkan image purge")
-    require_order(purge, ("memset( entry, 0, sizeof( *entry ) );", "vkImageTableWarned = false;"), "image slot release")
+    require_order(purge, ("VK_Image_FreeSlot( *entry );", "vkImageTableWarned = false;"), "image slot release")
 
 
 def validate_ci_registration() -> None:

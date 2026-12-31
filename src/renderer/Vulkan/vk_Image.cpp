@@ -80,6 +80,10 @@ Image table
 ====================
 */
 static vkImageEntry_t vkImages[ VK_MAX_IMAGES ];
+// Every slot below this one is taken, so the search for the lowest free slot
+// starts here. A level load would otherwise walk all its earlier images again
+// for each new one.
+static int vkImageFirstFree = 0;
 static std::atomic<unsigned int> vkImageGenerationCounter( 1 );
 static bool vkImageTableWarned = false;
 
@@ -121,6 +125,12 @@ static void VK_Image_InitSplitResizeCache( void ) {
 
 static void VK_Image_ReleaseCubeAttachmentViews( vkImageEntry_t &entry, bool defer );
 
+// The only way a slot in use becomes free again.
+static void VK_Image_FreeSlot( vkImageEntry_t &entry ) {
+	memset( &entry, 0, sizeof( entry ) );
+	vkImageFirstFree = Min( vkImageFirstFree, static_cast<int>( &entry - vkImages ) );
+}
+
 static void VK_Image_EvictSplitResizeSlot( int idx ) {
 	vkSplitResizeSlot_t &slot = vkSplitResizeCache[ idx ];
 	if ( slot.texnum != VK_SPLIT_RESIZE_NONE && slot.texnum < VK_MAX_IMAGES && vkImages[ slot.texnum ].inUse ) {
@@ -128,7 +138,7 @@ static void VK_Image_EvictSplitResizeSlot( int idx ) {
 		VK_Image_ReleaseCubeAttachmentViews( entry, true );
 		VK_Device_DeferDestroy( entry.image, entry.view, VK_NULL_HANDLE, entry.allocation,
 				entry.attachmentView != entry.view ? entry.attachmentView : VK_NULL_HANDLE );
-		memset( &entry, 0, sizeof( entry ) );
+		VK_Image_FreeSlot( entry );
 		vkImageTableWarned = false;
 	}
 	slot.owner = NULL;
@@ -252,9 +262,10 @@ bool VK_Image_TableExhausted( void ) {
 }
 
 static int VK_Image_AllocSlot( void ) {
-	for ( int i = 0; i < VK_MAX_IMAGES; i++ ) {
+	for ( int i = vkImageFirstFree; i < VK_MAX_IMAGES; i++ ) {
 		if ( !vkImages[ i ].inUse ) {
 			vkImageTableWarned = false;
+			vkImageFirstFree = i;	// the caller may still fail and leave it free
 			return i;
 		}
 	}
@@ -1019,7 +1030,7 @@ void VK_Image_ShutdownAll( void ) {
 		if ( vkImages[ i ].image != VK_NULL_HANDLE && vkCtx.allocator != NULL ) {
 			vmaDestroyImage( vkCtx.allocator, vkImages[ i ].image, vkImages[ i ].allocation );
 		}
-		memset( &vkImages[ i ], 0, sizeof( vkImages[ i ] ) );
+		VK_Image_FreeSlot( vkImages[ i ] );
 	}
 	VK_Image_ReleaseResolveScratch( false );
 	VK_Image_ReleaseDepthResolveScratch( false );
@@ -1051,7 +1062,7 @@ void idImage::PurgeImage( void ) {
 		VK_Image_ReleaseCubeAttachmentViews( *entry, true );
 		VK_Device_DeferDestroy( entry->image, entry->view, VK_NULL_HANDLE, entry->allocation,
 				entry->attachmentView != entry->view ? entry->attachmentView : VK_NULL_HANDLE );
-		memset( entry, 0, sizeof( *entry ) );
+		VK_Image_FreeSlot( *entry );
 		vkImageTableWarned = false;
 	}
 	texnum = TEXTURE_NOT_LOADED;

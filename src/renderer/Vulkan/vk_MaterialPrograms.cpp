@@ -685,6 +685,13 @@ bool VK_MaterialPrograms_Validate( const newShaderStage_t *stage ) {
     return program != NULL && program->valid;
 }
 
+vkGLSLProgramFamily_t VK_MaterialPrograms_StageFamily( const newShaderStage_t *stage ) {
+    if ( stage->glslProgramLoaded && stage->glslSourceGeneration == VK_MaterialPrograms_SourceGeneration() ) {
+        return static_cast<vkGLSLProgramFamily_t>( stage->glslNativeFamily );
+    }
+    return VK_MaterialPrograms_NativeFamily( stage->glslProgramName );
+}
+
 bool VK_MaterialPrograms_NeedsStencil( const idMaterial *material, const float *registers ) {
     if ( material == NULL || !material->HasActiveCustomGLSLLighting( registers ) ) { return false; }
     for ( int i = 0; i < material->GetNumStages(); ++i ) {
@@ -692,7 +699,7 @@ bool VK_MaterialPrograms_NeedsStencil( const idMaterial *material, const float *
         const newShaderStage_t *program = stage->newStage;
         if ( program == NULL || !program->glslProgram || !program->customLighting
             || ( registers != NULL && registers[stage->conditionRegister] == 0.0f ) ) { continue; }
-        const vkGLSLProgramFamily_t family = VK_MaterialPrograms_NativeFamily( program->glslProgramName );
+        const vkGLSLProgramFamily_t family = VK_MaterialPrograms_StageFamily( program );
         if ( family != VK_GLSL_PROGRAM_FAMILY_CUSTOM_LIT && family != VK_GLSL_PROGRAM_FAMILY_PARALLAX_BUMP ) { return true; }
     }
     return false;

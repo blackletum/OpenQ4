@@ -610,6 +610,10 @@ int		VK_Device_ParallelRecordMaxWorkers( void );
 bool	VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandBuffer *outCmds );
 void	VK_Device_ResetWorkerCommandPools( int slot );
 void	VK_Device_RecordParallelPassStats( vkParallelPassKind_t kind, int secondaryCount, int drawCount );
+// The three R_RendererMetrics_CpuClock readings of one parallel pass.
+void	VK_Device_RecordParallelPassTimes( vkParallelPassKind_t kind, unsigned long long begin,
+			unsigned long long recorded, unsigned long long executed );
+vkParallelRecordStats_t VK_Device_ParallelRecordStats( void );
 void	VK_Device_NoteParallelFallback( bool capacity );
 void	VK_Device_SeedSecondaryDynamicState( VkCommandBuffer cmd, VkFrontFace frontFace,
 			VkCullModeFlags cullMode, VkBool32 depthTest, VkBool32 depthWrite, VkCompareOp depthCompare );

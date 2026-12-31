@@ -66,6 +66,68 @@ struct vkStencilFaceState_t {
 	uint32_t	reference;
 };
 
+// The vertex and index binds of one recording. With rebase on, a surface whose
+// streams start on a whole vertex and a whole index is drawn from its buffers
+// bound at 0, and its place in them goes into the draw as vertexOffset and
+// firstIndex. Surfaces that share a buffer, as all resident and all streamed
+// ones do, then need no bind between them. Only for draws that read binding 0
+// alone: another per-vertex stream would move with vertexOffset as well.
+struct vkTriStreamBinds_t {
+	enum {
+		BIND_VERTEX = 1,
+		BIND_INDEX = 2
+	};
+
+	bool				rebase;
+	VkBuffer			vertexBuffer;
+	VkDeviceSize		vertexBindOffset;
+	VkBuffer			indexBuffer;
+	VkDeviceSize		indexBindOffset;
+	int32_t				vertexOffset;		// for vkCmdDrawIndexed
+	uint32_t			firstIndex;
+
+	explicit vkTriStreamBinds_t( bool useRebase ) {
+		rebase = useRebase;
+		vertexBuffer = VK_NULL_HANDLE;
+		vertexBindOffset = 0;
+		indexBuffer = VK_NULL_HANDLE;
+		indexBindOffset = 0;
+		vertexOffset = 0;
+		firstIndex = 0;
+	}
+
+	// Takes the next surface's streams and returns the binds it still needs.
+	int Next( VkBuffer wantVertexBuffer, VkDeviceSize vertexByteOffset, uint32_t vertexStride,
+			VkBuffer wantIndexBuffer, VkDeviceSize indexByteOffset, uint32_t indexStride ) {
+		vertexOffset = 0;
+		firstIndex = 0;
+		if ( rebase ) {
+			const VkDeviceSize vertex = vertexByteOffset / vertexStride;
+			if ( vertex * vertexStride == vertexByteOffset && vertex <= 0x7FFFFFFFull ) {
+				vertexOffset = static_cast<int32_t>( vertex );
+				vertexByteOffset = 0;
+			}
+			const VkDeviceSize index = indexByteOffset / indexStride;
+			if ( index * indexStride == indexByteOffset && index <= 0xFFFFFFFFull ) {
+				firstIndex = static_cast<uint32_t>( index );
+				indexByteOffset = 0;
+			}
+		}
+		int binds = 0;
+		if ( wantVertexBuffer != vertexBuffer || vertexByteOffset != vertexBindOffset ) {
+			vertexBuffer = wantVertexBuffer;
+			vertexBindOffset = vertexByteOffset;
+			binds |= BIND_VERTEX;
+		}
+		if ( wantIndexBuffer != indexBuffer || indexByteOffset != indexBindOffset ) {
+			indexBuffer = wantIndexBuffer;
+			indexBindOffset = indexByteOffset;
+			binds |= BIND_INDEX;
+		}
+		return binds;
+	}
+};
+
 struct vkHierarchicalStateCache_t {
 	static const int kMaxCachedSets = 6;
 

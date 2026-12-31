@@ -56,6 +56,7 @@
 #include "VulkanPipelineReplay.h"
 #include "vk_ExecutorHooks.h"
 #include "../FrameStall.h"
+#include "vk_ParallelRecordBench.h"
 #include "../RendererMetrics.h"
 #include "../RendererModule.h"
 #include "../RendererDeviceCatalog.h"
@@ -89,10 +90,13 @@ static idCVar r_vkDedicatedTransferQueue( "r_vkDedicatedTransferQueue", "0", CVA
 	"opt-in: submit Vulkan whole-texture uploads on a dedicated DMA transfer queue when the GPU exposes one (0 uses the graphics queue, faster during idle-GPU level loads; applies on renderer restart)" );
 static idCVar r_vkParallelRecord( "r_vkParallelRecord", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
 	"enable multi-threaded Vulkan secondary command buffer recording on CORE-18 frame jobs (0 = primary-buffer rollback; VK-09)" );
-static idCVar r_vkParallelRecordMinDraws( "r_vkParallelRecordMinDraws", "384", CVAR_RENDERER | CVAR_INTEGER,
+// vkParallelRecordBench: with four workers a pass has to hold about 550 to 700
+// interactions, 900 point casters or 1100 to 1700 projected casters or depth
+// draws before waking them pays off.
+static idCVar r_vkParallelRecordMinDraws( "r_vkParallelRecordMinDraws", "1024", CVAR_RENDERER | CVAR_INTEGER,
 	"minimum draw items in a pass before fanning out Vulkan secondary command buffer recording across worker pools (VK-09)", 2, 4096 );
 static idCVar r_vkParallelRecordMaxWorkers( "r_vkParallelRecordMaxWorkers", "4", CVAR_RENDERER | CVAR_INTEGER,
-	"maximum concurrent Vulkan secondary command buffer recording buckets per pass (1..16; clamped to job system workers; VK-09)", 1, 16 );
+	"maximum concurrent Vulkan secondary command buffer recording buckets per pass (1..16; clamped to the foreground job workers and the calling thread; VK-09)", 1, 16 );
 static idCVar r_vkAsyncCompute( "r_vkAsyncCompute", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
 	"enable dedicated Vulkan async compute queue overlap via timeline semaphores when exposed by the adapter (0 = single graphics queue rollback; VK-09)" );
 static idCVar r_vkAsyncComputeSSAO( "r_vkAsyncComputeSSAO", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE,
@@ -6468,14 +6472,24 @@ bool VK_Device_ParallelRecordActive( void ) {
 }
 
 int VK_Device_ParallelRecordMinDraws( void ) {
+	if ( VK_RecordBench_Armed() ) {
+		return 2;
+	}
 	return Max( 2, r_vkParallelRecordMinDraws.GetInteger() );
 }
 
+// 0 while recording is off, so a pass that forgets to ask still records inline.
 int VK_Device_ParallelRecordMaxWorkers( void ) {
+	if ( !VK_Device_ParallelRecordActive() ) {
+		return 0;
+	}
 	const int req = idMath::ClampInt( 1, static_cast<int>( VK_MAX_PARALLEL_RECORD_WORKERS ),
 			r_vkParallelRecordMaxWorkers.GetInteger() );
 	const int poolCap = static_cast<int>( vkCtx.workerCommandPoolCount );
-	return Min( req, poolCap );
+	// The calling thread records too. A bucket more than there are threads only
+	// adds a command buffer to begin, seed and execute.
+	const int threads = common->GetParallelWorkerCountForLane( JOB_LANE_FOREGROUND ) + 1;
+	return Min( req, Min( poolCap, threads ) );
 }
 
 bool VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandBuffer *outCmds ) {
@@ -6484,21 +6498,24 @@ bool VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandB
 			|| bucketCount < 2 || bucketCount > static_cast<int>( vkCtx.workerCommandPoolCount ) ) {
 		return false;
 	}
+	// A caller that gets false reports it with VK_Device_NoteParallelFallback.
 	for ( int b = 0; b < bucketCount; ++b ) {
 		const vkWorkerCommandPool_t &pool = vkCtx.workerCommandPools[ slot ][ b ];
 		if ( pool.pool == VK_NULL_HANDLE || pool.usedCount >= VK_MAX_SECONDARY_CMDS_PER_WORKER ) {
-			++vkParallelStats.fallbacksCapacity;
 			return false;
 		}
 	}
+	uint32_t newlyAllocated = 0u;
+	uint32_t peakUsed = 0u;
+	bool acquired = true;
 	for ( int b = 0; b < bucketCount; ++b ) {
 		vkWorkerCommandPool_t &pool = vkCtx.workerCommandPools[ slot ][ b ];
 		if ( pool.usedCount >= pool.allocatedCount ) {
 			const uint32_t remaining = VK_MAX_SECONDARY_CMDS_PER_WORKER - pool.allocatedCount;
 			const uint32_t chunk = Min( VK_SECONDARY_CMD_ALLOC_CHUNK, remaining );
 			if ( chunk == 0u ) {
-				++vkParallelStats.fallbacksCapacity;
-				return false;
+				acquired = false;
+				break;
 			}
 			VkCommandBufferAllocateInfo cbai;
 			memset( &cbai, 0, sizeof( cbai ) );
@@ -6507,8 +6524,8 @@ bool VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandB
 			cbai.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
 			cbai.commandBufferCount = chunk;
 			if ( vkAllocateCommandBuffers( vkCtx.device, &cbai, &pool.cmds[ pool.allocatedCount ] ) != VK_SUCCESS ) {
-				++vkParallelStats.fallbacksCapacity;
-				return false;
+				acquired = false;
+				break;
 			}
 			for ( uint32_t k = 0; k < chunk; ++k ) {
 				// Not va(): its shared ring is not thread-safe and this runs on the render thread.
@@ -6519,19 +6536,21 @@ bool VK_Device_AcquireWorkerSecondaryCmds( int slot, int bucketCount, VkCommandB
 						(uint64_t)pool.cmds[ pool.allocatedCount + k ], secName );
 			}
 			pool.allocatedCount += chunk;
-			vkParallelStats.totalSecondaryCmdsAllocated += chunk;
+			newlyAllocated += chunk;
 		}
 		outCmds[ b ] = pool.cmds[ pool.usedCount ];
 	}
 	// Commit reservations only after every bucket succeeded.
-	for ( int b = 0; b < bucketCount; ++b ) {
+	for ( int b = 0; acquired && b < bucketCount; ++b ) {
 		vkWorkerCommandPool_t &pool = vkCtx.workerCommandPools[ slot ][ b ];
 		pool.usedCount++;
-		if ( pool.usedCount > vkParallelStats.peakCmdsPerWorkerInSlot ) {
-			vkParallelStats.peakCmdsPerWorkerInSlot = pool.usedCount;
-		}
+		peakUsed = Max( peakUsed, pool.usedCount );
 	}
-	return true;
+	// The info command and the profiler read these counters from other threads.
+	std::lock_guard<std::mutex> lock( vkProfilerStatsMutex );
+	vkParallelStats.totalSecondaryCmdsAllocated += newlyAllocated;
+	vkParallelStats.peakCmdsPerWorkerInSlot = Max( vkParallelStats.peakCmdsPerWorkerInSlot, peakUsed );
+	return acquired;
 }
 
 void VK_Device_ResetWorkerCommandPools( int slot ) {
@@ -6562,6 +6581,20 @@ void VK_Device_RecordParallelPassStats( vkParallelPassKind_t kind, int secondary
 	}
 	if ( drawCount > 0 ) {
 		vkParallelStats.secondaryDrawsRecorded += static_cast<uint64_t>( drawCount );
+	}
+}
+
+vkParallelRecordStats_t VK_Device_ParallelRecordStats( void ) {
+	std::lock_guard<std::mutex> lock( vkProfilerStatsMutex );
+	return vkParallelStats;
+}
+
+void VK_Device_RecordParallelPassTimes( vkParallelPassKind_t kind, unsigned long long begin,
+		unsigned long long recorded, unsigned long long executed ) {
+	std::lock_guard<std::mutex> lock( vkProfilerStatsMutex );
+	if ( kind >= 0 && kind < VK_PARALLEL_PASS_KIND_COUNT && begin <= recorded && recorded <= executed ) {
+		vkParallelStats.recordUs[ kind ] += recorded - begin;
+		vkParallelStats.executeUs[ kind ] += executed - recorded;
 	}
 }
 
@@ -6945,6 +6978,15 @@ void VK_Device_PrintParallelAndAsyncComputeInfo( bool reset ) {
 			static_cast<unsigned long long>( parallelCopy.secondaryDrawsRecorded ),
 			static_cast<unsigned long long>( parallelCopy.fallbacksCapacity ),
 			static_cast<unsigned long long>( parallelCopy.fallbacksThreshold ) );
+	common->Printf( "Vulkan parallel recording time: shProj(record=%llu execute=%llu) shPoint(record=%llu execute=%llu) depth(record=%llu execute=%llu) inter(record=%llu execute=%llu) us\n",
+			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_SHADOW_PROJECTED ] ),
+			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_SHADOW_PROJECTED ] ),
+			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_SHADOW_POINT ] ),
+			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_SHADOW_POINT ] ),
+			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_DEPTH_FILL ] ),
+			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_DEPTH_FILL ] ),
+			static_cast<unsigned long long>( parallelCopy.recordUs[ VK_PARALLEL_PASS_INTERACTIONS ] ),
+			static_cast<unsigned long long>( parallelCopy.executeUs[ VK_PARALLEL_PASS_INTERACTIONS ] ) );
 	common->Printf( "Vulkan async compute: active=%d dedicatedQueue=%d family=%u (gfx=%u) timeline=%d cvars(all=%d ssao=%d skin=%d rt=%d) submits=%llu splits=%llu ssao=%llu(dirty=%llu) skin=%llu rt=%llu clusterBin=%llu timeline(sig=%llu wait=%llu) fallbacks(noq=%llu cap=%llu)\n",
 			VK_Device_AsyncComputeActive() ? 1 : 0,
 			vkCtx.dedicatedComputeQueueActive ? 1 : 0,

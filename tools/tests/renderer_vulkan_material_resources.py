@@ -134,7 +134,7 @@ bool R_ImageDemand_IsPending(const idImage *) { return pending; }
 GLOBALS = r'''
 static vkRing_t *VK_Ring_UploadPage(vkRing_t &,size_t,int,size_t &) { return nullptr; }
 struct {
-    bool frameOpen=true;int frameSlot=0;vkRing_t uniformRings[VK_FRAMES_IN_FLIGHT]={};
+    bool frameOpen=true;int frameSlot=0,sharedUniformBytes=0;vkRing_t uniformRings[VK_FRAMES_IN_FLIGHT]={};
     int numProgramPipelines=0;vkProgramPipeline_t programPipelines[VK_MAX_PROGRAM_PIPELINES]={};
     bool alphaToCoverageSurface=false;
 } vkExec;
