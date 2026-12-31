@@ -7,7 +7,10 @@ sources += files(
   'SDL_ibus.c',
   'SDL_ime.c',
   'SDL_progressbar.c',
+  'SDL_sysfs.c',
+  'SDL_system_preferences.c',
   'SDL_system_theme.c',
   'SDL_threadprio.c',
+  'SDL_ubuntu_touch.c',
   'SDL_udev.c',
 )

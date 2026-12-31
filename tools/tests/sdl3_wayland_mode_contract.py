@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin the SDL 3.4.18 behaviour the strict display path and the shared
+"""Pin the SDL-SZ behaviour the strict display path and the shared
 exclusive mode rule rely on.
 
 SDL's Wayland driver emulates exclusive modes per window and never switches
@@ -32,13 +32,17 @@ def require(condition: bool, message: str) -> None:
 
 def sdl_facts(video: str, wayland: str, window: str) -> None:
     # Every Wayland device emulates mode switching.
-    create = body(wayland, "static SDL_VideoDevice *Wayland_CreateDevice(")
+    create = body(wayland, "static SDL_VideoDevice *CreateWaylandDevice(")
     require("device->device_caps = VIDEO_DEVICE_CAPS_MODE_SWITCHING_EMULATED |" in create,
             "Wayland devices no longer emulate mode switching unconditionally")
     # Setting a display mode under emulation (other than x11) never changes the
     # display's current mode.
     setter = body(video, "bool SDL_SetDisplayModeForDisplay(")
-    early = setter.find('if (SDL_ModeSwitchingEmulated(_this) && SDL_strcmp(_this->name, "x11") != 0) {\n        return true;')
+    emulated = body(video, "static bool SDL_ModeSwitchingEmulatedInternally(")
+    require("if (!SDL_ModeSwitchingEmulated(_this)) {\n        return false;" in emulated and
+            'if (SDL_strcmp(_this->name, "x11") == 0) {' in emulated,
+            "SDL_ModeSwitchingEmulatedInternally no longer means an emulating driver other than x11")
+    early = setter.find("if (SDL_ModeSwitchingEmulatedInternally(_this)) {\n        return true;")
     require(early >= 0 and early < setter.find("SDL_SetCurrentDisplayMode(display, mode);"),
             "SDL_SetDisplayModeForDisplay no longer returns before switching an emulated display")
     # A fullscreen window reports the mode it uses.
@@ -46,24 +50,27 @@ def sdl_facts(video: str, wayland: str, window: str) -> None:
     require("if (window->flags & SDL_WINDOW_FULLSCREEN) {\n        return SDL_GetFullscreenModeMatch(&window->current_fullscreen_mode);" in fullscreen,
             "SDL_GetWindowFullscreenMode no longer reports the fullscreen window's current mode")
     # An exclusive window's buffer is that mode's size.
-    buffer = body(window, "static void GetBufferSize(")
-    require("if (data->is_fullscreen && window->fullscreen_exclusive) {\n        buf_width = window->current_fullscreen_mode.w;" in buffer,
-            "GetBufferSize no longer sizes an exclusive window from its fullscreen mode")
+    buffer = body(window, "static void ConfigureWindowGeometry(SDL_Window *window)\n{")
+    require("if (data->is_fullscreen && window->fullscreen_exclusive) {\n        window_width = window->current_fullscreen_mode.w;" in buffer and
+            "data->current.pixel_width = window_width;" in buffer,
+            "ConfigureWindowGeometry no longer sizes an exclusive window from its fullscreen mode")
     # A focused exclusive window's mode stands in for its display's bounds.
     bounds = body(wayland, "static bool Wayland_GetDisplayBounds(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SDL_Rect *rect)\n{")
     require("rect->w = display->fullscreen_window->current_fullscreen_mode.w;" in bounds,
             "Wayland_GetDisplayBounds no longer reports a focused exclusive window's mode")
-    # SDL's closest mode aims refresh 0 at the desktop rate, and the desktop
-    # mode stays put while a fullscreen window is active: Auto's target.
+    # SDL's closest mode aims refresh 0 at the desktop rate: Auto's target. A
+    # real mode switch (or XWayland's) never becomes the desktop mode; native
+    # Wayland always reports the real desktop mode, so it may update.
     closest = body(video, "bool SDL_GetClosestFullscreenDisplayMode(")
     require("if (refresh_rate == 0.0f) {\n        refresh_rate = display->desktop_mode.refresh_rate;" in closest,
             "SDL_GetClosestFullscreenDisplayMode no longer aims refresh 0 at the desktop rate")
     desktop = body(video, "void SDL_SetDesktopDisplayMode(")
-    require(desktop.find("if (display->fullscreen_active) {") >= 0 and
-            desktop.find("if (display->fullscreen_active) {") < desktop.find("SDL_copyp(&display->desktop_mode") ,
+    keep = desktop.find('if (display->fullscreen_active &&\n        (!SDL_ModeSwitchingEmulated(_this) || SDL_strcmp(_this->name, "x11") == 0)) {')
+    require(0 <= keep < desktop.find("SDL_copyp(&display->desktop_mode"),
             "SDL_SetDesktopDisplayMode no longer keeps the desktop mode while a fullscreen window is active")
     # Native Wayland is preferred over XWayland only with the fifo protocol.
-    require('SDL_strcmp(interface, "wp_fifo_manager_v1") == 0' in wayland and "static bool Wayland_IsPreferred(" in wayland,
+    require("SDL_strcmp(interface, wp_fifo_manager_v1_interface.name) == 0" in body(wayland, "static void wayland_preferred_check_handle_global(") and
+            "return preferred_data.has_fifo_v1;" in body(wayland, "static bool IsWaylandPreferred("),
             "SDL's Wayland preference no longer depends on wp_fifo_manager_v1")
 
 
@@ -89,7 +96,7 @@ def main() -> int:
     args = parser.parse_args()
     wrap = configparser.ConfigParser()
     wrap.read(WRAP, encoding="utf-8")
-    if wrap["wrap-file"]["directory"] != "SDL3-3.4.18":
+    if wrap["wrap-file"]["directory"] != "SDL-SZ-7cf6060f87b60a0ed46a5962a2d8011e051eb083":
         raise RuntimeError("Review these SDL facts for the new SDL version, then update the pinned directory here")
     temporary = ROOT / ".tmp"
     temporary.mkdir(exist_ok=True)

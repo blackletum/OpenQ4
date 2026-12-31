@@ -1,7 +1,9 @@
+# Builds SDL-SZ, openQ4's SDL 3 fork. The version is the one the pinned commit
+# reports in SDL_version.h; the wrap pins the exact commit.
 project(
   'sdl3',
   'c',
-  version: '3.4.18',
+  version: '3.7.0',
   license: 'zlib',
   meson_version: '>=1.6',
   default_options: ['c_std=none'],
@@ -47,9 +49,7 @@ basic_headers = [
   ['float.h', 'HAVE_FLOAT_H'],
   ['stdarg.h', 'HAVE_STDARG_H'],
   ['stddef.h', 'HAVE_STDDEF_H'],
-  ['stdint.h', 'HAVE_STDINT_H'],
   ['iconv.h', 'HAVE_ICONV_H'],
-  ['inttypes.h', 'HAVE_INTTYPES_H'],
   ['limits.h', 'HAVE_LIMITS_H'],
   ['malloc.h', 'HAVE_MALLOC_H'],
   ['math.h', 'HAVE_MATH_H'],
@@ -205,9 +205,19 @@ check_functions = [
   ['HAVE_PTHREAD_SETNAME_NP', 'pthread_setname_np', '#include<pthread.h>'],
   ['HAVE_PTHREAD_SET_NAME_NP', 'pthread_set_name_np', '#include<pthread.h>'],
   ['HAVE_SEM_TIMEDWAIT', 'sem_timedwait', '#include<semaphore.h>'],
+  ['HAVE_SEM_CLOCKWAIT', 'sem_clockwait', '''#define _GNU_SOURCE
+#include<semaphore.h>'''],
+  ['HAVE_PTHREAD_CONDATTR_SETCLOCK', 'pthread_condattr_setclock', '#include<pthread.h>'],
   # check token ['HAVE_GETAUXVAL']
   # check token ['HAVE_ELF_AUX_INFO']
-  ['HAVE_POLL', 'poll', '#include<poll.h>'],
+  ['HAVE_PPOLL', 'ppoll', '''#define _GNU_SOURCE
+#include<poll.h>'''],
+  ['HAVE_PIPE2', 'pipe2', '''#define _GNU_SOURCE
+#include<fcntl.h>
+#include<unistd.h>'''],
+  ['HAVE_LSTAT', 'lstat', '#include<sys/stat.h>'],
+  ['HAVE_MMAP', 'mmap', '#include<sys/mman.h>'],
+  ['HAVE_REALPATH', 'realpath', '#include<stdlib.h>'],
   # check token ['HAVE__EXIT']
   # check token ['HAVE_FCITX']
   ['HAVE_INOTIFY_INIT1', 'inotify_init1', '#include<sys/inotify.h>'],
@@ -227,6 +237,10 @@ foreach f : check_functions
 endforeach
 
 sources = []
+
+# SDL-SZ's SVE2 blitters need their own compiler flags on ARM64. openQ4 draws
+# through its own renderer, so it keeps the NEON and scalar paths.
+cdata.set('SDL_DISABLE_SVE2', 1)
 
 cdata.set('SDL_XKBCOMMON_VERSION_MAJOR', 0)
 cdata.set('SDL_XKBCOMMON_VERSION_MINOR', 0)
@@ -379,17 +393,12 @@ if host_machine.system() == 'linux'
     endif
   endif
   cdata.set('HAVE_DBUS_DBUS_H', 1)
-  # Fcitx uses SDL's dynamically-dispatched DBus layer and does not require a
-  # separate client library. IBus additionally needs its protocol headers.
+  # Fcitx and IBus both use SDL's dynamically-dispatched DBus layer and need no
+  # client library or headers. IBus also watches its socket through inotify.
   cdata.set('HAVE_FCITX', 1)
   cdata.set('SDL_USE_IME', 1)
-  ibus_dep = dependency('ibus-1.0', required: false)
-  if ibus_dep.found() and cc.has_header('sys/inotify.h')
-    sdl_deps += ibus_dep.partial_dependency(
-      compile_args: true,
-      includes: true,
-    )
-    cdata.set('HAVE_IBUS_IBUS_H', 1)
+  if cc.has_header('sys/inotify.h')
+    cdata.set('HAVE_IBUS', 1)
   endif
   wayland_scanner = find_program('wayland-scanner', native: true)
   subdir('wayland-protocols')
@@ -406,34 +415,25 @@ elif host_machine.system() == 'windows'
     name: 'have XInput support',
   )
 
-  # Microsoft Windows gaming input header is provided by the Windows SDK (winrt)
-  have_windows_gaming_input_header_code = '''
-    #define COBJMACROS
-    #include <windows.gaming.input.h>
-    static __x_ABI_CWindows_CGaming_CInput_CIGamepadStatics2 *s2;
-    int main(int argc, char **argv) {  }
-  '''
-  have_windows_gaming_input_header = cc.compiles(
-    have_windows_gaming_input_header_code,
-    name: 'have Windows Gaming Input support',
-  )
-
-  # Microsoft Windows GameInput is provided via the Microsoft Game Development Kit (GDK)
-  have_gameinput_header_code = '''
-    #include <stdbool.h>
-    #define COBJMACROS
-    #include <gameinput.h>
-    int main(int argc, char **argv) {  }
-  '''
-  have_gameinput_header = cc.compiles(
-    have_gameinput_header_code,
-    name: 'have GameInput support',
-  )
+  # SDL-SZ bundles the GameInput header and a loader that finds the runtime on
+  # the player's PC, and turns the driver on by default. Without the runtime,
+  # SDL falls back to XInput and DirectInput.
   add_languages(
     'cpp',
     native: false,
   )
-
+  have_gameinput_header_code = '''
+    #include <windows.h>
+    #include <unknwn.h>
+    #include <stdint.h>
+    #include <gameinput.h>
+    int main(int argc, char **argv) { (void)argc; (void)argv; return 0; }
+  '''
+  have_gameinput_header = meson.get_compiler('cpp').compiles(
+    have_gameinput_header_code,
+    include_directories: include_directories('src/core/windows/gameinput'),
+    name: 'have GameInput support',
+  )
 
   cdata.set('SDL_PLATFORM_WIN32', 1)
   cdata.set('SDL_THREAD_WINDOWS', 1)
@@ -454,10 +454,7 @@ elif host_machine.system() == 'windows'
 
   if have_xinput_header
     cdata.set('SDL_JOYSTICK_XINPUT', 1)
-    cdata.set('HAVE_XINPUT', true)
-  endif
-  if have_windows_gaming_input_header
-    cdata.set('SDL_JOYSTICK_WGI', 1)
+    cdata.set('HAVE_XINPUT_H', 1)
   endif
   if have_gameinput_header
     cdata.set('HAVE_GAMEINPUT_H', 1)
@@ -503,6 +500,8 @@ elif host_machine.system() == 'darwin'
   cdata.set('SDL_VIDEO_RENDER_METAL', 1)
   cdata.set('SDL_VIDEO_RENDER_VULKAN', 1)
   cdata.set('SDL_TIMER_UNIX', 1)
+  # openQ4 shows no tray icon.
+  cdata.set('SDL_TRAY_DUMMY', 1)
   sdl_deps += dependency(
     'appleframeworks',
     modules: [
@@ -552,6 +551,9 @@ if host_machine.system() == 'darwin'
   # cannot shadow the system EGL headers the Linux Wayland/X11 build uses.
   # Vulkan is unaffected: SDL includes it as "./khronos/vulkan/vulkan.h".
   sdl_include_dirs += 'src/video/khronos'
+elif host_machine.system() == 'windows' and have_gameinput_header
+  # Ahead of any older GameInput header in the Windows SDK.
+  sdl_include_dirs += 'src/core/windows/gameinput'
 endif
 
 sdl_lib = library(

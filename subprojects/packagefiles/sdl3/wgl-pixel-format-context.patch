@@ -1,11 +1,9 @@
+diff --git a/src/video/windows/SDL_windowsopengl.c b/src/video/windows/SDL_windowsopengl.c
+index 3423d67..c5ca89e 100644
 --- a/src/video/windows/SDL_windowsopengl.c
 +++ b/src/video/windows/SDL_windowsopengl.c
-@@ -273,20 +273,30 @@ static void WIN_GL_SetupPixelFormat(SDL_VideoDevice *_this, PIXELFORMATDESCRIPTO
- /* Choose the closest pixel format that meets or exceeds the target.
-    FIXME: Should we weight any particular attribute over any other?
- */
--static bool WIN_GL_ChoosePixelFormat(SDL_VideoDevice *_this, HDC hdc, PIXELFORMATDESCRIPTOR *target)
-+static int WIN_GL_ChoosePixelFormat(SDL_VideoDevice *_this, HDC hdc, PIXELFORMATDESCRIPTOR *target)
+@@ -308,17 +308,27 @@ static void WIN_GL_SetupPixelFormat(SDL_VideoDevice *_this, PIXELFORMATDESCRIPTO
+ static int WIN_GL_ChoosePixelFormat(SDL_VideoDevice *_this, HDC hdc, PIXELFORMATDESCRIPTOR *target)
  {
      PIXELFORMATDESCRIPTOR pfd;
 -    int count, index, best = 0;
@@ -34,7 +32,7 @@
          if ((pfd.dwFlags & target->dwFlags) != target->dwFlags) {
              continue;
          }
-@@ -361,13 +371,18 @@ static bool WIN_GL_ChoosePixelFormat(SDL_VideoDevice *_this, HDC hdc, PIXELFORMA
+@@ -393,13 +403,18 @@ static int WIN_GL_ChoosePixelFormat(SDL_VideoDevice *_this, HDC hdc, PIXELFORMAT
              dist += (pfd.cStencilBits - target->cStencilBits);
          }
  
@@ -55,7 +53,7 @@
  }
  
  static bool HasExtension(const char *extension, const char *extensions)
-@@ -556,13 +571,16 @@ static int WIN_GL_ChoosePixelFormatARB(SDL_VideoDevice *_this, int *iAttribs, fl
+@@ -597,13 +612,16 @@ static int WIN_GL_ChoosePixelFormatARB(SDL_VideoDevice *_this, int *iAttribs, fl
          _this->gl_data->wglMakeCurrent(hdc, hglrc);
  
          if (_this->gl_data->HAS_WGL_ARB_pixel_format) {
@@ -76,7 +74,7 @@
                  int qAttrib = WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB;
                  _this->gl_data->wglGetPixelFormatAttribivARB(hdc, pixel_format, 0, 1, &qAttrib, &srgb);
              }
-@@ -794,8 +812,10 @@ SDL_GLContext WIN_GL_CreateContext(SDL_VideoDevice *_this, SDL_Window *window)
+@@ -831,8 +849,10 @@ static SDL_GLContext WIN_GL_CreateContextInternal(SDL_VideoDevice *_this, SDL_Wi
          wglCreateContextAttribsARB =
              (PFNWGLCREATECONTEXTATTRIBSARBPROC)_this->gl_data->wglGetProcAddress("wglCreateContextAttribsARB");
          if (!wglCreateContextAttribsARB) {

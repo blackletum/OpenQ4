@@ -71,6 +71,8 @@ using SDL_GLContext = void *;
 
 #define WS_POPUP 0x80000000u
 #define WS_DISABLED 0x08000000u
+#define WS_EX_TOOLWINDOW 0x00000080u
+#define WS_EX_NOACTIVATE 0x08000000u
 #define PFD_DOUBLEBUFFER 0x00000001u
 #define PFD_STEREO 0x00000002u
 #define PFD_DRAW_TO_WINDOW 0x00000004u
@@ -93,6 +95,9 @@ using SDL_GLContext = void *;
 #define WGL_LOSE_CONTEXT_ON_RESET_ARB 0x8252
 #define WGL_CONTEXT_OPENGL_NO_ERROR_ARB 0x31B3
 #define WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB 0x20A9
+#define WGL_COLORSPACE_EXT 0x309D
+#define WGL_COLORSPACE_SRGB_EXT 0x3089
+#define WGL_COLORSPACE_LINEAR_EXT 0x308A
 #define SDL_GL_CONTEXT_PROFILE_ES 0x0004
 
 struct PIXELFORMATDESCRIPTOR {
@@ -136,6 +141,7 @@ struct SDL_Window {
 struct SDL_GLDriverData {
     bool HAS_WGL_ARB_pixel_format = false;
     bool HAS_WGL_ARB_framebuffer_sRGB = false;
+    bool HAS_WGL_EXT_colorspace = false;
     bool HAS_WGL_ARB_context_flush_control = false;
     bool HAS_WGL_ARB_create_context_robustness = false;
     bool HAS_WGL_ARB_create_context_no_error = false;
@@ -197,8 +203,9 @@ static bool SDL_SetError(const char *msg) { g_lastError = msg ? msg : ""; return
 static bool WIN_SetError(const char *msg) { g_lastError = msg ? msg : ""; return false; }
 static bool SDL_GL_ExtensionSupported(const char *) { return false; }
 static SDL_GLContext SDL_GL_GetCurrentContext() { return nullptr; }
+static SDL_Window *SDL_GL_GetCurrentWindow() { return nullptr; }
 static bool WIN_GL_UseEGL(SDL_VideoDevice *) { return false; }
-static HWND CreateWindow(const char *, const char *, unsigned, int, int, int, int, void *, void *, void *, void *) {
+static HWND CreateWindowEx(unsigned, const char *, const char *, unsigned, int, int, int, int, void *, void *, void *, void *) {
     return reinterpret_cast<HWND>(0x3000);
 }
 static void WIN_PumpEventsForHWND(SDL_VideoDevice *, HWND) {}
@@ -264,6 +271,9 @@ static BOOL fakeWglGetPixelFormatAttribivARB(HDC, int pf, int, UINT, const int *
     return TRUE;
 }
 static bool WIN_GL_MakeCurrent(SDL_VideoDevice *_this, SDL_Window *window, SDL_GLContext ctx) {
+    if (!window) {
+        return true; // Restoring "nothing was current" after a failed creation.
+    }
     return _this->gl_data->wglMakeCurrent(window->internal->hdc, ctx) != 0;
 }
 static bool WIN_GL_DestroyContext(SDL_VideoDevice *_this, SDL_GLContext ctx) {
@@ -529,7 +539,7 @@ def main() -> int:
     wrap = configparser.ConfigParser(interpolation=None)
     wrap.read(WRAP, encoding="utf-8")
     diff_files = [item.strip() for item in wrap["wrap-file"].get("diff_files", "").split(",") if item.strip()]
-    if wrap["wrap-file"]["directory"] != "SDL3-3.4.18" or "sdl3/wgl-pixel-format-context.patch" not in diff_files:
+    if wrap["wrap-file"]["directory"] != "SDL-SZ-7cf6060f87b60a0ed46a5962a2d8011e051eb083" or "sdl3/wgl-pixel-format-context.patch" not in diff_files:
         raise RuntimeError("subprojects/sdl3.wrap must register sdl3/wgl-pixel-format-context.patch")
     if b"\r" in PATCH.read_bytes():
         raise RuntimeError("wgl-pixel-format-context.patch must remain LF")
@@ -558,7 +568,8 @@ def main() -> int:
             for signature in (
                 "static int WIN_GL_ChoosePixelFormat(",
                 "static int WIN_GL_ChoosePixelFormatARB(",
-                "SDL_GLContext WIN_GL_CreateContext(",
+                "static SDL_GLContext WIN_GL_CreateContextInternal(",
+                "SDL_GLContext WIN_GL_CreateContext(SDL_VideoDevice *_this, SDL_Window *window)\n{",
             )
         )
         wgl_cpp = scratch / "wgl_test.cpp"

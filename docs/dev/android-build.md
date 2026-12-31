@@ -43,12 +43,12 @@ The cross-file generator follows Android's
 it invokes Clang directly with the target/API instead of Windows `.cmd` wrappers.
 All native libraries must use the same NDK, ABI, API and shared C++ runtime.
 
-Obtain SDL3 3.4.18 sources (the repository's pinned subproject, including its
+Obtain SDL-SZ sources (the repository's pinned subproject, including its
 patches) and OpenAL Soft 1.25.2 sources separately; OpenAL Soft 1.25 needs NDK r30's
 libc++, as r27d lacked the ranges support it uses. SDL is zlib licensed; OpenAL Soft is LGPL licensed.
 These are the existing engine dependencies, built for the target. Preserve their
 license notices when distributing the libraries, and satisfy OpenAL Soft's
-source/relinking requirements. See [SDL](https://github.com/libsdl-org/SDL) and
+source/relinking requirements. See [SDL-SZ](https://github.com/Zerg-Institute-for-Superior-Software/SDL-SZ) and
 [OpenAL Soft](https://github.com/kcat/openal-soft).
 The dependency helper also stages the notices for the shared NDK C++ runtime
 and OpenAL's bundled fmt implementation.
@@ -58,7 +58,7 @@ it neither replaces the engine's Meson build nor downloads sources implicitly.
 From the repository root on Windows, for example:
 
 ```powershell
-python tools/build/prepare_android_deps.py --ndk E:/_SOURCE/_CODE/android-ndk-r30 --sdl-source subprojects/SDL3-3.4.18 --openal-source E:/_SOURCE/_CODE/openal-soft-1.25.2 --prefix .tmp/android-build/deps --build-root .tmp/android-build/dependency-builds-1252
+python tools/build/prepare_android_deps.py --ndk E:/_SOURCE/_CODE/android-ndk-r30 --sdl-source subprojects/SDL-SZ-7cf6060f87b60a0ed46a5962a2d8011e051eb083 --openal-source E:/_SOURCE/_CODE/openal-soft-1.25.2 --prefix .tmp/android-build/deps --build-root .tmp/android-build/dependency-builds-1252
 python tools/build/android_cross.py --ndk E:/_SOURCE/_CODE/android-ndk-r30 --api 24 --out .tmp/android-build/arm64.ini
 powershell -ExecutionPolicy Bypass -File tools/build/meson_setup.ps1 setup builddir/android-arm64 --cross-file .tmp/android-build/arm64.ini -Dandroid_deps_root=E:/Repositories/openQ4/.tmp/android-build/deps -Dbuildtype=release
 powershell -ExecutionPolicy Bypass -File tools/build/meson_setup.ps1 compile -C builddir/android-arm64 -j 8
@@ -144,7 +144,7 @@ separate from the experimental ARM64 release. Keep its dependency prefix,
 native build and stage separate:
 
 ```powershell
-python tools/build/prepare_android_deps.py --ndk E:/_SOURCE/_CODE/android-ndk-r30 --abi x86_64 --api 24 --sdl-source subprojects/SDL3-3.4.18 --openal-source E:/_SOURCE/_CODE/openal-soft-1.25.2 --prefix .tmp/android-emulator/deps --build-root .tmp/android-emulator/dependency-builds
+python tools/build/prepare_android_deps.py --ndk E:/_SOURCE/_CODE/android-ndk-r30 --abi x86_64 --api 24 --sdl-source subprojects/SDL-SZ-7cf6060f87b60a0ed46a5962a2d8011e051eb083 --openal-source E:/_SOURCE/_CODE/openal-soft-1.25.2 --prefix .tmp/android-emulator/deps --build-root .tmp/android-emulator/dependency-builds
 python tools/build/android_cross.py --ndk E:/_SOURCE/_CODE/android-ndk-r30 --abi x86_64 --api 24 --out .tmp/android-emulator/x64.ini
 $dependencyPrefix = (Resolve-Path .tmp/android-emulator/deps).Path
 & tools/build/meson_setup.ps1 setup builddir/android-x64 --cross-file .tmp/android-emulator/x64.ini "-Dandroid_deps_root=$dependencyPrefix" --buildtype=release
@@ -221,7 +221,7 @@ OpenXR app (AND-05). Configure an arm64-v8a build with `-Dandroid_headset=true`
 
 ```sh
 gradle -p mobile/android --project-cache-dir=<checkout>/.tmp/android-gradle-project \
-  -Psdl3SourceRoot=<SDL3-3.4.18> -Popenq4Stage=<quest stage> -Popenq4Quest=true assembleRelease
+  -Psdl3SourceRoot=<SDL-SZ tree> -Popenq4Stage=<quest stage> -Popenq4Quest=true assembleRelease
 ```
 
 Gradle refuses a Quest stage without the property and the property without a

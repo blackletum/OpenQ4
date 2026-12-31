@@ -7023,7 +7023,7 @@ static void SDL3_GetWindowPositionOnDisplay(SDL_DisplayID display, int width, in
 	}
 }
 
-// Since SDL 3.4.18, SDL_SetWindowBordered fails on video drivers without border
+// SDL_SetWindowBordered fails on video drivers without border
 // control (Android, KMSDRM, offscreen, dummy) even when nothing would change.
 // Ask SDL only for a real change, as earlier releases effectively did.
 static bool SDL3_SetWindowBorderedCompat(bool bordered) {
@@ -11506,11 +11506,11 @@ static void SDL3_QueryDisplayViewport(renderWindowState_t &state) {
 }
 
 // SDL's Wayland driver emulates exclusive modes per window: it never switches
-// the output, so SDL_GetCurrentDisplayMode keeps the desktop, and the window's
-// buffer and viewport follow its own fullscreen mode, which
-// SDL_GetWindowFullscreenMode returns while it is fullscreen. Every other
-// driver, XWayland included, switches the display, whose current mode stays
-// authoritative.
+// the output, and SDL_GetCurrentDisplayMode reports either the desktop or, in
+// newer SDL, a visible fullscreen window's mode. The window's buffer and
+// viewport follow its own fullscreen mode, which SDL_GetWindowFullscreenMode
+// returns while it is fullscreen. Every other driver, XWayland included,
+// switches the display, whose current mode stays authoritative.
 static const SDL_DisplayMode *SDL3_StrictObservedMode(const renderWindowState_t &state) {
 	if (SDL3_IsNativeWaylandVideoDriver() && state.fullscreen && !state.fullscreenDesktop) {
 		const SDL_DisplayMode *applied = SDL_GetWindowFullscreenMode(s_sdlWindow);

@@ -1,7 +1,8 @@
 diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijoystick.m
+index 413675c..619213d 100644
 --- a/src/joystick/apple/SDL_mfijoystick.m
 +++ b/src/joystick/apple/SDL_mfijoystick.m
-@@ -1248,118 +1248,199 @@
+@@ -1201,118 +1201,199 @@ static void IOS_MFIJoystickUpdate(SDL_Joystick *joystick)
  @property(nonatomic, strong) CHHapticEngine *engine API_AVAILABLE(macos(11.0), ios(13.0), tvos(14.0));
  @property(nonatomic, strong) id<CHHapticPatternPlayer> player API_AVAILABLE(macos(11.0), ios(13.0), tvos(14.0));
  @property bool active;
@@ -33,10 +34,9 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 -            if (self.engine != nil) {
 -                [self.engine stopWithCompletionHandler:nil];
 -                self.engine = nil;
--            }
 +            if (_queue == nil) {
 +                return;
-+            }
+             }
 +            dispatch_sync(_queue, ^{
 +              if (self.player != nil) {
 +                  [self.player cancelAndReturnError:nil];
@@ -54,8 +54,15 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
  
  - (bool)setIntensity:(float)intensity
  {
+-    @autoreleasepool {
+-        if (@available(macOS 11.0, iOS 14.0, tvOS 14.0, *)) {
+-            NSError *error = nil;
+-            CHHapticDynamicParameter *param;
 +    __block bool result = true;
-+
+ 
+-            if (self.engine == nil) {
+-                return SDL_SetError("Haptics engine was stopped");
+-            }
 +    if (@available(macOS 11.0, iOS 14.0, tvOS 14.0, *)) {
 +        if (_queue == nil) {
 +            return intensity == 0.0f;
@@ -68,13 +75,27 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 +    }
 +    return result;
 +}
-+
+ 
+-            if (intensity == 0.0f) {
+-                if (self.player && self.active) {
+-                    [self.player stopAtTime:0 error:&error];
+-                }
+-                self.active = false;
+-                return true;
+-            }
 +// Runs on _queue only.
 +- (bool)setIntensityOnQueue:(float)intensity API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0))
 +{
 +    NSError *error = nil;
 +    CHHapticDynamicParameter *param;
-+
+ 
+-            if (self.player == nil) {
+-                CHHapticEventParameter *event_param = [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:1.0f];
+-                CHHapticEvent *event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:[NSArray arrayWithObjects:event_param, nil] relativeTime:0 duration:GCHapticDurationInfinite];
+-                CHHapticPattern *pattern = [[CHHapticPattern alloc] initWithEvents:[NSArray arrayWithObject:event] parameters:[[NSArray alloc] init] error:&error];
+-                if (error != nil) {
+-                    return SDL_SetError("Couldn't create haptic pattern: %s", [error.localizedDescription UTF8String]);
+-                }
 +    /*
 +     * Rebuild a system-stopped CHHapticEngine (after app suspend, audio
 +     * interruption, or haptic-server reset) on the next non-zero rumble request.
@@ -88,7 +109,13 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 +        self.active = false;
 +        return true; // stopping a stopped motor is a success
 +    }
-+
+ 
+-                self.player = [self.engine createPlayerWithPattern:pattern error:&error];
+-                if (error != nil) {
+-                    return SDL_SetError("Couldn't create haptic player: %s", [error.localizedDescription UTF8String]);
+-                }
+-                self.active = false;
+-            }
 +    if (intensity == 0.0f) {
 +        if (self.player && self.active) {
 +            [self.player stopAtTime:0 error:&error];
@@ -96,7 +123,12 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 +        self.active = false;
 +        return true;
 +    }
-+
+ 
+-            param = [[CHHapticDynamicParameter alloc] initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl value:intensity relativeTime:0];
+-            [self.player sendParameters:[NSArray arrayWithObject:param] atTime:0 error:&error];
+-            if (error != nil) {
+-                return SDL_SetError("Couldn't update haptic player: %s", [error.localizedDescription UTF8String]);
+-            }
 +    if (self.player == nil) {
 +        CHHapticEventParameter *event_param = [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:1.0f];
 +        CHHapticEvent *event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:[NSArray arrayWithObjects:event_param, nil] relativeTime:0 duration:GCHapticDurationInfinite];
@@ -104,14 +136,19 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 +        if (error != nil) {
 +            return SDL_SetError("Couldn't create haptic pattern: %s", [error.localizedDescription UTF8String]);
 +        }
-+
+ 
+-            if (!self.active) {
+-                [self.player startAtTime:0 error:&error];
+-                self.active = true;
+-            }
 +        self.player = [self.engine createPlayerWithPattern:pattern error:&error];
 +        if (error != nil) {
 +            return SDL_SetError("Couldn't create haptic player: %s", [error.localizedDescription UTF8String]);
-+        }
+         }
 +        self.active = false;
 +    }
-+
+ 
+-        return true;
 +    param = [[CHHapticDynamicParameter alloc] initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl value:intensity relativeTime:0];
 +    [self.player sendParameters:[NSArray arrayWithObject:param] atTime:0 error:&error];
 +    if (error != nil) {
@@ -121,61 +158,30 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 +    if (!self.active) {
 +        [self.player startAtTime:0 error:&error];
 +        self.active = true;
-+    }
+     }
 +    return true;
-+}
-+
-+- (id)initWithController:(GCController *)controller locality:(GCHapticsLocality)locality API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0))
-+{
+ }
+ 
+ - (id)initWithController:(GCController *)controller locality:(GCHapticsLocality)locality API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0))
+ {
      @autoreleasepool {
--        if (@available(macOS 11.0, iOS 14.0, tvOS 14.0, *)) {
--            NSError *error = nil;
--            CHHapticDynamicParameter *param;
--
--            if (self.engine == nil) {
--                return SDL_SetError("Haptics engine was stopped");
--            }
--
--            if (intensity == 0.0f) {
--                if (self.player && self.active) {
--                    [self.player stopAtTime:0 error:&error];
--                }
--                self.active = false;
--                return true;
--            }
--
--            if (self.player == nil) {
--                CHHapticEventParameter *event_param = [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:1.0f];
--                CHHapticEvent *event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:[NSArray arrayWithObjects:event_param, nil] relativeTime:0 duration:GCHapticDurationInfinite];
--                CHHapticPattern *pattern = [[CHHapticPattern alloc] initWithEvents:[NSArray arrayWithObject:event] parameters:[[NSArray alloc] init] error:&error];
--                if (error != nil) {
--                    return SDL_SetError("Couldn't create haptic pattern: %s", [error.localizedDescription UTF8String]);
--                }
--
--                self.player = [self.engine createPlayerWithPattern:pattern error:&error];
--                if (error != nil) {
--                    return SDL_SetError("Couldn't create haptic player: %s", [error.localizedDescription UTF8String]);
--                }
--                self.active = false;
--            }
--
--            param = [[CHHapticDynamicParameter alloc] initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl value:intensity relativeTime:0];
--            [self.player sendParameters:[NSArray arrayWithObject:param] atTime:0 error:&error];
--            if (error != nil) {
--                return SDL_SetError("Couldn't update haptic player: %s", [error.localizedDescription UTF8String]);
--            }
--
--            if (!self.active) {
--                [self.player startAtTime:0 error:&error];
--                self.active = true;
--            }
--        }
+-        NSError *error;
+-        __weak __typeof(self) weakSelf;
+-        self = [super init];
+-        weakSelf = self;
 +        __block bool started = false;
-+
+ 
+-        self.engine = [controller.haptics createEngineWithLocality:locality];
+-        if (self.engine == nil) {
+-            SDL_SetError("Couldn't create haptics engine");
 +        self = [super init];
 +        if (self == nil) {
-+            return nil;
-+        }
+             return nil;
+         }
+-
+-        [self.engine startAndReturnError:&error];
+-        if (error != nil) {
+-            SDL_SetError("Couldn't start haptics engine");
 +        _queue = dispatch_queue_create("org.libsdl.mfi.rumblemotor", DISPATCH_QUEUE_SERIAL);
 +        self.controller = controller;
 +        self.locality = locality;
@@ -183,12 +189,17 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 +          started = [self startEngineOnQueue];
 +        });
 +        if (!started) {
-+            return nil;
-+        }
+             return nil;
+         }
 +        return self;
 +    }
 +}
-+
+ 
+-        self.engine.stoppedHandler = ^(CHHapticEngineStoppedReason stoppedReason) {
+-          SDL3_RumbleMotor *_this = weakSelf;
+-          if (_this == nil) {
+-              return;
+-          }
 +// Runs on _queue only.
 +- (bool)startEngineOnQueue API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0))
 +{
@@ -219,12 +230,19 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 +            if (_this == nil || stopped == nil || _this.engine != stopped) {
 +                return; // an engine this motor has already replaced
 +            }
-+
+ 
+-          _this.player = nil;
+-          _this.engine = nil;
 +            _this.player = nil;
 +            _this.engine = nil;
 +            _this.active = false;
 +          });
-+        };
+         };
+-        self.engine.resetHandler = ^{
+-          SDL3_RumbleMotor *_this = weakSelf;
+-          if (_this == nil) {
+-              return;
+-          }
 +        engine.resetHandler = ^{
 +          dispatch_async(queue, ^{
 +            SDL3_RumbleMotor *_this = weakSelf;
@@ -232,65 +250,25 @@ diff --git a/src/joystick/apple/SDL_mfijoystick.m b/src/joystick/apple/SDL_mfijo
 +            if (_this == nil || reset == nil || _this.engine != reset) {
 +                return;
 +            }
-+
+ 
+-          _this.player = nil;
+-          [_this.engine startAndReturnError:nil];
 +            _this.player = nil;
 +            _this.active = false;
 +            if (![reset startAndReturnError:nil]) {
 +                _this.engine = nil; // rebuilt on the next non-zero intensity
 +            }
 +          });
-+        };
-+
+         };
+ 
+-        return self;
 +        [engine startAndReturnError:&error];
 +        if (error != nil) {
 +            return SDL_SetError("Couldn't start haptics engine");
 +        }
 +        self.engine = engine;
- 
-         return true;
--    }
--}
--
--- (id)initWithController:(GCController *)controller locality:(GCHapticsLocality)locality API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0))
--{
--    @autoreleasepool {
--        NSError *error;
--        __weak __typeof(self) weakSelf;
--        self = [super init];
--        weakSelf = self;
--
--        self.engine = [controller.haptics createEngineWithLocality:locality];
--        if (self.engine == nil) {
--            SDL_SetError("Couldn't create haptics engine");
--            return nil;
--        }
--
--        [self.engine startAndReturnError:&error];
--        if (error != nil) {
--            SDL_SetError("Couldn't start haptics engine");
--            return nil;
--        }
--
--        self.engine.stoppedHandler = ^(CHHapticEngineStoppedReason stoppedReason) {
--          SDL3_RumbleMotor *_this = weakSelf;
--          if (_this == nil) {
--              return;
--          }
--
--          _this.player = nil;
--          _this.engine = nil;
--        };
--        self.engine.resetHandler = ^{
--          SDL3_RumbleMotor *_this = weakSelf;
--          if (_this == nil) {
--              return;
--          }
--
--          _this.player = nil;
--          [_this.engine startAndReturnError:nil];
--        };
--
--        return self;
++
++        return true;
      }
  }
  

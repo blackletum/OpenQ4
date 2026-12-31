@@ -1,6 +1,8 @@
+diff --git a/src/events/SDL_events.c b/src/events/SDL_events.c
+index ed66860..80da6f1 100644
 --- a/src/events/SDL_events.c
 +++ b/src/events/SDL_events.c
-@@ -195,6 +195,15 @@
+@@ -200,6 +200,15 @@ static void OQ4_QueueRetireLocked(void)
      SDL_SetAtomicInt(&oq4_queue_health, 0);
  }
  bool OQ4_WIN_QueueHealthy(void) { return SDL_GetAtomicInt(&oq4_queue_health) != 0; }

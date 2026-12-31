@@ -1,7 +1,9 @@
+diff --git a/Include/RmlUi/Core/Element.h b/Include/RmlUi/Core/Element.h
+index fe3731d..3d6e423 100644
 --- a/Include/RmlUi/Core/Element.h
 +++ b/Include/RmlUi/Core/Element.h
-@@ -574,6 +574,11 @@
- 	Element* GetClosestScrollableContainer();
+@@ -582,6 +582,11 @@ public:
+ 	Element* GetClosestScrollableContainer(Vector2f scroll_delta = Vector2f(1.f));
  	/// Returns the element's transform state.
  	const TransformState* GetTransformState() const noexcept;
 +
@@ -12,10 +14,12 @@
  	/// Returns the data model of this element.
  	DataModel* GetDataModel() const;
  	//@}
+diff --git a/Source/Core/Element.cpp b/Source/Core/Element.cpp
+index e296959..5921102 100644
 --- a/Source/Core/Element.cpp
 +++ b/Source/Core/Element.cpp
-@@ -177,6 +177,16 @@
- 	}
+@@ -232,6 +232,16 @@ static bool IsElementSelfVisibleInClip(Element* element, const RenderManager& re
+ 	return false;
  }
  
 +void Element::UpdateGeometryForProjection()

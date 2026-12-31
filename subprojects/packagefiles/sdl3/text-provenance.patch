@@ -1,3 +1,5 @@
+diff --git a/src/events/SDL_events.c b/src/events/SDL_events.c
+index 74ff437..bb51ee5 100644
 --- a/src/events/SDL_events.c
 +++ b/src/events/SDL_events.c
 @@ -19,6 +19,9 @@
@@ -10,7 +12,7 @@
  
  // General event handling code for SDL
  
-@@ -1805,6 +1808,9 @@ static bool SDL_CallEventWatchers(SDL_Event *event)
+@@ -2322,6 +2325,9 @@ static bool SDL_CallEventWatchers(SDL_Event *event)
  
  bool SDL_PushEvent(SDL_Event *event)
  {
@@ -18,9 +20,9 @@
 +    const OQ4_TextScope oq4_admission = OQ4_WIN_BeginTextAdmission(event);
 +#endif
      if (!event->common.timestamp) {
-         event->common.timestamp = SDL_GetTicksNS();
+         event->common.timestamp = SDL_GetTicksNS_Raw();
      }
-@@ -1814,7 +1820,14 @@ bool SDL_PushEvent(SDL_Event *event)
+@@ -2335,6 +2341,10 @@ bool SDL_PushEvent(SDL_Event *event)
          return false;
      }
  
@@ -28,13 +30,21 @@
 +    if (!OQ4_WIN_ValidateTextMarker(event)) return false;
 +    if (event->type == SDL_EVENT_TEXT_INPUT) OQ4_WIN_AssociateText(event, oq4_admission);
 +#endif
-     if (SDL_PeepEvents(event, 1, SDL_ADDEVENT, 0, 0) <= 0) {
+     bool added = false;
+     SDL_LockMutex(SDL_EventQ.lock);
+     if (SDL_EventQ.active) {
+@@ -2343,6 +2353,9 @@ bool SDL_PushEvent(SDL_Event *event)
+     SDL_UnlockMutex(SDL_EventQ.lock);
+ 
+     if (!added) {
 +#if defined(SDL_VIDEO_DRIVER_WINDOWS) && !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +        if (event->type == SDL_EVENT_TEXT_INPUT) OQ4_WIN_DropTextAssociation(event);
 +#endif
          return false;
      }
- 
+     if (event->type != SDL_EVENT_POLL_SENTINEL && SDL_AtomicLoadPtrRelaxed(&SDL_wakeup_device)) {
+diff --git a/src/events/SDL_keyboard.c b/src/events/SDL_keyboard.c
+index c76b0e6..f3cebf8 100644
 --- a/src/events/SDL_keyboard.c
 +++ b/src/events/SDL_keyboard.c
 @@ -19,6 +19,9 @@
@@ -47,7 +57,7 @@
  
  // General keyboard handling code for SDL
  
-@@ -802,14 +805,22 @@ void SDL_SendKeyboardText(const char *text)
+@@ -1054,14 +1057,22 @@ void SDL_SendKeyboardText(const char *text)
                  if (!event.text.text) {
                      return;
                  }
@@ -70,6 +80,8 @@
          }
      }
  }
+diff --git a/src/video/windows/SDL_windowsevents.c b/src/video/windows/SDL_windowsevents.c
+index 394847c..81423ef 100644
 --- a/src/video/windows/SDL_windowsevents.c
 +++ b/src/video/windows/SDL_windowsevents.c
 @@ -23,6 +23,7 @@
@@ -78,26 +90,26 @@
  #include "SDL_windowsvideo.h"
 +#include "SDL_openq4_text_provenance.h"
  #include "../../events/SDL_events_c.h"
+ #include "../../events/SDL_latency_c.h"
  #include "../../events/SDL_touch_c.h"
- #include "../../events/scancodes_windows.h"
-@@ -1158,7 +1159,7 @@ static bool DispatchModalLoopMessageHook(HWND *hwnd, UINT *msg, WPARAM *wParam,
-     return false;
+@@ -1695,7 +1696,7 @@ static SDL_PenID WIN_EnsurePenDevice(SDL_Window *window, Uint64 timestamp, bool
  }
+ #endif
  
 -LRESULT CALLBACK WIN_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 +static LRESULT WIN_WindowProcObserved(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
  {
      SDL_WindowData *data;
      LRESULT returnCode = -1;
-@@ -1196,6 +1197,7 @@ LRESULT CALLBACK WIN_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
+@@ -1733,6 +1734,7 @@ LRESULT CALLBACK WIN_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
      }
  
  #if !defined(SDL_PLATFORM_XBOXONE) && !defined(SDL_PLATFORM_XBOXSERIES)
 +    OQ4_WIN_ObserveTextMessage(data->window, msg, (uintptr_t)wParam, (intptr_t)lParam);
-     if (WIN_HandleIMEMessage(hwnd, msg, wParam, &lParam, data->videodata)) {
+     if (WIN_HandleIMEMessage(hwnd, msg, wParam, &lParam, data)) {
          return 0;
      }
-@@ -2524,6 +2526,18 @@ LRESULT CALLBACK WIN_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
+@@ -3342,6 +3344,18 @@ LRESULT CALLBACK WIN_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
      }
  }
  
@@ -116,6 +128,8 @@
  int WIN_WaitEventTimeout(SDL_VideoDevice *_this, Sint64 timeoutNS)
  {
      if (g_WindowsEnableMessageLoop) {
+diff --git a/src/video/windows/SDL_windowskeyboard.c b/src/video/windows/SDL_windowskeyboard.c
+index 9bfe116..3bca978 100644
 --- a/src/video/windows/SDL_windowskeyboard.c
 +++ b/src/video/windows/SDL_windowskeyboard.c
 @@ -23,6 +23,7 @@
@@ -126,7 +140,7 @@
  
  #include "../../events/SDL_keyboard_c.h"
  #include "../../events/scancodes_windows.h"
-@@ -245,6 +246,7 @@ void WIN_QuitKeyboard(SDL_VideoDevice *_this)
+@@ -263,6 +264,7 @@ void WIN_QuitKeyboard(SDL_VideoDevice *_this)
      }
      SDL_zeroa(keymap_cache);
      keymap_cache_size = 0;
@@ -134,7 +148,7 @@
  }
  
  void WIN_ResetDeadKeys(void)
-@@ -280,6 +282,7 @@ void WIN_ResetDeadKeys(void)
+@@ -298,6 +300,7 @@ void WIN_ResetDeadKeys(void)
  
  bool WIN_StartTextInput(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID props)
  {
@@ -142,7 +156,7 @@
      WIN_ResetDeadKeys();
  
  #ifndef SDL_DISABLE_WINDOWS_IME
-@@ -296,6 +299,7 @@ bool WIN_StartTextInput(SDL_VideoDevice *_this, SDL_Window *window, SDL_Properti
+@@ -320,6 +323,7 @@ bool WIN_StartTextInput(SDL_VideoDevice *_this, SDL_Window *window, SDL_Properti
  
  bool WIN_StopTextInput(SDL_VideoDevice *_this, SDL_Window *window)
  {
@@ -150,7 +164,7 @@
      WIN_ResetDeadKeys();
  
  #ifndef SDL_DISABLE_WINDOWS_IME
-@@ -319,6 +323,7 @@ bool WIN_UpdateTextInputArea(SDL_VideoDevice *_this, SDL_Window *window)
+@@ -377,6 +381,7 @@ bool WIN_UpdateTextInputArea(SDL_VideoDevice *_this, SDL_Window *window)
  
  bool WIN_ClearComposition(SDL_VideoDevice *_this, SDL_Window *window)
  {

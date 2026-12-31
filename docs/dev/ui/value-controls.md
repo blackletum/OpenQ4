@@ -104,8 +104,8 @@ reasserted after layout and restore. A small
 [RmlUi extension](https://github.com/themuffinator/openQ4/blob/e3e65887480368191df154a9b52cce69d8e72140/subprojects/packagefiles/rmlui/projection-geometry.patch)
 updates stacking geometry and transforms after layout and before popup
 placement, without an additional rendering pass. This makes placement use the
-same animated transform as the frame being rendered. RmlUi remains pinned to
-6.3 under its [MIT notice](../../../LICENSES/RmlUi.txt).
+same animated transform as the frame being rendered. The bundled
+RmlUi keeps its [MIT notice](../../../LICENSES/RmlUi.txt).
 
 Keyboard focus reveals controls inside scrollable bodies without resetting
 unrelated scroll positions. Pointer-wheel events scroll the nearest actual

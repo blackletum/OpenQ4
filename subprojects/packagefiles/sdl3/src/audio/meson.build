@@ -20,6 +20,7 @@ sources += files(
   'SDL_audio.c',
   'SDL_audiocvt.c',
   'SDL_audiodev.c',
+  'SDL_audiodsp.c',
   'SDL_audioqueue.c',
   'SDL_audioresample.c',
   'SDL_audiotypecvt.c',
