@@ -2054,6 +2054,7 @@ extern idCVar r_useDepthBoundsTest;     // use depth bounds test to reduce shado
 extern idCVar r_interactionDepthBounds; // use hardware depth bounds test on opaque light interactions
 
 extern idCVar r_skipPostProcess;		// skip all post-process renderings
+extern idCVar r_postProcessCaptureOnDemand;	// copy the view for a post-process pass only when a material in it reads the copy
 extern idCVar r_skipGlowOverlay;		// skip glow overlay material stages
 extern idCVar r_skipSuppress;			// ignore the per-view suppressions
 extern idCVar r_skipInteractions;		// skip all light/surface interaction drawing

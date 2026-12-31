@@ -924,6 +924,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 						// leaves 2D rendering visible, as RB_DrawView does
 						if ( !r_skipRender.GetBool() ) {
 							// world view: depth prepass + ambient walks (Phase E)
+							VK_PostProcess_PlanToneMapResolve( (const emptyCommand_t *)cmds->next );
 							VK_GuiExecutor_Draw3DView( cmd->viewDef );
 						}
 					}
@@ -935,6 +936,17 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 				c_renderTargetOps++;
 				const emptyCommand_t *nextCmd = (const emptyCommand_t *)cmds->next;
 				const bool nextIsCopy = nextCmd != NULL && nextCmd->commandId == RC_COPY_RENDER;
+				// Nothing draws to a window that is left again before a draw, so its
+				// pass would only be opened, loaded and stored.
+				const emptyCommand_t *nextUse = nextCmd;
+				while ( nextUse != NULL && ( nextUse->commandId == RC_NOP
+						|| nextUse->commandId == RC_SET_POSTPROCESS_SOURCE_SIZE
+						|| nextUse->commandId == RC_SET_POSTPROCESS_SOURCE_COLOR_SPACE
+						|| nextUse->commandId == RC_SET_POSTPROCESS_SMAA_QUALITY ) ) {
+					nextUse = (const emptyCommand_t *)nextUse->next;
+				}
+				const bool windowUnused = nextUse != NULL && ( nextUse->commandId == RC_SET_RENDERTEXTURE
+						|| nextUse->commandId == RC_RESOLVE_MSAA || nextUse->commandId == RC_RESOLVE_TEMPORAL_PRESENTATION );
 				const renderClearBufferCommand_t *nextClear = ( nextCmd != NULL && nextCmd->commandId == RC_CLEAR_RENDERTARGET
 						&& !((const renderClearBufferCommand_t *)nextCmd)->hasPresentViewport )
 					? (const renderClearBufferCommand_t *)nextCmd : NULL;
@@ -954,7 +966,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 						backEnd.feedbackRenderTexture = cmd->feedbackRenderTexture;
 					}
 				} else {
-					bound = VK_Exec_SetRenderTarget( NULL, 0, true, nextIsCopy,
+					bound = VK_Exec_SetRenderTarget( NULL, 0, true, nextIsCopy || windowUnused,
 						nextClear != NULL && nextClear->clearColor,
 						nextClear != NULL && nextClear->clearDepth,
 						nextClear != NULL ? nextClear->clearDepthValue : 1.0f,
@@ -993,7 +1005,10 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 								cmd->msaaRenderTexture );
 				const bool resolved = VK_Exec_ResolveRenderTargets(
 						cmd->msaaRenderTexture, cmd->destRenderTexture,
-						cmd->resolveDepth || specialEffectsAwaitResolve );
+						cmd->resolveDepth || specialEffectsAwaitResolve,
+						specialEffectsAwaitResolve || cmds->next == NULL
+							|| ((const emptyCommand_t *)cmds->next)->commandId != RC_SET_RENDERTEXTURE );
+				VK_PostProcess_FlushToneMap();	// only a refused resolve leaves one
 				if ( resolved && specialEffectsAwaitResolve ) {
 					VK_GuiExecutor_DrawResolvedSpecialEffects(
 							cmd->msaaRenderTexture, cmd->destRenderTexture );

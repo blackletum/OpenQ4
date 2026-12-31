@@ -146,6 +146,14 @@ static idCVar r_vkReuseEarlyWorldDepth( "r_vkReuseEarlyWorldDepth", "1", CVAR_RE
 	"sample the single-sample portal-sky early world depth attachment directly for the sky mask and SSAO instead of blitting it into _vkSSAOWorldDepth" );
 static idCVar r_vkHDRPrepareFailure( "r_vkHDRPrepareFailure", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"diagnostic linear HDR preparation failure: 0=off, 1=exposure, 2=bloom, 3=output", 0, 3 );
+static idCVar r_vkDeferToneMapResolve( "r_vkDeferToneMapResolve", "1", CVAR_RENDERER | CVAR_BOOL,
+	"draw the tone map of a multisampled scene straight into the target its resolve writes, when nothing else draws in between; 0 = into every sample first" );
+static idCVar r_vkSwapSceneForToneMap( "r_vkSwapSceneForToneMap", "1", CVAR_RENDERER | CVAR_BOOL,
+	"without multisampling, hand the scene's own image to the tone map and draw into its scratch copy's storage; 0 = copy the scene first" );
+static idCVar r_vkPostTargetLoadReference( "r_vkPostTargetLoadReference", "0", CVAR_RENDERER | CVAR_BOOL,
+	"1 = load every post target although its pass overwrites it, and reopen the scene target between the capture and the bloom pyramid (comparison)" );
+static idCVar r_vkBloomPackedFormat( "r_vkBloomPackedFormat", "1", CVAR_RENDERER | CVAR_BOOL,
+	"hold the bloom pyramid in a packed 32-bit float format; 0 = 64-bit half floats" );
 static idCVar r_vkPostDepthTransitionReference( "r_vkPostDepthTransitionReference", "0", CVAR_RENDERER | CVAR_BOOL,
 	"transition unused scene depth for post-processing intermediates as a validation reference" );
 extern idCVar r_motionBlur;
@@ -348,6 +356,7 @@ typedef struct vkPostSceneState_s {
 	int					earlyWorldFrame;
 
 	idImage *			bloomImages[ VK_POST_SCRATCH_BANKS ][ VK_POST_BLOOM_MAX_LEVELS ][ 2 ];
+	int					bloomPackedSupport;	// 1 = the device renders to and filters the packed format, -1 = not, 0 = not asked
 	idRenderTexture *	bloomTargets[ VK_POST_SCRATCH_BANKS ][ VK_POST_BLOOM_MAX_LEVELS ][ 2 ];
 
 	idImage *			motionVectorImage;
@@ -452,6 +461,18 @@ static idScreenRect vkPortalSkyViewport;
 static const idRenderWorldLocal *vkPortalSkyWorld = NULL;
 static idRenderTexture *vkPortalSkyTarget = NULL;
 static const viewDef_t *vkPortalSkyOwner = NULL;
+
+// The tone map that waits for its resolve (r_vkDeferToneMapResolve)
+static struct {
+	idRenderTexture *	resolveSource;		// the resolve that follows the view being drawn
+	idRenderTexture *	resolveDestination;
+	idRenderTexture *	target;				// not NULL while a tone map waits
+	int					frame;
+	int					uniformOffset;
+	VkDescriptorSet		sets[ 1 + VK_POST_BLOOM_MAX_LEVELS ];
+	VkDescriptorSet		auxSet;
+	idRenderTexture *	output;				// the destination's colour without its depth
+} vkToneMap;
 
 static bool VK_Post_FilmicAuxRequested( void ) {
 	const bool hdrOutActive = VK_HDROutput_Active() || vkCtx.hdrOutput;
@@ -794,6 +815,8 @@ void VK_PostProcess_Shutdown( void ) {
 		}
 	}
 	memset( &vkHDR, 0, sizeof( vkHDR ) );
+	delete vkToneMap.output;
+	memset( &vkToneMap, 0, sizeof( vkToneMap ) );
 	vkHDRMapName.Clear();
 	vkPortalSkyFrame = -1;
 	vkPortalSkyOwner = NULL;
@@ -1384,21 +1407,33 @@ static idImage *VK_Post_EnsureImage( idImage *&image, const char *name, void ( *
 }
 
 static bool VK_Post_EnsureColorTarget( idImage *&image, idRenderTexture *&target, const char *name,
-		int width, int height, textureFilter_t filter, const char *label );
+		int width, int height, textureFilter_t filter, const char *label, textureFormat_t format = FMT_RGBA16F );
 static bool VK_Post_DrawTarget( VkPipeline pipeline, const VkDescriptorSet *imageSets,
 		int numSets, int uniformOffset );
 static VkShaderModule VK_Post_SceneModule( int index );
+
+// Binds a target whose every texel the next draw replaces: loading the old
+// contents would only cost a tile-based GPU the read of the whole image.
+static bool VK_Post_BindOverwritten( idRenderTexture *target ) {
+	return VK_Exec_SetRenderTarget( target, 0, r_vkPostDepthTransitionReference.GetBool(),
+		false, false, false, 1.0f, NULL, NULL, !r_vkPostTargetLoadReference.GetBool() );
+}
 
 // Copies the view rectangle of the active target into the scene copy. When the
 // active target is a multisampled FP16 HDR surface, resolve with the reversible
 // Karis filter (matching OpenGL's R_GL_ResolveHDRMSAATexture) so bright PBR
 // specular edges do not blow out MSAA coverage before tone mapping.
-static idImage *VK_Post_CaptureScene( const viewDef_t *viewDef ) {
+// The scene target is active again afterwards; reopen = false leaves it without
+// a rendering scope, for a caller that draws elsewhere first.
+static idImage *VK_Post_CaptureScene( const viewDef_t *viewDef, bool reopen = true ) {
 	idRenderTexture *sceneTarget = VK_Exec_ActiveRenderTexture();
 	const int sceneCubeFace = VK_Exec_ActiveCubeFace();
 	const int width = VK_Post_ViewWidth( viewDef );
 	const int height = VK_Post_ViewHeight( viewDef );
 	const int bank = VK_Post_ScratchBank( viewDef );
+	if ( VK_PostProcess_ToneMapWaits( sceneTarget ) ) {
+		(void)VK_Exec_SetRenderTarget( sceneTarget, sceneCubeFace );
+	}
 	if ( sceneTarget != NULL && sceneCubeFace == 0 && sceneTarget->GetNumColorImages() > 0
 			&& width > 0 && height > 0 ) {
 		idImage *srcColor = sceneTarget->GetColorImage( 0 );
@@ -1416,8 +1451,7 @@ static idImage *VK_Post_CaptureScene( const viewDef_t *viewDef ) {
 				const VkDescriptorSet sourceSet = VK_Exec_ImageDescriptor( srcColor->GetDeviceHandle(), true );
 				bool drawn = false;
 				if ( sourceSet != VK_NULL_HANDLE
-						&& VK_Exec_SetRenderTarget( vkPostScene.sceneResolveTarget[ bank ], 0,
-							r_vkPostDepthTransitionReference.GetBool() ) ) {
+						&& VK_Post_BindOverwritten( vkPostScene.sceneResolveTarget[ bank ] ) ) {
 					const float block[ 4 ] = {
 						static_cast<float>( viewDef->viewport.x1 ),
 						static_cast<float>( sceneLowerOrigin ? viewDef->viewport.y1
@@ -1430,7 +1464,7 @@ static idImage *VK_Post_CaptureScene( const viewDef_t *viewDef ) {
 						vkPost.fullscreenVert, fragModule, GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
 					drawn = VK_Post_DrawTarget( pipeline, &sourceSet, 1, uniformOffset );
 				}
-				const bool restored = VK_Exec_SetRenderTarget( sceneTarget, sceneCubeFace );
+				const bool restored = VK_Exec_SetRenderTarget( sceneTarget, sceneCubeFace, true, !reopen );
 				if ( drawn && restored ) {
 					extern void R_CountMSAAResolve( bool depth );
 					R_CountMSAAResolve( false );
@@ -1442,10 +1476,40 @@ static idImage *VK_Post_CaptureScene( const viewDef_t *viewDef ) {
 	idImage *image = VK_Post_EnsureImage( vkPostScene.sceneCopy[ bank ],
 			bank == 0 ? "_vkPostScene" : "_vkPostScene_b1", VK_Post_FloatColorImage );
 	if ( image == NULL || !VK_Exec_CopyRender( image, viewDef->viewport.x1, viewDef->viewport.y1,
-			width, height, 0, false ) ) {
+			width, height, 0, false, reopen ) ) {
 		return NULL;
 	}
 	return image;
+}
+
+// A single-sample scene whose every texel the next pass replaces needs no copy
+// to be read from: the scene and its scratch copy exchange their storage. The
+// scene is then the returned image, and the target, active but closed, holds
+// nothing of use until that pass has drawn. Undo gives it the scene back.
+static bool VK_Post_SwapScene( idRenderTexture *sceneTarget, idImage *copy ) {
+	return VK_Exec_SetRenderTarget( sceneTarget, 0, true, true )
+		&& sceneTarget->GetColorImage( 0 )->SwapStorage( *copy )
+		&& VK_Exec_SetRenderTarget( sceneTarget, 0, true, true );
+}
+
+static idImage *VK_Post_TakeScene( const viewDef_t *viewDef, idRenderTexture *sceneTarget ) {
+	idImage *color = sceneTarget->GetNumColorImages() == 1 ? sceneTarget->GetColorImage( 0 ) : NULL;
+	const vkImageEntry_t *entry = color != NULL ? VK_Image_GetEntry( color->GetDeviceHandle() ) : NULL;
+	// readers of the scene expect its rows in OpenGL's order
+	if ( entry == NULL || entry->samples != VK_SAMPLE_COUNT_1_BIT || entry->materialSampleFlipY
+			|| color->GetOpts().format != FMT_RGBA16F || !r_vkSwapSceneForToneMap.GetBool() ) {
+		return NULL;
+	}
+	const int bank = VK_Post_ScratchBank( viewDef );
+	idImage *copy = VK_Post_EnsureImage( vkPostScene.sceneCopy[ bank ],
+			bank == 0 ? "_vkPostScene" : "_vkPostScene_b1", VK_Post_FloatColorImage );
+	if ( copy == NULL || copy == color ) {
+		return NULL;
+	}
+	if ( copy->GetUploadWidth() != entry->width || copy->GetUploadHeight() != entry->height ) {
+		copy->Resize( entry->width, entry->height );
+	}
+	return VK_Post_SwapScene( sceneTarget, copy ) ? copy : NULL;
 }
 
 // HDR display output (VK-08): the main view as the tone map left it. The output
@@ -2116,7 +2180,7 @@ static idCVar r_vkSSAOReferenceComposition( "r_vkSSAOReferenceComposition", "0",
 	"use the resolved-color SSAO composition reference for validation" );
 
 static bool VK_Post_EnsureColorTarget( idImage *&image, idRenderTexture *&target, const char *name,
-		int width, int height, textureFilter_t filter, const char *label );
+		int width, int height, textureFilter_t filter, const char *label, textureFormat_t format );
 
 static VkPipeline VK_Post_SSAOSpecializedPipeline( VkShaderModule fragModule, int blend,
 		int specMode, int specMethod, int specScale, int specFlags ) {
@@ -3168,7 +3232,7 @@ static bool VK_Post_DrawSSAO( const viewDef_t *viewDef ) {
 }
 
 static bool VK_Post_EnsureColorTarget( idImage *&image, idRenderTexture *&target, const char *name,
-		int width, int height, textureFilter_t filter, const char *label );
+		int width, int height, textureFilter_t filter, const char *label, textureFormat_t format );
 
 /*
 ====================
@@ -3503,14 +3567,14 @@ static bool VK_Post_FindTemporalMotionEntityHistory( const idList<vkPostMotionEn
 }
 
 static bool VK_Post_EnsureColorTarget( idImage *&image, idRenderTexture *&target, const char *name,
-		int width, int height, textureFilter_t filter, const char *label ) {
+		int width, int height, textureFilter_t filter, const char *label, textureFormat_t format ) {
 	if ( width <= 0 || height <= 0 ) {
 		return false;
 	}
-	if ( image == NULL ) {
+	if ( image == NULL || image->GetOpts().format != format ) {
 		idImageOpts opts;
 		opts.textureType = TT_2D;
-		opts.format = FMT_RGBA16F;
+		opts.format = format;
 		opts.width = width;
 		opts.height = height;
 		opts.numLevels = 1;
@@ -4128,7 +4192,7 @@ static void VK_Post_ShutdownDepthOfField( void ) {
 // One intermediate pass: the whole target, its four inputs bound to sets 0-3.
 static bool VK_Post_DofStep( int targetIndex, VkShaderModule fragModule, const depthOfFieldBlock_t &block,
 		idImage *primary, idImage *depth, idImage *auxA, idImage *auxB ) {
-	if ( !VK_Exec_SetRenderTarget( vkPostDof.targets[ targetIndex ], 0, r_vkPostDepthTransitionReference.GetBool() ) ) {
+	if ( !VK_Post_BindOverwritten( vkPostDof.targets[ targetIndex ] ) ) {
 		return false;
 	}
 	idImage *const inputs[ 4 ] = { primary, depth, auxA, auxB };
@@ -4310,7 +4374,7 @@ struct vkPostPreparedSteps_t {
 static bool VK_Post_ExecuteSteps( const vkPostPreparedSteps_t &plan ) {
 	for ( int i = 0; i < plan.count; ++i ) {
 		const vkPostPreparedStep_t &step = plan.steps[i];
-		if ( !VK_Exec_SetRenderTarget( step.target, 0, r_vkPostDepthTransitionReference.GetBool() )
+		if ( !VK_Post_BindOverwritten( step.target )
 				|| !VK_Post_DrawTarget( step.pipeline, &step.sourceSet, 1, step.uniformOffset ) ) { return false; }
 	}
 	return true;
@@ -4319,13 +4383,15 @@ static bool VK_Post_ExecuteSteps( const vkPostPreparedSteps_t &plan ) {
 // The same builder serves ordinary immediate passes and complete-view HDR
 // preparation. Preparing allocates every target, pipeline, descriptor and
 // uniform slice without sampling or writing any scene/pyramid contents.
-static bool VK_Post_ActiveTargetMatchesFloat1x( void ) {
+static bool VK_Post_ActiveTargetMatches1x( const idRenderTexture *target ) {
 	idRenderTexture *active = VK_Exec_ActiveRenderTexture();
-	if ( active == NULL || active->GetNumColorImages() != 1 || active->GetDepthImage() != NULL ) {
+	if ( active == NULL || active->GetNumColorImages() != 1 || active->GetDepthImage() != NULL
+			|| target->GetNumColorImages() != 1 || target->GetColorImage( 0 ) == NULL ) {
 		return false;
 	}
 	idImage *color = active->GetColorImage( 0 );
-	return color != NULL && color->GetOpts().format == FMT_RGBA16F && color->GetOpts().numMSAASamples <= 1;
+	return color != NULL && color->GetOpts().format == target->GetColorImage( 0 )->GetOpts().format
+		&& color->GetOpts().numMSAASamples <= 1;
 }
 
 static bool VK_Post_DrawBloomStep( idRenderTexture *target, int kind, int module, idImage *source,
@@ -4334,8 +4400,8 @@ static bool VK_Post_DrawBloomStep( idRenderTexture *target, int kind, int module
 	if ( fragModule == VK_NULL_HANDLE || target == NULL ) {
 		return false;
 	}
-	if ( plan == NULL || !VK_Post_ActiveTargetMatchesFloat1x() ) {
-		if ( !VK_Exec_SetRenderTarget( target, 0, r_vkPostDepthTransitionReference.GetBool() ) ) {
+	if ( plan == NULL || !VK_Post_ActiveTargetMatches1x( target ) ) {
+		if ( !VK_Post_BindOverwritten( target ) ) {
 			return false;
 		}
 	} else {
@@ -4395,6 +4461,8 @@ static void VK_Post_AdaptHDRExposure( float time ) {
 	}
 }
 
+// Leaves the target it found active, but without a rendering scope once it has
+// drawn: both callers bind the scene again when they need it.
 static float VK_Post_UpdateHDRAutoExposure( const viewDef_t *viewDef, idImage *scene,
 		const vkPostPreparedSteps_t *plan = NULL, idImage *preparedLuminance = NULL ) {
 	if ( !vkHDR.enabled || !r_hdrAutoExposure.GetBool() || !r_hdrToneMap.GetBool() ) {
@@ -4414,7 +4482,7 @@ static float VK_Post_UpdateHDRAutoExposure( const viewDef_t *viewDef, idImage *s
 		: VK_Post_BuildHDRPyramid( viewDef, scene );
 	const bool queued = source != NULL
 		&& VK_Exec_QueueHDRExposureReadback( source, vkHDR.generation, backEnd.frameCount, synchronous );
-	(void)VK_Exec_SetRenderTarget( savedTarget, savedFace );
+	(void)VK_Exec_SetRenderTarget( savedTarget, savedFace, true, !r_vkPostTargetLoadReference.GetBool() );
 	if ( queued ) {
 		vkHDR.queuedFrame = backEnd.frameCount;
 		++vkHDR.queuedSamples;
@@ -4573,6 +4641,19 @@ void R_RendererVulkanHDRSelfTest_f( const idCmdArgs &args ) {
 	}
 }
 
+// No bloom pass reads or writes alpha, so the pyramid fits a packed float
+// format of half the size where the device renders to it.
+static textureFormat_t VK_Post_BloomFormat( void ) {
+	if ( vkPostScene.bloomPackedSupport == 0 ) {
+		VkFormatProperties properties = {};
+		vkGetPhysicalDeviceFormatProperties( vkCtx.physicalDevice, VK_FORMAT_B10G11R11_UFLOAT_PACK32, &properties );
+		const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+			| VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+		vkPostScene.bloomPackedSupport = ( properties.optimalTilingFeatures & needed ) == needed ? 1 : -1;
+	}
+	return r_vkBloomPackedFormat.GetBool() && vkPostScene.bloomPackedSupport > 0 ? FMT_R11G11B10F : FMT_RGBA16F;
+}
+
 // Builds the bloom pyramid; each level ends blurred in its P0 image. Leaves
 // the last level's target bound; the caller restores the scene target.
 static bool VK_Post_BuildBloomPyramid( const viewDef_t *viewDef, idImage *scene, int levelCount,
@@ -4581,6 +4662,8 @@ static bool VK_Post_BuildBloomPyramid( const viewDef_t *viewDef, idImage *scene,
 	const int viewHeight = VK_Post_ViewHeight( viewDef );
 	const int bank = VK_Post_ScratchBank( viewDef );
 	const float bloomRadius = Max( r_bloomRadius.GetFloat(), 0.1f );
+	const textureFormat_t format = VK_Post_BloomFormat();
+	const float packedTarget = format == FMT_R11G11B10F ? 1.0f : 0.0f;
 	for ( int level = 0; level < levelCount; level++ ) {
 		int width, height;
 		VK_Post_BloomLevelSize( level, viewWidth, viewHeight, width, height );
@@ -4594,16 +4677,17 @@ static bool VK_Post_BuildBloomPyramid( const viewDef_t *viewDef, idImage *scene,
 			}
 			if ( !VK_Post_EnsureColorTarget( vkPostScene.bloomImages[ bank ][ level ][ pingPong ],
 					vkPostScene.bloomTargets[ bank ][ level ][ pingPong ],
-					targetName, width, height, TF_LINEAR, "Vulkan bloom level" ) ) {
+					targetName, width, height, TF_LINEAR, "Vulkan bloom level", format ) ) {
 				return false;
 			}
 		}
 		idRenderTexture *p0 = vkPostScene.bloomTargets[ bank ][ level ][ 0 ];
 		idRenderTexture *p1 = vkPostScene.bloomTargets[ bank ][ level ][ 1 ];
 		if ( level == 0 ) {
-			const float block[ 4 ] = {
+			const float block[ 8 ] = {
 				1.0f / (float)viewWidth, 1.0f / (float)viewHeight,
-				r_bloomThreshold.GetFloat(), r_bloomSoftKnee.GetFloat()
+				r_bloomThreshold.GetFloat(), r_bloomSoftKnee.GetFloat(),
+				packedTarget
 			};
 			if ( !VK_Post_DrawBloomStep( p0, VK_POST_BLOOM_EXTRACT, VK_POST_MODULE_BLOOM_EXTRACT,
 					scene, block, sizeof( block ), plan ) ) {
@@ -4615,7 +4699,7 @@ static bool VK_Post_BuildBloomPyramid( const viewDef_t *viewDef, idImage *scene,
 			const bool exactEvenDownsample = ( ( previousWidth & 1 ) == 0 ) && ( ( previousHeight & 1 ) == 0 );
 			const float block[ 4 ] = {
 				1.0f / (float)previousWidth, 1.0f / (float)previousHeight,
-				exactEvenDownsample ? 1.0f : 0.0f, 0.0f
+				exactEvenDownsample ? 1.0f : 0.0f, packedTarget
 			};
 			if ( !VK_Post_DrawBloomStep( p0, VK_POST_BLOOM_DOWNSAMPLE, VK_POST_MODULE_BLOOM_DOWNSAMPLE,
 					vkPostScene.bloomImages[ bank ][ level - 1 ][ 0 ], block, sizeof( block ), plan ) ) {
@@ -4627,6 +4711,7 @@ static bool VK_Post_BuildBloomPyramid( const viewDef_t *viewDef, idImage *scene,
 		blur.params[ 0 ] = 1.0f / (float)width;
 		blur.params[ 1 ] = 1.0f / (float)height;
 		blur.radius[ 0 ] = bloomRadius * ( 1.0f + 0.65f * (float)level );
+		blur.radius[ 1 ] = packedTarget;
 		blur.params[ 2 ] = 1.0f;
 		blur.params[ 3 ] = 0.0f;
 		if ( !VK_Post_DrawBloomStep( p1, VK_POST_BLOOM_BLUR, VK_POST_MODULE_BLOOM_BLUR,
@@ -4824,8 +4909,158 @@ static bool VK_Post_DrawPreparedLinearOutput( const viewDef_t *view, idRenderTex
 	return submitted;
 }
 
+// The portal sky is an already composed backdrop. OpenGL preserves its
+// far-depth pixels at scene presentation; the tone map does the equivalent
+// before authored post effects or game-owned presentation can consume the target.
+static bool VK_Post_PreservesPortalSky( const viewDef_t *viewDef, idRenderTexture *sceneTarget ) {
+	if ( sceneTarget == NULL || sceneTarget->GetDepthImage() == NULL ) {
+		return false;
+	}
+	bool preserveSky = vkPortalSkyOwner == viewDef;
+	for ( int i = 0; i < viewDef->numDrawSurfs && !preserveSky; ++i ) {
+		const drawSurf_t *surf = viewDef->drawSurfs[i];
+		preserveSky = surf != NULL && surf->material != NULL
+			&& ( surf->material->IsPortalSky() || surf->material->GetSort() == SS_PORTAL_SKY );
+	}
+	return preserveSky;
+}
+
+// True when a draw over the view replaces every texel of the 2D target.
+static bool VK_Post_ViewCoversTarget( const viewDef_t *viewDef, idRenderTexture *target, int cubeFace ) {
+	if ( target == NULL || cubeFace != 0 ) {
+		return false;
+	}
+	const int width = target->GetWidth();
+	const int height = target->GetHeight();
+	return viewDef->viewport.x1 == 0 && viewDef->viewport.y1 == 0
+		&& VK_Post_ViewWidth( viewDef ) == width && VK_Post_ViewHeight( viewDef ) == height
+		&& viewDef->scissor.x1 <= 0 && viewDef->scissor.y1 <= 0
+		&& viewDef->scissor.x2 >= width - 1 && viewDef->scissor.y2 >= height - 1;
+}
+
+void VK_PostProcess_PlanToneMapResolve( const emptyCommand_t *next ) {
+	vkToneMap.resolveSource = NULL;
+	vkToneMap.resolveDestination = NULL;
+	// the game unbinds the scene target before it asks for the resolve
+	while ( next != NULL && ( next->commandId == RC_NOP || ( next->commandId == RC_SET_RENDERTEXTURE
+			&& ( (const setRenderTargetCommand_t *)next )->renderTexture == NULL ) ) ) {
+		next = (const emptyCommand_t *)next->next;
+	}
+	if ( next != NULL && next->commandId == RC_RESOLVE_MSAA && r_vkDeferToneMapResolve.GetBool() ) {
+		const resolveRenderTargetCommand_t *resolve = (const resolveRenderTargetCommand_t *)next;
+		vkToneMap.resolveSource = resolve->msaaRenderTexture;
+		vkToneMap.resolveDestination = resolve->destRenderTexture;
+	}
+}
+
+// One value per pixel resolves to itself, so the destination can take the draw
+// whenever the resolve would have copied the whole image texel for texel.
+static bool VK_Post_ToneMapCanWait( idRenderTexture *sceneTarget ) {
+	idRenderTexture *destination = vkToneMap.resolveDestination;
+	if ( sceneTarget == NULL || destination == NULL || vkToneMap.resolveSource != sceneTarget
+			|| sceneTarget->GetNumColorImages() != 1 || destination->GetNumColorImages() != 1 ) {
+		return false;
+	}
+	const idImage *from = sceneTarget->GetColorImage( 0 );
+	const idImage *to = destination->GetColorImage( 0 );
+	return from != NULL && to != NULL && from != to
+		&& from->GetOpts().textureType == TT_2D && to->GetOpts().textureType == TT_2D
+		&& from->GetOpts().numMSAASamples > 1 && to->GetOpts().numMSAASamples <= 1
+		&& from->GetOpts().format == to->GetOpts().format
+		&& from->GetUploadWidth() == to->GetUploadWidth()
+		&& from->GetUploadHeight() == to->GetUploadHeight();
+}
+
+bool VK_PostProcess_ToneMapWaits( const idRenderTexture *target ) {
+	return target != NULL && vkToneMap.target == target && vkToneMap.frame == backEnd.frameCount;
+}
+
+// Draws the tone map over the whole active target, whose scope is open.
+static bool VK_Post_DrawToneMapNow( void ) {
+	const VkCommandBuffer cmd = VK_Exec_ActiveCmd();
+	const VkPipeline pipeline = VK_Exec_ExtraPipeline( VK_POST_BLOOM_COMPOSITE, vkPost.fullscreenVert,
+			VK_Post_SceneModule( VK_POST_MODULE_BLOOM_COMPOSITE ), GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO,
+			VK_EXTRA_VERTEX_NONE, VK_EXTRA_PIPELINE_POST_COMPOSITE );
+	if ( cmd == VK_NULL_HANDLE || !VK_Exec_ActiveLowerOrigin() || !VK_Post_SetsReady( pipeline,
+			vkToneMap.sets, 1 + VK_POST_BLOOM_MAX_LEVELS, vkToneMap.uniformOffset ) ) {
+		return false;
+	}
+	VkViewport viewport = {};
+	viewport.width = (float)VK_Exec_ActiveFramebufferWidth();
+	viewport.height = (float)VK_Exec_ActiveFramebufferHeight();
+	viewport.maxDepth = 1.0f;
+	VkRect2D scissor = {};
+	scissor.extent.width = (uint32_t)VK_Exec_ActiveFramebufferWidth();
+	scissor.extent.height = (uint32_t)VK_Exec_ActiveFramebufferHeight();
+	vkCmdSetViewport( cmd, 0, 1, &viewport );
+	vkCmdSetScissor( cmd, 0, 1, &scissor );
+	VK_Post_ResetDrawState( cmd );
+	VK_Post_BindAndDraw( cmd, pipeline, vkToneMap.sets, 1 + VK_POST_BLOOM_MAX_LEVELS,
+		vkToneMap.uniformOffset, vkToneMap.auxSet );
+	VK_Exec_MarkCanonicalWrites();
+	VK_Exec_InvalidateStateCache();
+	return true;
+}
+
+// The scene target opened after all. visible = false when the scope discards
+// the colour, so the tone map has nobody to see it.
+void VK_PostProcess_DrawWaitingToneMap( bool visible ) {
+	if ( visible && !VK_Post_DrawToneMapNow() ) {
+		static bool warned = false;
+		if ( !warned ) {
+			warned = true;
+			common->Warning( "Vulkan: a deferred tone map could not draw" );
+		}
+	}
+	vkToneMap.target = NULL;
+}
+
+void VK_PostProcess_FlushToneMap( void ) {
+	if ( !VK_PostProcess_ToneMapWaits( vkToneMap.target ) ) {
+		return;
+	}
+	idRenderTexture *savedTarget = VK_Exec_ActiveRenderTexture();
+	const int savedFace = VK_Exec_ActiveCubeFace();
+	const bool scopeOpen = VK_Exec_MainRenderingScopeOpen();
+	(void)VK_Exec_SetRenderTarget( vkToneMap.target );
+	(void)VK_Exec_SetRenderTarget( savedTarget, savedFace, true, !scopeOpen );
+}
+
+// True when the destination's colour is complete and only depth is left to
+// resolve. Otherwise the scene target holds the tone map, as without the wait.
+// The rendering scope is closed either way.
+bool VK_PostProcess_ResolveToneMap( idRenderTexture *source, idRenderTexture *destination ) {
+	if ( !VK_PostProcess_ToneMapWaits( source ) ) {
+		return false;
+	}
+	idRenderTexture *savedTarget = VK_Exec_ActiveRenderTexture();
+	const int savedFace = VK_Exec_ActiveCubeFace();
+	bool drawn = false;
+	if ( destination == vkToneMap.resolveDestination ) {
+		idImage *color = destination->GetColorImage( 0 );
+		if ( vkToneMap.output == NULL || vkToneMap.output->GetColorImage( 0 ) != color ) {
+			delete vkToneMap.output;
+			vkToneMap.output = tr.CreateRenderTexture( color, NULL );
+			if ( vkToneMap.output != NULL ) {
+				vkToneMap.output->SetDebugLabel( "tone map resolve" );
+			}
+		}
+		drawn = vkToneMap.output != NULL
+			&& VK_Exec_SetRenderTarget( vkToneMap.output, 0, true, false, false, false, 1.0f, NULL, NULL, true )
+			&& VK_Post_DrawToneMapNow();
+	}
+	if ( drawn ) {
+		vkToneMap.target = NULL;
+	} else {
+		(void)VK_Exec_SetRenderTarget( source );
+	}
+	(void)VK_Exec_SetRenderTarget( savedTarget, savedFace, true, true );
+	return drawn;
+}
+
+// mayWait: nothing else of this view reads or draws over the scene target
 static bool VK_Post_DrawBloom( const viewDef_t *viewDef, idRenderTexture *sceneTarget,
-		bool linearScene ) {
+		bool linearScene, bool mayWait = false ) {
 	vkGpuPhaseScope timing(VK_Exec_ActiveCmd(),VK_GPU_PHASE_BLOOM);
 	if ( linearScene && VK_HDRScene_LinearActive() ) {
 		return VK_Post_DrawPreparedLinearOutput( viewDef, sceneTarget );
@@ -4835,7 +5070,24 @@ static bool VK_Post_DrawBloom( const viewDef_t *viewDef, idRenderTexture *sceneT
 	if ( fragModule == VK_NULL_HANDLE ) {
 		return false;
 	}
-	idImage *scene = VK_Post_CaptureScene( viewDef );
+	const bool loadReference = r_vkPostTargetLoadReference.GetBool();
+	const bool preserveSky = VK_Post_PreservesPortalSky( viewDef, sceneTarget );
+	const bool overwritesTarget = !preserveSky
+		&& VK_Post_ViewCoversTarget( viewDef, sceneTarget, sceneCubeFace );
+	idImage *scene = overwritesTarget ? VK_Post_TakeScene( viewDef, sceneTarget ) : NULL;
+	// Every way out before the draw puts a taken scene back.
+	struct takenScene_t {
+		idRenderTexture *	target;
+		idImage *			image;
+		~takenScene_t() {
+			if ( image != NULL ) {
+				(void)VK_Post_SwapScene( target, image );
+			}
+		}
+	} taken = { sceneTarget, scene };
+	if ( scene == NULL ) {
+		scene = VK_Post_CaptureScene( viewDef, loadReference );
+	}
 	if ( scene == NULL ) {
 		return false;
 	}
@@ -4855,9 +5107,10 @@ static bool VK_Post_DrawBloom( const viewDef_t *viewDef, idRenderTexture *sceneT
 				bloomImages[ level ] = vkPostScene.bloomImages[ bloomBank ][ level ][ 0 ];
 			}
 		}
-		if ( !VK_Exec_SetRenderTarget( sceneTarget, sceneCubeFace ) ) {
-			return false;
-		}
+	}
+	// Active for its pipeline formats; its scope opens once, for the composite.
+	if ( !VK_Exec_SetRenderTarget( sceneTarget, sceneCubeFace, true, !loadReference ) ) {
+		return false;
 	}
 
 	const bool lutRequested = r_hdrColorGradeLut.GetInteger() > 0 && r_hdrLutStrength.GetFloat() > 0.0001f;
@@ -4880,21 +5133,31 @@ static bool VK_Post_DrawBloom( const viewDef_t *viewDef, idRenderTexture *sceneT
 	const VkPipeline pipeline = VK_Exec_ExtraPipeline( VK_POST_BLOOM_COMPOSITE, vkPost.fullscreenVert,
 			fragModule, GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO,
 			VK_EXTRA_VERTEX_NONE, VK_EXTRA_PIPELINE_POST_COMPOSITE );
-	// The portal sky is an already composed backdrop. OpenGL preserves its
-	// far-depth pixels at scene presentation; do the equivalent here before
-	// authored post effects or game-owned presentation can consume this target.
-	bool preserveSky = false;
-	if ( sceneTarget != NULL && sceneTarget->GetDepthImage() != NULL ) {
-		preserveSky = vkPortalSkyOwner == viewDef;
-		for ( int i = 0; i < viewDef->numDrawSurfs && !preserveSky; ++i ) {
-			const drawSurf_t *surf = viewDef->drawSurfs[i];
-			preserveSky = surf != NULL && surf->material != NULL
-				&& ( surf->material->IsPortalSky() || surf->material->GetSort() == SS_PORTAL_SKY );
-		}
-	}
 	vkHDR.skyPreserved = preserveSky;
-	return VK_Post_DrawSceneRect( viewDef, pipeline, sets, 1 + VK_POST_BLOOM_MAX_LEVELS,
-		uniformOffset, preserveSky, auxSet );
+	// Give up the old scene only once nothing can refuse the draw any more.
+	bool ready = pipeline != VK_NULL_HANDLE && uniformOffset >= 0;
+	for ( int i = 0; i < 1 + VK_POST_BLOOM_MAX_LEVELS; i++ ) {
+		ready = ready && sets[ i ] != VK_NULL_HANDLE;
+	}
+	if ( ready && mayWait && overwritesTarget && VK_Post_ToneMapCanWait( sceneTarget )
+			&& VK_Exec_SetRenderTarget( sceneTarget, sceneCubeFace, true, true ) ) {
+		vkToneMap.target = sceneTarget;
+		vkToneMap.frame = backEnd.frameCount;
+		vkToneMap.uniformOffset = uniformOffset;
+		vkToneMap.auxSet = auxSet;
+		memcpy( vkToneMap.sets, sets, sizeof( vkToneMap.sets ) );
+		return true;
+	}
+	if ( !ready || !VK_Exec_SetRenderTarget( sceneTarget, sceneCubeFace, true, false, false, false, 1.0f, NULL, NULL,
+			overwritesTarget && !loadReference ) ) {
+		return false;
+	}
+	if ( !VK_Post_DrawSceneRect( viewDef, pipeline, sets, 1 + VK_POST_BLOOM_MAX_LEVELS,
+			uniformOffset, preserveSky, auxSet ) ) {
+		return false;
+	}
+	taken.image = NULL;
+	return true;
 }
 
 // ---- cel world ink (RB_STD_CelWorldOutline) ----
@@ -5461,9 +5724,13 @@ tone map, then the cel world ink. Called for every 3D view after the post-fog
 material passes; each pass gates itself on the main scene view. Returns true
 when anything drew, in which case the caller restores its viewport and
 treats _currentRender as stale.
+
+lastOfView says that the view draws nothing over the scene after them. The
+tone map may then wait for the resolve (r_vkDeferToneMapResolve), which leaves
+the scene target active without a rendering scope.
 ====================
 */
-static bool VK_Post_DrawSceneEffectsInView( const viewDef_t *viewDef ) {
+static bool VK_Post_DrawSceneEffectsInView( const viewDef_t *viewDef, bool lastOfView ) {
 	if ( viewDef == NULL || viewDef->viewEntitys == NULL || !VK_GuiExecutor_FrameIsOpen() ) {
 		return false;
 	}
@@ -5525,7 +5792,8 @@ static bool VK_Post_DrawSceneEffectsInView( const viewDef_t *viewDef ) {
 	bool toneMapped = false;
 	if ( bloomPass ) {
 		const bool linearScene = R_ModernGLExecutor_PBRLinearSceneActive();
-		const bool outputSubmitted = VK_Post_DrawBloom( viewDef, sceneTarget, linearScene );
+		const bool outputSubmitted = VK_Post_DrawBloom( viewDef, sceneTarget, linearScene,
+			lastOfView && !celInk && !VK_HDROutput_Active() );
 		if ( linearScene ) { VK_HDRScene_FinishOutput( outputSubmitted ); }
 		if ( outputSubmitted ) {
 			toneMapped = r_hdrToneMap.GetBool() && r_hdrDebugView.GetInteger() == 0;
@@ -5533,6 +5801,9 @@ static bool VK_Post_DrawSceneEffectsInView( const viewDef_t *viewDef ) {
 			VK_Post_LogFirstDraw( bloomLogged, "bloom/tone map", "" );
 		} else {
 			VK_Post_WarnOnce( bloomWarned, "r_bloom/r_hdrToneMap" );
+		}
+		if ( VK_PostProcess_ToneMapWaits( sceneTarget ) ) {
+			return drew;
 		}
 		if ( !VK_Exec_SetRenderTarget( sceneTarget, sceneCubeFace ) ) {
 			return drew;
@@ -5555,8 +5826,8 @@ static bool VK_Post_DrawSceneEffectsInView( const viewDef_t *viewDef ) {
 	return drew;
 }
 
-bool VK_PostProcess_DrawSceneEffects( const viewDef_t *viewDef ) {
-	const bool drew = VK_Post_DrawSceneEffectsInView( viewDef );
+bool VK_PostProcess_DrawSceneEffects( const viewDef_t *viewDef, bool lastOfView ) {
+	const bool drew = VK_Post_DrawSceneEffectsInView( viewDef, lastOfView );
 	// Every exit settles a linear scene. One that never reached its output
 	// pass (an early return above) reports "output" instead of staying active
 	// for the GUI and later views of the frame.

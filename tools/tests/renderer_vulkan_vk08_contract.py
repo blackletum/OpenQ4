@@ -403,27 +403,27 @@ int main() {{
         assert( Near( white, 203.0f, 0.01f ) && Near( peak, 1000.0f, 0.1f ) );
     }}
     g_display = {{ true, true, 3.0f, 4.0f, 6 }};
-    // 2b. The operating system's SDR brightness or the panel's headroom moving
+    // 2d. The operating system's SDR brightness or the panel's headroom moving
     // changes only the levels: they are read in place, and only the display's
     // HDR switch asks for another swapchain.
     vkCtx.hdrOutput = true;
-    g_display = {{ true, true, 2.0f, 5.0f, 5 }};
+    g_display = {{ true, true, 2.0f, 5.0f, 15 }};
     assert( !VK_Device_HDROutputChanged() );
-    assert( vkCtx.hdrDisplayGeneration == 5 );
+    assert( vkCtx.hdrDisplayGeneration == 15 );
     assert( Near( vkCtx.hdrDisplayWhiteNits, 160.0f ) && Near( vkCtx.hdrDisplayPeakNits, 800.0f ) );
-    g_display = {{ true, false, 1.0f, 1.0f, 6 }};
+    g_display = {{ true, false, 1.0f, 1.0f, 16 }};
     assert( VK_Device_HDROutputChanged() );
     // An HDR display whose request still presents SDR looks for a format again.
     vkCtx.hdrOutput = false;
-    g_display = {{ true, true, 3.0f, 4.0f, 7 }};
+    g_display = {{ true, true, 3.0f, 4.0f, 17 }};
     assert( VK_Device_HDROutputChanged() );
     assert( VK_Device_SelectHDROutput( present, false ) );
     // Waiting for a display whose HDR stays off: nothing to rebuild.
-    g_display = {{ true, false, 1.0f, 1.0f, 8 }};
+    g_display = {{ true, false, 1.0f, 1.0f, 18 }};
     assert( !VK_Device_SelectHDROutput( present, false ) );
-    g_display = {{ true, false, 1.0f, 1.0f, 9 }};
+    g_display = {{ true, false, 1.0f, 1.0f, 19 }};
     assert( !VK_Device_HDROutputChanged() );
-    g_display = {{ true, true, 3.0f, 4.0f, 10 }};
+    g_display = {{ true, true, 3.0f, 4.0f, 20 }};
     assert( VK_Device_HDROutputChanged() );
     assert( VK_Device_SelectHDROutput( present, false ) );
 

@@ -920,6 +920,8 @@ def run_python_tests(args: argparse.Namespace, root: Path, env: dict[str, str]) 
         root / "tools" / "tests" / "ui_legacy_inventory.py",
         root / "tools" / "tests" / "ui_window_state_safety.py",
         root / "tools" / "tests" / "validation_hardening.py",
+        root / "tools" / "tests" / "vk_interaction_variants.py",
+        root / "tools" / "tests" / "vk_post_chain.py",
         root / "tools" / "tests" / "vk_shader_header_pin.py",
         root / "tools" / "tests" / "vk_spirv_capability_contract.py",
         root / "tools" / "tests" / "vk_temporal_resolve_shader_pin.py",

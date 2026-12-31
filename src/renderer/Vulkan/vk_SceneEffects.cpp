@@ -12,7 +12,9 @@
 	  rimlight and silhouette outline;
 	- RB_STD_DrawCelOutlines: ink shells around cel-shaded models.
 
-	VK_GuiExecutor_Draw3DView calls VK_SceneEffects_DrawPreFog at that point.
+	VK_GuiExecutor_Draw3DView calls them at that point: the light grid through
+	VK_SceneEffects_DrawBakedLight, the other two, once all lighting is in, through
+	VK_SceneEffects_DrawReadabilityOverlays.
 	Each pass draws the surfaces again with the view's negative-height
 	viewport, against the depth and stencil the scene already filled, through
 	the interaction pipeline layout. The shaders are ports of the glprogs
@@ -1761,18 +1763,6 @@ static bool VK_SceneEffects_DrawCelOutlines( const viewDef_t *viewDef, drawSurf_
 	return submitted;
 }
 
-/*
-====================
-VK_SceneEffects_DrawPreFog
-
-RB_STD_DrawView's steps between the pre-fog material passes and the fog, in
-its order: light grid, player visibility effects,
-cel outline shells, over
-drawSurfs[0..processed), the surfaces sorted before SS_POST_PROCESS. Returns
-true when anything drew; the caller then restores its viewport and space
-tracking and treats _currentRender as stale.
-====================
-*/
 const char *VK_SceneEffects_HDRRejection( const viewDef_t *viewDef ) {
 	if ( r_useLightGrid.GetBool() && !r_skipDiffuse.GetBool() && viewDef->renderWorld != NULL
 			&& viewDef->renderWorld->AnyLightGridAvailable()
@@ -1794,15 +1784,23 @@ const char *VK_SceneEffects_HDRRejection( const viewDef_t *viewDef ) {
 	return NULL;
 }
 
-bool VK_SceneEffects_DrawPreFog( const viewDef_t *viewDef, int processed ) {
+/*
+====================
+VK_SceneEffects_DrawReadabilityOverlays
+
+RB_STD_DrawView's last steps before the reflections and the fog, in its order:
+player visibility effects, cel outline shells, over drawSurfs[0..processed), the
+surfaces sorted before SS_POST_PROCESS. They follow every light the opaque scene
+receives, or it would wash them out. Returns true when anything drew; the caller
+then restores its viewport and space tracking and treats _currentRender as stale.
+====================
+*/
+bool VK_SceneEffects_DrawReadabilityOverlays( const viewDef_t *viewDef, int processed ) {
 	if ( viewDef == NULL || viewDef->viewEntitys == NULL || !VK_GuiExecutor_FrameIsOpen() ) {
 		return false;
 	}
 	drawSurf_t **drawSurfs = (drawSurf_t **)viewDef->drawSurfs;
 	bool drew = false;
-	if ( VK_SceneEffects_DrawLightGrid( viewDef ) ) {
-		drew = true;
-	}
 	if ( VK_SceneEffects_DrawPlayerVisibility( viewDef, drawSurfs, processed ) ) {
 		drew = true;
 	}
@@ -1814,17 +1812,18 @@ bool VK_SceneEffects_DrawPreFog( const viewDef_t *viewDef, int processed ) {
 
 /*
 ====================
-VK_SceneEffects_DrawPathTracedPreFog
+VK_SceneEffects_DrawBakedLight
 
-A Path Traced view keeps the shipped light grid of a display-referred frame:
-classic adds it as baked bounce light, and the path tracer's own bounce,
-calibrated for maps without a grid, cannot stand in for it (RT-07, Rule 6).
-The floor and the readability overlays keep their Path Traced exclusion. A
+The light grid, first of these steps. A Path Traced view keeps the shipped grid
+of a display-referred frame: classic adds it as baked bounce light, and the
+path tracer's own bounce, calibrated for maps without a grid, cannot stand in
+for it (RT-07, Rule 6). The floor and the readability overlays keep their Path
+Traced exclusion. A
 linear HDR view composes the grid through its prepared baked receivers
 instead, so the grid pass declines there as it does for classic.
 ====================
 */
-bool VK_SceneEffects_DrawPathTracedPreFog( const viewDef_t *viewDef ) {
+bool VK_SceneEffects_DrawBakedLight( const viewDef_t *viewDef ) {
 	if ( viewDef == NULL || viewDef->viewEntitys == NULL || !VK_GuiExecutor_FrameIsOpen() ) {
 		return false;
 	}

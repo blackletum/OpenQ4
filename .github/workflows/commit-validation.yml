@@ -871,6 +871,8 @@ jobs:
             tools/tests/ui_cursor_state_safety.py \
             tools/tests/ui_window_state_safety.py \
             tools/tests/validation_hardening.py \
+            tools/tests/vk_interaction_variants.py \
+            tools/tests/vk_post_chain.py \
             tools/tests/vk_shader_header_pin.py \
             tools/tests/vk_spirv_capability_contract.py \
             tools/build/vulkan_material_sources.py \
@@ -1489,6 +1491,8 @@ jobs:
           python tools/tests/ui_cursor_state_safety.py
           python tools/tests/ui_window_state_safety.py
           python tools/tests/validation_hardening.py
+          python tools/tests/vk_interaction_variants.py
+          python tools/tests/vk_post_chain.py
           python tools/tests/vk_shader_header_pin.py
           python tools/tests/vk_spirv_capability_contract.py
           python tools/build/vulkan_material_sources.py --check

@@ -114,7 +114,7 @@ void				VK_Exec_ClearRenderTarget( bool clearColor, bool clearDepth, float depth
 bool				VK_Exec_CopyRender( idImage *image, int x, int y, int width, int height,
 							int cubeFace, bool copyDepth, bool resumeScope = true );
 bool				VK_Exec_ResolveRenderTargets( idRenderTexture *sourceRenderTexture,
-							idRenderTexture *destinationRenderTexture, bool resolveDepth );
+							idRenderTexture *destinationRenderTexture, bool resolveDepth, bool resumeScope = true );
 // _currentDepth for this view, captured once (backEnd.currentDepthCopied)
 bool				VK_Exec_CaptureViewDepth( const viewDef_t *viewDef );
 
@@ -225,6 +225,16 @@ void VK_PostProcess_ResetLinearCapture();
 bool VK_PostProcess_LinearScreenshot( const char *fileName );
 void				VK_PostProcess_ConsumeHDRSample( unsigned int generation, int frame, float logLuminance );
 bool				VK_PostProcess_HDRSceneRequested( void );
+// The tone map gives every sample of a multisampled scene one value, which
+// RC_RESOLVE_MSAA then only averages back. When that resolve is all that still
+// happens to the target, the tone map waits and draws into its destination.
+// Plan reads the commands after the view about to be drawn. Opening a target
+// that waits draws the tone map first (VK_Exec_BeginMainRendering).
+void				VK_PostProcess_PlanToneMapResolve( const emptyCommand_t *next );
+bool				VK_PostProcess_ToneMapWaits( const idRenderTexture *target );
+void				VK_PostProcess_DrawWaitingToneMap( bool visible );
+bool				VK_PostProcess_ResolveToneMap( idRenderTexture *source, idRenderTexture *destination );
+void				VK_PostProcess_FlushToneMap( void );
 // Called before any temporary scene scaling mutates the incoming viewport.
 void VK_PostProcess_BeginView( const viewDef_t *viewDef );
 // VK-09: kick GTAO/SSAO depth-pack, occlusion, and bilateral filter onto the

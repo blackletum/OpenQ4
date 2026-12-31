@@ -371,6 +371,10 @@ static bool VK_Image_GetFormatInfo( const idImageOpts &opts,
 			info.format = VK_FORMAT_R16G16B16A16_SFLOAT;
 			info.bytesPerBlock = 8;
 			break;
+		case FMT_R11G11B10F:
+			info.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+			info.bytesPerBlock = 4;
+			break;
 		case FMT_DEPTH:
 			info.format = VK_FORMAT_D32_SFLOAT;
 			info.bytesPerBlock = 4;
@@ -2549,6 +2553,34 @@ void idImage::SetTexParameters( void ) {
 		entry->sampler = sampler;
 		entry->generation = vkImageGenerationCounter.fetch_add( 1, std::memory_order_relaxed );
 	}
+}
+
+/*
+====================
+idImage::SwapStorage
+
+Descriptors, layouts and row order belong to the storage and follow it, so
+only the images' handles change hands. Render targets read the attachment
+views again at every bind.
+====================
+*/
+bool idImage::SwapStorage( idImage &other ) {
+	const vkImageEntry_t *a = VK_Image_GetEntry( texnum );
+	const vkImageEntry_t *b = VK_Image_GetEntry( other.texnum );
+	if ( a == NULL || b == NULL || a == b || opts.textureType != other.opts.textureType
+			|| opts.format != other.opts.format || opts.numLevels != other.opts.numLevels
+			|| a->format != b->format || a->usage != b->usage || a->samples != b->samples
+			|| a->width != b->width || a->height != b->height || a->depth != b->depth
+			|| a->numMips != b->numMips || a->numLayers != b->numLayers || a->viewType != b->viewType
+			|| a->droppedLevels != b->droppedLevels || a->sampler != b->sampler ) {
+		return false;
+	}
+	const unsigned int handle = texnum;
+	texnum = other.texnum;
+	other.texnum = handle;
+	storageGeneration++;
+	other.storageGeneration++;
+	return true;
 }
 
 /*

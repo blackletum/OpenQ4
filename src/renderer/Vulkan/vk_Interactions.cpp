@@ -122,6 +122,7 @@ static idCVar r_vkPBRBakedFailureAfter( "r_vkPBRBakedFailureAfter", "0", CVAR_RE
 #include "volk.h"
 
 #include "VulkanDevice.h"
+#include "VulkanInteractionVariant.h"
 #include "vk_ExecutorHooks.h"
 #include "vk_Image.h"
 #include "vk_PBRProbes.h"
@@ -184,6 +185,8 @@ VkPipeline VK_Exec_PointShadowInteractionPipeline( void );
 VkPipelineLayout VK_Exec_ShadowInteractionPipelineLayout( void );
 VkPipeline VK_Exec_PBRBlendInteractionPipeline( int shadowMode, bool bentNormals );
 VkPipeline VK_Exec_PointShadowSplitPipeline( bool blendLayer );
+int VK_Exec_InteractionVariantTarget( void );
+VkPipeline VK_Exec_InteractionVariant( int variantTarget, const vkInterVariant_t &variant );
 VkPipelineLayout VK_Exec_PBRBlendInteractionPipelineLayout( bool shadowed );
 VkPipeline VK_Exec_PBRBlendProbeEnvironmentPipeline( bool bentNormals );
 VkPipelineLayout VK_Exec_PBRBlendProbeEnvironmentPipelineLayout();
@@ -415,6 +418,8 @@ typedef struct vkInterPass_s {
 	VkPipeline			pipelinePointShadowed;	// point receiver (cube)
 	VkPipeline			pipelinePointSplit;		// the same beside a movers cube (r_shadowMapPointSplit)
 	VkPipelineLayout	layoutShadowed;
+	int					variantTarget;		// VK_Exec_InteractionVariantTarget, 0 = no variants
+	bool				variantBound;		// the last draw left a variant bound in the chain's place
 	VkDescriptorSet		shadowSetAtlas;		// the executor's atlas set (projected lights)
 	VkDescriptorSet		shadowSet;			// active light's set-7 set (atlas or cube)
 	int					shadowMode;			// 0 = unshadowed, 1 = projected, 2 = point
@@ -424,6 +429,8 @@ typedef struct vkInterPass_s {
 	vkPointShadowBlock_t cachedPointShadowBlock;	// light-constant point shadow params cached per light pass
 	vkShadowBlock_t		cachedProjectedShadowBlock;	// light-constant projected shadow params cached per light pass
 	int					cachedProjectedCascadeCount;
+	int					shadowVariantFeatures;	// what the cached block asks of a variant (VulkanInteractionVariant.h)
+	int					shadowVariantFilter;
 	bool				cachedShadowBlockValid;
 	int					shadowSliceOffset;	// ring offset of the current space's shadow block, -1 = unset
 	int					shadowLightCount;
@@ -490,6 +497,12 @@ static vkInterPass_t interPass;
 static VkPipeline VK_Inter_PointPipeline( const vkShadowPassState_t *passState ) {
 	return passState != NULL && passState->splitMovers
 		? interPass.pipelinePointSplit : interPass.pipelinePointShadowed;
+}
+
+static VkPipeline VK_Inter_ChainPipeline( void ) {
+	return interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
+		: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
+		: interPass.shadowMode == 1 ? interPass.pipelineShadowed : interPass.pipelineUnshadowed;
 }
 
 typedef struct vkInterParallelDraw_s {
@@ -3731,6 +3744,44 @@ bool VK_PBR_DrawTransparentStage( VkCommandBuffer cmd, const viewDef_t *viewDef,
 	return true;
 }
 
+/*
+====================
+VK_Inter_VariantPipeline
+
+The pipeline specialized for what a draw just wrote to its uniforms and push
+constants, or VK_NULL_HANDLE for the one that chooses by them. The debug modes
+and ray-traced shadows keep the latter.
+====================
+*/
+static VkPipeline VK_Inter_VariantPipeline( const vkInteractionBlock_t &block, const vkInteractionPush_t &push,
+		bool shadowDraw, bool blendPBR, bool contactShadows, bool skinSSS, bool decalSurface ) {
+	if ( interPass.variantTarget == 0 || push.d[ 0 ] > 1.5f || ( shadowDraw && interPass.shadowMode == 3 ) ) {
+		return VK_NULL_HANDLE;
+	}
+	vkInterVariant_t variant;
+	variant.nativePBR = push.d[ 0 ] > 0.5f;
+	variant.blendLayer = blendPBR;
+	variant.receiver = VK_INTER_RECEIVER_UNSHADOWED;
+	variant.shadowFilter = 0;
+	variant.features = ( contactShadows ? VK_INTER_FEATURE_CONTACT : 0 )
+		| ( skinSSS ? VK_INTER_FEATURE_SKIN : 0 )
+		| ( decalSurface ? VK_INTER_FEATURE_DECAL : 0 )
+		| ( block.celParams[ 0 ] > 0.5f ? VK_INTER_FEATURE_CEL : 0 )
+		| ( ( variant.nativePBR ? block.celParams[ 2 ] : push.c[ 2 ] ) > 0.5f ? VK_INTER_FEATURE_PARALLAX : 0 )
+		| ( !variant.nativePBR && push.c[ 3 ] > 0.5f ? VK_INTER_FEATURE_ENHANCED : 0 )
+		| ( push.a[ 2 ] > 0.5f ? VK_INTER_FEATURE_AMBIENT : 0 )
+		| ( block.flatDiffuseParams[ 0 ] > 0.0f ? VK_INTER_FEATURE_FLAT_DIFFUSE : 0 )
+		| ( block.localLightOrigin[ 3 ] > 0.5f ? VK_INTER_FEATURE_LIGHT_PROFILE : 0 )
+		| ( push.a[ 3 ] > 0.0f ? VK_INTER_FEATURE_COVERAGE : 0 );
+	if ( shadowDraw ) {
+		variant.receiver = interPass.shadowMode == 1 ? VK_INTER_RECEIVER_PROJECTED
+			: interPass.shadowPassState->splitMovers ? VK_INTER_RECEIVER_POINT_SPLIT : VK_INTER_RECEIVER_POINT;
+		variant.features |= interPass.shadowVariantFeatures;
+		variant.shadowFilter = interPass.shadowVariantFilter;
+	}
+	return VK_Exec_InteractionVariant( interPass.variantTarget, variant );
+}
+
 static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 									  bool parallax,
 									  float parallaxScale,
@@ -4011,6 +4062,12 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 	dynamicOffsets[ 1 ] = (uint32_t)fxOffset;
 	dynamicOffsets[ 2 ] = (uint32_t)interPass.shadowSliceOffset;
 
+	const VkPipeline variantPipeline = vkPBRTransparentView.preparing || rtShadowOverflowFallback ? VK_NULL_HANDLE
+		: VK_Inter_VariantPipeline( block, push, shadowDraw, blendPBR, drawContactShadows, drawSkinSSS, drawDecalSurface );
+	if ( blendPBR && variantPipeline != VK_NULL_HANDLE ) {
+		blendPipeline = variantPipeline;
+	}
+
 	// Native ordered transparency: record the admitted draw instead of adding
 	// it. The material walk composites the recorded lights through the authored
 	// source alpha, in that stage's own sort position.
@@ -4047,10 +4104,7 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 			item.dynamicOffsetCount = 2u;
 			item.isBlendPBR = false;
 		} else {
-			item.pipeline = interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
-					: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
-					: interPass.shadowMode == 1 ? interPass.pipelineShadowed
-					: interPass.pipelineUnshadowed;
+			item.pipeline = variantPipeline != VK_NULL_HANDLE ? variantPipeline : VK_Inter_ChainPipeline();
 			item.layout = layout;
 			item.setCount = setCount;
 			item.dynamicOffsetCount = shadowDraw ? 3u : 2u;
@@ -4107,10 +4161,7 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 		vkCmdDrawIndexed( interPass.cmd, VK_Device_DrawIndexCount( geo->numIndexes ), 1, 0, 0, 0 );
 		interPass.imageSetsValid = false;
 		VK_Exec_InvalidateStateCacheDescriptors();
-		VK_Exec_CmdBindPipeline( interPass.cmd,
-				interPass.shadowMode == 3 ? interPass.pipelineRTShadowed
-				: interPass.shadowMode == 2 ? VK_Inter_PointPipeline( interPass.shadowPassState )
-				: interPass.shadowMode == 1 ? interPass.pipelineShadowed : interPass.pipelineUnshadowed );
+		VK_Exec_CmdBindPipeline( interPass.cmd, VK_Inter_ChainPipeline() );
 	} else if ( rtShadowOverflowFallback ) {
 		// Fall back cleanly to the unshadowed interaction pipeline for this draw,
 		// then restore the RT-shadowed pipeline for subsequent draws in the chain.
@@ -4127,6 +4178,13 @@ static void VK_DrawSingleInteractionMode( const drawInteraction_t *din,
 		VK_Exec_InvalidateStateCacheDescriptors();
 		VK_Exec_CmdBindPipeline( interPass.cmd, interPass.pipelineRTShadowed );
 	} else {
+		if ( variantPipeline != VK_NULL_HANDLE ) {
+			VK_Exec_CmdBindPipeline( interPass.cmd, variantPipeline );
+			interPass.variantBound = true;
+		} else if ( interPass.variantBound ) {
+			VK_Exec_CmdBindPipeline( interPass.cmd, VK_Inter_ChainPipeline() );
+			interPass.variantBound = false;
+		}
 		// Sets 0-5 are pass/material-constant image sets. The direct interaction and
 		// direct shadow-interaction pipeline layouts share set layouts 0..6 and the
 		// 128B push range, so suffix rebinds leave sets 0..5 defined. Sets 6..7 carry
@@ -4442,6 +4500,12 @@ static void VK_Inter_PrepareShadowBlockTemplate( void ) {
 			memcpy( pointBlock.momentRect, passState->momentAtlas, sizeof( pointBlock.momentRect ) );
 			VK_Inter_MomentParams( pointBlock.momentParams, pointBlock.filterParams[ 0 ] );
 		}
+		const bool pointDebug = pointBlock.debugParams[ 0 ] > 0.5f;
+		interPass.shadowVariantFeatures = ( pointDebug ? VK_INTER_FEATURE_SHADOW_DEBUG : 0 )
+			| ( !passState->splitMovers && pointBlock.momentRect[ 2 ] > 0.0f ? VK_INTER_FEATURE_MOMENTS : 0 );
+		interPass.shadowVariantFilter = pointDebug ? 0
+			: VK_InterVariant_PointFilter( pointBlock.samplingParams[ 0 ] > 0.5f, (int)pointBlock.filterParams[ 2 ],
+				(int)pointBlock.filterParams[ 1 ], pointBlock.filterParams[ 0 ] );
 		interPass.cachedShadowBlockValid = true;
 		return;
 	}
@@ -4518,6 +4582,12 @@ static void VK_Inter_PrepareShadowBlockTemplate( void ) {
 		memcpy( block.momentAtlas, passState->momentAtlas, sizeof( block.momentAtlas ) );
 		VK_Inter_MomentParams( block.momentParams, filterSettings.filterRadius );
 	}
+	interPass.shadowVariantFeatures = ( block.debugParams[ 0 ] > 0.5f ? VK_INTER_FEATURE_SHADOW_DEBUG : 0 )
+		| ( block.momentAtlas[ 0 ] > 0.0f ? VK_INTER_FEATURE_MOMENTS : 0 )
+		| ( block.debugParams[ 2 ] != 0.0f || block.debugParams[ 3 ] != 0.0f ? VK_INTER_FEATURE_UNION : 0 )
+		| ( cascadeCount > 1 || projected.wholeLightCascade >= 0 ? VK_INTER_FEATURE_CASCADES : 0 );
+	interPass.shadowVariantFilter = VK_InterVariant_ProjectedFilter( filterSettings.filterMode,
+		filterSettings.filterTaps, (int)block.filterParams[ 3 ] );
 	interPass.cachedShadowBlockValid = true;
 }
 
@@ -6611,6 +6681,7 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 	interPass.shadowSliceOffset = -1;
 	interPass.zeroEffectsOffset = -1;
 	interPass.nativePBRDrawCount = vkPBRTransparentDrawCount;
+	interPass.variantTarget = VK_Exec_InteractionVariantTarget();
 
 	// Phase G1: the stencil volume pipeline serves every shadow-casting
 	// light the shadow-map path does not admit. Never create or use it for

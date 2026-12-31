@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 from types import ModuleType
 
+from vk_interaction_variants import as_uniforms
+
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_PATH = "tools/tests/renderer_vulkan_shadow_compatibility.py"
@@ -22,11 +24,15 @@ def read(relative_path: str) -> str:
     return (ROOT / relative_path).read_text(encoding="utf-8")
 
 
+def read_projected_receiver() -> str:
+    return as_uniforms(read("src/renderer/Vulkan/shaders/interaction_shadow.frag"))
+
+
 def read_point_receiver() -> str:
     """The ordinary point receiver: its source with the four lookup macros
     written out. The split variant (r_shadowMapPointSplit) defines them
     otherwise and is compiled to modules of its own."""
-    source = read("src/renderer/Vulkan/shaders/interaction_shadow_point.frag")
+    source = as_uniforms(read("src/renderer/Vulkan/shaders/interaction_shadow_point.frag"))
     _, _, rest = source.partition("#define POINT_SHADOW_TEXEL_BIAS gPointShadowTexelDepthBias\n#else\n")
     definitions = rest.partition("#endif\n")[0]
     expected = {
@@ -1905,7 +1911,7 @@ def validate_csm_atlas_and_receiver_contract() -> None:
     if "vViewDepth = max(" in gl_vertex_shader:
         raise AssertionError("OpenGL projected receiver view depth is clamped per vertex")
 
-    fragment_shader = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    fragment_shader = read_projected_receiver()
     coord_select = braced_body(
         fragment_shader,
         "vec4 ShadowCoordByIndex(",
@@ -2188,7 +2194,7 @@ def validate_shadow_descriptor_abi() -> None:
         "point cube resources require compare and raw samplers",
     )
 
-    projected_shader = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    projected_shader = read_projected_receiver()
     point_shader = read_point_receiver()
     for shader, sampler_type, raw_type, context in (
         (projected_shader, "sampler2DShadow", "sampler2D", "projected shadow receiver"),
@@ -2452,7 +2458,7 @@ def validate_shadow_filtering_contract() -> None:
         "shared projected and point runtime filter upload",
     )
 
-    projected = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    projected = read_projected_receiver()
     # FPS-08 hoists the receiver bias, the atlas size and the ownership-union
     # test out of the PCF loops: a tap takes its biased depth and both
     # hoisted values, and makes the same compare/raw selection.
@@ -3228,7 +3234,7 @@ def validate_projected_footprint_bias_contract() -> None:
             f"OpenGL projected tap o{tap_index} footprint bias",
         )
 
-    vulkan = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    vulkan = read_projected_receiver()
     validate_hoisted_tap_lengths(vulkan, "Vulkan projected receiver")
     vulkan_bias = braced_body(vulkan, "void ShadowBiases(", "Vulkan projected receiver bias")
     require_order(
@@ -7674,7 +7680,7 @@ def validate_shadow_debug_mode_contract() -> None:
     both receiver classes through the shadow ABI, the views run after
     sampling, and every debug branch is gated behind an explicit mode test.
     """
-    projected = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    projected = read_projected_receiver()
     point = read_point_receiver()
     interactions = read("src/renderer/Vulkan/vk_Interactions.cpp")
     shadow_map = read("src/renderer/Vulkan/vk_ShadowMap.cpp")
@@ -9161,7 +9167,7 @@ def validate_translucent_moment_contract() -> None:
                     "GL moment layout")
     resolve = read("src/renderer/Vulkan/shaders/shadow_moment_resolve.glsl")
     require_compact(resolve, "return exp(-min(tau * max(params.x, 0.0), 16.0));", "GL moment resolve")
-    projected = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    projected = read_projected_receiver()
     point = read_point_receiver()
     require(projected, "layout(set = 7, binding = 5) uniform sampler2D shadowMomentMapB;", "projected moments")
     require_order(projected, ("translucentVis = SampleTranslucentShadow();", "light *= directVis * translucentVis;"),
@@ -9463,7 +9469,7 @@ def validate_point_cache_parity_and_receiver_cost_contract() -> None:
     gl_point = read("content/baseoq4/pak0/glprogs/shadow_point_interaction.fs")
     gl_projected = read("content/baseoq4/pak0/glprogs/shadow_interaction.fs")
     vk_point = read_point_receiver()
-    vk_projected = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    vk_projected = read_projected_receiver()
     require_order(
         gl_point,
         (
@@ -11014,7 +11020,7 @@ def validate_sun_penumbra_contract() -> None:
         "block.pcssParams[ 3 ] = VK_Inter_PcssFlagAndSun( mapPass.projected.receiverPlaneBias, mapPass.projected.filter.sunPenumbraTan );",
         "Vulkan domain block upload",
     )
-    vulkan = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    vulkan = read_projected_receiver()
     require_order(
         braced_body(vulkan, "float ShadowSunTan(", "Vulkan sun tangent"),
         ("return shadow.pcssParams.w - (shadow.pcssParams.w > 0.5 ? 1.0 : 0.0);",),
@@ -12620,7 +12626,7 @@ def validate_adaptive_resolution_and_vram_budget_contract() -> None:
     vk_inter = read("src/renderer/Vulkan/vk_Interactions.cpp")
     gl_proj = read("content/baseoq4/pak0/glprogs/shadow_interaction.fs")
     gl_point = read("content/baseoq4/pak0/glprogs/shadow_point_interaction.fs")
-    vk_proj = read("src/renderer/Vulkan/shaders/interaction_shadow.frag")
+    vk_proj = read_projected_receiver()
     vk_point = read_point_receiver()
 
     for cvar in (

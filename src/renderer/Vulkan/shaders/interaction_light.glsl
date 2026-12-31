@@ -1,8 +1,9 @@
 // The falloff and projection of the light an interaction shader draws.
 #include "light_profile.glsl"
+#include "interaction_variant.glsl"
 
 vec3 InteractionLightAttenuation() {
-    if (inter.localLightOrigin.w > 0.5) {
+    if (INTER_HAS(INTER_LIGHT_PROFILE, inter.localLightOrigin.w > 0.5)) {
         vec3 box = 2.0 * vec3(vLightProjectionTexCoord.xy / vLightProjectionTexCoord.w,
             vLightFalloffTexCoord.x) - 1.0;
         float radius = length(box);

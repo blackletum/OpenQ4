@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Bloom pyramid downsample. A port of
 // content/baseoq4/pak0/glprogs/bloom_downsample.fs (RB_STD_Bloom).
@@ -6,13 +7,15 @@
 layout(set = 0, binding = 0) uniform sampler2D Scene;
 
 layout(std140, set = 6, binding = 0) uniform BloomDownsampleBlock {
-    vec4 params;			// xy: invTexSize
+    vec4 params;			// xy: invTexSize, z: exact 2x, w: packed target
 } block;
 
 #define invTexSize			block.params.xy
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
+
+#include "bloom_stored.glsl"
 
 vec3 FilteredScene( vec2 uv ) {
 	vec2 texel = invTexSize;
@@ -43,5 +46,5 @@ vec3 FilteredScene( vec2 uv ) {
 }
 
 void main() {
-	outColor = vec4( max( FilteredScene( fragUV ), vec3( 0.0 ) ), 1.0 );
+	outColor = vec4( BloomStored( max( FilteredScene( fragUV ), vec3( 0.0 ) ), block.params.w ), 1.0 );
 }

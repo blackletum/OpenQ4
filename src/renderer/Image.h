@@ -386,6 +386,11 @@ public:
 	// to RGBA8 instead (OpenGL only), to check a CPU decode against.
 	bool		ReadLevelBytes( int level, idList<byte> &bytes, bool decodeRGBA8 = false );
 	uint64_t	GetStorageGeneration() const { return storageGeneration; }
+#if defined( OPENQ4_RENDERER_VK_MODULE )
+	// Gives each image the other's texels by exchanging their storage. Refused,
+	// with nothing changed, unless the two are the same in every other respect.
+	bool		SwapStorage( idImage &other );
+#endif
 
 	// _policyName is the logical image name the downsize policy is classified
 	// against. It differs from _name whenever a dds/ replacement supplies the

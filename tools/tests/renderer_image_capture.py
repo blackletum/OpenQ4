@@ -23,7 +23,9 @@ CUBE_FACES = ('px', 'nx', 'py', 'ny', 'pz', 'nz')
 
 def configure(manifest, samples):
     reference = smaa.configure(manifest, samples)
-    base = reference['smaa-material0-hdr0-aa4']['settings']
+    # The last SMAA pass otherwise draws to the window and leaves the edges in
+    # _postProcessAlbedo0, which this test saves as the finished picture.
+    base = {**reference['smaa-material0-hdr0-aa4']['settings'], 'g_renderDirectPostAA': '0'}
     pbr = {'r_pbrMaterials': '1', 'r_rendererModernSubmit': '1', 'r_pbrDebug': '6'}
     setup = next(iter(reference.values()))['commands']
     profile = {}
@@ -36,7 +38,7 @@ def configure(manifest, samples):
     invalid = [
         'screenshot image _image_capture_missing "screenshots/image-denied-missing.tga"',
         'screenshot image _forwardRenderAlbedo "screenshots/image-denied-msaa.tga"',
-        'screenshot image _postProcessDepth2 "screenshots/image-denied-depth.tga"',
+        'screenshot image _forwardRenderResolvedDepth "screenshots/image-denied-depth.tga"',
         'screenshot image _postProcessAlbedo2 "screenshots/../image-denied-parent.tga"',
         'screenshot image _postProcessAlbedo2 "screenshots/image-denied-format.pfm"',
         'screenshot image _postProcessAlbedo2 "image-denied-prefix.tga"',

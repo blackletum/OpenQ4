@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import renderer_gameplay_benchmark as gameplay
+from vk_interaction_variants import as_uniforms
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1050,7 +1051,7 @@ def test_vulkan_pbr_support_stays_narrow_and_fail_closed() -> None:
         "src/renderer/Vulkan/shaders/interaction_shadow.frag",
         "src/renderer/Vulkan/shaders/interaction_shadow_point.frag",
     ):
-        shader = read(ROOT / relative_path)
+        shader = as_uniforms(read(ROOT / relative_path))
         for token in (
             "EvaluatePBRDirect",
             "PBRDirectNormal(bumpTexCoord)",
@@ -1069,7 +1070,7 @@ def test_vulkan_pbr_support_stays_narrow_and_fail_closed() -> None:
     for token in ("PBRFilteredRoughness(roughness", "dFdx(objectNormal)", "dFdy(objectNormal)",
                   "SafeNormalize(vPBRTangent0) * localNormal.x", "SafeNormalize(vPBRNormal) * localNormal.z",
                   # ordered transparency reads its coverage from the albedo alpha
-                  "float PBRTransparentAlpha(vec2 albedoTexCoord)", "if (pc.a.w <= 0.0)"):
+                  "float PBRTransparentAlpha(vec2 albedoTexCoord)", "if (!INTER_HAS(INTER_COVERAGE, pc.a.w > 0.0))"):
         require(shared, token, "native final-normal specular filtering")
     if shared.index("dFdx(objectNormal)") > shared.index("if (ndotl <= 0.0"):
         raise AssertionError("native normal derivatives must precede per-fragment light rejection")
