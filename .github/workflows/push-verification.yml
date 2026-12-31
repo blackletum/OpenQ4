@@ -912,6 +912,8 @@ jobs:
             tools/tests/renderer_vulkan_state_cache.py \
             tools/tests/renderer_vulkan_vk07_contract.py \
             tools/tests/renderer_vulkan_vk08_contract.py \
+            tools/tests/renderer_image_residency_runtime.py \
+            tools/tests/renderer_vulkan_parallel_record_bench.py \
             tools/tests/renderer_vulkan_vk09_parity.py \
             tools/tests/user_storage_phase1.py \
             tools/tests/user_storage_phase2.py \

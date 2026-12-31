@@ -877,6 +877,8 @@ def run_python_tests(args: argparse.Namespace, root: Path, env: dict[str, str]) 
         root / "tools" / "tests" / "renderer_pbr_probe_prefilter_contract.py",
         root / "tools" / "tests" / "renderer_texture_filter.py",
         root / "tools" / "tests" / "renderer_vulkan_async_volumetrics.py",
+        root / "tools" / "tests" / "renderer_vulkan_clustered_lighting.py",
+        root / "tools" / "tests" / "renderer_vulkan_frame_pacing.py",
         root / "tools" / "tests" / "renderer_vulkan_decal_compatibility.py",
         root / "tools" / "tests" / "renderer_vulkan_gui_residency.py",
         root / "tools" / "tests" / "renderer_image_demand_load.py",

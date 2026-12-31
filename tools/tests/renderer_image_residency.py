@@ -10,6 +10,7 @@ from filesystem_case_segments import function_body
 
 ROOT = Path(__file__).resolve().parents[2]
 SUPPORT = r'''
+#include <cstring>
 #include <cassert>
 #include <cstdio>
 #include <map>
