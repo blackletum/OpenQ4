@@ -2,6 +2,7 @@
 #include "src/renderer/Vulkan/VulkanPipelineRecipes.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"line %d: %s\n",__LINE__,#x); std::exit(1); } } while (0)
 
 static vkPipelineRecipe_t Recipe(int n) {
