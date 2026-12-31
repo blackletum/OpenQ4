@@ -120,6 +120,11 @@ def validate_commit_workflow() -> None:
     require(source, '--basepath ""', "commit validation assetless base path")
     require(source, "--skip-official-pak-validation", "commit validation assetless package policy")
     require(source, '--output-dir "${output_dir}"', "commit validation sanitizer report output")
+    # The Vulkan renderer frees and rebuilds its objects on restart and recovery.
+    require(source, "Run sanitizer Vulkan renderer", "commit validation sanitizer Vulkan runtime")
+    require(source, "--cases renderer-vk-clear-startup,renderer-vk-probe-source-lifecycle,renderer-vk-present-resize,renderer-vk-present-recovery,renderer-vk-resources-recovery",
+            "commit validation sanitizer Vulkan cases")
+    require(source, "--output-dir .tmp/renderer-validation/sanitizer/vulkan", "commit validation sanitizer Vulkan report")
     require(source, "commit-linux-sanitizer-build-logs", "commit validation sanitizer artifact")
     require(source, ".tmp/validation/linux-sanitizer-builddir/meson-logs", "commit validation sanitizer logs")
     require(source, ".tmp/validation/linux-sanitizer-builddir/openq4_game_sources.json", "commit validation sanitizer source inventory")
@@ -135,7 +140,10 @@ def validate_commit_workflow() -> None:
         "libwayland-dev",
         "libx11-dev",
         "libxxf86vm-dev",
+        "mesa-vulkan-drivers",
+        "vulkan-validationlayers",
         "weston",
+        "xvfb",
     ):
         require(source, dependency, "commit validation sanitizer dependencies")
 

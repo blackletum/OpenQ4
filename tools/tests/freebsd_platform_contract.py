@@ -77,6 +77,16 @@ def main() -> None:
         "tools/validation/openq4_validate.py",
         "tools/tests/freebsd_platform_contract.py",
         "tools/tests/linux_dedicated_server_smoke.py",
+        # The Vulkan module runs on Mesa's software driver under a virtual X server.
+        "mesa-dri",
+        "vulkan-validation-layers",
+        "xorg-vfbserver",
+        "Xvfb :99",
+        "set -- /usr/local/share/vulkan/icd.d/lvp_icd*.json",
+        "test $# -eq 1",
+        "SDL_VIDEO_DRIVER=x11",
+        'VK_DRIVER_FILES="$1"',
+        "--cases vulkan-software",
     ):
         require(workflow, token, ".github/workflows/freebsd-build.yml FreeBSD CI verification")
 

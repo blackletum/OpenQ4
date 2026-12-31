@@ -143,6 +143,7 @@ struct Context {
     int frameSlot=0,recordingSlot=0,swapInterval=1;
     bool strictSwapInterval=false; int strictSwapIntervalValue=0,strictSwapIntervalCvar=0;
     bool strictVrrCvar=false;
+    uint64_t imagesAcquired=0,imagesPresented=0;
 } vkCtx;
 static constexpr size_t VK_VERTEX_RING_BYTES = 96u * 1024u * 1024u;
 // production ring ceilings: an index ring never grows past VK_INDEX_RING_BYTES
@@ -401,12 +402,14 @@ int main(){
     reset();auto baseline=snapshot();open();assert(VK_GuiExecutor_SubmitFrame(true));s=snapshot();
     assert(s.submittedSequence==baseline.submittedSequence+1 && s.presentedSequence==baseline.presentedSequence+1 && s.outcome==RDP_PRESENTED);
     assert(submittedWaits==1 && submittedSignals==1 && presentCalls==1);
+    assert(vkCtx.imagesAcquired==1 && vkCtx.imagesPresented==1);
     // Capture-only submission consumes acquisition once; a resumed composition
     // submits without a second acquisition wait and presents exactly once.
     reset();baseline=snapshot();open();assert(VK_GuiExecutor_SubmitFrame(false));
     s=snapshot();assert(s.submittedSequence==baseline.submittedSequence+1 && s.presentedSequence==baseline.presentedSequence && presentCalls==0 && submittedSignals==0);
     vkExec.frameOpen=true;assert(VK_GuiExecutor_SubmitFrame(true));
     assert(submittedWaits==0 && submittedSignals==1 && snapshot().presentedSequence==baseline.presentedSequence+1);
+    assert(vkCtx.imagesAcquired==1 && vkCtx.imagesPresented==1);
     // Neither OOM nor device loss may synthesize success or reuse a slot.
     for(VkResult failure:{VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_OUT_OF_DEVICE_MEMORY,VK_ERROR_DEVICE_LOST}){
         reset();baseline=snapshot();open();queueResult=failure;
@@ -417,6 +420,7 @@ int main(){
     reset();baseline=snapshot();open();presentResult=VK_ERROR_OUT_OF_HOST_MEMORY;
     assert(!VK_GuiExecutor_SubmitFrame(true));s=snapshot();
     assert(s.submittedSequence==baseline.submittedSequence+1 && s.presentedSequence==baseline.presentedSequence && s.outcome==RDP_PRESENT_FAILED);stopped();
+    assert(vkCtx.imagesAcquired==1 && vkCtx.imagesPresented==0);
     // The frame was submitted whatever the presentation engine reports, so
     // submission succeeds; only the image's display is lost. A partial
     // vid_restart must not escalate that into a full device restart.
@@ -495,6 +499,8 @@ int main(){
     s=snapshot();assert(s.presentedSequence==baseline.presentedSequence && presentCalls==0 && submittedSignals==0);
     vkExec.frameOpen=true;assert(VK_GuiExecutor_SubmitFrame(true));
     assert(snapshot().presentedSequence==baseline.presentedSequence+1 && presentCalls==0 && submittedWaits==0);
+    // The engine counts it as presented; the counters of the window do not.
+    assert(vkCtx.imagesAcquired==0 && vkCtx.imagesPresented==0);
     // A displayed window's frame reads the acquired swapchain image. The
     // withheld-image drill runs before acquisition and stops the frame when
     // returning its images fails.

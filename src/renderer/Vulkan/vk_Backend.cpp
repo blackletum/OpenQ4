@@ -1692,11 +1692,6 @@ void RB_ModernShadowMapInvalidateLight( int ) {}
 void RB_ModernShadowMapForgetWorld( const idRenderWorldLocal * ) {}
 void RB_ModernShadowMapsShutdown() {}
 
-bool RB_ShadowMapArb2ReceiverFallbackSelfTest( void ) {
-	// no ARB2 receiver path exists under the Vulkan backend yet
-	return true;
-}
-
 // --- GL debug scope/labels (KHR_debug; no Vulkan analog wired yet) ---
 idGLDebugScope::idGLDebugScope( const char *name, unsigned int id ) {
 	(void)name; (void)id;
@@ -2185,7 +2180,9 @@ void R_RendererVulkanClusteredInfo_f( const idCmdArgs &args ) {
 	VK_Clustered_PrintInfo( reset );
 }
 
+// The graph resource pool is OpenGL's; an empty answer would look like an empty graph.
 void R_RenderGraphResources_DumpLatest( void ) {
+	common->Printf( "Render-graph resources: the resource pool belongs to the OpenGL renderer; on Vulkan use rendererVulkanMemoryInfo for memory, images and pipelines, and rendererRenderGraphSelfTest for the frame graph\n" );
 }
 
 // upload ring (Vulkan staging ring from Phase D)
@@ -2304,5 +2301,6 @@ VK_GL_SELFTEST_STUB( RendererPassOwnership_RunSelfTest )
 VK_GL_SELFTEST_STUB( RendererRenderGraphResource_RunSelfTest )
 VK_GL_SELFTEST_STUB( RendererUpload_RunSelfTest )
 VK_GL_SELFTEST_STUB( RendererVisiblePath_RunSelfTest )
+VK_GL_SELFTEST_STUB( RB_ShadowMapArb2ReceiverFallbackSelfTest )
 
 #endif /* OPENQ4_RENDERER_VK_MODULE */

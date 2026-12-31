@@ -170,15 +170,27 @@ def validate_loader_agreement() -> None:
     # The engine creates the surface through SDL and the module creates the
     # instance through volk. If they resolve different Vulkan libraries the
     # VkInstance is handed across two images, which is undefined. They agree
-    # because both consult SDL_VULKAN_LIBRARY first, then the bundled dylib at
-    # the same app-bundle and two loose-package paths, then the system loader.
+    # because both consult SDL_VULKAN_LIBRARY first (on every platform), then the
+    # bundled dylib at the same app-bundle and two loose-package paths, then the
+    # system loader.
     device = read("src/renderer/Vulkan/VulkanDevice.cpp")
     loader = function_body(device, "bool VK_Device_InitLoader( void ) {")
-    require(loader, 'getenv( "SDL_VULKAN_LIBRARY" )', "module honors the SDL Vulkan library pin")
+    # The pin counts on every platform, before the macOS steps, and SDL never
+    # looks past a library named that way, so neither may the module.
+    pinned = "if ( VK_Device_PinnedLoader( pinned ) ) {"
+    require(loader, pinned, "module honors the SDL Vulkan library pin")
+    if loader.index(pinned) > loader.index("#if defined( MACOS_X )"):
+        raise AssertionError("the SDL Vulkan library pin must not depend on the platform")
+    refusal = loader[loader.index(pinned):loader.index("#if defined( MACOS_X )")]
+    require(refusal, "return false;", "a pinned library that cannot be loaded ends the Vulkan start")
+    require(device, 'getenv( "SDL_VULKAN_LIBRARY" )', "POSIX module reads the SDL Vulkan library pin")
+    require(device, 'GetEnvironmentVariableW( L"SDL_VULKAN_LIBRARY"', "Windows module reads the SDL Vulkan library pin")
+    require(device, "HMODULE handle = LoadLibraryW( path );", "Windows module opens the pin the way SDL does")
     require(loader, '"/../Frameworks/libMoltenVK.dylib"', "module bundle-relative MoltenVK path")
     require(loader, '"/Frameworks/libMoltenVK.dylib"', "module loose Frameworks MoltenVK path")
     require(loader, '"/libMoltenVK.dylib"', "module adjacent MoltenVK path")
-    require(loader, "return volkInitialize() == VK_SUCCESS;", "module falls back to the system Vulkan loader")
+    require(loader, "return volkInitialize() == VK_SUCCESS && VK_Device_ReportLoader();",
+            "module falls back to the system Vulkan loader and names it")
     require(device, "volkInitializeCustom( getInstanceProcAddr );", "module adopts the resolved loader through volk")
 
     # The engine runs the bring-up probe before it activates the module and

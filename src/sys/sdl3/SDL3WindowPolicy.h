@@ -76,6 +76,21 @@ inline bool ShouldApplyFullscreenOnlyWhileHidden( VideoDriverKind driver ) noexc
 	return driver == VideoDriverKind::UIKit;
 }
 
+// SDL 3.4 reads no HDR state on X11: its window property stays false whatever
+// the display does, which is "unknown" and not "off".
+inline bool ReportsDisplayHDR( VideoDriverKind driver ) noexcept {
+	return driver != VideoDriverKind::X11;
+}
+
+// SDR white in scRGB units (1.0 = 80 nits), from what SDL reports. On Windows
+// that is the system's setting. SDL's Wayland backend writes 1.0 without having
+// asked, while the headroom beside it is measured from the reference white of the
+// compositor's HDR space, 203 nits (ITU-R BT.2408). A compositor maps 203 nits
+// of both HDR10 and scRGB content to its SDR white, so that is the level here.
+inline float DisplayWhiteLevel( VideoDriverKind driver, bool hdrEnabled, float reported ) noexcept {
+	return driver == VideoDriverKind::Wayland && hdrEnabled && reported == 1.0f ? 203.0f / 80.0f : reported;
+}
+
 } // namespace openq4::sdl3
 
 #endif /* !__SDL3_WINDOW_POLICY_H__ */

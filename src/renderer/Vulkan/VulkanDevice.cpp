@@ -42,7 +42,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#if defined( MACOS_X )
+#if !defined( _WIN32 )
 #include <dlfcn.h>
 #endif
 #include "volk.h"
@@ -50,6 +50,7 @@
 
 #include "VulkanDevice.h"
 #include "VulkanDiagnosticTelemetry.h"
+#include "VulkanPlatformPolicy.h"
 #include "vk_ExecutorHooks.h"
 #include "../RendererMetrics.h"
 #include "../RendererModule.h"
@@ -1024,6 +1025,45 @@ static bool VK_Device_WantDebugUtils( bool wantValidation ) {
 	return false;
 }
 
+// The settings r_vkValidation 2 and 3 chain to instance creation. The structures
+// point into each other, so they must outlive the vkCreateInstance call.
+typedef struct vkValidationRequest_s {
+	VkBool32						on;
+	VkLayerSettingEXT				settings[ 2 ];
+	VkLayerSettingsCreateInfoEXT	settingsInfo;
+	VkValidationFeatureEnableEXT	sync;
+	VkValidationFeaturesEXT			features;
+} vkValidationRequest_t;
+
+static const void *VK_Device_FillValidationRequest( const vkValidationPlan_t &plan, const char *layer, vkValidationRequest_t &request ) {
+	memset( &request, 0, sizeof( request ) );
+	if ( plan.route == VK_VALIDATION_ROUTE_SETTINGS ) {
+		static const char *const names[] = { "validate_sync", "thread_safety" };
+		const bool wanted[] = { plan.sync == VK_VALIDATION_CHECK_ON, plan.threads == VK_VALIDATION_CHECK_ON };
+		request.on = VK_TRUE;
+		request.settingsInfo.sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT;
+		request.settingsInfo.pSettings = request.settings;
+		for ( int i = 0; i < 2; i++ ) {
+			if ( !wanted[ i ] ) { continue; }
+			VkLayerSettingEXT &setting = request.settings[ request.settingsInfo.settingCount++ ];
+			setting.pLayerName = layer;
+			setting.pSettingName = names[ i ];
+			setting.type = VK_LAYER_SETTING_TYPE_BOOL32_EXT;
+			setting.valueCount = 1;
+			setting.pValues = &request.on;
+		}
+		return &request.settingsInfo;
+	}
+	if ( plan.route == VK_VALIDATION_ROUTE_FEATURES ) {
+		request.sync = VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+		request.features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+		request.features.enabledValidationFeatureCount = 1;
+		request.features.pEnabledValidationFeatures = &request.sync;
+		return &request.features;
+	}
+	return NULL;
+}
+
 // Multisampled image attachments use GL window coordinates and a positive
 // viewport height. Keep the standard sample indices in that same convention;
 // barriers and depth resolves use these exact locations as well.
@@ -1135,8 +1175,8 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL VK_DebugMessengerCallback(
 ====================
 VK_Device_InitLoader
 
-volk resolves the loader itself on Windows and Linux. On macOS its Apple branch
-dlopens bare leaf names (libvulkan.dylib, libMoltenVK.dylib, ...), which dyld
+volk resolves the loader by its system name on Windows, Linux and FreeBSD. On
+macOS its Apple branch dlopens bare leaf names (libvulkan.dylib, libMoltenVK.dylib, ...), which dyld
 resolves against DYLD paths and /usr/local/lib but never against the app
 bundle -- so a MoltenVK shipped in openQ4.app/Contents/Frameworks is invisible
 to it, while SDL binds that same bundled copy because its own search list starts
@@ -1146,13 +1186,16 @@ The engine creates the surface through SDL and the module creates the instance
 through volk, so the two MUST resolve to the same image; two libraries behind
 one VkInstance is undefined behavior. This mirrors SDL's precedence exactly:
 
-  1. SDL_VULKAN_LIBRARY (the environment backing of SDL_HINT_VULKAN_LIBRARY)
-  2. the bundled MoltenVK in an app bundle, a loose Frameworks directory,
-     then beside the executable
+  1. SDL_VULKAN_LIBRARY (the environment backing of SDL_HINT_VULKAN_LIBRARY),
+     on every platform
+  2. macOS: the bundled MoltenVK in an app bundle, a loose Frameworks
+     directory, then beside the executable
   3. whatever volk finds on its own (a system Vulkan loader)
 
 so every case lands on one library. Developers who want validation layers point
-SDL_VULKAN_LIBRARY at an SDK loader and both halves follow.
+SDL_VULKAN_LIBRARY at an SDK loader and both halves follow. SDL never looks past
+a library named that way, so one that cannot be loaded ends the Vulkan start here
+and names itself, instead of failing later at the surface.
 
 The bring-up probe resolves its library through this function too, because the
 engine runs that probe to decide whether to activate this module at all; a probe
@@ -1160,7 +1203,40 @@ that looked only where volk looks would find no MoltenVK inside the app bundle
 and send every packaged Mac back to OpenGL.
 ====================
 */
-#if defined( MACOS_X )
+#if defined( _WIN32 )
+// SDL reads the variable as UTF-16 and opens the library the same way, so a
+// path outside the ANSI code page has to survive here too.
+static bool VK_Device_PinnedLoader( std::wstring &path ) {
+	const DWORD length = GetEnvironmentVariableW( L"SDL_VULKAN_LIBRARY", NULL, 0 );
+	if ( length <= 1 ) {
+		return false;
+	}
+	path.resize( length );
+	path.resize( GetEnvironmentVariableW( L"SDL_VULKAN_LIBRARY", &path[ 0 ], length ) );
+	return !path.empty() && path.size() < length;
+}
+
+static bool VK_Device_AdoptLoaderAt( const wchar_t *path ) {
+	HMODULE handle = LoadLibraryW( path );
+	if ( handle == NULL ) {
+		return false;
+	}
+	PFN_vkGetInstanceProcAddr getInstanceProcAddr =
+			(PFN_vkGetInstanceProcAddr)(void ( * )( void ))GetProcAddress( handle, "vkGetInstanceProcAddr" );
+	if ( getInstanceProcAddr == NULL ) {
+		FreeLibrary( handle );
+		return false;
+	}
+	volkInitializeCustom( getInstanceProcAddr );
+	return true;
+}
+#else
+static bool VK_Device_PinnedLoader( std::string &path ) {
+	const char *pinned = getenv( "SDL_VULKAN_LIBRARY" );
+	path = pinned != NULL ? pinned : "";
+	return !path.empty();
+}
+
 static bool VK_Device_AdoptLoaderAt( const char *path ) {
 	void *handle = dlopen( path, RTLD_NOW | RTLD_LOCAL );
 	if ( handle == NULL ) {
@@ -1173,18 +1249,47 @@ static bool VK_Device_AdoptLoaderAt( const char *path ) {
 		return false;
 	}
 	volkInitializeCustom( getInstanceProcAddr );
-	common->Printf( "Vulkan: loader %s\n", path );
 	return true;
 }
 #endif
 
+// Names the file the entry point really lives in, not the name asked for.
+static bool VK_Device_ReportLoader( void ) {
+	const char *file = NULL;
+#if defined( _WIN32 )
+	char path[ MAX_PATH ];
+	HMODULE module = NULL;
+	if ( GetModuleHandleExA( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			(LPCSTR)(void ( * )( void ))vkGetInstanceProcAddr, &module )
+			&& GetModuleFileNameA( module, path, sizeof( path ) ) > 0 ) {
+		path[ sizeof( path ) - 1 ] = '\0';
+		file = path;
+	}
+#else
+	Dl_info info;
+	if ( dladdr( (void *)vkGetInstanceProcAddr, &info ) != 0 ) {
+		file = info.dli_fname;
+	}
+#endif
+	common->Printf( "Vulkan: loader %s\n", file != NULL ? file : "at an unnamed address" );
+	return true;
+}
+
 bool VK_Device_InitLoader( void ) {
-#if defined( MACOS_X )
-	const char *pinned = getenv( "SDL_VULKAN_LIBRARY" );
-	if ( pinned != NULL && pinned[ 0 ] != '\0' && VK_Device_AdoptLoaderAt( pinned ) ) {
-		return true;
+#if defined( _WIN32 )
+	std::wstring pinned;
+#else
+	std::string pinned;
+#endif
+	if ( VK_Device_PinnedLoader( pinned ) ) {
+		if ( VK_Device_AdoptLoaderAt( pinned.c_str() ) ) {
+			return VK_Device_ReportLoader();
+		}
+		common->Warning( "Vulkan: the library SDL_VULKAN_LIBRARY names cannot be loaded; correct or unset the variable" );
+		return false;
 	}
 
+#if defined( MACOS_X )
 	idStr exeDir = Sys_EXEPath();
 	exeDir.StripFilename();
 
@@ -1192,18 +1297,18 @@ bool VK_Device_InitLoader( void ) {
 	// either supported loose package layout: Frameworks/ or executable-adjacent.
 	const idStr bundled = exeDir + "/../Frameworks/libMoltenVK.dylib";
 	if ( VK_Device_AdoptLoaderAt( bundled.c_str() ) ) {
-		return true;
+		return VK_Device_ReportLoader();
 	}
 	const idStr looseFramework = exeDir + "/Frameworks/libMoltenVK.dylib";
 	if ( VK_Device_AdoptLoaderAt( looseFramework.c_str() ) ) {
-		return true;
+		return VK_Device_ReportLoader();
 	}
 	const idStr adjacent = exeDir + "/libMoltenVK.dylib";
 	if ( VK_Device_AdoptLoaderAt( adjacent.c_str() ) ) {
-		return true;
+		return VK_Device_ReportLoader();
 	}
 #endif
-	return volkInitialize() == VK_SUCCESS;
+	return volkInitialize() == VK_SUCCESS && VK_Device_ReportLoader();
 }
 #endif
 
@@ -1697,6 +1802,12 @@ static bool VK_Device_QueryDisplayHDR( renderDisplayHDRState_t &state ) {
 		&& vkWindowServices->QueryDisplayHDRState( &state );
 }
 
+// gamescope names its own Wayland socket in the environment of the games it runs.
+static bool VK_Device_GamescopeSession( void ) {
+	const char *socket = getenv( "GAMESCOPE_WAYLAND_DISPLAY" );
+	return socket != NULL && socket[ 0 ] != '\0';
+}
+
 // One image per frame slot in the given format, for the composition (the SDR
 // format, sampled by the output pass) or the hidden window's stand-in for the
 // presented image.
@@ -1840,12 +1951,11 @@ static bool VK_Device_SelectHDROutput( VkSurfaceFormatKHR &present, bool offscre
 			: "the surface does not offer the requested encoding (r_hdrOutputFormat)";
 		return false;
 	}
-	if ( vkCtx.hdrRequest == 1 && !vkCtx.hdrDisplayOn ) {
-		vkCtx.hdrReason = displayKnown ? "the display is not in HDR mode" : "the display's HDR state is unknown";
+	vkCtx.hdrReason = "active";
+	if ( vkCtx.hdrRequest == 1 && !VK_AutomaticHDROutput( displayKnown, vkCtx.hdrDisplayOn, VK_Device_GamescopeSession(), vkCtx.hdrReason ) ) {
 		return false;
 	}
 	present = wantHDR10 ? hdr10 : scRGB;
-	vkCtx.hdrReason = "active";
 	return true;
 }
 
@@ -2602,6 +2712,16 @@ void VK_Device_PrintPipelineInfo( void ) {
 static vkRecreateAccounting_t vkRecreateAccounting;
 static vkRecreateReason_t vkPendingRecreateReason = VK_RECREATE_OTHER;
 
+static const char *VK_Device_PresentModeName( VkPresentModeKHR mode ) {
+	switch ( mode ) {
+		case VK_PRESENT_MODE_IMMEDIATE_KHR: return "immediate";
+		case VK_PRESENT_MODE_MAILBOX_KHR: return "mailbox";
+		case VK_PRESENT_MODE_FIFO_KHR: return "fifo";
+		case VK_PRESENT_MODE_FIFO_RELAXED_KHR: return "fifo-relaxed";
+		default: return "other";
+	}
+}
+
 void VK_Device_PrintSwapchainInfo( void ) {
 	const uint64_t total = VK_RecreateAccounting_LifetimeTotal( vkRecreateAccounting );
 	common->Printf( "Vulkan swapchain: extent=%ux%u recreates=%llu (poll=%llu acquire=%llu presentSuboptimal=%llu presentOutOfDate=%llu swapInterval=%llu hdr=%llu lowLatency=%llu restored=%llu other=%llu) surfaceRecoveries=%llu lastReason=%s\n",
@@ -2618,6 +2738,11 @@ void VK_Device_PrintSwapchainInfo( void ) {
 		static_cast<unsigned long long>( vkRecreateAccounting.lifetimeCounts[ VK_RECREATE_OTHER ] ),
 		static_cast<unsigned long long>( vkRecreateAccounting.surfaceRecoveries ),
 		vkRecreateAccounting.hasLast ? VK_RecreateAccounting_ReasonName( vkRecreateAccounting.lastReason ) : "none" );
+	// Zero for a hidden window, whose frames never reach the swapchain: a test
+	// that means to cover presentation has to see these move.
+	common->Printf( "Vulkan presentation: r_swapInterval=%d presentMode=%s acquired=%llu presented=%llu\n",
+		r_swapInterval.GetInteger(), VK_Device_PresentModeName( vkCtx.presentMode ),
+		static_cast<unsigned long long>( vkCtx.imagesAcquired ), static_cast<unsigned long long>( vkCtx.imagesPresented ) );
 }
 
 uint64_t VK_Device_TakeRecreateCounts( uint64_t outCounts[ VK_RECREATE_REASON_COUNT ] ) {
@@ -2878,7 +3003,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	}
 
 	if ( !VK_Device_InitLoader() ) {
-		common->Warning( "Vulkan: no Vulkan loader available (volkInitialize failed)" );
+		common->Warning( "Vulkan: no Vulkan loader available" );
 		return false;
 	}
 
@@ -2941,7 +3066,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 #endif
 
 	const char *validationLayer = "VK_LAYER_KHRONOS_validation";
-	const bool wantValidation = r_vkValidation.GetBool();
+	const bool wantValidation = r_vkValidation.GetInteger() > 0;
 	// Only enable VK_EXT_debug_utils when explicitly requested or when validation
 	// / a GPU capture tool (RenderDoc, Nsight, PIX, VK_INSTANCE_LAYERS) is active,
 	// avoiding per-frame debug-label dispatch through implicit Vulkan layers during
@@ -2959,6 +3084,18 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	if ( portabilityEnumeration ) {
 		extensions.Append( VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME );
 	}
+	// Synchronization and thread checks are asked of the layer itself. Its
+	// extension goes last, so a start without the layer can drop it again.
+	bool layerCheckExtensions[ 2 ] = { false, false };
+	if ( r_vkValidation.GetInteger() > 1 ) {
+		static const char *const names[] = { VK_EXT_LAYER_SETTINGS_EXTENSION_NAME, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME };
+		VK_Device_FindInstanceExtensions( validationLayer, names, 2, layerCheckExtensions );
+	}
+	const vkValidationPlan_t validationPlan = VK_ValidationPlan( r_vkValidation.GetInteger(),
+			layerCheckExtensions[ 0 ], layerCheckExtensions[ 1 ] );
+	vkValidationRequest_t validationRequest;
+	const int validationIndex = validationPlan.route != VK_VALIDATION_ROUTE_NONE
+			? extensions.Append( VK_ValidationRouteName( validationPlan.route ) ) : -1;
 
 	VkApplicationInfo appInfo;
 	memset( &appInfo, 0, sizeof( appInfo ) );
@@ -2979,19 +3116,24 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	if ( wantValidation ) {
 		ici.enabledLayerCount = 1;
 		ici.ppEnabledLayerNames = &validationLayer;
+		ici.pNext = VK_Device_FillValidationRequest( validationPlan, validationLayer, validationRequest );
 	}
 
 	VkResult res = VK_Device_CreateInstance( ici );
 	if ( res != VK_SUCCESS && wantValidation ) {
 		common->Warning( "Vulkan: instance creation with validation failed (%d); retrying without", (int)res );
+		ici.pNext = NULL;
 		ici.enabledLayerCount = 0;
 		ici.ppEnabledLayerNames = NULL;
+		if ( validationIndex >= 0 ) {
+			extensions.RemoveIndex( validationIndex );
+		}
 		if ( layerDebugUtils && debugUtilsIndex >= 0 ) {
 			extensions.RemoveIndex( debugUtilsIndex );
 			debugUtilsIndex = -1;
-			ici.enabledExtensionCount = (uint32_t)extensions.Num();
-			ici.ppEnabledExtensionNames = extensions.Ptr();
 		}
+		ici.enabledExtensionCount = (uint32_t)extensions.Num();
+		ici.ppEnabledExtensionNames = extensions.Ptr();
 		res = VK_Device_CreateInstance( ici );
 	}
 	if ( res != VK_SUCCESS ) {
@@ -3017,6 +3159,14 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	if ( wantValidation ) {
 		if ( ici.enabledLayerCount > 0 && vkCtx.debugMessenger != VK_NULL_HANDLE ) {
 			common->Printf( "Vulkan: validation enabled (VK_LAYER_KHRONOS_validation, debug messenger active)\n" );
+			// A clean log proves nothing about a check that never ran, so the
+			// test runners read these states instead of trusting the setting.
+			common->Printf( "Vulkan: validation checks level=%d sync=%s threads=%s route=%s\n", r_vkValidation.GetInteger(),
+					VK_ValidationCheckName( validationPlan.sync ), VK_ValidationCheckName( validationPlan.threads ),
+					VK_ValidationRouteName( validationPlan.route ) );
+			if ( validationPlan.sync == VK_VALIDATION_CHECK_UNAVAILABLE ) {
+				common->Warning( "Vulkan: this validation layer cannot be asked for synchronization checks" );
+			}
 		} else {
 			common->Warning( "Vulkan: requested validation is not active" );
 		}
@@ -3235,6 +3385,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	if ( enableCoreShaderOutputLayer ) {
 		vkCtx.shaderViewportIndexLayer = true;
 	}
+	vkCtx.shaderOutputLayerCore = enableCoreShaderOutputLayer;
 	common->Printf( "Vulkan: point shadow cubes %s\n",
 			selected.hasShaderViewportIndexLayer
 				? "draw as one layered target (VK_EXT_shader_viewport_index_layer)"

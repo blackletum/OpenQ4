@@ -221,6 +221,12 @@ LIGHTGRID_BENT_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/lightgrid_be
 LIGHTGRID_BENT_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders/lightgrid_indirect.frag"]
 LIGHTGRID_BENT_OPTIONS = ["--define", "LIGHTGRID_BENT_NORMAL", "--symbol-prefix", "vk_bent_"]
 
+# The layered point caster for a device that offers Vulkan 1.2's
+# shaderOutputLayer without VK_EXT_shader_viewport_index_layer.
+SHADOW_LAYERED_CORE_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/shadow_layered_core_spv.h"
+SHADOW_LAYERED_CORE_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders/shadow_point_caster_layered.vert"]
+SHADOW_LAYERED_CORE_OPTIONS = ["--target-env", "vulkan1.2", "--symbol-prefix", "vk_core_"]
+
 
 HDR_DOMAIN_COMMITTED = REPO_ROOT / "src/renderer/Vulkan/shaders/hdr_domain_spv.h"
 HDR_DOMAIN_SHADERS = [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
@@ -357,6 +363,8 @@ def main() -> int:
         ok = check_header(committed, shaders, guard) and ok
     ok = check_header(LIGHTGRID_BENT_COMMITTED, LIGHTGRID_BENT_SHADERS,
                       "__VK_LIGHTGRID_BENT_SPV_H__", LIGHTGRID_BENT_OPTIONS) and ok
+    ok = check_header(SHADOW_LAYERED_CORE_COMMITTED, SHADOW_LAYERED_CORE_SHADERS,
+                      "__VK_SHADOW_LAYERED_CORE_SPV_H__", SHADOW_LAYERED_CORE_OPTIONS) and ok
     ok = check_header(HDR_DOMAIN_COMMITTED, HDR_DOMAIN_SHADERS,
                       "__VK_HDR_DOMAIN_SPV_H__", HDR_DOMAIN_OPTIONS) and ok
     ok = check_header(PBR_BLEND_COMMITTED, PBR_BLEND_SHADERS,

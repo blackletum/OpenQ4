@@ -119,6 +119,7 @@ VK_DRIVER_LINE = re.compile(
     r"deviceType (?P<device_type>\d+), api (?P<api>\d+\.\d+\.\d+)\)"
 )
 VK_VALIDATION_ENABLED = "Vulkan: validation enabled"
+VK_VALIDATION_CHECKS = re.compile(r"^Vulkan: validation checks level=(\d+) sync=(\S+) threads=(\S+)")
 VK_VALIDATION_MESSAGE = "Vulkan validation:"
 VUID = re.compile(r"VUID-[A-Za-z0-9_-]+")
 GL_IDENTITY_LINE = re.compile(r"^GL_(?P<key>VENDOR|RENDERER|VERSION): (?P<value>.*)$")
@@ -258,6 +259,7 @@ def parse_engine_log(text: str) -> dict[str, Any]:
         "dirty": None,
         "renderApi": None,
         "validationEnabled": False,
+        "validationChecks": None,
         "validationMessages": 0,
         "vuids": [],
         "fatal": [],
@@ -287,6 +289,9 @@ def parse_engine_log(text: str) -> dict[str, Any]:
         vuids.update(VUID.findall(line))
         if line.startswith(VK_VALIDATION_ENABLED):
             parsed["validationEnabled"] = True
+        checks = VK_VALIDATION_CHECKS.match(line)
+        if checks:
+            parsed["validationChecks"] = {"level": int(checks[1]), "sync": checks[2], "threads": checks[3]}
         if FATAL_LINE.match(line):
             parsed["fatal"].append(line[:300])
         heap = HEAP_LINE.match(line)
@@ -547,6 +552,14 @@ def pak_inventory(parsed: dict[str, Any], basepath: str, runtime_dir: Path) -> l
     ]
 
 
+def missing_validation_checks(level: int, checks: dict[str, Any] | None) -> list[str]:
+    """Problems when a run above level 1 did not get the checks it asked for. The layer leaves
+    synchronization checks off, so a clean log says nothing about them unless this line does."""
+    if level < 2 or (checks and checks["level"] == level and checks["sync"] == "on"):
+        return []
+    return [f"r_vkValidation {level} was requested, but the client reports {checks}"]
+
+
 def paks_digest(paks: list[dict[str, Any]]) -> str:
     """Runs record a digest of their pak list; the report keeps the list once."""
     canonical = json.dumps(paks, sort_keys=True, separators=(",", ":"))
@@ -705,12 +718,12 @@ class Qualification:
         self.parsed: dict[str, dict[str, Any]] = {}
         self.paks: dict[str, list[dict[str, Any]]] = {}
 
-    def validation_enabled(self) -> bool:
-        return self.suite != "benchmark" and not self.args.no_validation
+    def validation_level(self) -> int:
+        return 0 if self.suite == "benchmark" or self.args.no_validation else self.args.validation_level
 
     def common_cvars(self, cfg_name: str) -> dict[str, str]:
         return {
-            "r_vkValidation": "1" if self.validation_enabled() else "0",
+            "r_vkValidation": str(self.validation_level()),
             "r_hiddenWindow": "1",
             "r_fullscreen": "0",
             "r_borderless": "0",
@@ -833,6 +846,7 @@ class Qualification:
             "version": parsed["version"],
             "renderApi": parsed["renderApi"],
             "validationEnabled": parsed["validationEnabled"],
+            "validationChecks": parsed["validationChecks"],
             "validationMessages": parsed["validationMessages"],
             "vuids": parsed["vuids"],
             "fatal": parsed["fatal"][:10],
@@ -870,8 +884,9 @@ class Qualification:
         if record["fatal"]:
             problems.append(f"error lines: {record['fatal'][:2]}")
         if record["api"] == "vulkan":
-            if self.validation_enabled() and not record["validationEnabled"]:
+            if self.validation_level() and not record["validationEnabled"]:
                 problems.append("Vulkan validation layers were requested but not enabled")
+            problems += missing_validation_checks(self.validation_level(), record["validationChecks"])
             if record["validationMessages"] or record["vuids"]:
                 problems.append(
                     f"{record['validationMessages']} validation messages, VUIDs {record['vuids'][:5]}"
@@ -1237,7 +1252,7 @@ def run_suite(args: argparse.Namespace) -> int:
         "maps": list(args.maps) if args.maps else None,
         "width": DEFAULT_WIDTH,
         "height": DEFAULT_HEIGHT,
-        "validation": args.suite != "benchmark" and not args.no_validation,
+        "validation": 0 if args.suite == "benchmark" or args.no_validation else args.validation_level,
         "timeoutSeconds": args.timeout,
         "settleFrames": args.settle_frames,
         "bots": args.bots,
@@ -1384,6 +1399,7 @@ def run_self_test() -> int:
             "openQ4 0.13.2-dev+g1234abcd",
             "Loaded pk4 C:\\Games\\Quake 4\\q4base\\pak001.pk4 with checksum 0xf2cbc998",
             "Vulkan: validation enabled (VK_LAYER_KHRONOS_validation, debug messenger active)",
+            "Vulkan: validation checks level=2 sync=on threads=default route=VK_EXT_layer_settings",
             "Vulkan: device 0 'Example GPU' (queue family 0, timestampValidBits=64, timestampPeriod=1.000000ns)",
             "Vulkan: driver 'Example' '1.2.3' (driverID 4, driverVersion 0x12345678, vendorID 0x10de, "
             "deviceID 0x28e0, deviceType 2, api 1.4.325)",
@@ -1413,6 +1429,11 @@ def run_self_test() -> int:
     if head:
         check(resolve_stable_source_commit(ROOT, head.upper()) == (head, None), "stable --source-commit")
     check(parsed["validationEnabled"], "validation enabled")
+    check(parsed["validationChecks"] == {"level": 2, "sync": "on", "threads": "default"}, "validation checks line")
+    check(missing_validation_checks(2, parsed["validationChecks"]) == [], "synchronization checks ran")
+    check(missing_validation_checks(3, parsed["validationChecks"]) != [], "a lower level than asked for")
+    check(missing_validation_checks(2, {"level": 2, "sync": "unavailable", "threads": "default"}) != [], "a layer without them")
+    check(missing_validation_checks(2, None) != [] and missing_validation_checks(1, None) == [], "a client without the line")
     check(parsed["validationMessages"] == 1, "validation message count")
     check(parsed["vuids"] == ["VUID-vkCmdDraw-None-08600"], "VUID list")
     check(parsed["fatal"] == ["ERROR: something broke"], "fatal lines")
@@ -1497,6 +1518,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     run.add_argument("--frames-per-stop", type=int, default=3600)
     run.add_argument("--repeats", type=int, default=5)
     run.add_argument("--no-validation", action="store_true", help="sweeps and soaks without validation layers")
+    run.add_argument("--validation-level", type=int, choices=(1, 2, 3), default=1,
+                     help="sweeps and soaks: r_vkValidation (2 adds synchronization checks, 3 also thread checks)")
     run.add_argument("--contact-sheets", action="store_true", help="write per-map capture strips (needs Pillow)")
     run.add_argument("--resume", action="store_true", help="reuse intact passing runs of an interrupted suite")
     args = parser.parse_args(argv)

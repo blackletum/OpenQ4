@@ -1071,7 +1071,7 @@ idCVar cl_gunfov( "cl_gunfov", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | 
 idCVar cl_gunfov_adjust( "cl_gunfov_adjust", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "when cl_gunfov is set, keep weapon FOV aspect-correct across screen ratios" );
 
 idCVar r_ignoreGLErrors( "r_ignoreGLErrors", "1", CVAR_RENDERER | CVAR_BOOL, "ignore GL errors" );
-idCVar r_finish( "r_finish", "0", CVAR_RENDERER | CVAR_BOOL, "force a call to glFinish() every frame" );
+idCVar r_finish( "r_finish", "0", CVAR_RENDERER | CVAR_BOOL, "OpenGL only: force a call to glFinish() every frame" );
 idCVar r_swapInterval( "r_swapInterval", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "controls the platform swap interval / VSync state" );
 idCVar r_vrr( "r_vrr", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "variable refresh rate (G-SYNC / FreeSync / Adaptive-Sync) frame pacing: keeps V-Sync enabled and caps presentation just below the active display refresh rate to avoid tearing and V-Sync latency" );
 idCVar r_lowLatency( "r_lowLatency", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "Vulkan low-latency frame pacing (VK_NV_low_latency2 / VK_AMD_anti_lag): 0 = off, 1 = on (minimise CPU-GPU render queue), 2 = on + boost (also requests higher GPU clocks on NVIDIA Reflex; acts as 1 on AMD Anti-Lag)", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
@@ -1153,7 +1153,7 @@ int R_WindowMultiSamplesForNewDevice( void ) {
 	return r_windowCarriesMultisampling ? r_multiSamples.GetInteger() : 0;
 }
 idCVar r_glCoreProfileFirst( "r_glCoreProfileFirst", "0", CVAR_RENDERER | CVAR_BOOL, "with a forced r_glTier, try core-profile contexts before the compatibility fallback; needed to reach the modern path on drivers that cap compatibility below 3.3 (macOS caps it at 2.1), diagnostic only" );
-idCVar r_vkValidation( "r_vkValidation", "0", CVAR_RENDERER | CVAR_BOOL, "enable Vulkan validation layers for the Vulkan renderer module and rendererVkProbe" );
+idCVar r_vkValidation( "r_vkValidation", "0", CVAR_RENDERER | CVAR_INTEGER, "Vulkan validation layers for the Vulkan renderer module and rendererVkProbe: 0 = off, 1 = the layer's standard checks, 2 = also synchronization, 3 = also thread safety by request; applies when the Vulkan device starts (vid_restart)", 0, 3, idCmdSystem::ArgCompletion_Integer<0,3> );
 idCVar r_vkSampleLocations( "r_vkSampleLocations", "1", CVAR_RENDERER | CVAR_BOOL, "use lower-left standard MSAA locations when supported; read at Vulkan initialization" );
 idCVar r_vkStartupFailure( "r_vkStartupFailure", "0", CVAR_RENDERER | CVAR_INTEGER,
 		"diagnostic Vulkan startup failure: 0 = off, 1 = window, 2 = surface, 3 = swapchain, 4 = renderer resources", 0, 4 );
@@ -6063,8 +6063,6 @@ void GfxInfo_f( const idCmdArgs &args ) {
 	}
 	common->Printf( "CPU: %s\n", Sys_GetProcessorString() );
 
-	const char *active[2] = { "", " (ACTIVE)" };
-
 	common->Printf( "Requested renderer path: %s\n", r_renderer.GetString() );
 	common->Printf( "Active renderer path: %s\n", r_actualRenderer.GetString() );
 	common->Printf( "Requested GL tier: %s\n", r_glTier.GetString() );
@@ -6770,6 +6768,9 @@ void GfxInfo_f( const idCmdArgs &args ) {
 #endif
 	R_ModernClusteredLighting_PrintGfxInfo();
 	R_ModernShadowPlanner_PrintGfxInfo();
+#ifndef OPENQ4_RENDERER_VK_MODULE
+	// OpenGL state. The Vulkan module's memory, swapchain and present mode are
+	// printed above with its device information.
 	{
 		const rendererUploadStats_t &uploadStats = R_RendererUpload_Stats();
 		common->Printf(
@@ -6794,7 +6795,7 @@ void GfxInfo_f( const idCmdArgs &args ) {
 	}
 
 	if ( glConfig.allowARB2Path ) {
-		common->Printf( "ARB2 path ENABLED%s\n", active[tr.backEndRenderer == BE_ARB2] );
+		common->Printf( "ARB2 path ENABLED%s\n", tr.backEndRenderer == BE_ARB2 ? " (ACTIVE)" : "" );
 	} else {
 		common->Printf( "ARB2 path disabled\n" );
 	}
@@ -6853,6 +6854,11 @@ extern	PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT;
 	} else if ( tss ) {
 		common->Printf( "Using two sided stencil\n" );
 	}
+#else
+	if ( r_finish.GetBool() ) {
+		common->Printf( "r_finish has no effect on the Vulkan renderer\n" );
+	}
+#endif
 
 	if ( vertexCache.IsFast() ) {
 		common->Printf( "Vertex cache is fast\n" );

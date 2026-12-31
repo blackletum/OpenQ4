@@ -1364,6 +1364,18 @@ if get_option('build_native_tests')
     timeout: 30,
   )
 
+  vk_platform_policy_test = executable(
+    'openq4-vulkan-platform-policy-test',
+    files('tools/tests/native/VulkanPlatformPolicyTest.cpp'),
+    include_directories: [root_include_dir],
+    install: false,
+  )
+  test(
+    'openq4-vulkan-platform-policy',
+    vk_platform_policy_test,
+    timeout: 30,
+  )
+
   gpu_driven_visibility_test = executable(
     'openq4-gpu-driven-visibility-test',
     files('tools/tests/native/GpuDrivenVisibilityTest.cpp'),

@@ -1024,9 +1024,9 @@ def validate_runtime_failure_gates() -> None:
     signature_lines = {
         "binaryImageCacheWrite": "^3WARNING: ^1idBinaryImage: Could not open generated cache 'generated/images/fixture.bimage' or compact fallback 'generated/images/_compact/v1/fixture.bimage'",
         "expandedLoadscreenUpload": "^3WARNING: ^1Could not upload expanded loading background '_expandedLoadingBackground_1820x1024'; using the source levelshot",
-        "vulkanValidation": "Vulkan validation: descriptor binding mismatch",
+        "vulkanValidation": "^3WARNING: ^1Vulkan validation: Validation Error: [ SYNC-HAZARD-WRITE-AFTER-WRITE ] ...",
         "vulkanVuid": "Validation ID VUID-vkCmdDrawIndexed-commandBuffer-recording",
-        "vulkanCallFailed": "Vulkan: vkCreateGraphicsPipelines failed (-3)",
+        "vulkanCallFailed": "^3WARNING: ^1Vulkan: vkCreateGraphicsPipelines failed (-3)",
         "vulkanDrawFailure": "^3WARNING: ^1Vulkan: descriptor retirement budget exhausted; image draw skipped",
         "fatal": "Fatal Error: renderer bootstrap stopped",
         "errorLine": "ERROR: render target creation stopped",
@@ -12373,8 +12373,18 @@ def validate_layered_point_cube_contract() -> None:
         executor,
         """vkExec.pointCasterLayeredVertModule = VK_NULL_HANDLE;
         if ( vkCtx.shaderViewportIndexLayer ) {
-            smci.codeSize = vk_shadow_point_caster_layered_vert_spv_size;""",
-        "the layered module is only created with the extension",
+            smci.codeSize = vk_shadow_point_caster_layered_vert_spv_size;
+            smci.pCode = (const uint32_t *)vk_shadow_point_caster_layered_vert_spv;
+            if ( vkCtx.shaderOutputLayerCore ) {
+                smci.codeSize = vk_core_shadow_point_caster_layered_vert_spv_size;
+                smci.pCode = (const uint32_t *)vk_core_shadow_point_caster_layered_vert_spv; }""",
+        "the layered module is only created with the extension or the core feature, and declares the one in use",
+    )
+    require_compact(
+        device,
+        """if ( enableCoreShaderOutputLayer ) { vkCtx.shaderViewportIndexLayer = true; }
+        vkCtx.shaderOutputLayerCore = enableCoreShaderOutputLayer;""",
+        "the core feature picks the module built for it",
     )
     layered_pipeline = braced_body(executor, "VkPipeline VK_Exec_PointCasterLayeredPipeline( void ) {",
                                    "layered point caster pipeline")

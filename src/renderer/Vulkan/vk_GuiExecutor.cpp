@@ -89,6 +89,7 @@
 #include "vk_GpuDriven.h"
 #include "vk_SurfaceBuffer.h"
 #include "shaders/gui_shaders_spv.h"
+#include "shaders/shadow_layered_core_spv.h"
 #include "shaders/pbr_blend_spv.h"
 #include "shaders/pbr_blend_hdr_spv.h"
 #include "shaders/point_split_spv.h"
@@ -6426,12 +6427,17 @@ static bool VK_GuiExecutor_Init( void ) {
 		common->Warning( "Vulkan: point shadow caster fragment shader module creation failed" );
 		return false;
 	}
-	// optional: the module declares a capability only the extension allows,
-	// and a cube without it is drawn face by face
+	// optional: each module declares the one capability its device path enables
+	// (the extension's, or Vulkan 1.2's ShaderLayer), and a cube without either
+	// is drawn face by face
 	vkExec.pointCasterLayeredVertModule = VK_NULL_HANDLE;
 	if ( vkCtx.shaderViewportIndexLayer ) {
 		smci.codeSize = vk_shadow_point_caster_layered_vert_spv_size;
 		smci.pCode = (const uint32_t *)vk_shadow_point_caster_layered_vert_spv;
+		if ( vkCtx.shaderOutputLayerCore ) {
+			smci.codeSize = vk_core_shadow_point_caster_layered_vert_spv_size;
+			smci.pCode = (const uint32_t *)vk_core_shadow_point_caster_layered_vert_spv;
+		}
 		if ( vkCreateShaderModule( vkCtx.device, &smci, NULL, &vkExec.pointCasterLayeredVertModule ) != VK_SUCCESS ) {
 			common->Warning( "Vulkan: layered point shadow caster vertex shader module creation failed" );
 			vkExec.pointCasterLayeredVertModule = VK_NULL_HANDLE;
@@ -8113,6 +8119,8 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 				return false;
 			}
 			windowUsable = false;
+		} else {
+			vkCtx.imagesAcquired++;
 		}
 	}
 	// With HDR output the frame composes into this slot's SDR composition
@@ -8170,7 +8178,11 @@ bool VK_GuiExecutor_BeginFrame( void ) {
 	toAttachment[ 0 ].subresourceRange.levelCount = 1;
 	toAttachment[ 0 ].subresourceRange.layerCount = 1;
 	toAttachment[ 1 ].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+	// The slot fence already ended this image's last frame, so this order is
+	// given. The depth writes are named all the same: validation layer 1.3.275
+	// (Ubuntu 24.04) reports them as unordered once frames are presented.
 	toAttachment[ 1 ].srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+	toAttachment[ 1 ].srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 	toAttachment[ 1 ].dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 	toAttachment[ 1 ].dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
 	toAttachment[ 1 ].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -14008,6 +14020,7 @@ static bool VK_GuiExecutor_SubmitFrame( bool present ) {
 	VK_LowLatency_EndPresent( lowLatencyId, res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR );
 	if ( res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR ) {
 		VK_PresentTiming_Presented( presentId );
+		vkCtx.imagesPresented++;
 	}
 	if ( res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR ) R_DisplayPresentationPresented();
 	else if ( res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_ERROR_SURFACE_LOST_KHR ) R_DisplayPresentationFailed( RDP_PRESENT_FAILED, (int32_t)res );

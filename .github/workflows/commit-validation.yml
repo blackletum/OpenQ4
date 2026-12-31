@@ -869,6 +869,7 @@ jobs:
             tools/tests/ui_window_state_safety.py \
             tools/tests/validation_hardening.py \
             tools/tests/vk_shader_header_pin.py \
+            tools/tests/vk_spirv_capability_contract.py \
             tools/build/vulkan_material_sources.py \
             tools/tests/renderer_vulkan_material_programs.py \
             tools/tests/renderer_vulkan_material_reload.py \
@@ -905,6 +906,7 @@ jobs:
             tools/tests/renderer_vulkan_state_cache.py \
             tools/tests/renderer_vulkan_vk07_contract.py \
             tools/tests/renderer_vulkan_vk08_contract.py \
+            tools/tests/renderer_vulkan_vk09_parity.py \
             tools/tests/user_storage_phase1.py \
             tools/tests/user_storage_phase2.py \
             tools/tests/vr_config_profile.py \
@@ -1482,6 +1484,7 @@ jobs:
           python tools/tests/ui_window_state_safety.py
           python tools/tests/validation_hardening.py
           python tools/tests/vk_shader_header_pin.py
+          python tools/tests/vk_spirv_capability_contract.py
           python tools/build/vulkan_material_sources.py --check
           python tools/tests/vk_display_color_mapping.py
           python tools/tests/vk_display_color_mapping_shader_pin.py
@@ -1509,6 +1512,7 @@ jobs:
           python tools/tests/renderer_vulkan_state_cache.py
           python tools/tests/renderer_vulkan_vk07_contract.py
           python tools/tests/renderer_vulkan_vk08_contract.py
+          python tools/tests/renderer_vulkan_vk09_parity.py --self-test
           python tools/tests/user_storage_phase1.py
           python tools/tests/user_storage_phase2.py
           python tools/tests/vr_config_profile.py
@@ -1829,7 +1833,7 @@ jobs:
             --skip-python-tests \
             --skip-test-suite locales \
             --runtime \
-            --runtime-cases renderer-foundation-selftests,renderer-pbr-visible-selftest,renderer-cluster-grid-selftest,renderer-default-safety-selftest,renderer-shadow-planner-selftest,renderer-shadow-projected-diagnostic,sdl3-x11-display-diagnostics,renderer-vk-clear-startup,renderer-vk-probe-source-lifecycle,renderer-vk-hdr-selftest,renderer-vk-temporal-motion-selftest,renderer-vk-fallback-drill,renderer-vk-device-fallback-drill,renderer-vk-window-recovery,renderer-vk-surface-recovery,renderer-vk-swapchain-recovery,renderer-vk-resources-recovery \
+            --runtime-cases renderer-foundation-selftests,renderer-pbr-visible-selftest,renderer-cluster-grid-selftest,renderer-default-safety-selftest,renderer-shadow-planner-selftest,renderer-shadow-projected-diagnostic,sdl3-x11-display-diagnostics,vulkan-software \
             --runtime-tiers auto \
             --runtime-basepath "" \
             --runtime-skip-official-pak-validation
@@ -2031,6 +2035,7 @@ jobs:
               binutils \
               ccache \
               clang \
+              xvfb \
               libasound2-dev \
               libdbus-1-dev \
               libdecor-0-dev \
@@ -2041,6 +2046,9 @@ jobs:
               libgl1-mesa-dri \
               libgl1-mesa-dev \
               libglx-mesa0 \
+              libvulkan1 \
+              mesa-vulkan-drivers \
+              vulkan-validationlayers \
               libibus-1.0-dev \
               libjack-dev \
               libopenal-dev \
@@ -2172,6 +2180,28 @@ jobs:
             --basepath "" \
             --skip-official-pak-validation \
             --output-dir "${output_dir}"
+
+      # Startup, partial and full restarts, presentation, a lost device and a
+      # failed start: the paths on which the Vulkan renderer frees and rebuilds
+      # its objects. Mesa's software driver is not instrumented itself.
+      - name: Run sanitizer Vulkan renderer
+        if: steps.changes.outputs.docs_only != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          vulkan_icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          [[ ${#vulkan_icds[@]} -eq 1 && -f "${vulkan_icds[0]}" ]]
+          export VK_DRIVER_FILES="${vulkan_icds[0]}"
+          export VK_ICD_FILENAMES="${vulkan_icds[0]}"
+          env LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEO_DRIVER=x11 SDL_VIDEODRIVER=x11 xvfb-run -a \
+            python tools/tests/renderer_validation_matrix.py \
+            --cases renderer-vk-clear-startup,renderer-vk-probe-source-lifecycle,renderer-vk-present-resize,renderer-vk-present-recovery,renderer-vk-resources-recovery \
+            --tiers auto \
+            --timeout 300 \
+            --basepath "" \
+            --skip-official-pak-validation \
+            --output-dir .tmp/renderer-validation/sanitizer/vulkan
 
       - name: Run ThreadSanitizer multithreading native tests
         if: steps.changes.outputs.docs_only != 'true'
@@ -2367,6 +2397,9 @@ jobs:
               libgl1-mesa-dri \
               libgl1-mesa-dev \
               libglx-mesa0 \
+              libvulkan1 \
+              mesa-vulkan-drivers \
+              vulkan-validationlayers \
               libibus-1.0-dev \
               libjack-dev \
               libopenal-dev \
@@ -2525,6 +2558,20 @@ jobs:
             run_wayland_pass "${{ matrix.artifact_suffix }}-sync-window-ops" 0 0 1 \
               --output-dir .tmp/renderer-validation/sync-window-ops
           fi
+
+          # A real Vulkan swapchain on the same compositor. Mesa's software
+          # driver must be the only one; a missing package is a failure.
+          shopt -s nullglob
+          vulkan_icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          [[ ${#vulkan_icds[@]} -eq 1 && -f "${vulkan_icds[0]}" ]]
+          VK_DRIVER_FILES="${vulkan_icds[0]}" VK_ICD_FILENAMES="${vulkan_icds[0]}" \
+            python tools/tests/renderer_validation_matrix.py \
+            --cases renderer-vk-wayland-present \
+            --tiers auto \
+            --timeout 120 \
+            --basepath "" \
+            --skip-official-pak-validation \
+            --output-dir .tmp/renderer-validation/vulkan
 
       # Android's renderer. No other pull-request lane compiles it, so a constant
       # or function that only desktop OpenGL has would otherwise pass unseen.

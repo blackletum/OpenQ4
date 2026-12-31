@@ -160,6 +160,7 @@ typedef struct vkDeviceContext_s {
 	VkSampleCountFlags sampleLocationCounts;
 	bool				depthClampSupported;
 	bool				shaderViewportIndexLayer;	// a vertex shader may write gl_Layer
+	bool				shaderOutputLayerCore;		// ... through the Vulkan 1.2 feature alone, without the extension
 	// Clip-space z follows OpenGL's [-w, w] in hardware
 	// (VK_EXT_depth_clip_control negativeOneToOne on every graphics pipeline):
 	// projections are then used unmodified, and window depth rounds exactly as
@@ -254,6 +255,8 @@ typedef struct vkDeviceContext_s {
 	VkFormat			swapchainFormat;
 	VkExtent2D			swapchainExtent;
 	VkPresentModeKHR	presentMode;
+	uint64_t			imagesAcquired;			// for frames, since the device started
+	uint64_t			imagesPresented;
 	uint32_t			swapchainImageCount;
 	VkImage				swapchainImages[ VK_MAX_SWAPCHAIN_IMAGES ];
 	VkImageView			swapchainViews[ VK_MAX_SWAPCHAIN_IMAGES ];
