@@ -30,6 +30,7 @@
 #include "../tr_local.h"
 #include "../GaussianBlurCore.h"
 #include "../ColorVision.h"
+#include "../ImageDemandLoad.h"
 #include "../LevelShotDepth.h"
 #include "../Model_local.h"
 #include "../RenderModuleAPI.h"
@@ -5613,6 +5614,10 @@ static VkDescriptorSet VK_GuiExecutor_GetImageDescriptor( unsigned int texnum, b
 	if ( require2D && entry->isCube ) {
 		return VK_NULL_HANDLE;
 	}
+	// The only copy into it failed: it has no contents and no layout to sample.
+	if ( entry->uploadFailed && !entry->everUploaded ) {
+		return VK_NULL_HANDLE;
+	}
 	// Every shader behind this cache samples 2D or cube
 	// images; a volume or array reaches only authored material programs.
 	if ( entry->viewType == VK_IMAGE_VIEW_TYPE_3D || entry->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY ) {
@@ -5688,43 +5693,30 @@ static VkDescriptorSet VK_GuiExecutor_GetImageDescriptor( unsigned int texnum, b
 ====================
 VK_Exec_ResidentImage
 
-OpenGL loads a purged image when a draw binds it. This keeps that contract for
-the Vulkan draws that look their descriptors up by handle: lit surfaces, light
-images, alpha-tested depth and shadows, decals and blend lights. They used to
-skip the draw when an image had no storage, and nothing loaded it later, so
-everything drawn with it stayed black until the next level (#259).
+OpenGL loads a purged image when a draw binds it. A Vulkan draw looks its
+descriptors up by handle, so every one of them asks here before it looks at an
+image's handle, type or layout. Draws used to be skipped when an image had no
+storage, and nothing loaded it later, so everything drawn with it stayed black
+until the next level (#259).
 
-The stand-in keeps the surface on screen when the load fails. The engine's
-default image is no use for that: outside developer mode it is black.
+R_ImageDemand_Resolve decides whether the image is loaded now or queued for the
+main thread. The stand-in keeps the surface on screen until it arrives, or for
+good when the load fails. The engine's default image is no use for that:
+outside developer mode it is black.
 ====================
 */
-static const int VK_DEMAND_LOAD_RETRY_MSEC = 5000;
-
 idImage *VK_Exec_ResidentImage( idImage *image, idImage *standIn ) {
 	if ( image == NULL ) {
 		return standIn;
 	}
-	if ( image->IsLoaded() ) {
+	if ( image->IsLoaded() || R_ImageDemand_Resolve( image, backEnd.viewDef ) ) {
 		return image;
 	}
-	// Files are read on the main thread only (idImage::ActuallyLoadImage).
-	if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-		return standIn;
-	}
-	const int now = Sys_Milliseconds();
-	if ( VK_Image_TableExhausted() || !image->DemandLoadDue( now ) ) {
-		return standIn;
-	}
-	image->ActuallyLoadImage( true );
-	if ( image->IsLoaded() ) {
-		return image;
-	}
-	// Every attempt reads and decodes the file; a draw asks again each frame.
-	image->DeferDemandLoad( now + VK_DEMAND_LOAD_RETRY_MSEC );
-	static int nextWarningMsec = 0;
-	if ( now >= nextWarningMsec ) {
-		nextWarningMsec = now + VK_DEMAND_LOAD_RETRY_MSEC;
-		common->Warning( "Vulkan: could not load '%s' for a draw; it uses a plain texture instead", image->GetName() );
+	// White keeps a surface visible whose texture cannot be loaded. One that is
+	// on its way arrives within a few frames, and white would flash until then.
+	if ( standIn != NULL && standIn == globalImages->whiteImage && R_ImageDemand_IsPending( image )
+			&& globalImages->pendingImage != NULL && globalImages->pendingImage->IsLoaded() ) {
+		return globalImages->pendingImage;
 	}
 	return standIn;
 }
@@ -5741,13 +5733,8 @@ loading GUI must be able to draw them before EndLevelLoad reloads map media.
 ====================
 */
 static VkDescriptorSet VK_GuiExecutor_GetResidentImageDescriptor( idImage *image ) {
+	image = VK_Exec_ResidentImage( image, NULL );
 	if ( image == NULL ) {
-		return VK_NULL_HANDLE;
-	}
-	if ( !image->IsLoaded() ) {
-		image->ActuallyLoadImage( true );
-	}
-	if ( !image->IsLoaded() ) {
 		return VK_NULL_HANDLE;
 	}
 	return VK_GuiExecutor_GetImageDescriptor( image->GetDeviceHandle() );
@@ -17844,8 +17831,11 @@ static bool VK_Exec_DrawBumpyProgramStage( const viewDef_t *viewDef,
 		return false;
 	}
 
-	idImage *cubeImage = newStage->fragmentProgramImages[ 0 ];
-	idImage *bumpImage = newStage->fragmentProgramImages[ 1 ];
+	idImage *cubeImage = VK_Exec_ResidentImage( newStage->fragmentProgramImages[ 0 ], NULL );
+	idImage *bumpImage = VK_Exec_ResidentImage( newStage->fragmentProgramImages[ 1 ], globalImages->flatNormalMap );
+	if ( cubeImage == NULL || bumpImage == NULL ) {
+		return false;
+	}
 	const vkImageEntry_t *cubeEntry =
 			VK_Image_GetEntry( cubeImage->GetDeviceHandle() );
 	const vkImageEntry_t *bumpEntry =
@@ -19588,12 +19578,14 @@ static void VK_Exec_DrawProgramStage( const viewDef_t *viewDef,
 		// Preserve the authored test material with the documented grayscale
 		// reconstruction embedded above: fragmentMap 0, sampled alpha, and
 		// the ordinary material blend/depth/alpha-test contract.
-		if ( newStage->numFragmentProgramImages < 1
-				|| newStage->fragmentProgramImages[ 0 ] == NULL ) {
+		if ( newStage->numFragmentProgramImages < 1 ) {
 			return;
 		}
-		const VkDescriptorSet imageSet = VK_Exec_ImageDescriptor(
-				newStage->fragmentProgramImages[ 0 ]->GetDeviceHandle(), true );
+		idImage *const image = VK_Exec_ResidentImage( newStage->fragmentProgramImages[ 0 ], NULL );
+		if ( image == NULL ) {
+			return;
+		}
+		const VkDescriptorSet imageSet = VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true );
 		const VkPipeline pipeline = VK_Exec_GetProgramPipeline(
 				family, stage->drawStateBits, false );
 		if ( imageSet == VK_NULL_HANDLE || pipeline == VK_NULL_HANDLE ) {
@@ -19678,7 +19670,7 @@ static void VK_Exec_DrawProgramStage( const viewDef_t *viewDef,
 	}
 	VkDescriptorSet textureSets[ 3 ];
 	for ( int i = 0; i < numTextures; i++ ) {
-		idImage *image = newStage->fragmentProgramImages[ i ];
+		idImage *image = VK_Exec_ResidentImage( newStage->fragmentProgramImages[ i ], NULL );
 		if ( image == NULL ) {
 			return;
 		}
@@ -20381,6 +20373,9 @@ static void VK_Exec_DrawAmbientStages( const viewDef_t *viewDef, const drawSurf_
 			// Glass with the room's cube, in a view that has one.
 			stageImage = R_SurfaceBuffer_StageCube( viewDef, &pStage->texture, stageImage );
 		}
+		// Loaded or queued before its type is looked at: an image without
+		// storage has no type yet.
+		stageImage = VK_Exec_ResidentImage( stageImage, NULL );
 		if ( stageImage == NULL ) {
 			continue;
 		}
@@ -20418,13 +20413,14 @@ static void VK_Exec_DrawAmbientStages( const viewDef_t *viewDef, const drawSurf_
 		}
 		VkDescriptorSet bumpDescriptor = VK_NULL_HANDLE;
 		if ( bumpyReflectStage ) {
+			idImage *const bumpImage = VK_Exec_ResidentImage( bumpStage->texture.image, globalImages->flatNormalMap );
 			const vkImageEntry_t *bumpEntry =
-					VK_Image_GetEntry( bumpStage->texture.image->GetDeviceHandle() );
+					bumpImage != NULL ? VK_Image_GetEntry( bumpImage->GetDeviceHandle() ) : NULL;
 			if ( bumpEntry == NULL || bumpEntry->isCube ) {
 				continue;
 			}
 			bumpDescriptor =
-					VK_GuiExecutor_GetImageDescriptor( bumpStage->texture.image->GetDeviceHandle() );
+					VK_GuiExecutor_GetImageDescriptor( bumpImage->GetDeviceHandle() );
 			if ( bumpDescriptor == VK_NULL_HANDLE ) {
 				continue;
 			}

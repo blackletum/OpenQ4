@@ -8985,20 +8985,14 @@ static float VK_ShadowMap_MomentAlphaTestMode( const int alphaTestMode ) {
 	return 1.0f;
 }
 
-// A static 2D stage image, loaded on demand as the material walk does.
+// A static 2D stage image, asked for as the material walk does.
 static VkDescriptorSet VK_ShadowMap_MomentStageImageSet( const textureStage_t *texture ) {
 	if ( texture == NULL || texture->cinematic != NULL || texture->dynamic != DI_STATIC
 			|| texture->image == NULL ) {
 		return VK_NULL_HANDLE;
 	}
-	idImage *image = texture->image;
-	if ( !image->IsLoaded() ) {
-		if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-			return VK_NULL_HANDLE;
-		}
-		image->ActuallyLoadImage( true );
-	}
-	return image->IsLoaded() ? VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true ) : VK_NULL_HANDLE;
+	idImage *const image = VK_Exec_ResidentImage( texture->image, NULL );
+	return image != NULL ? VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true ) : VK_NULL_HANDLE;
 }
 
 typedef struct vkMomentPassCtx_s {

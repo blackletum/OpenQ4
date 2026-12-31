@@ -25,6 +25,7 @@
 #include "../GpuSkinning.h"
 #include "../RayTracingScene.h"
 #include "../BlueNoiseCore.h"
+#include "../ImageDemandLoad.h"
 
 #undef snprintf
 #undef vsnprintf
@@ -1564,8 +1565,16 @@ static uint32_t VK_RT_RegisterBindlessImage( idImage *img, bool elideWhite = fal
 	if ( img == NULL || ( elideWhite && img == globalImages->whiteImage ) ) {
 		return RT_TEX_INVALID;
 	}
+	if ( !img->IsLoaded() ) {
+		// Only rays may ever see this surface or light, so no raster draw would
+		// ask for its image. A scene build visits too many of them to load one
+		// here; the flat value stands in until the queue has it, and materials
+		// and lights are looked up again for every frame's scene.
+		R_ImageDemand_Request( img, IMAGE_DEMAND_OFFSCREEN );
+		return RT_TEX_INVALID;
+	}
 	const unsigned int texnum = img->GetDeviceHandle();
-	if ( !img->IsLoaded() || texnum >= vkRT.bindlessCapacity ) {
+	if ( texnum >= vkRT.bindlessCapacity ) {
 		return RT_TEX_INVALID;
 	}
 	vkImageEntry_t *entry = VK_Image_GetEntry( texnum );
@@ -1632,6 +1641,8 @@ static void VK_RT_UpdateSkyCubeDescriptor( idImage *skyImg, int eye ) {
 			samp = e->sampler != VK_NULL_HANDLE ? e->sampler : vkRT.fallbackSampler;
 			gen = e->generation;
 		}
+	} else if ( skyImg != NULL ) {
+		R_ImageDemand_Request( skyImg, IMAGE_DEMAND_OFFSCREEN );
 	}
 	if ( view == VK_NULL_HANDLE ) {
 		return;

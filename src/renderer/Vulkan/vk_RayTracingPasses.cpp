@@ -21,6 +21,7 @@
 #pragma hdrstop
 
 #include "../tr_local.h"
+#include "../ImageDemandLoad.h"
 
 #undef snprintf
 #undef vsnprintf
@@ -2610,6 +2611,9 @@ bool VK_RT_RenderGBuffer( const viewDef_t *viewDef ) {
 					|| mc.weaponDepthHack != ds->space->weaponDepthHack
 					|| mc.isDecal != isDecalDraw ) {
 				VK_RT_ExtractGBufMaterial( ds, mat, isDecalDraw, mc );
+				for ( idImage *image : { mc.diffImg, mc.bumpImg, mc.specImg, mc.emisImg, mc.blendDiffImg, mc.blendBumpImg } ) {
+					R_ImageDemand_Resolve( image, viewDef );
+				}
 				mc.sets[ 0 ] = ( mc.diffImg == globalImages->whiteImage ) ? whiteSet
 					: VK_Exec_ImageDescriptor( mc.diffImg->GetDeviceHandle(), true );
 				mc.sets[ 1 ] = ( mc.bumpImg == globalImages->flatNormalMap ) ? flatNormSet

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 DarkMatter Productions
 #include "tr_local.h"
 #include "GpuSkinning.h"
+#include "ImageDemandLoad.h"
 #include "RendererMetrics.h"
 #include "FrameSnapshotCopy.h"
 #include "FrameSnapshotRetain.h"
@@ -549,8 +550,16 @@ void R_ClearRetainedSnapshotStreams() {
 	snapshotStreams.Release();
 }
 
+#ifdef OPENQ4_RENDERER_VK_MODULE
+// vk_SceneEffects.cpp
+void VK_LightGrid_PrepareFrame( idRenderWorldLocal *world, const emptyCommand_t *commands );
+#endif
+
 // Device uploads and light-grid residency changes run after joining the prior
 // consumer and before publishing this frame. Ordinary stock worlds have no grid.
+// Missing textures go through the demand queue (ImageDemandLoad.h), which the
+// caller services next: a burst of them is spread over several frames, and one
+// that failed to load is not read again every frame.
 void R_PrepareRenderFrameResources( const emptyCommand_t *commands ) {
 	// Main-thread only. The material set is a hash index over a list, and both
 	// are cleared without freeing, so a frame allocates nothing once they grew.
@@ -560,8 +569,9 @@ void R_PrepareRenderFrameResources( const emptyCommand_t *commands ) {
 	materialHash.Clear();
 	materials.SetNum( 0, false );
 	worlds.clear();
-	auto prepareImage = []( idImage *image ) {
-		if ( image != NULL && !image->IsLoaded() ) image->ActuallyLoadImage( false );
+	const viewDef_t *preparedView = NULL;
+	auto prepareImage = [&preparedView]( idImage *image ) {
+		if ( image != NULL && !image->IsLoaded() ) R_ImageDemand_Resolve( image, preparedView );
 	};
 	auto prepareMaterial = [&]( const idMaterial *material ) {
 		if ( material == NULL ) return;
@@ -604,10 +614,8 @@ void R_PrepareRenderFrameResources( const emptyCommand_t *commands ) {
 	auto prepareChain = [&]( const drawSurf_t *surf ) {
 		for ( ; surf != NULL; surf = surf->nextOnLight ) prepareMaterial( surf->material );
 	};
-	for ( const emptyCommand_t *cmd = commands; cmd != NULL; cmd = reinterpret_cast<const emptyCommand_t *>( cmd->next ) ) {
-		if ( cmd->commandId != RC_DRAW_VIEW ) continue;
-		viewDef_t *view = reinterpret_cast<const drawSurfsCommand_t *>( cmd )->viewDef;
-		if ( view == NULL ) continue;
+	auto prepareView = [&]( const viewDef_t *view ) {
+		preparedView = view;
 		for ( int i = 0; i < view->numDrawSurfs; ++i ) prepareMaterial( view->drawSurfs[i]->material );
 		for ( int i = 0; i < view->numOutlineDrawSurfs; ++i ) prepareMaterial( view->outlineDrawSurfs[i]->material );
 		for ( const viewLight_t *light = view->viewLights; light; light = light->next ) {
@@ -619,7 +627,21 @@ void R_PrepareRenderFrameResources( const emptyCommand_t *commands ) {
 			prepareChain( light->globalShadowMapDynamicCasters ); prepareChain( light->localShadowMapDynamicCasters );
 			prepareChain( light->globalTranslucentShadowMapCasters ); prepareChain( light->localTranslucentShadowMapCasters );
 		}
-		if ( view->renderWorld == NULL ) continue;
+	};
+	// A material is prepared once. The 2D views come first, because their
+	// textures are loaded at once and may not wait in the queue.
+	for ( int pass = 0; pass < 2; ++pass ) {
+		for ( const emptyCommand_t *cmd = commands; cmd != NULL; cmd = reinterpret_cast<const emptyCommand_t *>( cmd->next ) ) {
+			if ( cmd->commandId != RC_DRAW_VIEW ) continue;
+			const viewDef_t *view = reinterpret_cast<const drawSurfsCommand_t *>( cmd )->viewDef;
+			if ( view != NULL && ( view->viewEntitys != NULL ) == ( pass == 1 ) ) prepareView( view );
+		}
+	}
+#ifdef OPENQ4_RENDERER_VK_MODULE
+	for ( const emptyCommand_t *cmd = commands; cmd != NULL; cmd = reinterpret_cast<const emptyCommand_t *>( cmd->next ) ) {
+		if ( cmd->commandId != RC_DRAW_VIEW ) continue;
+		const viewDef_t *view = reinterpret_cast<const drawSurfsCommand_t *>( cmd )->viewDef;
+		if ( view == NULL || view->renderWorld == NULL ) continue;
 		bool worldSeen = false;
 		for ( size_t wi = 0; wi < worlds.size(); ++wi ) {
 			if ( worlds[ wi ] == view->renderWorld ) {
@@ -630,16 +652,9 @@ void R_PrepareRenderFrameResources( const emptyCommand_t *commands ) {
 		if ( worldSeen ) continue;
 		worlds.push_back( view->renderWorld );
 		idRenderWorldLocal *world = view->renderWorld;
-		if ( !world->AnyLightGridAvailable() ) continue;
-		for ( int area = 0; area < world->numPortalAreas; ++area ) {
-			if ( world->portalAreas[area].lightGrid.IsUsable() && world->EnsureLightGridAreaImages( area ) ) {
-				LightGrid &grid = world->portalAreas[area].lightGrid;
-				prepareImage( grid.irradianceImage );
-				prepareImage( grid.visibilityImage );
-				prepareImage( grid.probeImage );
-			}
-		}
+		if ( world->AnyLightGridAvailable() ) VK_LightGrid_PrepareFrame( world, commands );
 	}
+#endif
 }
 
 void R_FrameOwnershipSelfTest_f( const idCmdArgs &args ) {

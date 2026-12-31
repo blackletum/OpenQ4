@@ -7,6 +7,7 @@
 #include "VulkanDevice.h"
 #include "vk_Image.h"
 #include "vk_ExecutorHooks.h"
+#include "../ImageDemandLoad.h"
 #include "vk_MaterialPrograms.h"
 #include "vk_MaterialSourceSignatures.h"
 #include <atomic>
@@ -849,16 +850,14 @@ bool BindProgram( Program *program, idImage *const images[oq4material::MaxTextur
         }
         idImage *image = used ? images[i] : globalImages->whiteImage;
         if ( image == NULL ) { return Fail( *program, "missing shader texture" ); }
+        if ( VK_Exec_ResidentImage( image, NULL ) == NULL ) {
+            // One that is being loaded is no fault of the program.
+            return R_ImageDemand_IsPending( image ) ? false : Fail( *program, "shader texture is not resident" );
+        }
         // A sampler3D or sampler2DArray slot takes an image
         // of that view type; the shared descriptor cache never holds one.
-        if ( used && ( volume || array ) ) {
-            if ( !image->IsLoaded() ) {
-                if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-                    return Fail( *program, "shader volume/array texture is not resident" );
-                }
-                image->ActuallyLoadImage( true );
-            }
-        } else if ( VK_Exec_ImageDescriptor( image->GetDeviceHandle(), !cube ) == VK_NULL_HANDLE ) {
+        if ( !( used && ( volume || array ) )
+            && VK_Exec_ImageDescriptor( image->GetDeviceHandle(), !cube ) == VK_NULL_HANDLE ) {
             return Fail( *program, "shader texture is not resident" );
         }
         const vkImageEntry_t *entry = VK_Image_GetEntry( image->GetDeviceHandle() );

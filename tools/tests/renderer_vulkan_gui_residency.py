@@ -99,10 +99,8 @@ def validate_vulkan_lazy_residency_contract() -> None:
     require_order(
         resident_descriptor,
         (
+            "image = VK_Exec_ResidentImage( image, NULL );",
             "if ( image == NULL )",
-            "if ( !image->IsLoaded() )",
-            "image->ActuallyLoadImage( true );",
-            "if ( !image->IsLoaded() )",
             "VK_GuiExecutor_GetImageDescriptor( image->GetDeviceHandle() )",
         ),
         "Vulkan lazy image residency before descriptor lookup",
@@ -137,58 +135,47 @@ def validate_vulkan_lazy_residency_contract() -> None:
     )
 
 
-# VK_Exec_ResidentImage runs as compiled, around doubles of what it asks.
+# VK_Exec_ResidentImage runs as compiled, around doubles of what it asks. When a
+# missing image is loaded, and when it is only queued, is renderer_image_demand_load.py's.
 RESIDENT_SUPPORT = r"""
 #undef NDEBUG
 #include <cassert>
 #include <cstddef>
-static int now = 1000, reads = 0, warnings = 0;
-static bool loadWorks = true, tableFull = false, onRenderThread = false, overlap = false;
 struct idImage {
-	bool loaded = false;
-	int retryMsec = 0;
+	bool loaded = false, pending = false;
 	bool IsLoaded() const { return loaded; }
-	bool DemandLoadDue( int t ) const { return t >= retryMsec; }
-	void DeferDemandLoad( int until ) { retryMsec = until; }
-	void ActuallyLoadImage( bool ) { ++reads; loaded = loadWorks; }
-	const char *GetName() const { return "textures/test"; }
 };
-struct { void Warning( const char *, const char * ) { ++warnings; } } commonDouble, *common = &commonDouble;
-static int Sys_Milliseconds() { return now; }
-static bool VK_Image_TableExhausted() { return tableFull; }
-static bool R_RenderThread_OnRenderThread() { return onRenderThread; }
-static bool R_RenderThread_FrontEndMayOverlap() { return overlap; }
+struct { const void *viewDef; } backEnd = { &backEnd };
+struct { idImage *whiteImage, *pendingImage; } imagesDouble, *globalImages = &imagesDouble;
+static bool loadsNow = true;
+static int asked = 0;
+static bool R_ImageDemand_Resolve( idImage *image, const void *view ) {
+	assert( image != nullptr && view == backEnd.viewDef );
+	asked++;
+	image->loaded = loadsNow;
+	image->pending = !loadsNow;
+	return image->loaded;
+}
+static bool R_ImageDemand_IsPending( const idImage *image ) { return image->pending; }
 """
 
 RESIDENT_CASES = r"""
 int main() {
-	idImage white, wall;
-	white.loaded = true;
-	// a texture the level load missed is loaded by the first draw that needs it
-	assert( VK_Exec_ResidentImage( &wall, &white ) == &wall && reads == 1 );
-	assert( VK_Exec_ResidentImage( &wall, &white ) == &wall && reads == 1 );
-	assert( VK_Exec_ResidentImage( nullptr, &white ) == &white );
-	// one that cannot be loaded leaves the surface drawn, and is read again only after a wait
-	idImage broken;
-	loadWorks = false;
-	assert( VK_Exec_ResidentImage( &broken, &white ) == &white && reads == 2 && warnings == 1 );
-	now += 16;
-	assert( VK_Exec_ResidentImage( &broken, &white ) == &white && reads == 2 );
-	loadWorks = true;
-	now += VK_DEMAND_LOAD_RETRY_MSEC;
-	assert( VK_Exec_ResidentImage( &broken, nullptr ) == &broken && reads == 3 );
-	// a full image table is known without reading a file; a freed slot lets the load through
-	idImage waiting;
-	tableFull = true;
-	assert( VK_Exec_ResidentImage( &waiting, &white ) == &white && reads == 3 );
-	tableFull = false;
-	assert( VK_Exec_ResidentImage( &waiting, &white ) == &waiting && reads == 4 );
-	// files are never read on a render thread the front end may be running beside
-	idImage threaded;
-	onRenderThread = overlap = true;
-	assert( VK_Exec_ResidentImage( &threaded, &white ) == &white && reads == 4 );
-	overlap = false;
-	assert( VK_Exec_ResidentImage( &threaded, &white ) == &threaded && reads == 5 );
+	idImage white, pending, flat, wall;
+	white.loaded = pending.loaded = flat.loaded = true;
+	imagesDouble = { &white, &pending };
+	// a texture the level load missed is asked for by the first draw that needs it
+	assert( VK_Exec_ResidentImage( &wall, &white ) == &wall && asked == 1 );
+	assert( VK_Exec_ResidentImage( &wall, &white ) == &wall && asked == 1 );
+	assert( VK_Exec_ResidentImage( nullptr, &white ) == &white && asked == 1 );
+	// one that is on its way keeps the surface drawn without a white flash
+	idImage queued;
+	loadsNow = false;
+	assert( VK_Exec_ResidentImage( &queued, &white ) == &pending );
+	assert( VK_Exec_ResidentImage( &queued, &flat ) == &flat );		// a normal map has its own stand-in
+	assert( VK_Exec_ResidentImage( &queued, nullptr ) == nullptr );
+	pending.loaded = false;
+	assert( VK_Exec_ResidentImage( &queued, &white ) == &white );
 	return 0;
 }
 """
@@ -196,10 +183,8 @@ int main() {
 
 def validate_resident_image_behavior() -> None:
     executor = read("src/renderer/Vulkan/vk_GuiExecutor.cpp")
-    retry = next(line for line in executor.splitlines() if line.startswith("static const int VK_DEMAND_LOAD_RETRY_MSEC"))
     source = "\n".join((
         RESIDENT_SUPPORT,
-        retry,
         braced_body(executor, "idImage *VK_Exec_ResidentImage( idImage *image, idImage *standIn )", "resident image"),
         RESIDENT_CASES,
     ))
@@ -213,6 +198,31 @@ def validate_resident_image_behavior() -> None:
         exe = Path(directory) / ("residency.exe" if os.name == "nt" else "residency")
         subprocess.run([compiler, "-std=c++20", str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
+
+
+def validate_every_draw_path_asks() -> None:
+    """A draw that only looks an image up by handle never gets a missing one loaded (#259)."""
+    for path, signature, count in (
+        ("src/renderer/Vulkan/vk_SceneEffects.cpp", "static VkDescriptorSet VK_Scene_ImageSet(", 1),
+        ("src/renderer/Vulkan/vk_ShadowMap.cpp", "static VkDescriptorSet VK_ShadowMap_MomentStageImageSet(", 1),
+        ("src/renderer/Vulkan/vk_DebugTools.cpp", "VK_Debug_Draw(", 1),
+    ):
+        require(braced_body(read(path), signature, path), "VK_Exec_ResidentImage(", f"{path} {signature}")
+    programs = read("src/renderer/Vulkan/vk_MaterialPrograms.cpp")
+    require(programs, "VK_Exec_ResidentImage(", "authored material programs")
+    # rays see surfaces no raster draw asks for
+    tracing = read("src/renderer/Vulkan/vk_RayTracing.cpp")
+    for signature in ("static uint32_t VK_RT_RegisterBindlessImage(", "static void VK_RT_UpdateSkyCubeDescriptor("):
+        body = braced_body(tracing, signature, signature)
+        require(body, "R_ImageDemand_Request(", signature)
+        # a scene build visits hundreds of materials: it must not load one itself
+        if "ActuallyLoadImage" in body or "R_ImageDemand_LoadNow" in body:
+            raise AssertionError(f"{signature} must queue its images")
+    # no draw reads a file by itself any more; what is left are two self tests
+    direct = {path.name: count for path in (ROOT / "src/renderer/Vulkan").glob("*.cpp")
+              if (count := path.read_text(encoding="utf-8").count("->ActuallyLoadImage("))}
+    if direct != {"vk_GuiExecutor.cpp": 1, "vk_ProbeSource.cpp": 1}:
+        raise AssertionError(f"images loaded past the demand queue: {direct}")
 
 
 def validate_lit_draw_residency_contract() -> None:
@@ -238,7 +248,7 @@ def validate_lit_draw_residency_contract() -> None:
         raise AssertionError("a blend light's falloff and stage images must be resident")
     for path, count in (
         ("src/renderer/Vulkan/vk_ClusteredLighting.cpp", 3),
-        ("src/renderer/Vulkan/vk_ShadowMap.cpp", 3),
+        ("src/renderer/Vulkan/vk_ShadowMap.cpp", 4),
         ("src/renderer/Vulkan/vk_SurfaceBuffer.cpp", 1),
     ):
         if read(path).count("VK_Exec_ResidentImage(") != count:
@@ -275,6 +285,7 @@ def main() -> None:
     validate_level_load_residency_scenario()
     validate_vulkan_lazy_residency_contract()
     validate_resident_image_behavior()
+    validate_every_draw_path_asks()
     validate_lit_draw_residency_contract()
     validate_ci_registration()
     print("renderer_vulkan_gui_residency: ok")

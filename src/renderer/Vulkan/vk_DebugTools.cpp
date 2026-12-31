@@ -513,13 +513,7 @@ static void VK_Debug_Draw( const idList<vkDebugVert_t> &verts, int topologyFlags
 	idImage *image = s.texture2D ? vkDbg.boundImage : NULL;
 	VkDescriptorSet imageSet = VK_NULL_HANDLE;
 	if ( image != NULL ) {
-		if ( !image->IsLoaded() ) {
-			if ( R_RenderThread_OnRenderThread() && R_RenderThread_FrontEndMayOverlap() ) {
-				image = NULL;
-			} else {
-				image->ActuallyLoadImage( true );
-			}
-		}
+		image = VK_Exec_ResidentImage( image, NULL );
 		imageSet = ( image != NULL ) ? VK_Exec_ImageDescriptor( image->GetDeviceHandle(), true ) : VK_NULL_HANDLE;
 		if ( imageSet == VK_NULL_HANDLE ) {
 			image = NULL;

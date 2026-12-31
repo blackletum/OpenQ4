@@ -90,6 +90,12 @@ ID_INLINE bool R_CubeFilesIsCube( cubeFiles_t cubeFiles ) {
 // image. OpenGL gives GL_TEXTURE_3D only BPTC among the block formats (RGTC
 // and S3TC are 2D block formats there); Vulkan asks the device.
 bool R_ImageFormatAllowedInVolume( textureFormat_t format );
+// Video memory in use and how much textures may fill it to. False where the
+// driver keeps that to itself (OpenGL).
+bool R_ImageVideoMemory( int64 &usedBytes, int64 &limitBytes );
+// Gives the memory of purged images back now instead of when their frame slot
+// comes round again. False inside a frame, where it cannot.
+bool R_ImageReclaimVideoMemory();
 
 static const unsigned int IMAGEFLAG_NOMIPS = BIT( 0 );
 static const unsigned int IMAGEFLAG_FILTER_NEUTRAL_ALPHA = BIT( 1 );
@@ -282,10 +288,14 @@ public:
 	// An image that replaces another takes over whether a level load may purge it.
 	void		SetLevelLoadLifetime( bool outsideLevelLoad ) { referencedOutsideLevelLoad = outsideLevelLoad; }
 	void		SetReferencedInsideLevelLoad() { levelLoadReferenced = true; }
-	// A draw loads an image that has no storage (VK_Exec_ResidentImage). A load
+	bool		IsLevelReferenced() const { return levelLoadReferenced; }
+	// A draw asks for an image that has no storage (ImageDemandLoad.h). A load
 	// that leaves it without storage is not tried again before this time.
 	bool		DemandLoadDue( int nowMsec ) const { return nowMsec >= demandLoadRetryMsec; }
 	void		DeferDemandLoad( int retryMsec ) { demandLoadRetryMsec = retryMsec; }
+	void		ClearDemandLoadRetry() { demandLoadRetryMsec = 0; }
+	// the imageDemandClass_t it is queued with; written by any thread
+	std::atomic<unsigned char> &DemandClass() const { return demandClass; }
 	void		ClearUseCount() { useCount = 0; }
 	void		AddUseCount( int count ) { useCount += count; }
 	int			GetUseCount() const { return useCount; }
@@ -320,6 +330,11 @@ public:
 	// Uploads every mip/face carried by a loaded idBinaryImage in one batched
 	// operation (single barrier pair & multi-region copy on Vulkan).
 	void		UploadWholeImage(const idBinaryImage& im) const;
+	// A copy into the current storage could not be made (Vulkan, out of
+	// memory), so a draw would sample undefined data.
+	bool		UploadFailed() const;
+	// Stored without its top levels to fit video memory (Vulkan).
+	bool		StoredReduced() const;
 
 	// SetPixel is assumed to be a fast memory write on consoles, degenerating to a 
 	// SubImageUpload on PCs.  Used to update the page mapping images.
@@ -445,6 +460,7 @@ private:
 	unsigned int				dataType;
 	uint64_t			storageGeneration;
 	int					demandLoadRetryMsec = 0;	// see DemandLoadDue
+	mutable std::atomic<unsigned char> demandClass{ 0 };	// see DemandClass
 	friend class imageConsumedLoad_t;
 	imageConsumedPolicy_t consumedPolicy{};
 	uint64_t consumedLoadRevision = 0;
@@ -705,6 +721,8 @@ public:
 	void				StartMipStreaming();
 	void				ContinueMipStreaming();
 	void				ClearMipStreaming();
+	// Purges every texture kept from an earlier level that the current one does
+	// not use, and returns how many there were.
 	int					EvictRetainedLruImages( const char *reason );
 	void				EnforceTextureLruBudget( bool beforeLevelLoad );
 	void				GetTextureResidencyStats( struct assetSubsystemResidency_t &out, struct assetMipStreamingStats_t *mipOut = NULL ) const;
@@ -722,6 +740,7 @@ public:
 	idImage* alphaNotchImage;			// 2x1 texture with just 1110 and 1111 with point sampling
 	idImage* whiteImage;					// full of 0xff
 	idImage* blackImage;					// full of 0x00
+	idImage* pendingImage;				// dark grey, stands in for a texture that is being loaded
 	idImage* noFalloffImage;				// all 255, but zero clamped
 	idImage* fogImage;					// increasing alpha is denser fog
 	idImage* fogEnterImage;				// adjust fogImage alpha based on terminator plane
@@ -787,6 +806,7 @@ public:
 	// CORE-13 progressive mip streaming & cross-level LRU retention state
 	bool				mipStreamingEntryPass = false;
 	idList<idImage*>	mipStreamPendingList;
+	bool				retainedImagesExist = false;	// false: no image has retainedInLru set
 	uint64_t			levelTransitionSeq = 0;
 	int64				textureLruHits = 0;
 	int64				textureLruEvictions = 0;

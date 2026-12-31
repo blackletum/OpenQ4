@@ -52,6 +52,7 @@ typedef struct vkImageEntry_s {
 	int				depth;
 	bool			everUploaded;	// first upload transitions from UNDEFINED
 	bool			lastUploadSucceeded; // all-or-nothing generated image admission
+	bool			uploadFailed;	// a copy could not be made, so parts of the image hold no data
 	// True when stored rows run top-down relative to GL image coordinates.
 	// Writers and resolves maintain this for both color and depth. Material
 	// UVs and native temporal sampling normalize each image at the consumer.

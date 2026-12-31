@@ -1091,6 +1091,18 @@ void idImage::ActuallyLoadImage( bool fromBackEnd ) {
 		return;
 	}
 
+	// Whichever path below fills the image: one that could not be filled gives
+	// its storage back, so draws use a stand-in and ask for it again instead of
+	// sampling undefined memory until the next level.
+	struct uploadCheck_t {
+		idImage *image;
+		~uploadCheck_t() {
+			if ( image->UploadFailed() ) {
+				image->PurgeImage();
+			}
+		}
+	} uploadCheck = { this };
+
 	// ScratchImage can adopt an intrinsic placeholder (for example the forward
 	// resolve images). Its current owner supplies the storage configuration;
 	// the original generator must not reset it to the placeholder on reload.

@@ -32,6 +32,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "AssetResidency.h"
 #include "AutoPBR.h"
 #include "GLDebugScope.h"
+#include "ImageDemandLoad.h"
 #include "Model_local.h"
 #include "ModernGLExecutor.h"
 #include "RendererBootstrap.h"
@@ -528,6 +529,10 @@ static bool R_IssueRenderCommandsOnRenderThread( void ) {
 		return false;
 	}
 	if ( R_RenderThread_OverlapRequested() ) R_PrepareRenderFrameResources( frameData->cmdHead );
+	// Textures the last frame's draws found missing, and those the preparation
+	// just queued. The back end is joined and has not begun this frame, so what
+	// loads now is drawn by it, whichever thread draws it.
+	R_ImageDemand_Service();
 	if ( !R_RenderThread_Begin( frameData->cmdHead ) ) return false;
 	// Only advance producer history once a worker owns this frame. Inline
 	// reconstruction still needs the previous history until command retirement.
