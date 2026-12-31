@@ -53,6 +53,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "MotionBlurCore.h"
 #include "DepthOfFieldCore.h"
 #include "FilmicToneMapCore.h"
+#include "ScreenFilters.h"
 #include "RasterSmoke.h"
 #include "SurfaceBuffer.h"
 #include "ARBHeatHazeDepthReject.h"
@@ -8914,6 +8915,190 @@ static void RB_STD_Underwater( void ) {
 	RB_EndFullscreenPostProcessPass();
 
 	backEnd.currentRenderCopied = false;
+}
+// openQ4 END
+
+// openQ4 BEGIN
+/*
+=====================
+Screen filters (ScreenFilters.h)
+
+Chromatic aberration is what the lens does to the world, so it is a scene pass
+like the underwater view. VHS mode is what the tape does to the recording, HUD
+and all, so it is a back-buffer pass, and it runs before the CRT filter: the
+tape plays on the television, not the other way round.
+=====================
+*/
+enum rbChromaticAberrationUniformIndex_t {
+	RB_CHROMATIC_ABERRATION_UNIFORM_INV_TEX_SIZE = 0,
+	RB_CHROMATIC_ABERRATION_UNIFORM_TEX_SCALE,
+	RB_CHROMATIC_ABERRATION_UNIFORM_PARAMS,
+	RB_CHROMATIC_ABERRATION_UNIFORM_COUNT
+};
+
+enum rbVHSUniformIndex_t {
+	RB_VHS_UNIFORM_INV_TEX_SIZE = 0,
+	RB_VHS_UNIFORM_TEX_SCALE,
+	RB_VHS_UNIFORM_TAPE_PARAMS,
+	RB_VHS_UNIFORM_TAPE_CLOCK,
+	RB_VHS_UNIFORM_COUNT
+};
+
+static newShaderStage_t rbChromaticAberrationStage;
+static newShaderStage_t rbVHSStage;
+static bool rbScreenFilterStagesInitialized = false;
+
+static void RB_InitScreenFilterStage( newShaderStage_t &stage, const char *program,
+		const rbBuiltinUniformDef_t *uniforms, int numUniforms ) {
+	memset( &stage, 0, sizeof( stage ) );
+	stage.glslProgram = true;
+	idStr::Copynz( stage.glslProgramName, program, sizeof( stage.glslProgramName ) );
+	stage.numShaderParms = numUniforms;
+	for ( int i = 0; i < numUniforms; i++ ) {
+		idStr::Copynz( stage.shaderParmNames[i], uniforms[i].name, sizeof( stage.shaderParmNames[i] ) );
+		stage.shaderParmNumRegisters[i] = uniforms[i].components;
+	}
+	stage.numShaderTextures = 1;
+	idStr::Copynz( stage.shaderTextureNames[0], "Scene", sizeof( stage.shaderTextureNames[0] ) );
+}
+
+static void RB_InitScreenFilterStages( void ) {
+	if ( rbScreenFilterStagesInitialized ) {
+		return;
+	}
+	static const rbBuiltinUniformDef_t aberrationUniforms[RB_CHROMATIC_ABERRATION_UNIFORM_COUNT] = {
+		{ "invTexSize", 2 },
+		{ "texScale", 2 },
+		{ "aberrationParams", 2 }
+	};
+	static const rbBuiltinUniformDef_t vhsUniforms[RB_VHS_UNIFORM_COUNT] = {
+		{ "invTexSize", 2 },
+		{ "texScale", 2 },
+		{ "tapeParams", 4 },
+		{ "tapeClock", 2 }
+	};
+	RB_InitScreenFilterStage( rbChromaticAberrationStage, "chromaticaberration.fs", aberrationUniforms, RB_CHROMATIC_ABERRATION_UNIFORM_COUNT );
+	RB_InitScreenFilterStage( rbVHSStage, "vhs.fs", vhsUniforms, RB_VHS_UNIFORM_COUNT );
+	rbScreenFilterStagesInitialized = true;
+}
+
+// Binds the program, the copied scene and the two uniforms both filters share.
+static void RB_BindScreenFilter( const newShaderStage_t &stage, idImage *sceneImage, int width, int height ) {
+	GL_SelectTexture( 0 );
+	sceneImage->Bind();
+	glUseProgramObjectARB( (GLhandleARB)stage.glslProgramObject );
+	if ( stage.shaderTextureLocations[0] >= 0 ) {
+		glUniform1iARB( stage.shaderTextureLocations[0], 0 );
+	}
+	const GLfloat textureWidth = static_cast<GLfloat>( sceneImage->GetOpts().width );
+	const GLfloat textureHeight = static_cast<GLfloat>( sceneImage->GetOpts().height );
+	const GLfloat invTexSize[2] = { 1.0f / textureWidth, 1.0f / textureHeight };
+	const GLfloat texScale[2] = {
+		static_cast<GLfloat>( width ) / textureWidth,
+		static_cast<GLfloat>( height ) / textureHeight
+	};
+	// both stages declare these first, in this order
+	if ( stage.shaderParmLocations[0] >= 0 ) {
+		glUniform2fvARB( stage.shaderParmLocations[0], 1, invTexSize );
+	}
+	if ( stage.shaderParmLocations[1] >= 0 ) {
+		glUniform2fvARB( stage.shaderParmLocations[1], 1, texScale );
+	}
+}
+
+static void RB_STD_ChromaticAberration( void ) {
+	const GLfloat strength = R_ScreenChromaticAberration( r_chromaticAberration.GetBool(), r_chromaticAberrationAmount.GetFloat() );
+	if ( strength <= 0.0f || r_skipPostProcess.GetBool() || !glConfig.GLSLProgramAvailable
+			|| !RB_IsMainScenePostProcessView() ) {
+		return;
+	}
+	const viewDef_t *viewDef = backEnd.viewDef;
+	const int viewportWidth = viewDef->viewport.x2 - viewDef->viewport.x1 + 1;
+	const int viewportHeight = viewDef->viewport.y2 - viewDef->viewport.y1 + 1;
+	idImage *sceneImage = globalImages->currentRenderImage;
+	if ( viewportWidth <= 0 || viewportHeight <= 0 || sceneImage == NULL ) {
+		return;
+	}
+	RB_InitScreenFilterStages();
+	if ( !R_ValidateGLSLProgram( &rbChromaticAberrationStage ) ) {
+		return;
+	}
+
+	RB_LogComment( "---------- RB_STD_ChromaticAberration ----------\n" );
+
+	sceneImage->CopyFramebuffer( viewDef->viewport.x1, viewDef->viewport.y1, viewportWidth, viewportHeight );
+	const int textureWidth = sceneImage->GetOpts().width;
+	const int textureHeight = sceneImage->GetOpts().height;
+	if ( textureWidth <= 0 || textureHeight <= 0 ) {
+		return;
+	}
+
+	backEnd.currentScissor = viewDef->scissor;
+	RB_BeginFullscreenPostProcessPass(
+		viewDef->viewport.x1 + viewDef->scissor.x1,
+		viewDef->viewport.y1 + viewDef->scissor.y1,
+		viewDef->scissor.x2 - viewDef->scissor.x1 + 1,
+		viewDef->scissor.y2 - viewDef->scissor.y1 + 1 );
+	RB_BindScreenFilter( rbChromaticAberrationStage, sceneImage, viewportWidth, viewportHeight );
+	const GLfloat params[2] = {
+		strength,
+		static_cast<GLfloat>( viewportWidth ) / static_cast<GLfloat>( viewportHeight )
+	};
+	if ( rbChromaticAberrationStage.shaderParmLocations[RB_CHROMATIC_ABERRATION_UNIFORM_PARAMS] >= 0 ) {
+		glUniform2fvARB( rbChromaticAberrationStage.shaderParmLocations[RB_CHROMATIC_ABERRATION_UNIFORM_PARAMS], 1, params );
+	}
+	RB_DrawFullscreenPostProcessQuad( viewportWidth, viewportHeight, textureWidth, textureHeight );
+	glUseProgramObjectARB( 0 );
+	globalImages->BindNull();
+	RB_EndFullscreenPostProcessPass();
+
+	backEnd.currentRenderCopied = false;
+}
+
+void RB_ApplyVHSToBackBuffer( void ) {
+	screenVHSParms_t parms;
+	if ( !R_ScreenVHSParms( r_vhs.GetBool(), r_vhsAmount.GetFloat(), r_vhsColorBleed.GetFloat(), r_vhsNoise.GetFloat(),
+			r_vhsWobble.GetFloat(), backEnd.frameTimeMsec, parms )
+			|| r_skipPostProcess.GetBool() || !glConfig.GLSLProgramAvailable ) {
+		return;
+	}
+	const int viewportWidth = glConfig.vidWidth;
+	const int viewportHeight = glConfig.vidHeight;
+	idImage *sceneImage = globalImages->currentRenderImage;
+	if ( viewportWidth <= 0 || viewportHeight <= 0 || sceneImage == NULL ) {
+		return;
+	}
+	RB_InitScreenFilterStages();
+	if ( !R_ValidateGLSLProgram( &rbVHSStage ) ) {
+		return;
+	}
+
+	RB_LogComment( "---------- RB_ApplyVHSToBackBuffer ----------\n" );
+
+	idRenderTexture::BindNull();
+	backEnd.renderTexture = NULL;
+	R_SetDefaultDrawAndReadBuffers();
+	glViewport( 0, 0, viewportWidth, viewportHeight );
+	glScissor( 0, 0, viewportWidth, viewportHeight );
+
+	sceneImage->CopyFramebuffer( 0, 0, viewportWidth, viewportHeight );
+	const int textureWidth = sceneImage->GetOpts().width;
+	const int textureHeight = sceneImage->GetOpts().height;
+	if ( textureWidth <= 0 || textureHeight <= 0 ) {
+		return;
+	}
+
+	RB_BeginFullscreenPostProcessPass( 0, 0, viewportWidth, viewportHeight );
+	RB_BindScreenFilter( rbVHSStage, sceneImage, viewportWidth, viewportHeight );
+	if ( rbVHSStage.shaderParmLocations[RB_VHS_UNIFORM_TAPE_PARAMS] >= 0 ) {
+		glUniform4fvARB( rbVHSStage.shaderParmLocations[RB_VHS_UNIFORM_TAPE_PARAMS], 1, parms.tape );
+	}
+	if ( rbVHSStage.shaderParmLocations[RB_VHS_UNIFORM_TAPE_CLOCK] >= 0 ) {
+		glUniform2fvARB( rbVHSStage.shaderParmLocations[RB_VHS_UNIFORM_TAPE_CLOCK], 1, parms.clock );
+	}
+	RB_DrawFullscreenPostProcessQuad( viewportWidth, viewportHeight, textureWidth, textureHeight );
+	glUseProgramObjectARB( 0 );
+	RB_EndFullscreenPostProcessPass();
 }
 // openQ4 END
 
@@ -21345,6 +21530,9 @@ void	RB_STD_DrawView( void ) {
 	// Last thing that touches the world, so everything in it is seen through the water - but still
 	// inside the 3D view, so the HUD, menus and debug tools stay dry.
 	RB_STD_Underwater();
+
+	// The lens is between the eye and all of that, water included.
+	RB_STD_ChromaticAberration();
 // openQ4 END
 
 	RB_RenderDebugTools( drawSurfs, numDrawSurfs );

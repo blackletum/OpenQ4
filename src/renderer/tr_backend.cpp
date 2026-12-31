@@ -1208,6 +1208,7 @@ const void	RB_SwapBuffers( const void *data ) {
 		if ( !RB_VR_PresentFrame() ) {
 			if ( !r_frontBuffer.GetBool() ) {
 				RB_ApplyResolutionScaleToBackBuffer();
+				RB_ApplyVHSToBackBuffer();
 				RB_ApplyCRTToBackBuffer();
 				RB_ApplyColorMappingsToBackBuffer();
 			}

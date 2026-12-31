@@ -2998,6 +2998,10 @@
 	"#str_234466"	"Chwyć przy pasie"
 	"#str_234467"	"Przyłóż do broni"
 	"#str_234468"	"Otwórz dłoń"
+	"#str_234469"	"Aberracja chromatyczna"
+	"#str_234470"	"Dodaje kolorowe obwódki ku krawędziom widoku 3D, jak obiektyw kamery. HUD i menu pozostają ostre. Działa od razu."
+	"#str_234471"	"Tryb VHS"
+	"#str_234472"	"Odtwarza całą grę jak zużytą kasetę wideo: rozmyte kolory, szum i zakłócenia ścieżki, z falującym, szumiącym dźwiękiem. Działa od razu."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Radośnie"

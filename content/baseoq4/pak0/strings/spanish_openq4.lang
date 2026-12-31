@@ -2934,6 +2934,10 @@
 	"#str_234466"	"Agarra en el cinturón"
 	"#str_234467"	"Llévalo al arma"
 	"#str_234468"	"Abre la mano"
+	"#str_234469"	"Aberración cromática"
+	"#str_234470"	"Añade franjas de color hacia los bordes de la vista 3D, como el objetivo de una cámara. El HUD y los menús siguen nítidos. Se aplica al instante."
+	"#str_234471"	"Modo VHS"
+	"#str_234472"	"Reproduce todo el juego como una cinta de vídeo gastada: colores corridos, ruido y líneas de tracking, con sonido inestable y siseo. Se aplica al instante."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Alegre"

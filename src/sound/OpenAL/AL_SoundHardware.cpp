@@ -29,6 +29,7 @@ If you have questions concerning this license or the applicable additional terms
 */
 
 #include "../snd_local.h"
+#include "../SoundTape.h"
 #include "../VoiceChat.h"
 #include "../SoundSettings.h"
 #include "../SoundResampler.h"
@@ -1228,6 +1229,7 @@ void idSoundHardware_OpenAL::SimulateOutputInterruption( int msec )
 		}
 	}
 	SoundVoiceChat_OutputInterrupted();
+	SoundTape_OutputInterrupted();
 	CheckALErrors();
 	msec = idMath::ClampInt( 1, 60000, msec );
 	simulatedInterruptionEnd = Sys_Milliseconds() + msec;
@@ -2399,6 +2401,7 @@ void idSoundHardware_OpenAL::Shutdown()
 	// Closing a paused device releases it; never reuse its extension pointer.
 	deviceResume = NULL;
 	SoundVoiceChat_Shutdown();
+	SoundTape_Shutdown();
 	SoundSettings_DeviceDestroyed();
 	EndDeferredUpdates();
 	DisableDeviceEventMonitoring();

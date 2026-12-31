@@ -23,6 +23,7 @@ inline bool ReadSystemDisplayCVar( const std::string &name, std::size_t type, op
 			value = true;
 		} else if ( name == "r_vrr" || name == "r_contactShadows" || name == "r_skinSubsurface" ||
 					name == "r_decalLitHighlights" || name == "r_decalSurfaceResponse" ||
+					name == "r_chromaticAberration" || name == "r_vhs" ||
 					name == "r_rendererSSR" ||
 					name == "r_rendererSSGI" || name == "r_rendererDynamicResolution" || name == "r_gpuSkinning" ) {
 			value = false;

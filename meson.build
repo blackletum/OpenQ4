@@ -1765,6 +1765,14 @@ if get_option('build_native_tests')
   )
   test('openq4-sound-radio-filter', openq4_sound_radio_filter_test, timeout: 30)
 
+  openq4_sound_tape_test = executable(
+    'openq4-sound-tape-test',
+    files('tools/tests/native/SoundTapeTest.cpp'),
+    include_directories: root_include_dir,
+    install: false,
+  )
+  test('openq4-sound-tape', openq4_sound_tape_test, timeout: 30)
+
   openq4_sound_output_recovery_test = executable(
     'openq4-sound-output-recovery-test',
     files('tools/tests/native/SoundOutputRecoveryTest.cpp'),
@@ -2664,6 +2672,8 @@ if build_engine or get_option('build_native_tests')
       args: [meson.project_source_root() / 'tools/tests/user_storage_phase2.py'], timeout: 120)
     test('openq4-vr-config-profile', py,
       args: [meson.project_source_root() / 'tools/tests/vr_config_profile.py'], timeout: 120)
+    test('openq4-screen-filters', py,
+      args: [meson.project_source_root() / 'tools/tests/screen_filters.py'], timeout: 120)
     openq4_ui_state_test = executable(
       'openq4-ui-state-test',
       files('tools/tests/native/UiStateTest.cpp'),

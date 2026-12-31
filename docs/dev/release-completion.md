@@ -16,6 +16,43 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — VHS mode and chromatic aberration
+
+Two opt-in screen filters under **Settings → Display → Effects →
+Post-Processing**, applied on the next frame, left alone by presets, and off by
+default. OpenGL and Vulkan draw both; OpenGL ES draws neither, and its rows wait.
+
+- **Chromatic aberration** (`r_chromaticAberration`, `r_chromaticAberrationAmount`)
+  is a scene pass: after the underwater view and before the HUD, main view only.
+- **VHS mode** (`r_vhs`, `r_vhsAmount`, `r_vhsColorBleed`, `r_vhsNoise`,
+  `r_vhsWobble`) is a back-buffer pass over the whole frame, before the CRT
+  filter. It runs on the frame's own clock, so it plays at one speed at any
+  frame rate and through the Vulkan render thread.
+- **The sound of VHS mode** (`s_vhs`, `src/sound/SoundTape.{h,cpp}`) varies every
+  voice's pitch by up to 0.85%, takes 9 dB off at 5 kHz on the direct path and
+  both reverb sends, and loops generated hiss on a source of its own. The speed
+  error averages to zero and stays out of the sample clock, so sound does not
+  drift from the picture. Voice chat is untouched. Without OpenAL filters (Apple's
+  own OpenAL) the treble stays.
+- **Fringe quality.** A fringe takes 8 samples when narrow and up to 32 when wide.
+  With a fixed 8, strength 4 showed steps.
+- **One picture on both renderers.** The GLSL and Vulkan shaders share their
+  bodies word for word, and `src/renderer/ScreenFilters.h` clamps the settings for
+  both. On Vulkan the two passes share the last free post pipeline kind and are
+  told apart by a specialization value.
+- **VR.** Both settings belong to the VR profile and start off there.
+- **Checked in the game.** The start of `game/airdefense1`, 1920x1080, Windows,
+  RTX 4060 Laptop, OpenGL and Vulkan: both filters alone, together, at other
+  strengths, with the CRT filter and over the main menu. The centre of the view is
+  unchanged by chromatic aberration, and switching a filter off restores the
+  picture. Vulkan's validation layer reported nothing.
+- **Heard in the game.** The mix of an OpenGL run, with a test tone of 1 kHz and
+  8 kHz: VHS mode moved the pitch between -0.68% and +0.63%, lowered 8 kHz by 15 dB
+  and left 1 kHz alone. `s_vhs 0` brought the plain sound back with the picture
+  still on. The hiss alone measured -43.8 dBFS, came back after `s_restart`, and
+  left digital silence when VHS mode went off.
+- **Not measured.** Frame time, HDR output, a headset, Linux and macOS.
+
 ## Unreleased — Loading guns by hand in VR (VR-10)
 
 **Manual Reload** (`vr_manualReload`, off by default) lets VR players load the

@@ -84,6 +84,8 @@ static void Sound_UpdateSeatControllerRumble(int,float){}
 // Capture/playback owns its separate lifecycle tests; this suite counts only
 // the settings transaction's provider calls at the Render boundary.
 static void SoundVoiceChat_Render(){}
+// VHS mode's tape sound (SoundTape.cpp) is off here and has its own test.
+static void SoundTape_Render(){}
 static int Sys_Milliseconds(){return 2000;}
 // No capture runs here, so Render keeps the real-time clock and never mixes capture slices.
 static bool Sound_CaptureActive(){return false;}

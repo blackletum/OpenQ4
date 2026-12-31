@@ -32,6 +32,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "MultiListener.h"
 #include "SoundDialogue.h"
 #include "SoundRadioFilter.h"
+#include "SoundTape.h"
 #include "../framework/declLipSync.h"
 
 idCVar s_singleEmitter( "s_singleEmitter", "0", CVAR_INTEGER, "mute all sounds but this emitter" );
@@ -1272,7 +1273,8 @@ void idSoundChannel::UpdateHardware( float volumeAdd, int currentTime )
 		  ( emitter->crossesLiquidBoundary && ( parms.soundShaderFlags & SSF_NO_OCCLUSION ) == 0 ) );
 	hardwareVoice->SetWetLevel( wetLevel * ( liquidAcoustics ? 0.125f : 1.0f ) );
 	hardwareVoice->SetDryLevel( dryLevel );
-	hardwareVoice->SetPitch( SoundChannelPlaybackRate( this ) );
+	// VHS mode's unsteady tape speed averages out, so the sample clock keeps the nominal rate.
+	hardwareVoice->SetPitch( SoundChannelPlaybackRate( this ) * SoundTape_Speed() );
 
 	// Retail EAX source state (Quake4.exe 1.4.2): every mono voice feeds the reverb slot of its
 	// own area and the listener's slot. The radio channel stays out of the room and voice-over

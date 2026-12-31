@@ -402,9 +402,9 @@ def test_display_color_mapping_matches_legacy_curve_and_present_path():
     # A VR frame presents even with r_frontBuffer set, so the window's own
     # final passes sit behind a front-buffer check inside the non-VR branch;
     # the color mapping must still be the last of them.
-    assert_true("if ( !RB_VR_PresentFrame() ) {\n\t\t\tif ( !r_frontBuffer.GetBool() ) {\n\t\t\t\tRB_ApplyResolutionScaleToBackBuffer();\n\t\t\t\tRB_ApplyCRTToBackBuffer();\n\t\t\t\tRB_ApplyColorMappingsToBackBuffer();\n\t\t\t}" in tr_backend, "display color mapping should run after other final backbuffer passes")
+    assert_true("if ( !RB_VR_PresentFrame() ) {\n\t\t\tif ( !r_frontBuffer.GetBool() ) {\n\t\t\t\tRB_ApplyResolutionScaleToBackBuffer();\n\t\t\t\tRB_ApplyVHSToBackBuffer();\n\t\t\t\tRB_ApplyCRTToBackBuffer();\n\t\t\t\tRB_ApplyColorMappingsToBackBuffer();\n\t\t\t}" in tr_backend, "display color mapping should run after other final backbuffer passes")
     vr_presentation = (root / "src" / "renderer" / "OpenGL" / "gl_VRPresentation.cpp").read_text(encoding="utf-8")
-    assert_true("static void RB_VR_FinishBoundTarget( void ) {\n\tRB_ApplyCRTToBackBuffer();\n\tRB_ApplyColorMappingsToBackBuffer();\n}" in vr_presentation, "VR eyes and the virtual screen should get the same final color mapping as the window")
+    assert_true("static void RB_VR_FinishBoundTarget( void ) {\n\tRB_ApplyVHSToBackBuffer();\n\tRB_ApplyCRTToBackBuffer();\n\tRB_ApplyColorMappingsToBackBuffer();\n}" in vr_presentation, "VR eyes and the virtual screen should get the same final color mapping as the window")
     assert_true("bool GLimp_UseNativeGammaRamps(void) {\n\treturn false;\n}" in gl_module, "SDL3 renderer-gl module should use renderer-owned color mapping")
     assert_true("bool GLimp_UseNativeGammaRamps( void ) {\n\treturn false;\n}" in vk_module, "renderer-vk module should use renderer-owned color mapping")
     assert_true("bool GLimp_UseNativeGammaRamps( void ) {\n\treturn false;\n}" in win32_backend, "legacy Win32 should use renderer-owned color mapping")

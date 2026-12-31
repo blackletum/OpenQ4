@@ -6,10 +6,10 @@
 	draw_common.cpp, which the renderer-vk module does not build.
 
 	Back-buffer passes: RB_SwapBuffers (tr_backend.cpp) finishes every OpenGL
-	frame by running RB_ApplyCRTToBackBuffer and then
+	frame by running RB_ApplyVHSToBackBuffer, RB_ApplyCRTToBackBuffer and then
 	RB_ApplyColorMappingsToBackBuffer over the whole back buffer, HUD and
 	menus included, and screenshots read the result. The Vulkan backend
-	draws straight into the swapchain image, so the CRT pass copies that
+	draws straight into the swapchain image, so the VHS and CRT passes copy that
 	image out with VK_Exec_CopyRender and draws the copy back through a
 	full-screen shader. vk_Backend.cpp runs it from the RC_SWAP_BUFFERS
 	handler, before the frame is presented or read back. r_brightness and
@@ -58,6 +58,7 @@
 #include "../TemporalPresentation.h"
 #include "../MotionBlurCore.h"
 #include "../DepthOfFieldCore.h"
+#include "../ScreenFilters.h"
 
 #undef snprintf
 #undef vsnprintf
@@ -202,7 +203,8 @@ enum vkPostPassKind_t {
 	VK_POST_STEREO,
 	// Kinds 20-28 are reserved for vk_HDRScene.cpp (within the 1-31 post range).
 	VK_POST_HDR_RESOLVE = 29,
-	VK_POST_VOLUMETRIC_DEPTH
+	VK_POST_VOLUMETRIC_DEPTH,
+	VK_POST_SCREEN_FILTER		// the last kind in the range: VK_Post_ScreenFilterPipeline tells its passes apart
 };
 
 // scene shader modules, created the first time a pass needs one
@@ -225,6 +227,8 @@ enum vkPostSceneModule_t {
 	VK_POST_MODULE_SKY_MASK,
 	VK_POST_MODULE_DOF,
 	VK_POST_MODULE_HDR_RESOLVE,
+	VK_POST_MODULE_CHROMATIC_ABERRATION,
+	VK_POST_MODULE_VHS,
 	VK_POST_SCENE_MODULE_COUNT
 };
 
@@ -252,7 +256,9 @@ static const vkPostModuleSource_t vkPostSceneModuleSources[ VK_POST_SCENE_MODULE
 	{ vk_post_motionvectors_reactive_frag_spv, vk_post_motionvectors_reactive_frag_spv_size, "post reactive coverage fragment" },
 	{ vk_post_skymask_frag_spv, vk_post_skymask_frag_spv_size, "post portal-sky mask fragment" },
 	{ vk_post_dof_frag_spv, vk_post_dof_frag_spv_size, "post depth of field fragment" },
-	{ vk_post_hdr_resolve_frag_spv, vk_post_hdr_resolve_frag_spv_size, "post HDR MSAA resolve fragment" }
+	{ vk_post_hdr_resolve_frag_spv, vk_post_hdr_resolve_frag_spv_size, "post HDR MSAA resolve fragment" },
+	{ vk_post_chromatic_aberration_frag_spv, vk_post_chromatic_aberration_frag_spv_size, "post chromatic aberration fragment" },
+	{ vk_post_vhs_frag_spv, vk_post_vhs_frag_spv_size, "post VHS fragment" }
 };
 
 // RB_BLOOM_MAX_LEVELS and RB_BLOOM_BASE_WEIGHTS (draw_common.cpp)
@@ -1007,12 +1013,51 @@ static bool VK_Post_DrawCRT( void ) {
 	return VK_Post_DrawFullscreen( pipeline, &sceneSet, 1, uniformOffset );
 }
 
+static VkShaderModule VK_Post_SceneModule( int which );
+
+// VHS mode and chromatic aberration share the last pass kind there is. Pipelines
+// are cached by kind and specialization, not by module, so each filter's module
+// index goes in as a specialization value. Neither shader declares a constant,
+// and Vulkan ignores a value for one that is not there.
+static VkPipeline VK_Post_ScreenFilterPipeline( int which, VkShaderModule module ) {
+	const vkPostSpecInfo_t spec = { 1, { which, 0, 0, 0 } };
+	return VK_Exec_PostPipelineSpecialized( VK_POST_SCREEN_FILTER, vkPost.fullscreenVert, module,
+			GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO, spec );
+}
+
+// std140 layout of VHSBlock in post_vhs.frag
+typedef struct vkPostVHSBlock_s {
+	float	texInfo[ 4 ];	// xy: 1/size, zw: 1, the copy is exactly the window's size
+	float	tape[ 4 ];		// amount, colour bleed, noise, wobble
+	float	clock[ 4 ];		// x: seconds, y: field number
+} vkPostVHSBlock_t;
+
+// RB_ApplyVHSToBackBuffer: same settings and clock as OpenGL (ScreenFilters.h).
+static bool VK_Post_DrawVHS( const screenVHSParms_t &parms ) {
+	const VkShaderModule module = VK_Post_SceneModule( VK_POST_MODULE_VHS );
+	const VkDescriptorSet sceneSet = module != VK_NULL_HANDLE ? VK_Post_CaptureBackBuffer() : VK_NULL_HANDLE;
+	if ( sceneSet == VK_NULL_HANDLE ) {
+		return false;
+	}
+	vkPostVHSBlock_t block;
+	memset( &block, 0, sizeof( block ) );
+	block.texInfo[ 0 ] = 1.0f / (float)VK_Exec_ActiveFramebufferWidth();
+	block.texInfo[ 1 ] = 1.0f / (float)VK_Exec_ActiveFramebufferHeight();
+	block.texInfo[ 2 ] = 1.0f;
+	block.texInfo[ 3 ] = 1.0f;
+	memcpy( block.tape, parms.tape, sizeof( parms.tape ) );
+	memcpy( block.clock, parms.clock, sizeof( parms.clock ) );
+	const int uniformOffset = VK_Exec_InteractionUniformAlloc( &block, sizeof( block ) );
+	const VkPipeline pipeline = VK_Post_ScreenFilterPipeline( VK_POST_MODULE_VHS, module );
+	return VK_Post_DrawFullscreen( pipeline, &sceneSet, 1, uniformOffset );
+}
+
 /*
 ====================
 VK_PostProcess_ApplyBackBuffer
 
-The Vulkan counterpart of RB_ApplyCRTToBackBuffer at the tail of
-RB_SwapBuffers. RB_ApplyColorMappingsToBackBuffer's counterpart is the
+The Vulkan counterpart of RB_ApplyVHSToBackBuffer and RB_ApplyCRTToBackBuffer
+at the tail of RB_SwapBuffers. RB_ApplyColorMappingsToBackBuffer's counterpart is the
 executor's display mapping, which runs after this when the frame is presented
 or read back.
 ====================
@@ -1020,6 +1065,17 @@ or read back.
 void VK_PostProcess_ApplyBackBuffer( void ) {
 	if ( !VK_GuiExecutor_FrameIsOpen() ) {
 		return;
+	}
+	// VHS first: the tape plays on the television, not the other way round
+	screenVHSParms_t vhs;
+	if ( R_ScreenVHSParms( r_vhs.GetBool(), r_vhsAmount.GetFloat(), r_vhsColorBleed.GetFloat(), r_vhsNoise.GetFloat(),
+			r_vhsWobble.GetFloat(), backEnd.frameTimeMsec, vhs )
+			&& !r_skipPostProcess.GetBool() && VK_Post_EnsureModules() && !VK_Post_DrawVHS( vhs ) ) {
+		static bool vhsWarned = false;
+		if ( !vhsWarned ) {
+			common->Warning( "Vulkan: r_vhs pass could not run this frame" );
+			vhsWarned = true;
+		}
 	}
 	const bool crt = !r_skipPostProcess.GetBool() && r_crt.GetBool()
 			&& VK_Post_CRTAmount() > 0.001f;
@@ -5962,6 +6018,67 @@ bool VK_PostProcess_DrawUnderwater( const viewDef_t *viewDef ) {
 	}
 	static bool logged = false;
 	VK_Post_LogFirstDraw( logged, "underwater view", "" );
+	backEnd.currentRenderCopied = false;
+	return true;
+}
+
+/*
+===============================================================================
+
+	Chromatic aberration (RB_STD_ChromaticAberration)
+
+	A scene pass over the finished world, water included, and before the HUD,
+	confined to the main view.
+
+===============================================================================
+*/
+
+bool VK_PostProcess_ChromaticAberrationRequested( const viewDef_t *viewDef ) {
+	return R_ScreenChromaticAberration( r_chromaticAberration.GetBool(), r_chromaticAberrationAmount.GetFloat() ) > 0.0f
+		&& !r_skipPostProcess.GetBool() && VK_Post_IsMainSceneView( viewDef );
+}
+
+// std140 layout of ChromaticAberrationBlock in post_chromatic_aberration.frag
+typedef struct vkPostChromaticAberrationBlock_s {
+	float	texInfo[ 4 ];	// xy: 1/size, zw: 1, the capture is exactly the view's size
+	float	lens[ 4 ];		// x: strength, y: view aspect
+} vkPostChromaticAberrationBlock_t;
+
+bool VK_PostProcess_DrawChromaticAberration( const viewDef_t *viewDef ) {
+	if ( !VK_PostProcess_ChromaticAberrationRequested( viewDef ) || !VK_GuiExecutor_FrameIsOpen() ) {
+		return false;
+	}
+	const int width = VK_Post_ViewWidth( viewDef );
+	const int height = VK_Post_ViewHeight( viewDef );
+	if ( width <= 0 || height <= 0 || !VK_Post_EnsureModules() ) {
+		return false;
+	}
+	static bool warned = false;
+	const VkShaderModule module = VK_Post_SceneModule( VK_POST_MODULE_CHROMATIC_ABERRATION );
+	idImage *scene = module != VK_NULL_HANDLE ? VK_Post_CaptureScene( viewDef ) : NULL;
+	if ( scene == NULL ) {
+		VK_Post_WarnOnce( warned, "r_chromaticAberration" );
+		return false;
+	}
+
+	vkPostChromaticAberrationBlock_t block;
+	memset( &block, 0, sizeof( block ) );
+	block.texInfo[ 0 ] = 1.0f / (float)width;
+	block.texInfo[ 1 ] = 1.0f / (float)height;
+	block.texInfo[ 2 ] = 1.0f;
+	block.texInfo[ 3 ] = 1.0f;
+	block.lens[ 0 ] = R_ScreenChromaticAberration( r_chromaticAberration.GetBool(), r_chromaticAberrationAmount.GetFloat() );
+	block.lens[ 1 ] = (float)width / (float)height;
+
+	const VkDescriptorSet sceneSet = VK_Post_Descriptor( scene );
+	const int uniformOffset = VK_Exec_InteractionUniformAlloc( &block, sizeof( block ) );
+	const VkPipeline pipeline = VK_Post_ScreenFilterPipeline( VK_POST_MODULE_CHROMATIC_ABERRATION, module );
+	if ( !VK_Post_DrawSceneRect( viewDef, pipeline, &sceneSet, 1, uniformOffset ) ) {
+		VK_Post_WarnOnce( warned, "r_chromaticAberration" );
+		return false;
+	}
+	static bool logged = false;
+	VK_Post_LogFirstDraw( logged, "chromatic aberration", "" );
 	backEnd.currentRenderCopied = false;
 	return true;
 }

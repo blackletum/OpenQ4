@@ -1117,9 +1117,9 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 				c_swapBuffers++;
 				const int presentBegin = timingEnabled ? Sys_Milliseconds() : 0;
 				const unsigned long long postBegin = timingEnabled ? R_RendererMetrics_CpuClock() : 0;
-				// RB_SwapBuffers runs the back-buffer passes (CRT, then
+				// RB_SwapBuffers runs the back-buffer passes (VHS, CRT, then
 				// r_brightness/r_gamma) before presenting, and screenshots read
-				// the result. CRT runs here whether or not this frame is a
+				// the result. VHS and CRT run here whether or not this frame is a
 				// capture; the display mapping that applies r_brightness/r_gamma
 				// follows exactly once, in VK_GuiExecutor_EndFrameAndPresent or
 				// VK_GuiExecutor_ReadPixels. A VR frame gives each of its

@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "SoundMemoryTrim.h"
 #include "SoundCapture.h"
 #include "SoundRadioFilter.h"
+#include "SoundTape.h"
 #include "VoiceChat.h"
 #include <algorithm>
 
@@ -970,6 +971,7 @@ idSoundSystemLocal::Render
 void idSoundSystemLocal::Render()
 {
 	SoundVoiceChat_Render();
+	SoundTape_Render();
 
 	// Envelope jobs of tracks loaded outside a level load (LoadSampleOutsideLevelLoad):
 	// join each once its worker is done, device or not. A level load joins its own.

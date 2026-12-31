@@ -115,6 +115,8 @@ See [Display Settings](docs/user/display-settings.md).
 - `r_hdrToneMap 0|1` — HDR filmic tone mapping and colour correction.
 - `r_ssao 0|1` — screen-space ambient occlusion.
 - `r_crt 0|1` — CRT monitor filter. `r_crtChromatic` adds a subtle colour-channel offset (default `0`).
+- `r_chromaticAberration 0|1` — lens colour fringing over the finished 3D view, before the HUD. `r_chromaticAberrationAmount` (`0`–`4`) sets its strength.
+- `r_vhs 0|1` — VHS tape filter over the whole frame, before the CRT filter. `r_vhsAmount`, `r_vhsColorBleed`, `r_vhsNoise` and `r_vhsWobble` shape picture and sound; `s_vhs` (`0`–`1`) scales the sound alone.
 - `r_softParticles -1|0|1` — fade smoke, dust and bursts softly where they meet walls and floors. `-1`, the default, turns it on from the Performance preset up and leaves it off on Minimum, Low Power and Low. `r_softParticleFadeDistance` sets the fade distance in world units (default `64`).
 - `r_heatHazeDepthReject -1|0|1` — keep heat haze from bending the weapon and other things in front of it. `-1`, the default, does so from the Performance preset up; Minimum, Low Power and Low draw haze as Quake 4 shipped it, which saves a copy of the scene's depth each frame.
 - `r_vkPortalSkyMask -1|0|1` — Vulkan: draw a sky box only where the level leaves it visible. `-1`, the default, does so when ambient occlusion is on, the only case where it saves time.

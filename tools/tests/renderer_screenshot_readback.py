@@ -78,6 +78,7 @@ def test_capture_defers_only_the_window_present() -> None:
         backend_cpp,
         (
             "RB_ApplyResolutionScaleToBackBuffer();",
+            "RB_ApplyVHSToBackBuffer();",
             "RB_ApplyCRTToBackBuffer();",
             "RB_ApplyColorMappingsToBackBuffer();",
             "if ( !r_frontBuffer.GetBool() && !tr.takingScreenshot )",

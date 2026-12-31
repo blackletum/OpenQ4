@@ -304,6 +304,8 @@ These are on by default and rarely need changing. Each takes effect after `s_res
 - `s_outputLimiter 1`: loud scenes compress instead of clipping.
 - `s_airAbsorption 1`: distant sounds lose a little treble, as each room's reverb sets.
 
+**After 0.16.0:** [VHS mode](display-settings.md) plays the sound as a worn tape too, with wavering speed, dulled treble and a quiet hiss. `s_vhs` sets how much of that you hear, from `1` (default) down to `0` for none, and applies at once.
+
 ## Other options
 
 ### Menu tooltips
@@ -443,6 +445,7 @@ All of these are saved automatically. Type them in the console, or put them in a
 | `s_retailUpsampling` | `0` | `1` repeats samples to bring 11 and 22 kHz sounds up to 44.1 kHz, as the original game's mixer did; takes effect on `s_restart`. |
 | `s_outputLimiter` | `1` | Compresses loud scenes instead of clipping. |
 | `s_airAbsorption` | `1` | Distant sounds lose a little treble. |
+| `s_vhs` | `1` | How much of VHS mode (`r_vhs`) the sound gets, `0` to `1`; `0` leaves the sound alone. |
 | `ui_subtitles` | `0` | `1` shows dialogue subtitles. |
 | `ui_subtitleScale` | `1` | Subtitle text size, `1` to `2`; also follows the interface text size. |
 | `ui_subtitleBackground` | `0.6` | Opacity of the black backing, `0` to `1`. |

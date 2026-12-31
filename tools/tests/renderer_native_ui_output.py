@@ -160,6 +160,7 @@ static void glUniform1fARB(int location,GLfloat v){if(location==2)sharpen=v;}
 static void RB_ShowImages(){calls.push_back("debug-images");}
 static void glFinish(){calls.push_back("finish");}
 static void RB_LogComment(const char*){}
+static void RB_ApplyVHSToBackBuffer(){calls.push_back("vhs");}
 static void RB_ApplyCRTToBackBuffer(){calls.push_back("crt");}
 static void RB_ApplyColorMappingsToBackBuffer(){calls.push_back("color");}
 static void RB_ForceOpaquePresentAlpha(){calls.push_back("alpha");}
@@ -186,7 +187,7 @@ static void UiOnly(){
   CHECK(!RB_ScaledSceneTargetRequested(&ui));
   DrawUi();const auto saved=backbuffer;RB_SwapBuffers(nullptr);
   CHECK(backbuffer==saved);CHECK(frameCopies==0);CHECK(quads==0);
-  const std::vector<std::string> expected=screenshot?std::vector<std::string>{"ui","crt","color","alpha"}:std::vector<std::string>{"ui","crt","color","alpha","present"};
+  const std::vector<std::string> expected=screenshot?std::vector<std::string>{"ui","vhs","crt","color","alpha"}:std::vector<std::string>{"ui","vhs","crt","color","alpha","present"};
   CHECK(calls==expected);
  }
  Reset();r_frontBuffer.value=1;DrawUi();RB_SwapBuffers(nullptr);
@@ -198,7 +199,7 @@ static void UiOnly(){
   DrawUi();const auto saved=backbuffer;RB_SwapBuffers(nullptr);
   CHECK(backbuffer==saved);CHECK(frameCopies==0);CHECK(quads==0);
   std::vector<std::string> expected{"ui","vr"};
-  if(!front&&!presented){expected.push_back("crt");expected.push_back("color");}
+  if(!front&&!presented){expected.push_back("vhs");expected.push_back("crt");expected.push_back("color");}
   expected.push_back("alpha");if(!front)expected.push_back("present");
   CHECK(calls==expected);
  }

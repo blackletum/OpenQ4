@@ -5,7 +5,7 @@
 // While a VR frame presents, an eye or the virtual-screen render texture
 // stands in for the window (R_SetDefaultRenderTarget), so every path that
 // "presents to the back buffer" lands in the headset's targets unchanged. A
-// target gets the window's back-buffer passes (CRT, brightness/gamma) when the
+// target gets the window's back-buffer passes (VHS, CRT, brightness/gamma) when the
 // frame leaves it, and the swap blits each finished target into the swapchain
 // image the engine acquired for it, then draws the desktop mirror.
 // See docs/dev/archive/2026-10-18/plans/2026-10-02-openxr-vr.md.
@@ -356,6 +356,7 @@ static void RB_VR_ClearBound( float alpha ) {
 // The back-buffer passes a desktop frame runs at swap time, applied to the
 // bound VR target.
 static void RB_VR_FinishBoundTarget( void ) {
+	RB_ApplyVHSToBackBuffer();
 	RB_ApplyCRTToBackBuffer();
 	RB_ApplyColorMappingsToBackBuffer();
 }

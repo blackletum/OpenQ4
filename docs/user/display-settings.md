@@ -17,7 +17,7 @@ The Display page has four tabs, and from 0.16.0 a fifth, **Experimental** (in 0.
 | **Graphics** | Performance Preset, Auto-Detect, Rendering Backend, Rendering Device, Restart Renderer, UI Scale, Text Size, UI Aspect |
 | **Screen** | Display Device, Expand Across Displays, Window Mode, V-Sync, Frame Rate Cap, Variable Refresh Rate (VRR), HDR Output and its levels, window size, Display Resolution, custom fullscreen size, Refresh Rate, Low Latency (NVIDIA Reflex / AMD Anti-Lag on Vulkan) |
 | **Image Quality** | Brightness, Resolution Scale, MSAA, Post AA Mode, Anisotropic Filtering, specular, bump maps, detailed sky, ambient light |
-| **Effects** | Lighting: Shadows, Character Self-Shadows, Volumetric Lighting (**after 0.16.0**), Contact Shadows, Skin Subsurface, Lit Decal Highlights, Reactive Decals, Irradiance Volumes, Preload Light Grids. Post-processing: Bloom, Ambient Occlusion, HDR Tonemap, Motion Blur, Depth of Field, CRT Emulation |
+| **Effects** | Lighting: Shadows, Character Self-Shadows, Volumetric Lighting (**after 0.16.0**), Contact Shadows, Skin Subsurface, Lit Decal Highlights, Reactive Decals, Irradiance Volumes, Preload Light Grids. Post-processing: Bloom, Ambient Occlusion, HDR Tonemap, Motion Blur, Depth of Field, Chromatic Aberration and VHS Mode (**after 0.16.0**), CRT Emulation |
 | **Experimental** | New in 0.16.0. Advanced lighting: Volumetric Lighting and Volumetric Detail (0.16.0 only), Screen-Space Reflections, Screen-Space Bounce Light, Ray Tracing. Performance: Dynamic Resolution, Lowest Resolution, GPU Skinning, Character Mesh Detail. See [Experimental features](#experimental-features) |
 
 **Frame Rate Cap**, **Anisotropic Filtering**, **Shadow Maps** and **Motion Blur** are not in 0.14.1, where only the presets and the console set them. Choosing a preset still sets all four; change one afterwards and the rest of the preset stays as it was.
@@ -55,7 +55,7 @@ What the effects are:
 - **New in 0.15.0:** SSAO's shading is smooth instead of grainy on every preset. **Settings → Display → Effects → Ambient Occlusion** picks **Off**, **SSAO**, **HBAO** or **GTAO** (the console's `r_ssao` and `r_ssaoMethod`). HBAO (`r_ssaoMethod 1`) is horizon-based ambient occlusion, the familiar look of many games, about as accurate as SSAO with a different character. GTAO (`r_ssaoMethod 2`) is ground-truth ambient occlusion, the most physically accurate: corners shade more like real light does, edges around objects stay clean, and PBR surfaces get coloured bounce light and reflections that dim in creases. Both cost about the same as SSAO, or less on the higher presets. The presets turn ambient occlusion on or off and keep the kind you picked.
 - The flashlight casts shadows on every preset that draws shadows. Lights carried by projectiles cast them only from Quality up, as on the original game's top setting.
 
-Brightness, exposure, CRT emulation and the experimental rendering modes are separate controls that presets leave alone. Choosing a lower preset restores all of its values, including those for effects you have switched off.
+Brightness, exposure, CRT emulation, the screen filters and the experimental rendering modes are separate controls that presets leave alone. Choosing a lower preset restores all of its values, including those for effects you have switched off.
 
 ### Shadows
 
@@ -93,6 +93,14 @@ The list reads **Custom** when your volumetric console settings match none of th
 - **Lit Decal Highlights** (`r_decalLitHighlights 1`): modulates bright additive bullet-hole and cracked-glass decal highlight stages by the lit surface underneath so impacts do not glow uniformly in dark rooms.
 - **Reactive Decals** (`r_decalSurfaceResponse 1`): makes blood splatters and grime/scorch decals physically modify the surface underneath — wet blood gains shadow-gated Fresnel specular sheen, meniscus film-edge relief and glossy reflections, while matte scorch, soot and dirt dull specular glare, mask PBR metalness and break up screen-space reflections without affecting painted signs or glowing embers. Works across OpenGL and Vulkan; waits on OpenGL ES.
 - In the console, `r_shadowMapAlphaDensity` (default `1.0`) also lets shadow-mapped alpha-tested grates, fences and foliage cast softer partial-opacity shadows when lowered below `1.0`, `r_smokeLighting 1` adds environment-aware dark-corridor fade, local scene-light tinting and absorbing soot density to soft smoke/steam/dust particles without hardware ray tracing, and `r_emissiveFillLights 1` synthesizes bounded projected fill lights from bright in-world GUI consoles, emissive panels and glowing view weapons without editing maps.
+
+**After 0.16.0: screen filters.** Two looks for the finished picture sit under **Post-Processing** on **Settings → Display → Effects**. Both are off by default, apply immediately without **Apply Changes**, and are left alone by presets:
+
+- **Chromatic Aberration** (`r_chromaticAberration 1`): red and blue drift apart toward the edges of the 3D view, as through a camera lens. The middle of the picture, the HUD and the menus stay sharp. `r_chromaticAberrationAmount` sets the strength, `0` to `4`.
+- **VHS Mode** (`r_vhs 1`): the whole game plays like a worn video tape, HUD and menus included. Colors smear sideways, the picture carries grain and dropouts, lines sway, and a band of lost tracking rolls through. The sound goes with it: the tape's speed wavers, the treble is dulled and there is a quiet hiss. Voice chat stays clean. With **CRT Emulation** on as well, the tape plays on the old television.
+- In the console, `r_vhsAmount` (`0` to `1`) scales all of VHS mode. `r_vhsColorBleed`, `r_vhsNoise` and `r_vhsWobble` (`0` to `2`) set the smear, the grain and the unsteadiness. `r_vhsNoise` also sets the hiss, and `r_vhsWobble` the wavering sound. For the picture without the sound, set `s_vhs 0`.
+
+Both rows wait while **Rendering Backend** is OpenGL ES, which draws neither filter. With HDR output, parts of the picture brighter than normal white fall back to normal white while VHS mode is on, as they do with CRT emulation, and within the 3D view while chromatic aberration is on.
 
 ### Custom settings
 
@@ -689,6 +697,13 @@ All off (`0`) or neutral (`1.0`) by default; changes apply on the next frame (ne
 | `r_decalBloodRelief` | `0.35` | Film-edge meniscus normal relief strength (`0.0` to `1.0`) for reactive wet blood decals. |
 | `r_decalMatteRoughness` | `0.92` | Target surface roughness (`0.50` to `1.0`) applied over reactive matte grime, dirt and scorch decals. |
 | `r_decalMatteSpecDamp` | `0.85` | Underlying specular highlight suppression (`0.0` to `1.0`) over reactive matte grime, dirt and scorch decals. |
+| `r_chromaticAberration` | `0` | Color fringes toward the edges of the 3D view (`1` on, OpenGL and Vulkan). |
+| `r_chromaticAberrationAmount` | `1.0` | Strength of the fringes, `0` to `4`. |
+| `r_vhs` | `0` | VHS mode: the whole game as a worn video tape, picture and sound (`1` on, OpenGL and Vulkan). |
+| `r_vhsAmount` | `1.0` | Overall strength of VHS mode, `0` to `1`. |
+| `r_vhsColorBleed` | `1.0` | How far colors smear sideways, `0` to `2`. |
+| `r_vhsNoise` | `1.0` | Grain, color streaks and dropouts, and the tape hiss, `0` to `2`. |
+| `r_vhsWobble` | `1.0` | Sway, jitter and lost tracking, and how much the sound's speed wavers, `0` to `2`. |
 | `r_emissiveFillLights` | `0` | Auto-synthesizes bounded dynamic projected fill lights from bright in-world GUI screens, emissive world/prop panels and glowing view weapons (`1` on, OpenGL and Vulkan; auto-bypassed when `r_rayTracing 2` path tracing is active). |
 | `r_emissiveFillMaxLights` | `8` | Maximum synthesized emissive fill lights per view (`1` to `32`), ranked by proximity, portal area and brightness. |
 | `r_emissiveFillRadius` | `128.0` | Forward reach soft cap in world units for console and surface fill lights (`24.0` to `384.0`; automatically clamped against facing walls). |

@@ -411,6 +411,7 @@ void RB_BeginCommandFrame( const emptyCommand_t *cmds ) {
 			cmd = reinterpret_cast<const emptyCommand_t *>( cmd->next ) ) {
 		if ( cmd->commandId == RC_SET_BUFFER ) {
 			backEnd.frameCount = reinterpret_cast<const setBufferCommand_t *>( cmd )->frameCount;
+			backEnd.frameTimeMsec = reinterpret_cast<const setBufferCommand_t *>( cmd )->timeMsec;
 			return;
 		}
 	}
@@ -1968,6 +1969,7 @@ void idRenderSystemLocal::BeginFrame( int windowWidth, int windowHeight ) {
 	cmd = (setBufferCommand_t *)R_GetCommandBuffer( sizeof( *cmd ) );
 	cmd->commandId = RC_SET_BUFFER;
 	cmd->frameCount = frameCount;
+	cmd->timeMsec = frameShaderTimeMsec;
 
 	if ( r_frontBuffer.GetBool() ) {
 		cmd->buffer = (int)GL_FRONT;

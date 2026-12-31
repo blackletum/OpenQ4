@@ -604,6 +604,15 @@ idCVar r_crtMaskStrength( "r_crtMaskStrength", "0.35", CVAR_RENDERER | CVAR_ARCH
 idCVar r_crtCurvature( "r_crtCurvature", "0.01", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "screen curvature amount for the CRT monitor post-process", 0.0f, 0.25f );
 idCVar r_crtChromatic( "r_crtChromatic", "0.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "optional channel convergence offset in pixel units for the CRT monitor post-process", 0.0f, 0.35f );
 
+// openQ4 screen filters (ScreenFilters.h)
+idCVar r_chromaticAberration( "r_chromaticAberration", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "colour fringing toward the edges of the 3D view, as through a camera lens; the HUD and menus stay sharp" );
+idCVar r_chromaticAberrationAmount( "r_chromaticAberrationAmount", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "strength of r_chromaticAberration", 0.0f, 4.0f );
+idCVar r_vhs( "r_vhs", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "VHS mode: play the whole picture, HUD and menus included, as an old video tape; s_vhs gives the sound the same treatment" );
+idCVar r_vhsAmount( "r_vhsAmount", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "overall strength of VHS mode, picture and sound", 0.0f, 1.0f );
+idCVar r_vhsColorBleed( "r_vhsColorBleed", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "how far colours smear sideways in VHS mode", 0.0f, 2.0f );
+idCVar r_vhsNoise( "r_vhsNoise", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "grain, colour streaks and dropouts in VHS mode, and its tape hiss", 0.0f, 2.0f );
+idCVar r_vhsWobble( "r_vhsWobble", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "how much lines sway, jitter and lose tracking in VHS mode, and how unsteady the sound's speed is", 0.0f, 2.0f );
+
 // openQ4 underwater view
 idCVar r_underwater( "r_underwater", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable the underwater view post-process" );
 idCVar r_underwaterWarp( "r_underwaterWarp", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "refraction strength of the underwater view, 0 disables the warp", 0.0f, 4.0f );

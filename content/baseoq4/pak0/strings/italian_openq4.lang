@@ -2948,6 +2948,10 @@
 	"#str_234466"	"Stringi alla cintura"
 	"#str_234467"	"Portalo all'arma"
 	"#str_234468"	"Apri la mano"
+	"#str_234469"	"Aberrazione cromatica"
+	"#str_234470"	"Aggiunge frange di colore verso i bordi della vista 3D, come l'obiettivo di una telecamera. HUD e menu restano nitidi. Ha effetto immediato."
+	"#str_234471"	"Modalità VHS"
+	"#str_234472"	"Riproduce tutto il gioco come una videocassetta consumata: colori sbavati, rumore e righe di tracking, con audio instabile e fruscio. Ha effetto immediato."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Felice"

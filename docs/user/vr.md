@@ -743,7 +743,8 @@ clobber either configuration.
   crosshair and HUD layout), and `JOY1`–`JOY32` controller bindings.
 - **First-time VR safe defaults:** the first time VR starts with no
   `openQ4_vr.cfg` yet, openQ4 starts from your desktop baseline and turns off
-  screen shake, view kick, CRT, stereoscopic 3D, motion blur, ray tracing and
+  screen shake, view kick, the CRT, VHS and
+  chromatic aberration filters, stereoscopic 3D, motion blur, ray tracing and
   HDR output inside VR (leaving your desktop config untouched). Command-line
   `+set` overrides still take precedence.
 - **Optional `autoexec_vr.cfg`:** place an `autoexec_vr.cfg` beside

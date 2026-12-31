@@ -2934,6 +2934,10 @@
 	"#str_234466"	"Am Gürtel greifen"
 	"#str_234467"	"Zur Waffe führen"
 	"#str_234468"	"Hand öffnen"
+	"#str_234469"	"Chromatische Aberration"
+	"#str_234470"	"Fügt zu den Rändern der 3D-Ansicht hin Farbsäume hinzu, wie bei einem Kameraobjektiv. HUD und Menüs bleiben scharf. Wirkt sofort."
+	"#str_234471"	"VHS-Modus"
+	"#str_234472"	"Spielt das ganze Spiel wie eine abgenutzte Videokassette ab: verlaufende Farben, Rauschen und Spurstörungen, dazu schwankender, rauschender Ton. Wirkt sofort."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Fröhlich"

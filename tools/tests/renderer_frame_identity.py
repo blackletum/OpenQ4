@@ -15,9 +15,9 @@ SUPPORT = r'''
 #include <cstdint>
 enum renderCommand_t { RC_NOP, RC_SET_BUFFER, RC_DRAW_VIEW };
 struct emptyCommand_t { renderCommand_t commandId,*next; };
-struct setBufferCommand_t { renderCommand_t commandId,*next; unsigned buffer; int frameCount; };
+struct setBufferCommand_t { renderCommand_t commandId,*next; unsigned buffer; int frameCount; int timeMsec; };
 struct { int frameCount=9999; } tr;
-struct { int frameCount=4; } backEnd;
+struct { int frameCount=4; int frameTimeMsec=0; } backEnd;
 struct classicDeformGeometryState_t { int generation; };
 struct classicDeformRecord_t { std::uint64_t frameToken; void* resultMaterial; classicDeformGeometryState_t resultGeometry; };
 struct drawSurf_t { void* material; const classicDeformGeometryState_t* geo; };
@@ -53,10 +53,12 @@ static void VK_ShadowGpuTiming_ResolveSpan(vkShadowTimingSpan_t&,int i,bool wait
 
 CASES = r'''
 int main(){
-    setBufferCommand_t begin{RC_SET_BUFFER,nullptr,0,5};
+    setBufferCommand_t begin{RC_SET_BUFFER,nullptr,0,5,1500};
     emptyCommand_t nop{RC_NOP,&begin.commandId};
     RB_BeginCommandFrame(&nop);
     assert(backEnd.frameCount==5 && tr.frameCount==9999);
+    // The clock of animated screen filters belongs to the submitted frame too.
+    assert(backEnd.frameTimeMsec==1500);
     assert(R_ClassicDeformDomain_CurrentFrameToken()==10000);
     assert(R_ClassicDeformDomain_BackEndFrameToken()==6);
     classicDeformGeometryState_t geo{42};
@@ -69,7 +71,7 @@ int main(){
     // Captures and mid-frame command flushes need no new SET_BUFFER.
     emptyCommand_t partial{RC_DRAW_VIEW,nullptr};
     RB_BeginCommandFrame(&partial);RB_BeginCommandFrame(nullptr);
-    assert(backEnd.frameCount==5);
+    assert(backEnd.frameCount==5 && backEnd.frameTimeMsec==1500);
     viewDef_t view,other;
     viewLight_t light;
     vkShadow.preparedView=&view;vkShadow.preparedFrame=5;

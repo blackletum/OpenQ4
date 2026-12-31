@@ -2934,6 +2934,10 @@
 	"#str_234466"	"Grip at your belt"
 	"#str_234467"	"Bring it to the gun"
 	"#str_234468"	"Release grip"
+	"#str_234469"	"Chromatic Aberration"
+	"#str_234470"	"Adds color fringes toward the edges of the 3D view, like a camera lens. The HUD and menus stay sharp. Takes effect at once."
+	"#str_234471"	"VHS Mode"
+	"#str_234472"	"Plays the whole game like a worn video tape: smeared color, noise and tracking lines, with unsteady, hissing sound. Takes effect at once."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Happy"

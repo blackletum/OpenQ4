@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../SoundSurround.h"
 #include "../SoundQueue.h"
 #include "../SoundSampleRepeat.h"
+#include "../SoundTape.h"
 #include "../SoundOutputRecovery.h"
 
 extern idCVar s_warnOnMissingSamples;
@@ -2285,13 +2286,15 @@ void idSoundVoice_OpenAL::ApplyWetDryRouting()
 		primaryRolloffGain = SoundReverb_RoomRolloffGain( distance, reference, hardware.GetReverbSlotRoomRolloff( hardware.GetPrimaryReverbSlot() ) );
 		areaRolloffGain = SoundReverb_RoomRolloffGain( distance, reference, hardware.GetReverbSlotRoomRolloff( reverbAreaSlot ) );
 	}
+	// VHS mode takes the treble off every path alike
+	const float tapeGainHF = SoundTape_HighGain();
 	// openQ4's liquid and suit muffling, then retail's EAX source occlusion and room level
 	const float directFilterGain = effectiveDry * occlusionFilter.directGain * eaxDirectGain;
-	const float directFilterGainHF = occlusionFilter.directGainHF * eaxDirectGainHF * airGainHF;
+	const float directFilterGainHF = occlusionFilter.directGainHF * eaxDirectGainHF * airGainHF * tapeGainHF;
 	const float wetFilterGain = effectiveWet * occlusionFilter.wetGain * eaxPrimaryGain * primaryRolloffGain;
-	const float wetFilterGainHF = occlusionFilter.wetGainHF * eaxPrimaryGainHF * airGainHF;
+	const float wetFilterGainHF = occlusionFilter.wetGainHF * eaxPrimaryGainHF * airGainHF * tapeGainHF;
 	const float areaFilterGain = effectiveWet * occlusionFilter.wetGain * eaxAreaGain * areaRolloffGain;
-	const float areaFilterGainHF = occlusionFilter.wetGainHF * eaxAreaGainHF * airGainHF;
+	const float areaFilterGainHF = occlusionFilter.wetGainHF * eaxAreaGainHF * airGainHF * tapeGainHF;
 
 	bool sourceVerified = false;
 	auto ensureSourceValid = [&]() -> bool {
@@ -2507,7 +2510,7 @@ bool idSoundVoice_OpenAL::ApplyWetDryRoutingChecked(bool filters, bool wet, ALui
 	if (s_openALEfxDebugMode.GetInteger()==2) {dry=1.0f;send=0.0f;}
 	const auto occluded=OpenQ4_BuildOcclusionFilter(occlusion,environmentMuffle);
 	// Same direct path and primary send as ApplyWetDryRouting; send 1 stays with the normal path,
-	// and so does air absorption, which the next normal update applies.
+	// and so do air absorption and VHS mode, which the next normal update applies.
 	const float direct=dry*occluded.directGain*eaxDirectGain, auxiliary=send*occluded.wetGain*eaxPrimaryGain;
 	const float directHF=occluded.directGainHF*eaxDirectGainHF, auxiliaryHF=occluded.wetGainHF*eaxPrimaryGainHF;
 	const float effectiveGain=OpenQ4_SanitizeSourceGain(gain);

@@ -2934,6 +2934,10 @@
 	"#str_234466"	"Markolj az övednél"
 	"#str_234467"	"Vidd a fegyverhez"
 	"#str_234468"	"Nyisd ki a kezed"
+	"#str_234469"	"Kromatikus aberráció"
+	"#str_234470"	"Színes szegélyeket ad a 3D-nézet széleihez közeledve, mint egy kamera lencséje. A HUD és a menük élesek maradnak. Azonnal érvénybe lép."
+	"#str_234471"	"VHS mód"
+	"#str_234472"	"Az egész játékot kopott videokazettaként játssza le: elmosódó színek, zaj és sávhibák, ingadozó, sistergő hanggal. Azonnal érvénybe lép."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Vidáman"

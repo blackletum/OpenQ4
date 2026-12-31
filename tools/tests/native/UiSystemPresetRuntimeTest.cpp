@@ -28,7 +28,7 @@ struct TestHost final:Host,SettingsHost {
  bool ReadCVar(const std::string& name,size_t type,StateValue& value)override{if(name=="sys_lang"&&type==2){value=language;return true;}
   // SYSTEM reads its VRR, Low Latency, HDR Output and live lighting-refinement rows from their CVars.
   if(name=="r_vrr"&&type==1){value=false;return true;}
-  if((name=="r_contactShadows"||name=="r_skinSubsurface"||name=="r_decalLitHighlights"||name=="r_decalSurfaceResponse")&&type==1){value=false;return true;}
+  if((name=="r_contactShadows"||name=="r_skinSubsurface"||name=="r_decalLitHighlights"||name=="r_decalSurfaceResponse"||name=="r_chromaticAberration"||name=="r_vhs")&&type==1){value=false;return true;}
   if(name=="r_lowLatency"&&type==0){value=0.;return true;}
   if(name=="r_lowLatencyAvailable"&&type==1){value=llAvailable;return true;}
   if(name=="r_lowLatencyStatus"&&type==2){value=llStatus;return true;}
@@ -116,7 +116,7 @@ static const PageTab PageTabs[]={
  // Character Self-Shadows waits for a shadow-map level of Shadows; the host
  // starts on Balanced's stencil shadows (Tabs checks it).
  {"effects",{"settings_shadows","settings_volumetrics","settings_contact_shadows","settings_skin_subsurface","settings_decal_lit_highlights","settings_decal_surface_response","settings_irradiance","settings_lightgrid_preload","settings_bloom","settings_ssao","settings_tonemap","settings_motionblur",
-  "settings_depthoffield","settings_crt"}},
+  "settings_depthoffield","settings_chromatic_aberration","settings_crt","settings_vhs"}},
  // EXPERIMENTAL reads its previews from their CVars, all off: Lowest Resolution
  // waits for Dynamic Resolution.
  {"experimental",{"settings_ssr","settings_ssgi","settings_ray_tracing","settings_dynamic_resolution","settings_gpu_skinning","settings_md5_subdivision"}}};
@@ -171,12 +171,16 @@ static void Tabs(View& v){
  Check(v.runtime.CanActivateControl("settings_skin_subsurface",v.time),"skin subsurface active on desktop");
  Check(v.runtime.CanActivateControl("settings_decal_lit_highlights",v.time),"lit decal highlights active on desktop");
  Check(v.runtime.CanActivateControl("settings_decal_surface_response",v.time),"reactive decals active on desktop");
+ Check(v.runtime.CanActivateControl("settings_chromatic_aberration",v.time),"chromatic aberration active on desktop");
+ Check(v.runtime.CanActivateControl("settings_vhs",v.time),"VHS mode active on desktop");
  Check(v.runtime.SetState({{"settings.render.backend",std::string("gles")}},v.error,v.time),v.error.c_str());v.Frame();
  Check(!v.runtime.CanActivateControl("settings_volumetrics",v.time),"volumetric lighting waits on GLES");
  Check(!v.runtime.CanActivateControl("settings_contact_shadows",v.time),"contact shadows waits on GLES");
  Check(!v.runtime.CanActivateControl("settings_skin_subsurface",v.time),"skin subsurface waits on GLES");
  Check(v.runtime.CanActivateControl("settings_decal_lit_highlights",v.time),"lit decal highlights stays active on GLES");
  Check(!v.runtime.CanActivateControl("settings_decal_surface_response",v.time),"reactive decals waits on GLES");
+ Check(!v.runtime.CanActivateControl("settings_chromatic_aberration",v.time),"chromatic aberration waits on GLES");
+ Check(!v.runtime.CanActivateControl("settings_vhs",v.time),"VHS mode waits on GLES");
  for(const auto* glesOff:{"settings_bloom","settings_ssao","settings_tonemap","settings_motionblur",
                           "settings_depthoffield","settings_crt","settings_irradiance",
                           "settings_lightgrid_preload","settings_character_self_shadow"}){

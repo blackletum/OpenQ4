@@ -1113,6 +1113,7 @@ def run_python_tests(args: argparse.Namespace, root: Path, env: dict[str, str]) 
         (root / "tools" / "tests" / 'renderer_vulkan_vk07_contract.py', []),
         (root / "tools" / "tests" / 'renderer_vulkan_vk08_contract.py', []),
         (root / "tools" / "tests" / 'renderer_vulkan_vk09_parity.py', ['--self-test']),
+        (root / "tools" / "tests" / 'screen_filters.py', []),
         (root / "tools" / "tests" / 'user_storage_phase1.py', []),
         (root / "tools" / "tests" / 'user_storage_phase2.py', []),
         (root / "tools" / "tests" / 'vr_config_profile.py', []),

@@ -2948,6 +2948,10 @@
 	"#str_234466"	"Serrez à la ceinture"
 	"#str_234467"	"Amenez-le à l'arme"
 	"#str_234468"	"Ouvrez la main"
+	"#str_234469"	"Aberration chromatique"
+	"#str_234470"	"Ajoute des franges de couleur vers les bords de la vue 3D, comme l'objectif d'une caméra. Le HUD et les menus restent nets. Prend effet immédiatement."
+	"#str_234471"	"Mode VHS"
+	"#str_234472"	"Diffuse tout le jeu comme une cassette vidéo usée : couleurs baveuses, bruit et lignes de tracking, avec un son instable et du souffle. Prend effet immédiatement."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Joyeux"

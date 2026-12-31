@@ -297,6 +297,8 @@ void VK_PostProcess_JoinVolumetrics( bool split );
 bool VK_PostProcess_CompositeVolumetrics( const viewDef_t *viewDef );
 bool VK_PostProcess_CompositeVolumetricFog( const viewDef_t *viewDef );
 bool VK_PostProcess_DrawUnderwater( const viewDef_t *viewDef );
+bool VK_PostProcess_ChromaticAberrationRequested( const viewDef_t *viewDef );
+bool VK_PostProcess_DrawChromaticAberration( const viewDef_t *viewDef );
 bool VK_DebugTools_DrawPortalFades( const viewDef_t *viewDef );
 void VK_DebugTools_DrawView( const viewDef_t *viewDef );
 static void VK_Exec_CaptureLevelshotDepth( const viewDef_t *viewDef );
@@ -25622,7 +25624,8 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 		if ( pass == 2 ) {
 			// The debug tools open the target themselves when they draw.
 			const bool lastOfView = ( processed >= numDrawSurfs || r_skipPostProcess.GetBool() || r_skipAmbient.GetBool() )
-				&& viewDef->underwaterAmount <= 0.001f && tr_levelshotDepthCapture.linearDepth == NULL;
+				&& viewDef->underwaterAmount <= 0.001f && !VK_PostProcess_ChromaticAberrationRequested( viewDef )
+				&& tr_levelshotDepthCapture.linearDepth == NULL;
 			const bool sceneEffectsDrew = VK_PostProcess_DrawSceneEffects( viewDef, lastOfView );
 			cmd = vkExec.cmd;
 			if ( sceneEffectsDrew ) {
@@ -25889,6 +25892,8 @@ void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef ) {
 		vkDebugLabelScope underwaterLabel( cmd, "Underwater", 0.20f, 0.65f, 0.85f, 1.0f );
 		VK_PostProcess_DrawUnderwater( viewDef );
 	}
+	// RB_STD_ChromaticAberration: the lens is in front of the water too
+	VK_PostProcess_DrawChromaticAberration( viewDef );
 	if ( tr_levelshotDepthCapture.linearDepth != NULL && !tr_levelshotDepthCapture.captured ) {
 		VK_Exec_CaptureLevelshotDepth( viewDef );
 	}

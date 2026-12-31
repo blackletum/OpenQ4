@@ -1271,7 +1271,9 @@ def system_document(touch: bool = False) -> dict:
                                              volumetric_level(), vol_levels)
     # Opt-in live lighting refinements (REN-19 contact shadows, REN-22 analytical skin SSS,
     # lit decal highlights, and REN-26 reactive decals): applied on the next frame and left alone by presets.
-    for cvar in ("r_contactShadows", "r_skinSubsurface", "r_decalLitHighlights", "r_decalSurfaceResponse"):
+    # So are the screen filters: chromatic aberration, and VHS mode, which also plays the sound as a worn tape.
+    for cvar in ("r_contactShadows", "r_skinSubsurface", "r_decalLitHighlights", "r_decalSurfaceResponse",
+                 "r_chromaticAberration", "r_vhs"):
         doc.actions[f"set.{cvar}"] = {"operation": "settings.player.set", "input": "boolean",
                                       "arguments": {"cvar": cvar, "value": {"input": "value"}}}
     contact_shadows = row(doc, "settings_contact_shadows", "#str_234359", "toggle", x,
@@ -1282,7 +1284,11 @@ def system_document(touch: bool = False) -> dict:
                                value=live_setting("r_decalLitHighlights", "boolean"), action="set.r_decalLitHighlights")
     decal_surface_response = row(doc, "settings_decal_surface_response", "#str_234365", "toggle", x,
                                  value=live_setting("r_decalSurfaceResponse", "boolean"), action="set.r_decalSurfaceResponse")
-    for ident in ("settings_contact_shadows", "settings_skin_subsurface", "settings_decal_surface_response"):
+    chromatic_aberration = row(doc, "settings_chromatic_aberration", "#str_234469", "toggle", x,
+                               value=live_setting("r_chromaticAberration", "boolean"), action="set.r_chromaticAberration")
+    vhs = row(doc, "settings_vhs", "#str_234471", "toggle", x, value=live_setting("r_vhs", "boolean"), action="set.r_vhs")
+    for ident in ("settings_contact_shadows", "settings_skin_subsurface", "settings_decal_surface_response",
+                  "settings_chromatic_aberration", "settings_vhs"):
         gate(doc, ident, both(LIVE, screen_lighting), opacity=dim(screen_lighting, 0.45))
     gate(doc, "settings_decal_lit_highlights", LIVE)
     anisotropy = choice(doc, "settings_anisotropy", "#str_232550", x, edit("image_anisotropy"), draft("image_anisotropy"),
@@ -1349,7 +1355,7 @@ def system_document(touch: bool = False) -> dict:
             [heading("#str_232546"), toggles["settings_shadows"], self_shadow, toggles["settings_volumetrics"], contact_shadows,
              skin_subsurface, decal_lit_highlights, decal_surface_response, irradiance, preload, preload_help, preload_status],
             [heading("#str_232547"), toggles["settings_bloom"], toggles["settings_ssao"], toggles["settings_tonemap"],
-             toggles["settings_motionblur"], toggles["settings_depthoffield"], crt]]),
+             toggles["settings_motionblur"], toggles["settings_depthoffield"], chromatic_aberration, crt, vhs]]),
         ("experimental", "#str_233584", [
             [heading("#str_233585"), ssr, ssgi, ray_tracing, ray_tracing_status, experimental_note],
             [heading("#str_233586"), dynamic, dynamic_minimum, skinning, md5_subdivision]]),

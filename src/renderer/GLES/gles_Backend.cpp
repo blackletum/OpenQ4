@@ -21,6 +21,7 @@
 	  RB_DrawView                        the ARB2/fixed-function scene draw
 	  RB_DrawSpecialEffects              legacy BSE effects
 	  RB_ApplyResolutionScaleToBackBuffer
+	  RB_ApplyVHSToBackBuffer            legacy back-buffer post
 	  RB_ApplyCRTToBackBuffer            legacy back-buffer post
 	  RB_ApplyColorMappingsToBackBuffer
 
@@ -409,9 +410,9 @@ void RB_GLES_ResolveSceneResolutionScale( void ) {
 ====================
 Legacy back-buffer post
 
-Resolution scaling, CRT emulation and colour mapping are all implemented in
-draw_common.cpp against fixed-function state. The CRT and colour-mapping ones
-are cosmetic passes over the finished frame; leaving them out costs those
+Resolution scaling, VHS mode, CRT emulation and colour mapping are all
+implemented in draw_common.cpp against fixed-function state. The VHS, CRT and
+colour-mapping ones are cosmetic passes over the finished frame; leaving them out costs those
 effects and nothing else.
 
 Resolution scaling is not cosmetic, and this module implements it for real in
@@ -421,6 +422,9 @@ can leave the HUD alone. Nothing is left to do at swap time.
 */
 
 void RB_ApplyResolutionScaleToBackBuffer( void ) {
+}
+
+void RB_ApplyVHSToBackBuffer( void ) {
 }
 
 void RB_ApplyCRTToBackBuffer( void ) {

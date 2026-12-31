@@ -131,6 +131,8 @@ POST_SHADERS = [
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_dof.frag",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_stereo.frag",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_hdr_resolve.frag",
+    REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_chromatic_aberration.frag",
+    REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_vhs.frag",
 ]
 
 # The scene overlays (vk_SceneEffects.cpp): light grid, player visibility

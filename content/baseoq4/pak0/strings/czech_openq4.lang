@@ -2934,6 +2934,10 @@
 	"#str_234466"	"Sevřete u opasku"
 	"#str_234467"	"Přiložte ke zbrani"
 	"#str_234468"	"Otevřete ruku"
+	"#str_234469"	"Chromatická aberace"
+	"#str_234470"	"Přidává barevné lemy směrem k okrajům 3D pohledu jako objektiv kamery. HUD a nabídky zůstávají ostré. Projeví se okamžitě."
+	"#str_234471"	"Režim VHS"
+	"#str_234472"	"Přehrává celou hru jako opotřebovanou videokazetu: rozmazané barvy, šum a rušivé pruhy, s kolísavým a šumícím zvukem. Projeví se okamžitě."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Šťastně"

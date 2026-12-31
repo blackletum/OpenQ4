@@ -2934,6 +2934,10 @@
 	"#str_234466"	"Kemerinde kavra"
 	"#str_234467"	"Silaha götür"
 	"#str_234468"	"Elini aç"
+	"#str_234469"	"Renk Sapması"
+	"#str_234470"	"3D görüntünün kenarlarına doğru, kamera merceğindeki gibi renk saçakları ekler. HUD ve menüler net kalır. Hemen uygulanır."
+	"#str_234471"	"VHS Modu"
+	"#str_234472"	"Tüm oyunu eskimiş bir video kaset gibi oynatır: dağılan renkler, parazit ve izleme çizgileri, dalgalanan ve tıslayan ses. Hemen uygulanır."
 
 	// Facial-animation cues (stage directions)
 	"#str_cue_happy"	"Mutlu"
