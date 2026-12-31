@@ -176,6 +176,12 @@ stateResult_t rvWeaponShotgun::State_Fire( const stateParms_t& parms ) {
 				SetState( "Idle", 0 );
 				return SRESULT_DONE;
 			}
+			// openQ4 VR: loaded by hand, the player pumps it, and the case comes
+			// out then (VRReload.h)
+			if ( vrReload.IsPumpGun() && gameLocal.time >= parms.time + 250 ) {
+				SetState( "Idle", 4 );
+				return SRESULT_DONE;
+			}
 			if ( (!gameLocal.isMultiplayer && (wsfl.lowerWeapon || AnimDone( ANIMCHANNEL_ALL, 0 )) ) || AnimDone( ANIMCHANNEL_ALL, 0 ) ) {
 				SetState( "Idle", 0 );
 				return SRESULT_DONE;

@@ -16,6 +16,41 @@ still needs confirmation on Apple hardware.
 protocol 2.42 and render demo v14 do not interoperate with 0.14.1. Its
 player-facing notes are [releases/v0.15.0.md](releases/v0.15.0.md).
 
+## Unreleased — Loading guns by hand in VR (VR-10)
+
+**Manual Reload** (`vr_manualReload`, off by default) lets VR players load the
+campaign's guns with their hands. The off hand's grip pulls a magazine or X
+drops it, a fresh one comes from the belt or over the shoulder, and it goes in
+at the gun. A gun fired dry then needs its bolt or slide. The shotgun is pumped
+after each shot and takes shells at its gate, up to four from one handful.
+
+- **Which guns.** Machinegun, shotgun (shells, or magazines with its upgrade),
+  hyperblaster, grenade launcher, nailgun, railgun and napalm launcher, with The
+  Awakening's own napalm launcher (`weapon_goobgun`). The rest have no magazine
+  and work as before.
+- **What stays.** With the option off, everything. Multiplayer, whose guns have
+  no magazines, the network protocol and both campaigns' save formats. Only stock
+  models, animation frames and sounds are used.
+- **Menus.** Manual Reload is on the Virtual Reality tab in all 12 languages, on
+  both interfaces, and rests with head aim and in multiplayer. That tab was full,
+  so **Separate VR Profile** moved into its **VR Settings Profile** dialog.
+- **The guide.** **With Guide** (1) shows the next step at the gun: brackets on
+  the part to reach, chevrons the way to move it, and a panel with a picture, the
+  step's name and how many are left. It appears when the player hesitates or pulls
+  the trigger of a gun that is not ready. **Without Guide** (2) leaves it out.
+- **The wrist** shows RACK when only the bolt or pump is left to work.
+- **What to do.** The engine and game modules must come from the same build
+  (`GAME_API_VERSION` 75).
+- **Checked** on the simulated headset by `openxr_vr_manual_reload_smoke.py`, on
+  OpenGL: every gun above, right- and left-handed holds, the body with and without
+  arms, the option off, and The Awakening. On Vulkan: every base-game gun, right-
+  handed. Ammunition counts, dry fire, the bolt, the slide and the pump come from
+  the game's own log, as does the guide's order; the look of the steps and the
+  guide was reviewed in captures, also in Russian, without anti-aliasing, with
+  reduced motion and with the HUD in front. The rules have native tests.
+- **Not checked.** No real headset has run it: reach, comfort and vibration
+  strength are [checklist](vr-headset-qualification.md) 3.27 to 3.32.
+
 ## Unreleased — The Lightning Gun holds one light (#344)
 
 The Lightning Gun flashes on every game tic while its beam burns, and each

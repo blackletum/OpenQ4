@@ -16816,6 +16816,8 @@ windowDef Desktop
 			set "set_game_vr_hapticstrength_hover::visible" "1" ;
 			set "set_game_vr_twohanded::visible" "1" ;
 			set "set_game_vr_twohanded_hover::visible" "1" ;
+			set "set_game_vr_manualreload::visible" "1" ;
+			set "set_game_vr_manualreload_hover::visible" "1" ;
 			set "set_game_vr_vignette::visible" "1" ;
 			set "set_game_vr_vignette_hover::visible" "1" ;
 			set "set_game_vr_physicalcrouch::visible" "1" ;
@@ -16968,6 +16970,7 @@ windowDef Desktop
 			set "set_game_vr_aimlaser::noevents" "0" ;
 			set "set_game_vr_hapticstrength::noevents" "0" ;
 			set "set_game_vr_twohanded::noevents" "0" ;
+			set "set_game_vr_manualreload::noevents" "0" ;
 			set "set_game_vr_vignette::noevents" "0" ;
 			set "set_game_vr_physicalcrouch::noevents" "0" ;
 			set "set_game_vr_playspace::noevents" "0" ;
@@ -17176,6 +17179,8 @@ windowDef Desktop
 			set "set_game_vr_hapticstrength_hover::visible" "0" ;
 			set "set_game_vr_twohanded::visible" "0" ;
 			set "set_game_vr_twohanded_hover::visible" "0" ;
+			set "set_game_vr_manualreload::visible" "0" ;
+			set "set_game_vr_manualreload_hover::visible" "0" ;
 			set "set_game_vr_vignette::visible" "0" ;
 			set "set_game_vr_vignette_hover::visible" "0" ;
 			set "set_game_vr_physicalcrouch::visible" "0" ;
@@ -17315,6 +17320,7 @@ windowDef Desktop
 			set "set_game_vr_aimlaser::noevents" "1" ;
 			set "set_game_vr_hapticstrength::noevents" "1" ;
 			set "set_game_vr_twohanded::noevents" "1" ;
+			set "set_game_vr_manualreload::noevents" "1" ;
 			set "set_game_vr_vignette::noevents" "1" ;
 			set "set_game_vr_physicalcrouch::noevents" "1" ;
 			set "set_game_vr_playspace::noevents" "1" ;
@@ -19595,6 +19601,7 @@ windowDef Desktop
 				set "set_game_vr_aimlaser_background::matcolor_w" "0.4" ;
 				set "set_game_vr_hapticstrength_background::matcolor_w" "0.4" ;
 				set "set_game_vr_twohanded_background::matcolor_w" "0.4" ;
+				set "set_game_vr_manualreload_background::matcolor_w" "0.4" ;
 				set "set_game_vr_vignette_background::matcolor_w" "0.4" ;
 				set "set_game_vr_physicalcrouch_background::matcolor_w" "0.4" ;
 				set "set_game_vr_playspace_background::matcolor_w" "0.4" ;

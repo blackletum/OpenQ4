@@ -14,7 +14,7 @@ Status reconciled on 29 November 2026 against the task checkboxes, the UI regist
 
 | Measure | Result |
 | --- | --- |
-| Roadmap tasks closed | **91 / 212** (121 open) |
+| Roadmap tasks closed | **91 / 213** (122 open) |
 | Categories | 21: 1 complete, 19 partial, 1 not started; the nine OPT decisions are not scored |
 | UI requirements | 0 / 317 verified (120 partial, 197 pending); 0 / 358 migration variants and 0 / 7 final gates accepted |
 | Quality frame-time gate | Failing: p99 of 7.30-8.40 ms on Vulkan and 9.25-10.90 ms on OpenGL against 6.67 ms (28 November) |
@@ -32,7 +32,7 @@ Completion estimates are engineering judgments, accurate to about ±10 points, n
 | [Ray tracing (RT)](#vulkan-ray-tracing) | 92% | 13 / 14 | Linux/second-vendor RT, Awakening, remaining stock-map Rule 6 breadth |
 | [Modern rendering (REN)](#modern-rendering-engine) | 78% | 20 / 31 | Modern lighting speed, occlusion gains outdoors, front-end gains in Horde, performance runs, look reviews, other hardware |
 | [Frame rate (FPS)](#frame-rate-recovery-and-performance-budgets) | 80% | 7 / 10 | 0.13.2 regressions, one stall, CPU cost |
-| [Virtual reality (VR)](#virtual-reality) | 74% | 4 / 9 | Real-headset gameplay, comfort and budgets |
+| [Virtual reality (VR)](#virtual-reality) | 74% | 4 / 10 | Real-headset gameplay, comfort and budgets |
 | [Android (AND)](#android-and-mobile-rendering) | 78% | 1 / 5 | Physical Adreno/Mali/SD/portrait breadth, release-signing continuity, Quest headset |
 | [iOS and visionOS (IOS)](#ios-ipados-and-visionos) | 68% | 0 / 6 | macOS CI Xcode runs, author signoff, real Apple hardware qualification |
 | [User interface (UI)](#new-user-interface) | 31% | 2 / 11 | Toolkit, editor, migration and seven gates |
@@ -142,13 +142,14 @@ Checkpoints, acceptance and evidence: [roadmap/frame-rate.md](roadmap/frame-rate
 
 ## Virtual reality
 
-PC OpenXR on OpenGL and Vulkan is qualified on the simulated runtime. Open: real-headset gameplay, comfort and frame budgets, physical stereo displays, headset detection on real runtimes and the VR menus read in a headset. Standalone Quest is AND-05.
+PC OpenXR on OpenGL and Vulkan is qualified on the simulated runtime. Open: real-headset gameplay, comfort and frame budgets, physical stereo displays, headset detection on real runtimes, the VR menus read in a headset and guns loaded by hand in one. Standalone Quest is AND-05.
 
 - **VR-02** Real headset gameplay and comfort. *P1, partial.*
 - **VR-04** Stereo frame cost. *P2, partial.*
 - **VR-07** Stereoscopic 3D without a headset. *P3, partial.*
 - **VR-08** Headset detection and automatic VR. *P2, partial.*
 - **VR-09** The VR interface. *P2, partial.*
+- **VR-10** Loading guns by hand. *P3, partial.*
 
 Closed: VR-01, VR-03, VR-05, VR-06.
 

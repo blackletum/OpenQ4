@@ -305,6 +305,7 @@ enum {
 };
 
 struct vrWristStatus_t;
+struct vrReloadGuide_t;
 struct vrInteractBrackets_t;
 
 class idPlayer : public idActor {
@@ -847,14 +848,19 @@ public:
 	bool					VRBodyHasArms( void ) const { return vrBodyPosed && vrBodyMode == VR_BODY_FULL; }
 	// A controller in the world as this draw shows it: the palm, and the axes
 	// it aims along. False when it is not tracked.
-	bool					GetVRHandPose( int hand, idVec3 &palm, idMat3 &aimAxis ) const;
+	// presentation false places it by this tic's eye instead.
+	bool					GetVRHandPose( int hand, idVec3 &palm, idMat3 &aimAxis, bool presentation = true ) const;
 	// The status the wrist displays show this frame (VR-09, VRWristDisplay.h).
 	void					GetVRWristStatus( vrWristStatus_t &status );
 	// openQ4 VR: true when the active weapon uses a two-handed pistol grip (Blaster).
 	bool					IsVRPistolGrip( void ) const;
+	// openQ4 VR: true while the off hand's grip loads the gun (vr_manualReload).
+	bool					VROffHandHasTask( void ) const;
 	// openQ4 VR: world-space 3D quad for the focused interactive GUI surface,
 	// drawn per eye in stereo instead of the misaligned flat 2D HUD brackets.
 	bool					GetVRInteractBrackets( vrInteractBrackets_t &brackets ) const;
+	// openQ4 VR-10: the reload guide's step this frame (VRReload.h).
+	bool					GetVRReloadGuide( vrReloadGuide_t &guide ) const;
 	// The objectives draw in front of the eyes while the status is on the
 	// wrists: open, or a failure that ends the mission.
 	bool					VRObjectivesInFront( void ) const;

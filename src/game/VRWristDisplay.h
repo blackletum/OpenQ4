@@ -30,11 +30,18 @@
 
 	vr_hudMode 0 hangs the whole stock HUD in front of the eyes instead.
 
+	The reload guide (VR-10, vr_manualReload 1) draws here too, with either
+	vr_hudMode: brackets on the part of the gun the off hand goes to next,
+	chevrons the way it moves, and a plate beside the gun with a picture of
+	the step, its name and how many are left. It comes up when the player
+	hesitates over a step or pulls the trigger of a gun that is not ready.
+
 ===============================================================================
 */
 
 class idMaterial;
 struct renderView_s;
+struct vrReloadGuide_t;
 typedef struct vrFrameState_s vrFrameState_t;
 
 const int VR_WRIST_MAX_POWERUPS = 4;
@@ -63,6 +70,8 @@ struct vrWristStatus_t {
 	int					reserve;		// carried besides the magazine
 	int					total;			// all of it
 	int					maxAmmo;
+	bool				offHandWorks;	// the off hand is on the gun's parts or a pouch (vr_manualReload)
+	bool				rack;			// loaded by hand, its bolt or pump still to be worked (vr_manualReload)
 
 	int					powerups;
 	const idMaterial *	powerupIcon[VR_WRIST_MAX_POWERUPS];
@@ -106,6 +115,8 @@ void	VRWrist_Prepare( const vrWristStatus_t &status, const vrFrameState_t &frame
 // Once per VR frame, before the eyes: 3D world-space interact brackets around
 // a focused interactive GUI terminal (replaces the flat 2D HUD brackets in VR).
 void	VRWrist_PrepareBrackets( const vrInteractBrackets_t &brackets, float zoomScale );
+// Once per VR frame, after VRWrist_Prepare: the reload guide.
+void	VRWrist_PrepareGuide( const vrReloadGuide_t &guide, const vrFrameState_t &frame );
 // Per eye, between its 3D pass and its fade: lens is the eye as the lens
 // shows it, unmagnified by a weapon's zoom.
 void	VRWrist_DrawEye( const renderView_s &lens );

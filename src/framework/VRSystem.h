@@ -95,6 +95,11 @@ typedef struct vrFrameState_s {
 	bool					menuPointerHit;	// the beam ends on the menu, at menuPointerEnd
 	idVec3					menuPointerEnd;	// tracking space, units
 	bool					menuUp;			// a session menu is up: the HUD stands down, as the menu shares its image
+
+	// The grips, for loading the gun by hand (vr_manualReload): squeezed,
+	// whatever else a squeeze does, and whether the controller has one at all.
+	bool					gripHeld[VR_NUM_HANDS];
+	bool					gripBound[VR_NUM_HANDS];
 } vrFrameState_t;
 
 // What the usercmd generator applies for one tic while VR drives input.

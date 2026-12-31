@@ -72,8 +72,8 @@ assets.
 ## Corrections and follow-up
 
 Added 27 November 2026, after the owner had four of the recommendations
-built. The rest of this note keeps its first reading, with these two
-corrections applied in place.
+built, and extended 31 December. The rest of this note keeps its first
+reading, with these corrections applied in place.
 
 **Two items were overstated.**
 
@@ -98,6 +98,16 @@ corrections applied in place.
   (`vr_hrtf`, on by default), whatever the headset's audio device reports and
   whatever the desktop choice is, and the desktop gets its choice back when the
   session ends. What is left for the headset checklist is listening.
+
+**One rejected idea was rejected for a wrong reason.** The study said the stock
+view models have no detachable magazine or separate reload pieces, so magazines
+and racking would need new content. Every stock gun with a magazine does have
+one on its own joint, and the machinegun's bolt, the grenade launcher's slide
+and the shotgun's pump have theirs, because the canned reloads move them. Since
+31 December 2026 `vr_manualReload` moves those joints with the hand instead
+(VR-10): magazines, shells, bolts and the pump, with stock models, animation
+frames and sounds only. The backpack became a pouch at the belt or over the
+shoulder. It is off by default, for the campaign, and unchecked in a headset.
 
 **Built on 27 November** (on `main`, not pushed; none of it is checked on a
 real headset yet):
@@ -581,7 +591,6 @@ Ranked by value for the effort, within each group.
 | Idea | Why not |
 | --- | --- |
 | Blink teleport | Skips the triggers a body would touch along the way. Quake 4 levels are built round jumps and continuous movement. In multiplayer it breaks server-owned movement and fairness. Shift keeps the body moving physically and is listed instead. |
-| Physical magazines, the backpack and racking | The stock view models have no detachable magazine and no separate reload pieces; reloads are canned animations. Building them needs new models and animations. Gesture reload keeps the feel without content. |
 | Wrist pockets, resin, fabricators and upgrades | Quake 4 has no carried consumables or upgrade economy for VR to expose; adding one is new content and a balance change. |
 | Multitool and hologram puzzles | New content; Quake 4 has no puzzle spaces. |
 | No HUD at all | The stock HUD carries objectives, damage direction and multiplayer state that have no diegetic home in the assets. The wrist split takes the useful part. |

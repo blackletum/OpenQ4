@@ -152,8 +152,9 @@ def check_abi() -> None:
     # game modules read the frame state by layout: new members go at the end
     frame = vr_system[vr_system.index("typedef struct vrFrameState_s {"):vr_system.index("} vrFrameState_t;")]
     members = re.findall(r"^\t(?:bool|int|float|idVec3|vrPose_t|vrEyeView_t)\s+(\w+)(?:\[\w+\])?;", frame, re.M)
-    if members[:1] != ["frameNumber"] or members[-7:] != ["roomScale", "twoHanded", "body", "menuPointer", "menuPointerHit", "menuPointerEnd", "menuUp"]:
-        raise AssertionError(f"vrFrameState_t grows at the end; the menu pointer and menu flag (VR-09) follow body, found {members[-8:]}")
+    if members[:1] != ["frameNumber"] or members[-9:] != ["roomScale", "twoHanded", "body", "menuPointer", "menuPointerHit", "menuPointerEnd", "menuUp",
+                                                             "gripHeld", "gripBound"]:
+        raise AssertionError(f"vrFrameState_t grows at the end; the grips (VR-10) follow the menu flag (VR-09), found {members[-10:]}")
 
     render_world = read("src/renderer/RenderWorld.h")
     for field in ("bool					asymmetricFov = false;", "float					fovTanLeft = 0.0f;",
@@ -162,7 +163,7 @@ def check_abi() -> None:
         require(render_world, field, "renderView_t keeps existing views symmetric")
 
     game = read("src/game/Game.h")
-    require(game, "const int GAME_API_VERSION\t\t= 74;", "game module ABI v74")
+    require(game, "const int GAME_API_VERSION\t\t= 75;", "game module ABI v75")
     import_block = game[game.index("struct gameImport_t {"):game.index("struct gameExport_t {")]
     # Append-only ABI: vrSystem (v50) keeps its slot; later members follow it.
     if not import_block.rstrip().rstrip("};").rstrip().endswith(
@@ -933,12 +934,37 @@ def check_haptics() -> None:
         require(smoke, token, "the haptics smoke covers every kind in both campaigns")
 
 
+def check_manual_reload() -> None:
+    """Loading the guns by hand (vr_manualReload): a choice, the campaign's alone, on the stock models."""
+    require(read("src/framework/VRSystem.cpp"), 'idCVar vr_manualReload( "vr_manualReload", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_INTEGER',
+            "loading by hand is off by default")
+    require(read("src/game/VRReload.cpp"), 'GetCVarInteger( "vr_manualReload" ) != 1', "its guide has a choice of its own")
+    display = read("src/game/VRWristDisplay.cpp")
+    for key in range(234456, 234469):
+        require(display, f'"#str_{key}"', "the guide's steps are localized")
+    require(read("src/game/PlayerView.cpp"), "VRWrist_PrepareGuide( reloadGuide, vrFrame );", "the guide draws in the eyes with either status display")
+    glue = read("src/game/VRReload.cpp")
+    require(glue, "gameLocal.isMultiplayer || player == NULL", "loading by hand stays out of multiplayer")
+    for kind in ("rvWeaponMachinegun", "rvWeaponShotgun", "rvWeaponHyperblaster", "rvWeaponGrenadeLauncher", "rvWeaponNailgun",
+                 "rvWeaponRailgun", "WeaponNapalmGun", "WeaponGoobGun"):
+        require(glue, f'{{ "{kind}",', "every gun with a magazine is loaded by hand")
+    weapon = read("src/game/Weapon.cpp")
+    require(weapon, "vrReload.Step( *this )", "the hands are read before the weapon's states run")
+    for archive in ("void rvWeapon::Save (", "void rvWeapon::Restore ("):
+        if "vrReload" in function_body(weapon, archive):
+            raise AssertionError("the campaign save format carries nothing of loading by hand")
+    require(read("src/sys/openxr/OpenXRSystem.cpp"), "vr_offHandTask", "the off hand's grip is the reload's while it has work there")
+    require(read("meson.build"), "test('openq4-vr-reload-core'", "the reload rules are natively tested")
+    require(read("src/game/VRWristDisplay.cpp"), '"#str_234454"', "the wrist says when only the bolt or pump is left")
+
+
 def check_documents() -> None:
     for relative in ("docs/user/vr.md", "docs/dev/archive/2026-10-18/plans/2026-10-02-openxr-vr.md", "LICENSES/openxr-sdk.txt",
                      "tools/tests/openxr_vr_smoke.py", "tools/tests/openxr_vr_menu_smoke.py",
                      "tools/tests/openxr_vr_touch_smoke.py", "src/framework/VRTouchCore.h",
                      "tools/tests/openxr_vr_mp_smoke.py", "tools/tests/openxr_vr_detection_smoke.py",
-                     "tools/tests/openxr_vr_haptics_smoke.py",
+                     "tools/tests/openxr_vr_haptics_smoke.py", "tools/tests/openxr_vr_manual_reload_smoke.py",
+                     "src/game/VRReloadCore.h", "tools/tests/native/VRReloadCoreTest.cpp",
                      "tools/tests/openxr/OpenXRTestRuntime.cpp",
                      "tools/tests/native/VRMathCoreTest.cpp"):
         if not (ROOT / relative).is_file():
@@ -949,7 +975,7 @@ def check_documents() -> None:
     require(player, "const bool touching = !gameLocal.isMultiplayer && FindVRTouch(", "fingertip focus stays out of multiplayer")
     guide = read("docs/user/vr.md")
     for cvar in ("vr_enable", "vr_aimMode", "vr_aimLaser", "vr_hapticStrength", "vr_turnMode", "vr_recenter",
-                 "vr_restart", "vr_twoHanded", "vr_comfortVignette", "vr_physicalCrouch", "vr_vehicleStereo",
+                 "vr_restart", "vr_twoHanded", "vr_manualReload", "vr_comfortVignette", "vr_physicalCrouch", "vr_vehicleStereo",
                  "vr_refreshRate", "vr_performanceLevel", "vr_body", "vr_detect", "vr_start", "vr_offer", "vr_setup",
                  "ui_retainedVRTextScale", "vr_hapticEvents"):
         require(guide, cvar, "the VR guide documents the settings players use")
@@ -969,6 +995,7 @@ def main() -> int:
     check_body()
     check_detection()
     check_haptics()
+    check_manual_reload()
     check_audit_leads()
     check_strings()
     check_documents()

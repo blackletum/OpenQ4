@@ -5,6 +5,7 @@
 #include "Game_local.h"
 #include "VRWristDisplay.h"
 #include "VRWristCore.h"
+#include "VRReload.h"
 
 /*
 ===============================================================================
@@ -48,6 +49,21 @@ const float HIT_RING = 0.23f;			// tangent of the ring's angular radius, about 1
 const float HIT_BAND = 0.028f;			// its thickness, as a tangent
 const float HIT_ARC = DEG2RAD( 44.0f );
 const float HIT_DISTANCE = 1.5f;		// metres: where the arcs fuse
+
+// the reload guide: sizes as the player sees them, in metres
+const float GUIDE_PLATE = 0.45f;		// the plate's width, of its distance: it reads alike on every gun
+const float GUIDE_PLATE_UP = 0.17f;		// its middle, of that distance, over the hand that supports the gun
+const float GUIDE_PLATE_ASIDE = 0.28f;	// and on the off hand's side of it
+const float GUIDE_BRACKET = 0.05f;		// half a bracket pair's height on the gun
+const float GUIDE_BRACKET_BELT = 0.09f;
+const float GUIDE_STROKE = 0.0042f;
+const float GUIDE_CHEVRON = 0.021f;		// half a chevron's width
+const float GUIDE_CHEVRON_PITCH = 0.036f;
+const int GUIDE_MAX_CHEVRONS = 4;
+// where the marker on the belt stands, about the neck: well inside VRReload_AtPouch
+const float GUIDE_BELT_AHEAD = 0.18f;
+const float GUIDE_BELT_ASIDE = 0.17f;
+const float GUIDE_BELT_DOWN = 0.56f;
 
 struct palette_t {
 	idVec4	readout, icon, fill, track, low, warn, plate;
@@ -463,6 +479,14 @@ struct aaMeshBuilder_t {
 	}
 };
 
+// A line of the reload guide in the world, faced to the head.
+struct guideStroke_t {
+	idVec3	points[6];
+	int		count;
+	float	width;
+	idVec4	color;
+};
+
 struct notice_t {
 	idStr				text;
 	idStr				label;		// a heading before the text (objectives)
@@ -481,7 +505,9 @@ public:
 		uiAntialias( NULL ), vrDebug( NULL ) {
 		bracketPanel.visible = false;
 		bracketPanel.hasPlate = false;
+		guidePanel.visible = false;
 		VRWrist_ResetDock( dockState );
+		ResetGuide();
 	}
 
 	bool						guiPass;
@@ -489,6 +515,7 @@ public:
 	void Prepare( const vrWristStatus_t &status, const vrFrameState_t &frame, const idVec3 &eyeOrigin, float trackingYaw,
 			bool show, bool damageDirection );
 	void PrepareBrackets( const vrInteractBrackets_t &brackets, float zoomScale );
+	void PrepareGuide( const vrReloadGuide_t &guide, const vrFrameState_t &frame );
 	void DrawEye( const renderView_t &lens );
 	void NotePickup( const char *text, const char *icon );
 	void NoteObjective( const char *title, bool complete );
@@ -506,6 +533,13 @@ private:
 	void Bar( wristPanel_t &panel, float x, float y, float w, float h, float fraction, const palette_t &palette, const idVec4 &fill );
 	void Place( wristPanel_t &panel, const idVec3 &grip, const idMat3 &axis, float lift, const idVec3 &head, const idVec3 &headUp,
 			float unitsPerMetre );
+	void Face( wristPanel_t &panel, const idVec3 &head, const idVec3 &headUp, float unitsPerMetre );
+	void ResetGuide();
+	void LayoutGuide( const palette_t &palette, wristPanel_t &panel );
+	void Shape( wristPanel_t &panel, const float ( &points )[4][2], float x, float y, const idVec4 &color );
+	void GuideBrackets( const idVec3 &centre, float half, const idVec4 &color, float unitsPerMetre );
+	void GuideChevrons( const idVec3 &from, const idVec3 &way, int count, const idVec4 &color, float unitsPerMetre );
+	void DrawGuide( const renderView_t &lens );
 	void Notice( wristPanel_t &panel, const notice_t &notice, float y, const palette_t &palette, float alpha );
 	void DrawPanel( const renderView_t &lens, const wristPanel_t &panel );
 	void DrawHitArcs( const renderView_t &lens );
@@ -513,6 +547,15 @@ private:
 	wristPanel_t				panels[2];		// weapon hand, off hand
 	wristPanel_t				bracketPanel;	// world-space interact brackets on a focused GUI surface
 	float						bracketZoomScale;
+	wristPanel_t				guidePanel;		// the reload guide's plate
+	vrReloadGuideShow_t			guideShow;
+	idList<guideStroke_t>		guideStrokes;	// and its marks
+	bool						guideShells;	// as the step it shows had it
+	bool						guidePump;
+	bool						guideAction;
+	bool						guideThere;
+	int							guideLastMsec;
+	int							guideLogged;
 	idWristText					text;
 	notice_t					notices[2];		// the newest first
 	int							lastWeapon;
@@ -561,6 +604,14 @@ void idVRWristDisplay::ResetState() {
 	dockLastMsec = 0;
 	dockPrevBothVisible = false;
 	dockLogged = false;
+	ResetGuide();
+}
+
+void idVRWristDisplay::ResetGuide() {
+	memset( &guideShow, 0, sizeof( guideShow ) );
+	guideShells = guidePump = guideAction = guideThere = false;
+	guideLastMsec = 0;
+	guideLogged = -1;
 }
 
 bool idVRWristDisplay::UseAntialias() const {
@@ -697,7 +748,7 @@ void idVRWristDisplay::LayoutWeapon( const vrWristStatus_t &status, const palett
 	Icon( panel, status.weaponIcon, PAD, top + 8.0f, 94.0f, 40.0f, WithAlpha( palette.readout, 0.85f ), GUN_ICON_UV );
 
 	const float right = PANEL_WIDTH - PAD;
-	const vrWristAmmo_t ammo = VRWrist_Ammo( status.infinite, status.usesClip, status.clip, status.clipSize, status.total, status.maxAmmo );
+	const vrWristAmmo_t ammo = VRWrist_Ammo( status.infinite, status.usesClip, status.clip, status.clipSize, status.total, status.maxAmmo, status.rack );
 	const idVec4 figure = ammo.tone == VR_WRIST_TONE_LOW ? palette.low : ( ammo.tone == VR_WRIST_TONE_WARN ? palette.warn : palette.readout );
 	if ( status.infinite ) {
 		Icon( panel, infinityIcon, 112.0f, top + 8.0f, 80.0f, 44.0f, palette.readout );
@@ -712,10 +763,11 @@ void idVRWristDisplay::LayoutWeapon( const vrWristStatus_t &status, const palett
 		ammo.tone == VR_WRIST_TONE_NORMAL ? palette.fill : WithAlpha( figure, 0.85f ) );
 	y += 6.0f;
 	if ( ammo.label != VR_WRIST_LABEL_NONE ) {
-		// RELOAD or NO AMMO, pulsing at 2 Hz (steady under reduced flashing)
+		// RELOAD, RACK or NO AMMO, pulsing at 2 Hz (steady under reduced flashing)
 		const float pulse = calm ? 0.9f : ( 0.65f + 0.35f * idMath::Cos( MS2SEC( now ) * idMath::TWO_PI * 2.0f ) );
 		const bool none = ammo.label == VR_WRIST_LABEL_NO_AMMO;
-		text.Draw( panel.items, common->GetLocalizedString( none ? "#str_233566" : "#str_233565" ), PANEL_WIDTH * 0.5f, y + 19.0f, 14.0f, 1,
+		const char *label = none ? "#str_233566" : ( ammo.label == VR_WRIST_LABEL_RACK ? "#str_234454" : "#str_233565" );
+		text.Draw( panel.items, common->GetLocalizedString( label ), PANEL_WIDTH * 0.5f, y + 19.0f, 14.0f, 1,
 			WithAlpha( none ? palette.low : palette.warn, pulse ), PANEL_WIDTH - 2.0f * PAD );
 		y += 22.0f;
 	}
@@ -823,6 +875,12 @@ void idVRWristDisplay::LayoutVitals( const vrWristStatus_t &status, const palett
 void idVRWristDisplay::Place( wristPanel_t &panel, const idVec3 &grip, const idMat3 &axis, float lift, const idVec3 &head,
 		const idVec3 &headUp, float unitsPerMetre ) {
 	panel.centre = grip - axis[0] * ( WRIST_BACK * unitsPerMetre ) + idVec3( 0.0f, 0.0f, lift * unitsPerMetre );
+	Face( panel, head, headUp, unitsPerMetre );
+}
+
+// The panel at its centre, square to the line from the head and upright as the
+// head is held, vr_wristWidth across.
+void idVRWristDisplay::Face( wristPanel_t &panel, const idVec3 &head, const idVec3 &headUp, float unitsPerMetre ) {
 	idVec3 forward = panel.centre - head;
 	const float distance = forward.Normalize();
 	if ( !( distance >= 1.0e-4f ) ) {
@@ -930,8 +988,9 @@ void idVRWristDisplay::Prepare( const vrWristStatus_t &status, const vrFrameStat
 		VR_PoseToWorld( aim, eyeOrigin, trackingYaw, aimOrigin, aimAxis );
 		VR_PoseToWorld( grip, eyeOrigin, trackingYaw, gripOrigin, gripAxis );
 		Place( panel, gripOrigin, aimAxis, side == 0 ? WEAPON_WRIST_LIFT : OFF_WRIST_LIFT, headOrigin, headAxis[2], unitsPerMetre );
-		// the off hand on a rifle foregrip puts its wrist under the line of fire
-		if ( side == 1 && frame.twoHanded ) {
+		// the off hand on a rifle foregrip puts its wrist under the line of
+		// fire, and loading the gun it covers its own work
+		if ( side == 1 && ( frame.twoHanded || status.offHandWorks ) ) {
 			panel.alpha *= HOLDING_DIM;
 		}
 		if ( side == 1 ) {
@@ -1107,6 +1166,262 @@ void idVRWristDisplay::PrepareBrackets( const vrInteractBrackets_t &brackets, fl
 		text.Draw( bracketPanel.items, label, PANEL_WIDTH * 0.5f, labelSpace - cap * 0.25f, cap, 1, color, maxLabelW );
 	}
 	bracketPanel.visible = bracketPanel.items.Num() > 0;
+}
+
+// Four points of a picture, a triangle when two of them meet.
+void idVRWristDisplay::Shape( wristPanel_t &panel, const float ( &points )[4][2], float x, float y, const idVec4 &color ) {
+	uiHudPrimitive_t item;
+	for ( int i = 0; i < 4; i++ ) {
+		item.points[i].Set( x + points[i][0], y + points[i][1] );
+	}
+	item.uv.Set( 0.0f, 0.0f, 1.0f, 1.0f );
+	item.color = color;
+	item.material = white;
+	item.glyph = false;
+	panel.items.Append( item );
+}
+
+// The guide's plate: a picture of the step and the way things move, its name
+// and what the hand does, and a bar for each step of the whole.
+void idVRWristDisplay::LayoutGuide( const palette_t &palette, wristPanel_t &panel ) {
+	panel.items.SetNum( 0, false );
+	const int step = guideShow.step;
+	const bool calm = ( reducedFlashing != NULL && reducedFlashing->GetBool() ) || ( reducedMotion != NULL && reducedMotion->GetBool() );
+	const float x = PAD, y = PAD;
+	const idVec4 &part = palette.readout;
+	const idVec4 &move = palette.warn;
+	const bool up = step == VR_STEP_SEAT || step == VR_STEP_POUCH || step == VR_STEP_FORWARD;
+
+	if ( step == VR_STEP_OPEN ) {
+		// an open hand
+		const float palm[4][2] = { { 8, 20 }, { 29, 20 }, { 26, 37 }, { 12, 37 } };
+		const float thumb[4][2] = { { 29, 25 }, { 37, 16 }, { 40, 20 }, { 28, 34 } };
+		Shape( panel, palm, x, y, part );
+		Shape( panel, thumb, x, y, part );
+		const float fingers[4] = { 8.0f, 3.0f, 4.0f, 7.0f };
+		for ( int i = 0; i < 4; i++ ) {
+			Rect( panel, x + 8.0f + i * 5.5f, y + fingers[i], 4.5f, 19.0f - fingers[i], part );
+		}
+	} else {
+		if ( guideAction ) {
+			// a slide on its rail
+			const float block[4][2] = { { 2, 15 }, { 20, 15 }, { 20, 26 }, { 2, 26 } };
+			Rect( panel, x + 9.5f, y + 3.0f, 3.0f, 34.0f, palette.icon );
+			Shape( panel, block, x, y, part );
+		} else if ( guideShells ) {
+			for ( int i = 0; i < 2; i++ ) {
+				Rect( panel, x + 2.0f + i * 10.0f, y + 8.0f, 8.0f, 14.0f, part );
+				Rect( panel, x + 2.0f + i * 10.0f, y + 23.5f, 8.0f, 6.0f, palette.icon );
+			}
+		} else {
+			const float body[4][2] = { { 5, 10 }, { 19, 10 }, { 15, 31 }, { 1, 31 } };
+			Rect( panel, x + 4.0f, y + 4.0f, 16.0f, 4.5f, palette.icon );
+			Shape( panel, body, x, y, part );
+		}
+		if ( step == VR_STEP_POUCH ) {
+			// out of the belt
+			Rect( panel, x, y + 34.0f, 40.0f, 5.0f, palette.icon );
+		}
+		const float headDown[4][2] = { { 23, 20 }, { 40, 20 }, { 31.5f, 30 }, { 31.5f, 30 } };
+		const float headUp[4][2] = { { 23, 16 }, { 31.5f, 6 }, { 31.5f, 6 }, { 40, 16 } };
+		Shape( panel, up ? headUp : headDown, x, y, move );
+		Rect( panel, x + 29.0f, y + ( up ? 16.0f : 6.0f ), 5.0f, 14.0f, move );
+	}
+
+	const char *title = "";
+	const char *how = "";
+	switch ( step ) {
+		case VR_STEP_OPEN:		title = "#str_234463"; how = "#str_234468"; break;
+		case VR_STEP_PULL:		title = "#str_234456"; how = "#str_234464"; break;
+		case VR_STEP_POUCH:		title = guideShells ? "#str_234458" : "#str_234457"; how = "#str_234466"; break;
+		case VR_STEP_SEAT:		title = guideShells ? "#str_234460" : "#str_234459"; how = "#str_234467"; break;
+		case VR_STEP_BACK:		title = "#str_234461"; how = "#str_234464"; break;
+		case VR_STEP_FORWARD:
+			// a pump is pushed; a bolt springs shut when it is let go
+			title = guidePump ? "#str_234462" : "#str_234463";
+			how = guidePump ? "#str_234465" : "#str_234468";
+			break;
+		default: break;
+	}
+	const float left = x + 48.0f;
+	const float width = PANEL_WIDTH - PAD - left;
+	text.Draw( panel.items, common->GetLocalizedString( title ), left, y + 17.0f, 15.0f, 0, palette.readout, width );
+	text.Draw( panel.items, common->GetLocalizedString( how ), left, y + 36.0f, 11.5f, 0, guideThere ? palette.readout : palette.warn, width );
+	panel.height = y + 40.0f + PAD;
+
+	// one bar for each step, cut at 45 degrees as the HUD's are
+	const int steps = Min( guideShow.steps, 6 );
+	if ( steps > 1 ) {
+		const float gap = 4.0f, barHeight = 5.0f;
+		const float bar = ( PANEL_WIDTH - 2.0f * PAD - barHeight - gap * ( steps - 1 ) ) / steps;
+		const int done = steps - guideShow.left;
+		const float pulse = calm ? 1.0f : 0.7f + 0.3f * idMath::Cos( MS2SEC( gameLocal.time ) * idMath::TWO_PI );
+		for ( int i = 0; i < steps; i++ ) {
+			const float points[4][2] = { { barHeight, 0 }, { barHeight + bar, 0 }, { bar, barHeight }, { 0, barHeight } };
+			Shape( panel, points, PAD + i * ( bar + gap ), panel.height - 2.0f,
+				i < done ? palette.fill : ( i == done ? WithAlpha( palette.warn, pulse ) : palette.track ) );
+		}
+		panel.height += barHeight + PAD - 2.0f;
+	}
+}
+
+// A bracket pair round a place, its corners cut at 45 degrees.
+void idVRWristDisplay::GuideBrackets( const idVec3 &centre, float half, const idVec4 &color, float unitsPerMetre ) {
+	idVec3 forward = centre - headOrigin;
+	if ( forward.Normalize() < 1.0e-3f ) {
+		return;
+	}
+	idVec3 right = forward.Cross( headAxis[2] );
+	if ( right.Normalize() < 1.0e-3f ) {
+		return;
+	}
+	const idVec3 up = right.Cross( forward );
+	const float h = half * unitsPerMetre;
+	const float cut = h * 0.35f, prong = h * 0.45f;
+	for ( int side = 0; side < 2; side++ ) {
+		const idVec3 out = side == 0 ? -right : right;
+		guideStroke_t &stroke = guideStrokes.Alloc();
+		stroke.points[0] = centre + out * prong + up * h;
+		stroke.points[1] = centre + out * ( h - cut ) + up * h;
+		stroke.points[2] = centre + out * h + up * ( h - cut );
+		stroke.points[3] = centre + out * h - up * ( h - cut );
+		stroke.points[4] = centre + out * ( h - cut ) - up * h;
+		stroke.points[5] = centre + out * prong - up * h;
+		stroke.count = 6;
+		stroke.width = GUIDE_STROKE * unitsPerMetre;
+		stroke.color = color;
+	}
+}
+
+// Chevrons from a place along a way, a brighter one running along them. A way
+// that points at the eye or from it is turned down or up the view, so it reads
+// as toward the player or away.
+void idVRWristDisplay::GuideChevrons( const idVec3 &from, const idVec3 &way, int count, const idVec4 &color, float unitsPerMetre ) {
+	idVec3 forward = from - headOrigin;
+	if ( count <= 0 || forward.Normalize() < 1.0e-3f || way.LengthSqr() < 0.5f ) {
+		return;
+	}
+	const float depth = way * forward;
+	idVec3 seen = way - forward * depth;
+	const float across = seen.Length();
+	idVec3 viewUp = headAxis[2] - forward * ( headAxis[2] * forward );
+	viewUp.Normalize();
+	const float turned = idMath::ClampFloat( 0.0f, 1.0f, 1.0f - across * 2.0f );
+	seen += viewUp * ( ( depth > 0.0f ? 1.0f : -1.0f ) * turned );
+	if ( seen.Normalize() < 1.0e-3f ) {
+		return;
+	}
+	idVec3 along = seen * Max( across, 0.6f ) + forward * depth;
+	along.Normalize();
+	const idVec3 side = forward.Cross( seen );
+	const float half = GUIDE_CHEVRON * unitsPerMetre;
+	const bool calm = ( reducedFlashing != NULL && reducedFlashing->GetBool() ) || ( reducedMotion != NULL && reducedMotion->GetBool() );
+	const float phase = MS2SEC( gameLocal.time ) * 1.25f;
+	for ( int i = 0; i < count && i < GUIDE_MAX_CHEVRONS; i++ ) {
+		const idVec3 tip = from + along * ( i * GUIDE_CHEVRON_PITCH * unitsPerMetre );
+		guideStroke_t &stroke = guideStrokes.Alloc();
+		stroke.points[0] = tip - seen * half + side * half;
+		stroke.points[1] = tip;
+		stroke.points[2] = tip - seen * half - side * half;
+		stroke.count = 3;
+		stroke.width = GUIDE_STROKE * 1.3f * unitsPerMetre;
+		stroke.color = WithAlpha( color, calm ? 0.85f : 0.6f + 0.4f * idMath::Cos( ( phase - i * 0.25f ) * idMath::TWO_PI ) );
+	}
+}
+
+void idVRWristDisplay::PrepareGuide( const vrReloadGuide_t &guide, const vrFrameState_t &frame ) {
+	Precache();
+	guidePanel.visible = false;
+	guideStrokes.SetNum( 0, false );
+	const int now = Sys_Milliseconds();
+	const float seconds = guideLastMsec != 0 ? idMath::ClampFloat( 0.0f, 0.1f, ( now - guideLastMsec ) * 0.001f ) : 0.0f;
+	guideLastMsec = now;
+	if ( !guide.valid || !frame.head.valid || white == NULL ) {
+		ResetGuide();
+		return;
+	}
+	VRReload_ShowGuide( guideShow, guide.step, guide.left, guide.asked, gameLocal.time, seconds );
+	if ( guide.step != VR_STEP_NONE ) {
+		guideShells = guide.shells;
+		guidePump = guide.pump;
+		guideAction = guide.action;
+		guideThere = guide.there;
+	}
+	if ( vrDebug != NULL && vrDebug->GetInteger() >= 1 ) {
+		const int shows = guideShow.shown ? guideShow.step * 16 + guideShow.left : 0;
+		if ( shows != guideLogged && ( shows != 0 || guideLogged > 0 ) ) {
+			static const char *names[] = { "", "open the hand", "magazine out", "from the belt", "to the gun", "action back", "action forward" };
+			if ( shows != 0 ) {
+				common->Printf( "VR reload guide: %s, %d of %d\n", names[guideShow.step], guideShow.steps - guideShow.left + 1, guideShow.steps );
+			} else {
+				common->Printf( "VR reload guide: done\n" );
+			}
+		}
+		guideLogged = shows;
+	}
+	if ( guideShow.alpha <= 0.01f ) {
+		return;
+	}
+
+	const palette_t &palette = guide.strogg ? stroggPalette : marinePalette;
+	const float unitsPerMetre = frame.unitsPerMetre > 0.0f ? frame.unitsPerMetre : 40.0f;
+	const float aside = frame.weaponHand == VR_HAND_LEFT ? -1.0f : 1.0f;		// to the off hand's side
+	// as large and as far from the gun to the eye wherever the gun is held
+	const float reach = Max( 0.3f * unitsPerMetre, ( guide.gun - headOrigin ).Length() );
+	guidePanel.centre = guide.gun + headAxis[1] * ( aside * GUIDE_PLATE_ASIDE * reach ) + headAxis[2] * ( GUIDE_PLATE_UP * reach );
+	Face( guidePanel, headOrigin, headAxis[2], unitsPerMetre );
+	guidePanel.right *= GUIDE_PLATE * reach / ( PANEL_WIDTH * Max( 1.0e-6f, guidePanel.right.Length() ) );
+	guidePanel.up *= GUIDE_PLATE * reach / ( PANEL_WIDTH * Max( 1.0e-6f, guidePanel.up.Length() ) );
+	guidePanel.alpha *= guideShow.alpha;
+	guidePanel.hasPlate = true;
+	guidePanel.plateChamfer = CHAMFER;
+	guidePanel.plateColor = palette.plate;
+	guidePanel.rimColor = WithAlpha( palette.warn, 0.7f );
+	guidePanel.dockSeamStrength = 0.0f;
+	guidePanel.dockSeamColor = vec4_zero;
+	LayoutGuide( palette, guidePanel );
+	guidePanel.visible = guidePanel.alpha > 0.01f;
+
+	if ( guide.step == VR_STEP_NONE ) {
+		return;		// done: only the plate fades
+	}
+	const bool calm = reducedMotion != NULL && reducedMotion->GetBool();
+	const idVec4 color = WithAlpha( guide.there ? palette.readout : palette.warn, guideShow.alpha );
+	idVec3 target = guide.target;
+	float half = GUIDE_BRACKET;
+	if ( guide.step == VR_STEP_POUCH ) {
+		// the belt hangs under the neck and turns with the head's heading
+		const vrVec3_t neck = VR_NeckFromHead( VR_Vec3( headOrigin.x, headOrigin.y, headOrigin.z ),
+			VR_Vec3( headAxis[0].x, headAxis[0].y, headAxis[0].z ), VR_Vec3( headAxis[2].x, headAxis[2].y, headAxis[2].z ), unitsPerMetre );
+		idVec3 ahead( headAxis[0].x, headAxis[0].y, 0.0f );
+		if ( ahead.Normalize() < 0.2f ) {
+			ahead.Set( headAxis[2].x, headAxis[2].y, 0.0f );	// looking straight down, the crown points ahead
+			ahead.Normalize();
+		}
+		const idVec3 left( -ahead.y, ahead.x, 0.0f );
+		target = idVec3( neck.x, neck.y, neck.z ) + ( ahead * GUIDE_BELT_AHEAD + left * ( aside * GUIDE_BELT_ASIDE )
+			- idVec3( 0.0f, 0.0f, GUIDE_BELT_DOWN ) ) * unitsPerMetre;
+		half = GUIDE_BRACKET_BELT;
+	}
+	if ( guide.atHand && !guide.handKnown ) {
+		return;
+	}
+	// it closes on the hand once that is in its place
+	const float breath = guide.there ? 0.85f : ( calm ? 1.0f : 1.0f + 0.07f * idMath::Sin( MS2SEC( gameLocal.time ) * idMath::TWO_PI ) );
+	GuideBrackets( target, half * breath, color, unitsPerMetre );
+	const idVec4 chevron = WithAlpha( palette.warn, guideShow.alpha );
+	if ( guide.step == VR_STEP_SEAT || guide.step == VR_STEP_POUCH ) {
+		// from the hand to there
+		idVec3 way = target - guide.hand;
+		const float metres = way.Normalize() / unitsPerMetre;
+		const float start = 0.08f;
+		if ( guide.handKnown && metres > start + half ) {
+			const int count = Min( GUIDE_MAX_CHEVRONS, 1 + static_cast<int>( ( metres - start - half ) / GUIDE_CHEVRON_PITCH ) );
+			GuideChevrons( guide.hand + way * ( start * unitsPerMetre ), way, count, chevron, unitsPerMetre );
+		}
+	} else if ( guide.direction.LengthSqr() > 0.5f ) {
+		GuideChevrons( target + guide.direction * ( ( half + 0.02f ) * unitsPerMetre ), guide.direction, 3, chevron, unitsPerMetre );
+	}
 }
 
 // Draws a triangle in the order the 2D pass keeps: clockwise on the canvas,
@@ -1364,6 +1679,61 @@ void idVRWristDisplay::DrawPanel( const renderView_t &lens, const wristPanel_t &
 	}
 }
 
+// The guide's marks, each line over a wider dark one so it reads on any wall.
+void idVRWristDisplay::DrawGuide( const renderView_t &lens ) {
+	const float spanY = lens.fovTanUp - lens.fovTanDown;
+	if ( guideStrokes.Num() == 0 || !( spanY > 1.0e-5f ) ) {
+		return;
+	}
+	const float pixelW = static_cast<float>( Max( 1, renderSystem->GetScreenWidth() ) );
+	const float pixelH = static_cast<float>( Max( 1, renderSystem->GetScreenHeight() ) );
+	const float toPixX = pixelW / static_cast<float>( SCREEN_WIDTH );
+	const float toPixY = pixelH / static_cast<float>( SCREEN_HEIGHT );
+	const bool useAA = UseAntialias();
+	if ( useAA ) {
+		aaBuilder.Begin( pixelW, pixelH );
+	}
+	for ( int pass = 0; pass < 2; pass++ ) {
+		for ( int i = 0; i < guideStrokes.Num(); i++ ) {
+			const guideStroke_t &stroke = guideStrokes[i];
+			idVec2 pix[6];
+			bool shown = true;
+			for ( int n = 0; n < stroke.count && shown; n++ ) {
+				shown = EyePoint( lens, stroke.points[n], pix[n] )
+					&& idMath::Fabs( pix[n].x ) < SCREEN_WIDTH * 4.0f && idMath::Fabs( pix[n].y ) < SCREEN_HEIGHT * 4.0f;
+				pix[n].Set( pix[n].x * toPixX, pix[n].y * toPixY );
+			}
+			const float depth = ( stroke.points[0] - lens.vieworg ) * lens.viewaxis[0];
+			if ( !shown || !( depth > 1.0e-3f ) ) {
+				continue;
+			}
+			const float width = Max( 1.5f, stroke.width / depth * pixelH / spanY ) * ( pass == 0 ? 2.0f : 1.0f );
+			const idVec4 color = pass == 0 ? idVec4( 0.0f, 0.0f, 0.0f, 0.5f * stroke.color.w ) : stroke.color;
+			if ( useAA ) {
+				aaBuilder.AppendStroke( pix, stroke.count, width, color );
+				continue;
+			}
+			renderSystem->SetColor4( color.x, color.y, color.z, color.w );
+			for ( int n = 0; n + 1 < stroke.count; n++ ) {
+				idVec2 along = pix[n + 1] - pix[n];
+				if ( along.Normalize() <= 1.0e-5f ) {
+					continue;
+				}
+				const idVec2 across( along.y * width * 0.5f, -along.x * width * 0.5f );
+				idVec2 corners[4] = { pix[n] - across, pix[n] + across, pix[n + 1] + across, pix[n + 1] - across };
+				for ( int c = 0; c < 4; c++ ) {
+					corners[c].Set( corners[c].x / toPixX, corners[c].y / toPixY );
+				}
+				DrawKeptTri( corners[0], corners[1], corners[2], vec2_origin, vec2_origin, vec2_origin, white );
+				DrawKeptTri( corners[0], corners[2], corners[3], vec2_origin, vec2_origin, vec2_origin, white );
+			}
+		}
+	}
+	if ( useAA ) {
+		aaBuilder.Flush( retainedSolid );
+	}
+}
+
 // Arcs on a ring about 13 degrees round where the head looks, on the side
 // the hit came from: ahead at the top, behind at the bottom.
 void idVRWristDisplay::DrawHitArcs( const renderView_t &lens ) {
@@ -1449,7 +1819,8 @@ void idVRWristDisplay::DrawHitArcs( const renderView_t &lens ) {
 }
 
 void idVRWristDisplay::DrawEye( const renderView_t &lens ) {
-	if ( !lens.asymmetricFov || white == NULL || ( !panels[0].visible && !panels[1].visible && !showHit && !bracketPanel.visible ) ) {
+	if ( !lens.asymmetricFov || white == NULL || ( !panels[0].visible && !panels[1].visible && !showHit && !bracketPanel.visible
+			&& !guidePanel.visible && guideStrokes.Num() == 0 ) ) {
 		return;
 	}
 	const bool previousUIViewportMode = renderSystem->GetUseUIViewportFor2D();
@@ -1468,6 +1839,10 @@ void idVRWristDisplay::DrawEye( const renderView_t &lens ) {
 		if ( panels[side].visible ) {
 			DrawPanel( lens, panels[side] );
 		}
+	}
+	DrawGuide( lens );
+	if ( guidePanel.visible ) {
+		DrawPanel( lens, guidePanel );
 	}
 	if ( showHit ) {
 		DrawHitArcs( lens );
@@ -1505,6 +1880,10 @@ void VRWrist_Prepare( const vrWristStatus_t &status, const vrFrameState_t &frame
 
 void VRWrist_PrepareBrackets( const vrInteractBrackets_t &brackets, float zoomScale ) {
 	wristDisplay.PrepareBrackets( brackets, zoomScale );
+}
+
+void VRWrist_PrepareGuide( const vrReloadGuide_t &guide, const vrFrameState_t &frame ) {
+	wristDisplay.PrepareGuide( guide, frame );
 }
 
 void VRWrist_DrawEye( const renderView_s &lens ) {
