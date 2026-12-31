@@ -143,7 +143,7 @@ static idCVar r_vkSSAODeferredNormal( "r_vkSSAODeferredNormal", "1", CVAR_RENDER
 	"defer SSAO normal reconstruction until after its distance fade rejects untouched pixels" );
 static idCVar r_vkReuseCurrentDepth( "r_vkReuseCurrentDepth", "1", CVAR_RENDERER | CVAR_BOOL,
 	"reuse the view's clean _currentDepth capture for post-process depth instead of resolving and blitting depth a second time" );
-static idCVar r_vkVolumetricStoredDepth( "r_vkVolumetricStoredDepth", "1", CVAR_RENDERER | CVAR_BOOL,
+static idCVar r_vkVolumetricStoredDepth( "r_vkVolumetricStoredDepth", "0", CVAR_RENDERER | CVAR_BOOL,
 	"keep the view depth of every scattering texel in the target's alpha, so the volumetric composite does not read the full-size depth nine more times" );
 static idCVar r_vkReuseEarlyWorldDepth( "r_vkReuseEarlyWorldDepth", "1", CVAR_RENDERER | CVAR_BOOL,
 	"sample the single-sample portal-sky early world depth attachment directly for the sky mask and SSAO instead of blitting it into _vkSSAOWorldDepth" );
@@ -2805,7 +2805,8 @@ bool VK_PostProcess_ImageUsedByAsyncSSAO( const idImage *image ) {
 
 bool VK_PostProcess_KickAsyncSSAO( const viewDef_t *viewDef ) {
 	vkPostAsyncSSAO.valid = false;
-	if ( viewDef == NULL
+	// several seats in one frame have not been qualified on the compute queue
+	if ( viewDef == NULL || viewDef->splitscreenActive
 			|| !VK_Device_AsyncComputeSSAOEnabled()
 			|| !VK_GuiExecutor_FrameIsOpen()
 			|| !VK_Post_SSAORequested( viewDef )

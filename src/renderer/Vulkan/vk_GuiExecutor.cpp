@@ -2612,7 +2612,7 @@ static int32_t VK_Exec_ColdPipelineSalt( void ) {
 	return salt;
 }
 
-static idCVar r_vkPipelineReplay( "r_vkPipelineReplay", "1", CVAR_RENDERER | CVAR_BOOL,
+static idCVar r_vkPipelineReplay( "r_vkPipelineReplay", "0", CVAR_RENDERER | CVAR_BOOL,
 	"remember which pipelines frames built, and build them again at the next launch on the pipeline warm-up's thread, before they are drawn (needs r_vkAsyncPipelineWarmup 1)" );
 
 // Remembers a pipeline a frame had to build, for the warm-up of later launches.

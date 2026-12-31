@@ -5477,7 +5477,7 @@ void VK_Device_DeferDestroy( VkImage image, VkImageView view, VkBuffer buffer, V
 static idCVar r_vkWaitForUploads( "r_vkWaitForUploads", "0", CVAR_RENDERER | CVAR_BOOL,
 	"diagnostic: 1 = a frame that frees old resources first waits for every upload in flight, as before; 0 = only what an upload may still use is kept a little longer" );
 
-static idCVar r_vkDestroyMsec( "r_vkDestroyMsec", "2", CVAR_RENDERER | CVAR_INTEGER,
+static idCVar r_vkDestroyMsec( "r_vkDestroyMsec", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"milliseconds a frame may spend on freeing old Vulkan resources before it leaves the rest to the next frame; 0 = no limit", 0, 100 );
 
 static unsigned long long vkDestroyDeadline = 0;	// 0 for none

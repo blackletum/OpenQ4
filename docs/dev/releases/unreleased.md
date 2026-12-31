@@ -25,6 +25,18 @@ the [development roadmap](../roadmap.md) for current scope.
   rate. Your saves keep working (#315).
 - **Campaign motion at 120 FPS is more even** with V-Sync on OpenGL. The other
   modes we measured are at least as smooth as before (#315).
+- **Faster lighting on Vulkan.** Lights are drawn with shaders fitted to each
+  surface, and several full-screen steps are gone. The gain depends on the scene
+  and graphics card.
+- **Fewer stutters on Vulkan.** The game no longer pauses to save its shader
+  cache while you play, and mouse and keyboard input is read later, so it is
+  fresher when the graphics card is the limit (#258).
+- **Your log explains stutters.** When a frame takes much longer than usual, the
+  log says what it waited for. Type `listHitches` in the console for the latest
+  ones, and include the log when you report a performance problem (#258).
+- **Sharper textures after a level change on Vulkan.** Textures no longer lose
+  detail while there is still room in video memory, and one that failed to load
+  is tried again.
 - **Levels load completely on Vulkan when you switch away.** Minimizing the
   game during a level change no longer leaves walls, models and weapons black
   (#259).
@@ -748,6 +760,10 @@ the [development roadmap](../roadmap.md) for current scope.
 - **Radio chatter and squad banter have subtitles.** About three in ten campaign lines had no transcript in the installed game, among them most radio transmissions. They now show the line as written in the game's own script, and marines heard over the helmet radio show the same text as face to face. What is left, screams, laughter and pain sounds, shows **[untranscribed speech]** after the speaker's name instead of nothing; turn it off with **Settings > Audio > Untranscribed Speech**. **Speaker Names** now shows who is talking, not only the radio label. Captions also stay up long enough to read after a line ends, and mods can correct or translate captions with caption packs. See [Dialogue subtitles](../../user/gameplay-settings.md#dialogue-subtitles).
 
 ## Upgrade Notes
+
+- **Clustered lighting on Vulkan has a new setting value.** If you had turned on
+  `r_vkClusteredForwardPlus`, your saved `1` now means automatic, which usually
+  keeps standard lighting. Set it to `2` to keep clustered lighting always on.
 
 - **Campaign videos can look slightly slow.** The default frame-exact recording
   plays about 4% slower than the game now runs. Set **Video Timing** to **Real

@@ -1612,7 +1612,7 @@ static void VK_ShadowMap_ReleaseIdleResources( int now, int sinceLastFrame ) {
 			VK_ShadowMap_ResidentBytes() / ( 1024.0 * 1024.0 ), before / ( 1024.0 * 1024.0 ) );
 }
 
-static idCVar r_vkShadowCubeBlockMegs( "r_vkShadowCubeBlockMegs", "64", CVAR_RENDERER | CVAR_INTEGER,
+static idCVar r_vkShadowCubeBlockMegs( "r_vkShadowCubeBlockMegs", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"video memory in MiB asked of the driver at a time for point shadow maps, which then share it; 0 = every one has memory of its own", 0, 256 );
 
 // The driver prefers memory of its own for each depth image. But most lights

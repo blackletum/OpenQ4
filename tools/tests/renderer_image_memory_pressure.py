@@ -284,7 +284,8 @@ def check_allocation(vulkan: str) -> None:
     order(reclaim, "VK_GuiExecutor_FrameIsOpen()", "return false;", "VK_Device_WaitIdleForTiming();", "VK_Device_FlushDeferredDestroys( i );")
     # a freed slot of either kind ends the refusal of a full table
     for signature in ("static void VK_Image_EvictSplitResizeSlot(", "void idImage::PurgeImage( void )"):
-        order(function_body(vulkan, signature), "memset( ", "vkImageTableWarned = false;")
+        order(function_body(vulkan, signature), "VK_Image_FreeSlot( ", "vkImageTableWarned = false;")
+    assert "memset( &entry, 0, sizeof( entry ) );" in function_body(vulkan, "static void VK_Image_FreeSlot(")
 
 
 def main() -> None:

@@ -53,6 +53,18 @@ Switching away from the game while a level loads no longer leaves walls, models
 and weapons black. A texture the load missed is now loaded when it is needed.
 Exclusive fullscreen has not been tested.
 
+## Unreleased — Vulkan lighting, pacing and textures (VK-01, VK-08, VK-09, #258)
+
+Light shaders fitted to each surface, fewer full-screen passes, input read after
+the wait for the graphics card, shader cache writes outside the frame, a log of
+what long frames waited for (`com_hitchLog`, `listHitches`), and textures that a
+draw finds missing loaded between frames. Off by default because their gain is
+unproven: `r_vkShadowCubeBlockMegs`, `r_vkPipelineReplay`, `r_vkDestroyMsec`,
+`r_vkVolumetricStoredDepth`, `r_vkVolumetricCompute`,
+`r_vkAsyncComputeVolumetrics` and `r_vkClusteredForwardPlus`.
+`RENDER_API_VERSION` is 49, so the engine and both renderers must come from the
+same build. The #258 reporter has not confirmed an improvement.
+
 ## Unreleased — Drag the console's size
 
 Drag the console's lower border with the mouse to make it taller or shorter,

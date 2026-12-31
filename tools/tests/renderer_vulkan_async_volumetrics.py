@@ -152,9 +152,10 @@ def validate_queues() -> None:
     require(device, "( enableLowLatency2 || wantDedicatedCompute || loopbackCompute );", "loopback needs timeline semaphores as well")
     require(device, 'static idCVar r_vkAsyncComputeLoopback( "r_vkAsyncComputeLoopback", "0"', "loopback is a test setting")
 
-    # One set of images and descriptors per frame slot and splitscreen seat.
+    # One set of images and descriptors per frame slot and splitscreen seat. The
+    # seats stay on the graphics queue until two of them have been qualified there.
     kick = function(post, "bool VK_PostProcess_KickAsyncSSAO( const viewDef_t *viewDef ) {")
-    assert "splitscreenActive" not in kick, "splitscreen seats run async SSAO"
+    require(kick, "viewDef == NULL || viewDef->splitscreenActive", "splitscreen seats stay on the graphics queue")
     for name in ("computeSets", "resolveSets", "qtrPack", "occlusion", "filter"):
         assert f"vkPostAsyncSSAO.{name}[ slot ]" not in post, f"{name} belongs to a lane, not to a frame slot"
 

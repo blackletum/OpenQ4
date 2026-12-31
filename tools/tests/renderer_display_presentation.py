@@ -94,6 +94,7 @@ static void VK_Debug_CloseOpenLabels(VkCommandBuffer){}
 static void VK_Checkpoint_Set(VkCommandBuffer,const char*,bool,int=-1,bool=false){}
 static void VK_Checkpoint_DumpQueues(const char*){}
 static void VK_Exec_InteractionEffectsBeginFrame(int){}
+static void VK_Exec_ReleaseInteractionVariants(){}
 constexpr int VK_FRAMES_IN_FLIGHT=2;
 constexpr int VK_UPLOAD_RING_SLOTS=2;
 struct vkUploadSlot_t {
