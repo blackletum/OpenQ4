@@ -52,6 +52,8 @@ class Rule:
 
 CLUSTERED = r"vk_(gpu_)?clustered_\w+_frag_spv"
 RAY_TRACED = r"vk_(rt|interaction_rt_shadow|volumetric_inject_rt|soft_particle_rt)_\w+_spv|vk_volumetric_inject_rt_frag_spv"
+VOLUMETRIC = r"vk_volumetric_march_comp_spv"
+VOLUMETRIC_GATE = ("vk_VolumetricCompute.cpp", "&& vkCtx.device != VK_NULL_HANDLE && vkCtx.descriptorIndexingEnabled")
 INDEXING = ("VulkanDevice.cpp", "features12.descriptorIndexing = VK_TRUE;")
 RULES = {
     "ShaderViewportIndexLayerEXT": Rule(r"vk_shadow_point_caster_layered_vert_spv", (
@@ -68,8 +70,8 @@ RULES = {
         ("VulkanDevice.cpp", "accelFeatures.accelerationStructure == VK_TRUE && rayQueryFeatures.rayQuery == VK_TRUE"),)),
     "RuntimeDescriptorArray": Rule(RAY_TRACED, (
         ("VulkanDevice.cpp", "features12.runtimeDescriptorArray = VK_TRUE;"),)),
-    "ShaderNonUniform": Rule(f"{RAY_TRACED}|{CLUSTERED}", (INDEXING,)),
-    "SampledImageArrayNonUniformIndexing": Rule(f"{RAY_TRACED}|{CLUSTERED}", (
+    "ShaderNonUniform": Rule(f"{RAY_TRACED}|{CLUSTERED}|{VOLUMETRIC}", (INDEXING, VOLUMETRIC_GATE)),
+    "SampledImageArrayNonUniformIndexing": Rule(f"{RAY_TRACED}|{CLUSTERED}|{VOLUMETRIC}", (
         ("VulkanDevice.cpp", "features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;"),)),
     # Basic subgroup operations are guaranteed in compute only, so a fragment
     # shader needs the same check as for arithmetic.

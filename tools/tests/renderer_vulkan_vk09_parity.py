@@ -208,7 +208,7 @@ def judge_work(label: str, paths: tuple[str, ...], found: dict[str, dict[str, in
     if "clustered" not in paths:
         check(clustered["views.clustered"] == 0, f"clustered lighting is off and drew {clustered['views.clustered']} views")
     elif clustered["available"]:
-        check(clustered["enabled"] > 0 and clustered["views.clustered"] > 0, "clustered lighting drew no view")
+        check(clustered["mode"] > 0 and clustered["views.clustered"] > 0, "clustered lighting drew no view")
     else:
         notes.add("clustered lighting is unavailable on this device")
         check(clustered["views.clustered"] == 0, "clustered lighting is unavailable and drew views")
@@ -366,7 +366,7 @@ def self_test() -> None:
                                                         "dirty": values["dirty"], "sig": values["sig"], "wait": values["wait"]})
         # "ssao" and "clustered" name a switch or a total as well as the count that matters
         text = re.sub(r"ssao=0\(", f"ssao={values.get('ssao', values['submits'])}(", text)
-        text += printed(lighting, "Vulkan Clustered Forward+:", {"enabled": 2 * clustered, "available": available})
+        text += printed(lighting, "Vulkan Clustered Forward+:", {"mode": 2 * clustered, "available": available})
         text = text.replace("views(clustered=0", f"views(clustered={values['clustered']}")
         return captures(f"start\nPrinted by an echo: {MARKER} x\n{text}")["x"]
 

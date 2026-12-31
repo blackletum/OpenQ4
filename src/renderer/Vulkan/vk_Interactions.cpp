@@ -6977,7 +6977,16 @@ void VK_Interactions_DrawLights( const viewDef_t *viewDef ) {
 			}
 			const bool rStencilReady = activeTargetHasStencil
 					&& interPass.pipelineStencilShadow != VK_NULL_HANDLE;
-			interPass.parallelCapture = parallelInteractionsEnabled;
+			// What is left of this light is a run of its own. A short one goes
+			// straight to the primary, after whatever was captured before it.
+			const bool captureResidual = parallelInteractionsEnabled
+					&& residualFirst[ 3 ] - residualFirst[ 0 ] >= captureMinDraws;
+			if ( !captureResidual && ( interPass.parallelCapture || vkInterParallelDraws.Num() > 0 ) ) {
+				interPass.parallelCapture = false;
+				VK_Inter_FlushParallelDraws( true );
+				cmd = interPass.cmd;
+			}
+			interPass.parallelCapture = captureResidual;
 			if ( !interPass.parallelCapture ) {
 				VK_Exec_CmdSetStencilTestEnable( cmd, VK_FALSE );
 			}
